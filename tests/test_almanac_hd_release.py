@@ -1,6 +1,6 @@
 """The release carries Almanac HD in both sizes: HD (one file), Maximum (chunks under 2 GiB), and the manifest naming
 each file with its size and sha256, under names no release shipped; built in CI from a chunked tile source that is
-published by hand (scripts/publish_almanac_tiles.py). A release without them is said, not offered.
+published with scripts/data_release.py. A release without them is said, not offered.
 
 Run: pytest tests/test_almanac_hd_release.py -v
 """
@@ -19,8 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "scripts"), HERE]
 
 import build_almanac_maxi as maxi  # noqa: E402
-import publish_almanac_tiles as publish  # noqa: E402
-from test_almanac_hd_browser import _build_hd  # noqa: E402
+import data_release as publish  # noqa: E402
+from tests.kit_almanac_hd_browser import _build_hd  # noqa: E402
 
 from zimi import almanachd  # noqa: E402
 
@@ -111,13 +111,12 @@ def test_a_chunked_tile_source_is_fetched_chunk_by_chunk_and_checked_whole(tiles
 
 def test_the_manual_publish_step_refuses_what_must_not_ship(tiles, tmp_path, monkeypatch):
     chunks = maxi.split_book(tiles, str(tmp_path / "c"), part=1 << 14)
-    assert publish.check_chunks(chunks, set()) == []
-    assert any("shipped" in p for p in publish.check_chunks(chunks, {os.path.basename(chunks[1])}))
+    assert publish.check_book(chunks) == []
     monkeypatch.setattr(publish, "LIMIT", 1 << 10)
-    assert any("2 GiB" in p for p in publish.check_chunks(chunks, set()))
+    assert any("2 GiB" in p for p in publish.check_book(chunks))
     open(chunks[1], "r+b").write(b"\0" * 64)   # a damaged chunk: the whole book fails libzim's checksum
     monkeypatch.setattr(publish, "LIMIT", 2**31)
-    assert any("checksum" in p or "cannot open" in p for p in publish.check_chunks(chunks, set()))
+    assert any("checksum" in p or "cannot open" in p for p in publish.check_book(chunks))
 
 
 def test_a_release_without_almanac_hd_says_so_and_offers_nothing(monkeypatch):

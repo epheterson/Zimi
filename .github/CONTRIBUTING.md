@@ -16,8 +16,10 @@ Which command, when:
 | When | Command |
 |---|---|
 | While editing | the files you touched: `python3 -m pytest tests/test_x.py -q`, and for a `.cjs` file `python3 scripts/run_node_tests.py <word in its name>` |
-| Before a NAS deploy | the quick tier, plus the tests that cover what you changed: `python3 -m pytest -m "not browser" -n auto --dist loadgroup -q`, `python3 scripts/run_node_tests.py`, then the browser files for the area you touched |
-| CI (every ready PR) | everything: the quick tier, the node tests, and the browser tests in 4 shards (`pytest -m browser --shard I/4 -n auto --dist loadgroup`) |
+| Before a push or a NAS deploy | CI's quick tier and the node tests, read from ci.yml: `python3 scripts/local_gate.py --quick`, then the browser files for the area you touched |
+| Before a PR into main is ready | the local gate on a clean HEAD: `python3 scripts/local_gate.py` (the `local_gate` and `screen_walk` tests, the ones that move the 3D view, on this machine's GPU, in a clock, CPU speed, frame pacing and screen drawn from a printed seed; `--seed N` repeats one). On a full pass it prints the commit, the counts, and a `gh api .../statuses/<sha>` command; run that to attach a `local-gate` status to the commit |
+| CI (every ready PR into main) | the quick tier, the node tests, and the other browser tests in 32 shards (`-m "browser and not local_gate and not screen_walk" --shard I/32`); its `local-gate` job runs no tests and fails unless the head commit carries a successful `local-gate` status (a new push needs a new local run) |
+| After a failure | a fix is verified at the config that failed, never at a fresh draw: `python3 scripts/local_gate.py --verify .local-gate/failures/<test>.json` (red at the record's commit, green at HEAD), or for a CI failure its shard's `ZIMI_AT_ISO` line |
 | Anywhere, the whole thing | `python3 -m pytest -n auto --dist loadgroup -q` and `python3 scripts/run_node_tests.py` |
 
 Things to know:
@@ -51,6 +53,16 @@ Before tagging, verify these on the feature branch:
 - [ ] `./scripts/release-gate.sh` passes — boots real servers against real ZIM files and drives every headline feature over HTTP, which is the only way to catch a feature that is correct in every module and still dead end to end (cross-ZIM link resolution once shipped serving an empty domain map, and no unit test noticed)
 - [ ] CHANGELOG updated (with a `### Highlights` block, see Release notes below), README current, screenshots current
 - [ ] No debug print statements or console.logs that shouldn't ship
+
+### Data packs (Almanac HD craft models and tiles)
+
+A pack is a file on its own GitHub release, pinned in `zimi/assets/almanac-craft.json` or `almanac-tiles.json` by tag, file, size and sha256, and downloaded by the release build. A published pack is never replaced or renamed, so every older Zimi keeps the pack it pinned. One process for every pack, `scripts/data_release.py`:
+
+1. Build the pack: `scripts/pack_almanac_craft.py` (craft) or `scripts/pack_almanac_tiles.py --stage DIR` (tiles, the whole book).
+2. `python3 scripts/data_release.py plan <craft|tiles> --file <pack>` prints the dated file name (`<name>_<YYYY-MM>[letter]`, the letter when that month already shipped one), the release (`data-<pin name>-<month><letter>`, never a `v` tag), size, sha256 and the new pin, and refuses a name a release already holds with other contents.
+3. `python3 scripts/data_release.py publish <craft|tiles> --file <pack>` is a dry run that prints the exact `gh` commands. Add `--yes` to create the pre-release, upload, download every file back from its public URL checking size and sha256, and write the pin. Safe to run again: it resumes.
+4. Commit the changed pin in the release PR.
+5. CI proves it: "Every pinned release file downloads" runs `scripts/data_release.py verify` on the PR (`--deep` also checks sha256), and `scripts/release_checks.py` runs the same.
 
 ### Release notes
 

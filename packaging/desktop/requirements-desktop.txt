@@ -15,6 +15,9 @@ zeroconf>=0.149.16
 # CPython 3.12 support (CI builds on 3.12); clr_loader ships the netfx hosting
 # shim DLLs the bundle needs.
 pythonnet>=3.0.3 ; sys_platform == "win32"
+# Windows has no system zone database, so zoneinfo (the download window read in
+# the zone it was set in) needs this package there; mac/linux read the OS's own.
+tzdata>=2024.1 ; sys_platform == "win32"
 clr_loader>=0.2.6 ; sys_platform == "win32"
 
 # In-process BitTorrent engine (optional download accelerator + seeding).

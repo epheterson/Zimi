@@ -10,6 +10,9 @@ __pycache__/
 zims/
 *.zim
 !zimi/builtin/*.zim
+# The kit's stylesheets, copied beside games.css for the tests that serve its source folder (tests/conftest.py)
+zimi/builtin/games/tokens.css
+zimi/builtin/games/kit.css
 .zimi_cache.json
 
 # OS
@@ -34,6 +37,7 @@ package-lock.json
 test-results/
 tmp/
 .pytest_cache/
+.local-gate/
 .ruff_cache/
 
 # Agent / scratch workspaces (never shipped)

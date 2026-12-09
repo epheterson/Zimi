@@ -111,6 +111,7 @@ def test_the_browser_shards_add_up_to_the_whole():
     assert [int(n) for n in matrix.split(",")] == list(range(1, count + 1)), (
         f"ci.yml splits the browser tests {count} ways but its matrix runs shards {matrix}"
     )
+    assert f"name: test-browser (${{{{ matrix.shard }}}}/{count})" in body, "the job's name says another shard count"
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("zimi_tests_conftest", ROOT / "tests" / "conftest.py")
@@ -120,6 +121,45 @@ def test_the_browser_shards_add_up_to_the_whole():
     placed = conftest.shard_of(sizes, count)
     assert sorted(placed) == sorted(sizes), "a module was dropped by the split"
     assert set(placed.values()) == set(range(1, count + 1)), "a shard would run nothing"
+
+
+#: What every ci.yml job's `if` starts with: an `edited` pull request runs a job only when its base changed.
+BASE_CHANGED = "(github.event.action != 'edited' || github.event.changes.base)"
+
+
+def test_a_retargeted_pull_request_runs_ci_and_a_title_edit_runs_nothing():
+    """A stacked part retargeted onto main fires `edited`, not `synchronize`: without it, no CI runs until the next
+    push. A title or body edit fires `edited` too; every job skips it, and its run never cancels a real one."""
+    body = _text("ci.yml")
+    types = re.search(r"pull_request:.*?types: \[([^\]]*)\]", body, re.S).group(1)
+    assert "edited" in [t.strip() for t in types.split(",")], types
+    tail = body[body.index("\njobs:"):]
+    heads = list(re.finditer(r"^  ([a-z0-9-]+):$", tail, re.M))
+    jobs = [(h.group(1), tail[h.end():nxt.start() if nxt else None]) for h, nxt in zip(heads, heads[1:] + [None])]
+    assert len(jobs) >= 10, [name for name, _ in jobs]
+    for name, block in jobs:
+        cond = re.search(r"^    if: (.*)$", block, re.M)
+        assert cond and BASE_CHANGED in cond.group(1), f"job {name} runs on a title edit"
+    group = re.search(r"concurrency:\n  group: (.*)", body).group(1)
+    assert "github.event.changes.base" in group and "-edit" in group, "a title edit's run would cancel a real one"
+
+
+#: The heaviest browser shard's run, in minutes, as tests/shard_weights.json deals them (ci.yml's comment), rounded up.
+HEAVIEST_SHARD_MINUTES = 13
+
+
+def test_a_shard_with_every_rerun_spent_still_ends_inside_its_step_limit():
+    """A shard the step limit kills prints no summary, so the reruns a shard may spend, each up to the per-test
+    timeout, must fit beside the heaviest shard's own run inside `timeout-minutes`."""
+    body = _commands("ci.yml")
+    step = body[body.index("- name: Run the browser tests"):]
+    step = step[:step.index("python -m pytest")] + step[step.index("python -m pytest"):].split("\n", 1)[0]
+    limit = int(re.search(r"timeout-minutes: (\d+)", step).group(1))
+    timeout = int(re.search(r"--timeout (\d+)", step).group(1))
+    reruns = int(re.search(r"--max-suite-reruns (\d+)", step).group(1))
+    assert HEAVIEST_SHARD_MINUTES * 60 + reruns * timeout <= limit * 60, (
+        f"{HEAVIEST_SHARD_MINUTES} min of tests + {reruns} reruns x {timeout} s does not fit in {limit} min"
+    )
 
 
 def test_the_shards_are_dealt_by_measured_seconds_and_unmeasured_modules_by_size():
@@ -135,6 +175,84 @@ def test_the_shards_are_dealt_by_measured_seconds_and_unmeasured_modules_by_size
     assert conftest.weigh(sizes, {}) == sizes
     placed = conftest.shard_of(w, 2)
     assert placed["a.py"] != placed["b.py"] and placed["a.py"] != placed["c.py"], placed   # the 100 s module stands alone
+
+
+def test_a_module_heavier_than_a_shards_share_is_cut_into_runs_of_its_tests():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("zimi_tests_conftest3", ROOT / "tests" / "conftest.py")
+    conftest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(conftest)
+    weights = {"drive.py": 3000.0, "a.py": 500.0, "b.py": 500.0, "c.py": 500.0, "d.py": 500.0}
+    parts = conftest.split_parts(weights, {"drive.py": 85, "a.py": 10, "b.py": 10, "c.py": 10, "d.py": 10}, 4)
+    assert sorted(k for n, k in parts if n == "drive.py") == [0, 1, 2], parts   # share 1250: 3000 s is three runs
+    assert all((n, 0) in parts and (n, 1) not in parts for n in ("a.py", "b.py", "c.py", "d.py"))
+    assert sum(parts.values()) == sum(weights.values()), "the split weighs what the modules weigh"
+    placed = conftest.shard_of(parts, 4)
+    assert len({placed[("drive.py", k)] for k in range(3)}) == 3, "the drive runs share no shard"
+    assert conftest.split_parts({"one.py": 900.0}, {"one.py": 1}, 4) == {("one.py", 0): 900.0}, "a single test is never cut"
+
+
+def _local_gate_script():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("zimi_local_gate", ROOT / "scripts" / "local_gate.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_ci_and_the_local_gate_together_run_every_test_once():
+    """Three selections make the suite: CI's quick tier, CI's browser shards, and the local gate
+    (scripts/local_gate.py, on a machine with a GPU). The script reads the quick tier from ci.yml; here every mix of
+    the three markers is checked to land in CI or the local gate, and a browser test in exactly one of them."""
+    gate = _local_gate_script()
+    quick, shards, local = gate.ci_marker(gate.QUICK_STEP), gate.ci_marker(gate.SHARD_STEP), gate.LOCAL_GATE
+    assert (quick, shards) == ("not browser", "browser and not local_gate and not screen_walk"), (quick, shards)
+    from _pytest.mark.expression import Expression  # pytest's own -m parser, so the check reads them as pytest does
+
+    names = ("browser", "local_gate", "screen_walk")
+    for bits in range(2 ** len(names)):
+        marks = {n: bool(bits >> i & 1) for i, n in enumerate(names)}
+        runs = [Expression.compile(expr).evaluate(lambda name, **_: marks.get(name, False)) for expr in (quick, shards, local)]
+        assert any(runs), f"a test marked {marks} runs nowhere"
+        if marks["browser"]:
+            assert runs[1:].count(True) == 1, f"a browser test marked {marks} runs in both or neither: {runs}"
+
+
+def test_a_seed_draws_one_environment_within_its_ranges_and_conftest_applies_every_variable():
+    """A seed replays exactly (on any later day: it carries the day it was drawn), and the local gate draws only
+    variables tests/browser_env.py applies, so nothing drawn is silently ignored. Unset, browser_env changes nothing."""
+    import datetime
+
+    gate = _local_gate_script()
+    import browser_env
+
+    seed = 20261210 * gate.SEED_DIGITS + 4321
+    env = gate.draw(seed)
+    assert env == gate.draw(seed) and set(env) == set(browser_env.VARS)
+    at = datetime.datetime.strptime(env["ZIMI_AT_ISO"], "%Y-%m-%dT%H:%M:%SZ")
+    assert abs((at - datetime.datetime(2026, 12, 10)).days) <= gate.CLOCK_DAYS + 1
+    assert 1 <= int(env["ZIMI_CPU_THROTTLE"]) <= 6 and env["ZIMI_VIEWPORT"] in gate.SCREENS
+    assert float(env["ZIMI_DPR"]) in (1, 2, 3) and int(env["ZIMI_SPARSE_RAF_MS"]) >= 0
+    assert len({gate.draw(seed + i)["ZIMI_AT_ISO"] for i in range(20)}) > 15, "seeds draw different clocks"
+    assert browser_env.settings({}) == {} and browser_env.install({}) is None
+
+
+def test_ci_requires_the_local_gates_pass_on_the_commit():
+    """The local gate attests a commit with a `local-gate` status; CI's local-gate job reads it back for the pull
+    request's head and gates `test` on it. The overlap walks are in the local gate, not in a CI job of their own."""
+    gate = _local_gate_script()
+    body = _text("ci.yml")
+    job = body[body.index("  local-gate-check:"):body.index("\n  test:")]
+    assert f'select(.context == "{gate.CONTEXT}")' in job
+    assert "statuses: read" in job and "github.event.pull_request.head.sha" in job
+    commands = _commands("ci.yml")
+    assert "pytest" not in commands[commands.index("  local-gate-check:"):commands.index("\n  test:")], "the job runs no tests"
+    assert "needs: [test-quick, test-browser, local-gate-check, portable]" in body, "the local gate must gate `test`"
+    assert "test-browser-overlap" not in body
+    overlap = (ROOT / "tests" / "test_almanac_hud_overlap_browser.py").read_text(encoding="utf-8")
+    assert "pytest.mark.screen_walk" in overlap and "pytest.mark.local_gate" in overlap
 
 
 def test_every_test_file_is_collectable():
@@ -476,3 +594,11 @@ def test_no_requirement_admits_a_pillow_with_known_holes():
     for name in ("requirements.txt", "packaging/desktop/requirements-desktop.txt"):
         pins = re.findall(r"(?im)^pillow\s*>=\s*([\d.]+)", (ROOT / name).read_text(encoding="utf-8"))
         assert pins and all(int(v.split(".")[0]) >= 13 for v in pins), (name, pins)
+
+
+def test_no_ci_job_takes_the_local_gate_status_name():
+    """`local-gate` is a required check met by the gate's commit status alone: a CI job of that name passing on a
+    run that is not a pull request would meet it without the gate having run."""
+    body = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "\n  local-gate:\n" not in body
+    assert not re.search(r"^\s+name:\s*local-gate\s*$", body, re.M)

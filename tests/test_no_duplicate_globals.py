@@ -16,6 +16,7 @@ PAGE_FILES = ["almanac*.js", "app.js", "zone-places.js"]
 DECL = re.compile(r"^(?:async\s+)?(?:function\s*\*?|var|let|const)\s+([A-Za-z_$][\w$]*)", re.M)
 #: Names declared twice on purpose: almanac.js replaces app.js's stub of closeAlmanac when it loads.
 ALLOWED = {"closeAlmanac"}
+STUB_CALL = "_aeUiThen("
 
 
 def _strip_comments(text):
@@ -29,8 +30,11 @@ def duplicates():
         for path in sorted(glob.glob(os.path.join(STATIC, pattern))):
             with open(path, encoding="utf-8") as f:
                 text = _strip_comments(f.read())
-            for name in DECL.findall(text):
-                seen[name].add(os.path.basename(path))
+            for m in DECL.finditer(text):
+                line = text[m.start() : text.find("\n", m.start())]
+                # A lazy file's stub (almanac-earth.js) calls _aeUiThen and is replaced, on purpose, by the real function.
+                if STUB_CALL not in line:
+                    seen[m.group(1)].add(os.path.basename(path))
     return {n: sorted(f) for n, f in seen.items() if len(f) > 1 and n not in ALLOWED}
 
 

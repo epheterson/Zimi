@@ -27,8 +27,12 @@ MB = 1024 * KB
 # gzip -6 of each file the Home page fetches before it can be used, in KB (the server sends gzip level 4: a few
 # percent more). Today: app.js 419, app.css 79, en.json 39 (the Almanac's words are i18n/almanac/en.json, 30, fetched with it).
 HOME_GZIP_KB = {"app.js": 450, "app.css": 85, "i18n/en.json": 45}
-# The 3D file a tap on the Earth fetches: 275 KB gzipped today, held there until its lazy split (1.16.x).
-EARTH_JS_GZIP_KB = {"almanac-earth.js": 279}
+# The 3D files a tap on the Earth fetches (the view 227.2 KB gzipped today, after the 1.16.2 fixes to the UFO, comets, Moments, night captions and the ground; its maths and ephemeris 40, the shared shadow and basis helpers included; its input 13.8: the fingers, the keys, and the aim that takes a zoom to a body). What only runs after a tap or an install lives in its own lazy file
+# (almanac-spin.js, -hd.js, -craft.js, -info.js, the sites, the places lookup), so a new part of the view starts there, not here.
+EARTH_JS_GZIP_KB = {"almanac-earth.js": 228, "almanac-3dmath.js": 41, "almanac-3dinput.js": 14, "almanac-3dui.js": 13, "almanac-maps.js": 15, "almanac-giants.js": 4}
+# (almanac-maps.js is lazy: fetched near the Earth's sharp stop, never on first paint; the roads, the floor rule and the chip live there.)
+# Files fetched on first use, below the first tap: the ground's drape and its terrain host (23.9 KB today, the drone stop and the walker kept out of the eye included).
+LAZY_JS_GZIP_KB = {"almanac-standhost.js": 25}
 # Any one picture in static/earth (the Moon's 4k map is the largest, 730 KB; the HD tiles live in the release ZIM).
 EARTH_FILE_MAX_BYTES = 800 * KB
 # The two ZIMs the wheel and the image carry (29.8 MB together today).
@@ -46,7 +50,7 @@ def _gz_kb(rel):
         return len(gzip.compress(fh.read().replace(b"\r\n", b"\n"), 6)) / KB
 
 
-@pytest.mark.parametrize("rel,budget", sorted({**HOME_GZIP_KB, **EARTH_JS_GZIP_KB}.items()))
+@pytest.mark.parametrize("rel,budget", sorted({**HOME_GZIP_KB, **EARTH_JS_GZIP_KB, **LAZY_JS_GZIP_KB}.items()))
 def test_the_homes_own_files_stay_under_their_gzip_budget(rel, budget):
     assert _gz_kb(rel) <= budget, "%s is %.0f KB gzipped, budget %d KB" % (
         rel,
@@ -500,8 +504,8 @@ def test_the_3d_view_makes_its_first_frame_in_time_under_a_4x_throttle(phone, se
 #   +6  onesky's: almanac-onesky.js, almanac-skyscene.js, almanac-oneland.js, almanac-skyland.js, landcover-v1.bin,
 #       nightlights-v1.bin. The Almanac's sky card is in the first screen of a phone and its land layer draws there: the
 #       page's, not the globe's, and 1.15.4 had no land under the sky;
-#   +6  more the first screen now reads: almanac-vsop87.js, go-discs-v2.webp, go-maps-v1.webp, landmarks-v1.json, landmarks-earth-v1.json, i18n/almanac/en.json; and -5 the walk no longer reaches (/almanac-place, /random, /zim-info and two games files). almanac-orrery3d.js, the orrery hand-over, waits for the first tap on the orrery.
-# That is 52. Two more files can arrive, and both are one defect, not a need: almanac-sun.js and, depending on the hour, the
+#   +6  more the first screen now reads: almanac-3dmath.js, go-discs-v2.webp, go-maps-v1.webp, landmarks-v1.json, landmarks-earth-v1.json, i18n/almanac/en.json; and -5 the walk no longer reaches (/almanac-place, /random, /zim-info and two games files). almanac-orrery3d.js, the orrery hand-over, waits for the first tap on the orrery.
+# That is 52, and 53 with almanac-3dui.js (the Go to sheet, the cards and the settings, fetched when the view first idles so the first tap on one finds it built). Two more files can arrive, and both are one defect, not a need: almanac-sun.js and, depending on the hour, the
 # Moon's 4096 map (moon-4k-v1.webp, 730 KB: it takes the bytes over the ceiling) are asked for by the warm render. _aeSunFxWanted
 # and _aeMoonHiWanted run in _aeUpdate while the scene is being made (ready is false, the camera is at its default distance of
 # 40, where the Sun is inside the frame and the Moon's disc is wide) and set their "asked" flags before the opening pose exists.
@@ -514,7 +518,7 @@ GLOBE_BASELINE = os.path.join(ROOT, "tests", "data", "globe_cold_1154.json")
 GLOBE_SLACK = 1.05
 GLOBE_GROWN_BYTES = 2048  # a file that grew by more than this is named
 GLOBE_REQUESTS_CEILING = (
-    52  # see above: argued, not forced
+    53  # see above: argued, not forced
 )
 
 

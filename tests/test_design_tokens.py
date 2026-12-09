@@ -11,7 +11,7 @@ import re
 STATIC = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zimi", "static"
 )
-SCALE = {"11", "13", "15", "17", "20", "26", "32"}
+SCALE = {"0.6875": "11", "0.8125": "13", "0.9375": "15", "1.0625": "17", "1.25": "20", "1.625": "26", "2": "32"}  # rem: px at the default size
 
 
 def _read(name):
@@ -23,9 +23,11 @@ def _block(css):
     return css
 
 
-def test_the_type_scale_is_the_seven_sizes():
+def test_the_type_scale_is_the_seven_sizes_in_rem():
     block = _block(_read("tokens.css"))
-    assert set(re.findall(r"--fs-[a-z]+:\s*(\d+)px", block)) == SCALE
+    rems = re.findall(r"--fs-[a-z]+:\s*([\d.]+)rem", block)
+    assert {SCALE[r] for r in rems} == set(SCALE.values()) and len(rems) == 7
+    assert not re.search(r"--fs-[a-z]+:\s*\d+px", block)
 
 
 def test_the_tokens_exist():
@@ -34,6 +36,16 @@ def test_the_tokens_exist():
         "--fw-regular",
         "--fw-strong",
         "--r-chip",
+        "--radius",
+        "--target-fine",
+        "--ctl-h",
+        "--ctl-h-compact",
+        "--dur-moment",
+        "--focus",
+        "--ok",
+        "--bad",
+        "--seat-1",
+        "--seat-6",
         "--r-sheet",
         "--r-full",
         "--sp-1",
@@ -61,7 +73,7 @@ def test_reduced_motion_zeroes_the_durations():
     block = _block(_read("tokens.css"))
     m = re.search(r"prefers-reduced-motion: reduce\)\s*\{\s*:root\s*\{([^}]*)\}", block)
     assert m
-    assert len(re.findall(r"--dur-\w+: 0\.001ms", m.group(1))) == 3
+    assert len(re.findall(r"--dur-\w+: 0\.001ms", m.group(1))) == 4
 
 
 def test_no_stylesheet_declares_the_tokens_again():
@@ -154,3 +166,41 @@ def test_app_css_transitions_use_the_three_durations_and_their_curves():
                 if "var(--dur-" in part and "linear" not in part:
                     kind = re.search(r"var\(--dur-(\w+)\)", part).group(1)
                     assert "var(--ease-%s)" % kind in part, (part.strip(), line.strip()[:100])
+
+
+def test_tokens_css_holds_properties_only_and_kit_css_the_rules():
+    """One source of values (tokens.css: selectors are :root variants) and one of shared rules (kit.css)."""
+    css = re.sub(r"/\*.*?\*/", "", _read("tokens.css"), flags=re.S)
+    for sel in re.findall(r"([^{}]+)\{", css):
+        sel = sel.strip()
+        assert sel.startswith(("@media", "@supports", ":root")) or sel.startswith(".almanac") or "night-red" in sel, sel
+    kit = _read("kit.css")
+    for needle in ("hscroll:start", ".pick-grid", ".zk-hit", ":focus-visible", "prefers-reduced-motion"):
+        assert needle in kit, needle
+    assert "--fs-" not in re.sub(r"var\(--fs-[a-z]+\)", "", kit)
+
+
+def test_games_css_takes_the_kit_and_declares_none_of_it_again():
+    games = _read_games("games.css")
+    assert games.lstrip().startswith("/*") and '@import url("tokens.css");' in games and '@import url("kit.css");' in games
+    assert not re.search(r"--(?:fs-[a-z]+|sp-\d|r-chip|r-sheet|radius|target|surface2?|hs-thumb)\s*:", games)
+    assert "hscroll:start" not in games and "\n:focus-visible {" not in games
+
+
+def _read_games(name):
+    with open(os.path.join(os.path.dirname(STATIC), "builtin", "games", name), encoding="utf-8") as f:
+        return f.read()
+
+
+def test_the_games_zim_is_staged_with_the_kit_and_its_source_hash_follows_it(tmp_path):
+    from zimi import ownzims
+
+    folder = str(tmp_path / "games")
+    ownzims.OWN[0].stage(folder)
+    for name in ("tokens.css", "kit.css", "zimifooter.css"):
+        with open(os.path.join(folder, name), encoding="utf-8") as a, open(os.path.join(STATIC, name), encoding="utf-8") as b:
+            assert a.read() == b.read(), name
+    before = ownzims.source_hash(folder)
+    with open(os.path.join(folder, "kit.css"), "a", encoding="utf-8") as f:
+        f.write("/* changed */")
+    assert ownzims.source_hash(folder) != before

@@ -14,6 +14,7 @@ red thing at once instead of one per CI round trip:
   satellites        tests/test_almanac_satellites.py       (the shipped snapshot is whole and recent)
   horizons fixture  the reference values' fetch date       (older than HORIZONS_WARN_DAYS: a warning)
   Q-IDs             scripts/verify_almanac_qids.py         (network; every curated link against Wikipedia)
+  data packs        scripts/data_release.py verify         (network; every pin answers at its public URL with its size)
 """
 
 import datetime
@@ -121,6 +122,10 @@ def qids():
     return check_status(*run(PY, "scripts/verify_almanac_qids.py"))
 
 
+def pins():
+    return check_status(*run(PY, "scripts/data_release.py", "verify"))
+
+
 CHECKS = (
     ("own ZIMs current", own_zims, False),
     ("whatsnew.json matches the CHANGELOG", whatsnew, False),
@@ -128,6 +133,7 @@ CHECKS = (
     ("satellite snapshot recent", satellites, False),
     ("Horizons reference fixtures", horizons, False),
     ("Almanac Q-IDs against Wikipedia", qids, True),
+    ("every pinned data pack downloads", pins, True),
 )
 
 

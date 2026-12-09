@@ -90,3 +90,86 @@ def test_a_landmarks_query_is_cached_under_what_it_asks(monkeypatch, tmp_path):
     more = [n for n in asked if "qids-more" in n]
     assert len(more) == 2 and more[0] != more[1], asked  # other ids, another file: not the first run's answer
     assert "--refresh" in lm.__doc__
+
+
+# ---- from test_build_child_priority.py ----
+# A background index build's child runs at the lowest CPU priority, so it never slows a page someone opened.
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from zimi import search  # noqa: E402
+
+
+def test_the_build_child_lowers_its_own_priority_first(monkeypatch, tmp_path):
+    asked = []
+    # The child's main sets the process's data dir to its argument, as a child process would: put the old one back afterwards.
+    monkeypatch.setattr(search._srv, "ZIMI_DATA_DIR", search._srv.ZIMI_DATA_DIR)
+    monkeypatch.setattr(search.os, "nice", lambda n: asked.append(n) or n, raising=False)  # Windows has no os.nice
+    with pytest.raises(SystemExit):
+        search._build_index_child_main("no-such-kind", str(tmp_path), "x", str(tmp_path / "x.zim"))
+    assert asked == [19]
+
+
+# ---- from test_build_starlink_launches.py ----
+# scripts/build_starlink_launches.py: the catalogue's two files into the Moments launch table, from a small fixture of their format.
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+import build_starlink_launches as b  # noqa: E402
+
+LAUNCH_HEAD = ["Launch_Tag", "Launch_JD", "Launch_Date", "LV_Type", "Variant", "Fairing", "Flight_ID", "Flight", "Mission", "FlightCode", "Platform", "Launch_Site", "Launch_Pad", "Ascent_Site", "Ascent_Pad", "Perigee", "Apogee", "Apoflag", "Inc"]
+SAT_HEAD = ["Satcat", "Launch_Tag", "PLName", "LDate", "ODate", "Bus", "Perigee", "Apogee", "Inc"]
+
+
+def _launch(tag, date, mission, code, site, pad, per="-", apo="-", inc="-"):
+    row = dict.fromkeys(LAUNCH_HEAD, "-")
+    row.update(Launch_Tag=tag, Launch_Date=date, Mission=mission, FlightCode=code, Launch_Site=site, Launch_Pad=pad, Perigee=per, Apogee=apo, Inc=inc)
+    return "\t".join(row[h] for h in LAUNCH_HEAD)
+
+
+def _sat(tag, name, ldate, odate, per, apo, inc):
+    return "\t".join(["S1", tag, name, ldate, odate, "Starlink", per, apo, inc])
+
+
+def _files(tmp_path):
+    launch = "#" + "\t".join(LAUNCH_HEAD) + "\n# Updated 2026 Nov 25 0138:57\n" + "\n".join([
+        _launch("2020-001", "2020 Jan  7 0219:21", "Starlink V1.0-L2", "L2  (60)", "CC", "LC40", apo="561"),
+        _launch("2021-104", "2021 Nov 13 1218:56", "Starlink Group 4-1", "V1.5 4-1  (53 Ku)", "CC", "LC40", apo="544"),
+        _launch("2026-246", "2026 Oct 31 0404:34", "Starlink Group 15-18", "V2MO 15-18 (27 Ku)", "VSFBS", "SLC4E", per="135", apo="271", inc="70.0"),
+        _launch("2026-225", "2026 Sep 28 1248:59", "Ship 41", "-", "STB", "OLP2"),
+        _launch("2021-006", "2021 Jan 24 1500", "Transporter-1", "-", "CC", "LC40"),
+    ]) + "\n"
+    sats = "#" + "\t".join(SAT_HEAD) + "\n# Updated 2026 Nov 25 0140:01\n" + "\n".join(
+        [_sat("2020-001", "Starlink V1.0-L2-%02d" % k, "2020 Jan  7", "2020 Jan 11", "292", "297", "53.00") for k in range(60)]
+        + [_sat("2021-104", "Starlink Group 4-1-%02d" % k, "2021 Nov 13", "2021 Nov 13", "223", "329", "53.22") for k in range(53)]
+    ) + "\n"
+    (tmp_path / "launch.tsv").write_text(launch, encoding="utf-8")
+    (tmp_path / "satcat.tsv").write_text(sats, encoding="utf-8")
+    return str(tmp_path / "launch.tsv"), str(tmp_path / "satcat.tsv")
+
+
+def test_the_table_keeps_starlink_launches_only_with_time_to_the_second_and_each_rows_own_inclination(tmp_path):
+    rows, stamp = b.build(*_files(tmp_path))
+    assert [r["name"] for r in rows] == ["Starlink L2", "Starlink 4-1", "Starlink 15-18"], "no Starship test, no rideshare"
+    l2, g41, g1518 = rows
+    assert l2["t"] == 1578363561 and l2["n"] == 60 and l2["inc"] == 53.0 and l2["pad"] == "cape"
+    assert g41["inc"] == 53.22 and g41["n"] == 53 and (g41["per"], g41["apo"], g41["orbit"]) == (223, 329, 0), "the satellites' first orbit, made the day of lift-off"
+    assert g1518["inc"] == 70.0 and g1518["n"] == 27 and g1518["pad"] == "vandenberg" and g1518["orbit"] == 1, "the launch file's orbit and inclination where the satellites are not catalogued yet"
+    assert l2["orbit"] == 3 and l2["per"] == l2["apo"] == b.ANNOUNCED_L_KM, "the 2019-2020 missions use the announced release height (their first catalogued orbit is days later)"
+    assert stamp.startswith("# Updated")
+
+
+def test_the_written_file_is_compact_and_credits_the_source(tmp_path):
+    rows, stamp = b.build(*_files(tmp_path))
+    out = tmp_path / "t.json"
+    assert b.write(rows, stamp, str(out)) == 3
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    assert "McDowell" in doc["source"] and "planet4589.org" in doc["source"]
+    assert doc["cols"] == b.COLS and len(doc["rows"]) == 3 and all(len(r) == len(b.COLS) for r in doc["rows"])
+    assert "\n" not in out.read_text(encoding="utf-8").strip(), "one compact line"

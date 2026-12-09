@@ -7,6 +7,116 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.16.2]
+
+### Highlights
+
+**Zimi**
+
+- Maps of anywhere, up to the whole world, download faster.
+- Share your library with another Zimi nearby.
+
+**Games**
+
+- Fifteen new games, for kids and for everyone.
+- Watch any game played to learn how it goes.
+- A kids room made for little hands.
+
+**Almanac**
+
+- Land anywhere and look around.
+- See your own maps on the 3D globe.
+- Relive any night sky, launch or eclipse.
+- Visit Mars, Io, Titan and Saturn's rings.
+
+### Changed
+
+- **Games for colour-blind players:** Five Letters clues are orange and blue with a mark each; right and wrong answers carry a check and a cross; Ludo and Chinese Checkers seats have shapes; Who Is It hair has texture; the shared game colours stay apart under every colour vision (#156).
+- **Download the world:** one button in Maps queues every continent-size StreetZim region, after a confirm that shows the total beside free space.
+- **Download rows:** each names its source, says why BitTorrent gave way to HTTP, and keeps the way once done.
+- **Nearby catalog:** `/catalog/search` serves the shared library in Kiwix's OPDS shape, and `/torrent/<file>` its held torrents, behind the same switch as `/dl/`.
+- **Offline readiness:** one checklist grouped by need, one row shape, Get everything on top. Get answers the tap at once, satellite data can keep itself up to date, a row that fails says why and offers Retry, and Get everything's total is the sum of its rows.
+- **Home:** one compact tile size, and Offline gates the actions that need the server.
+- **Home:** a wide window keeps a side column. Discover holds still while the page scrolls.
+- **Settings > Home:** the side column's lists sit under Customize categories, where they can be reordered.
+- **Settings:** each tab paints its final layout up front, and Debug log sits beside Environment.
+- **Manage > Library:** community ZIMs and Zimi's own carry a community mark, with a Community filter.
+- **3D gas giants:** Jupiter and its kin have a darker limb, haze and streaks, and Surface goes down in one tap.
+- **Tile menus:** one order for apps and ZIMs, with Delete in its own section and About last.
+- **Voice picker:** Settings > Voices lists each language with the voice that reads it; open one to hear every voice first, grouped by engine, and pick. Your picks follow your account.
+- **Voices:** an install shows its progress where it was tapped and says when it is ready. A browser's Speaking switch no longer clears the server's shared voice cache. British English reads with Alba, which keeps the consonants the old voice dropped.
+- **3D landing sites:** names on dark chips, actions in a side column, icons that say what they do.
+- **UFO:** levers ease into its motion, a trip ends hovering in front of the world, and it opens with the world still in the picture, turning to the nose once you steer.
+- **Spacecraft:** NASA models for seven more probes, textured HD craft with normal maps, and true, balanced or flood lighting. Craft with no model are left out.
+- **UFO:** a quick two-finger twist rolls it.
+- **3D on a phone on its side:** Earth's details open as a side panel beside the globe.
+- **3D time:** the slider names its units as the page's slider does; a wide screen's chip says the whole date and time.
+- **Release builds:** the Almanac's pinned files live on published releases, and CI checks every pinned file downloads.
+- **Updates:** the replaced file is removed once its new copy checks out, a re-issued month counts as newer, and a ZIM whose flavour is no longer published follows the newest one.
+- **Manage > Storage:** older copies of a ZIM get their own row with Remove all, and Also have lists a second flavour of the same ZIM.
+- **Coloring book:** the pictures are redrawn in a friendlier style, each part outlined.
+- **Games start once:** New game is the one start; Yacht, Liar's Dice and Courtier open ready to play, and ZimiKart, Circuit and Odd One Out start on the first tap.
+- **Games bar:** Hint and Help sit beside Menu in every game, and a game's main action sits right under its board.
+- **Games inside Zimi:** they follow Zimi's theme.
+- **Games layout:** a page is centred on the screen, controls stop just above the iPhone's home indicator, and a line appearing mid-round no longer moves the board.
+- **Watch and learn:** a finished demo offers Watch another and Play, and no earlier result shows during it.
+- **Drop Pin:** the places to find are ones people know, not any shop on the map.
+- **Xiangqi and Janggi:** pieces are written in their characters by default.
+- **3D touch:** a drag turns calmly from anywhere, a flick glides to a stop, and a pinch zooms toward the body nearest the fingers.
+- **3D gravity:** one short item in the info corner; a tap says more.
+- **3D on the ground:** Search and Go to work there, and a place picked is one jump away.
+- **Almanac sky:** nothing is ringed or named until tapped, and Stand here moves from the card to the ground as one picture becoming the next.
+- **Earth's ground:** lit from its relief, with land cover read per pixel, haze, rock with grain, trees and shore, and it draws faster.
+- **Debug log:** runs for 10 minutes, 1 hour, 1 day or Always.
+
+### Fixed
+
+- Capture: the warc2zim and Reddit tools keep working after a Docker update, and a set that lost its Python is rebuilt (#196).
+- Downloads: the nightly download window says which time zone it uses, and a time zone set on the server wins over the browser's (#197).
+- Search: licence, readme and credits files inside Zimi's own ZIMs no longer come up as results.
+- Search: Back from an article returns to the results page even when that page was opened from a link.
+- Almanac: the Sun's constellation includes Ophiuchus, and late March reads Pisces.
+- Almanac: editing the clock no longer scrolls the page under it.
+- 3D: standing on the ground keeps the clock on the time you travelled to, instead of switching to that place's time zone.
+- 3D: the rover's wheels no longer sink into the ground on slopes or rough terrain.
+- 3D: getting out of the rover steps onto the ground beside it.
+- 3D: pinching from the globe to the ground is one smooth motion.
+- 3D: a low UFO pass over the Sun has no hard bright edge, and a launch's flame and smoke share one direction.
+- 3D: W A S D orbit a spacecraft, Go to works from the UFO, double-tap-hold goes fastest, and Gaia's cells face the Sun.
+- 3D: Webb's hexagon mirror segments draw.
+- 3D: a page left open across an update no longer freezes in space; it reloads into the new build, a 3D file that does not arrive is asked for again, and the reload never takes an open article or game.
+- 3D: a Moment lands on its subject, the top strip never stacks, and no control overlaps another in any view on any screen.
+- 3D: HD heights that arrive late rebuild the ground, and clear air no longer washes the land teal from above.
+- 3D: a tap on the ground lets go of the part chosen before, and the stand's discs sit on one row.
+- 3D: the rover on Earth drives at a real rover's pace instead of a Mars rover's 0.09 mph.
+- 3D: Leave the site works while the view is still walking down to the ground.
+- 3D: the Go to sheet's close button no longer covers the last rows.
+- 3D: the world row and the Go to sheet keep their pictures after the view steps down on a slower device.
+- 3D: a place card on a world you can stand on has See it, which flies down to it.
+- Games: with Sound on, an iPhone plays it even with the silent switch on.
+- 3D: the UFO button is put away over the whole solar system and the grid of worlds.
+- Opening space no longer waits behind the games and the Almanac being kept for offline.
+- SingleFile installs in Docker, where npm had no home folder for its cache.
+- Name fields in games and Settings no longer look like passwords to the browser.
+- Settings > Voices uses Settings' own type sizes, and a sample's spinner sits in its play button.
+- Read aloud is offered on a Wiktionary entry, and skips its pronunciation lines.
+- Read aloud no longer splits a long sentence between a number and its word.
+- Timeline's Watch, started mid-game, plays the set on screen.
+- Five Letters' shelf card shows a game in progress, and games keep one border on hover.
+- Reader text size no longer zooms game pages.
+- Words typed while the library loads stay in the search box.
+- Jigsaw's picture credit and its note stand on two lines.
+- A device keeps its own Almanac place; saved clocks still follow your account.
+- A first visit waits for your account's theme instead of flashing the other one.
+- A ZIM downloaded over HTTP seeds from the catalog's torrent after a restart too.
+- Deleting ZimiGames also clears its saves in your account.
+- Games: a finished saved game opens on a new game, not its old result.
+- Games: the computer's reply is saved as it lands, so reopening keeps it.
+- Drop Pin: the map's place names draw without style errors.
+- Durak: the stock leaves the trump card showing.
+- Twiddle: the preset label names the block size instead of NaN.
+- Maze: Hint keeps its name for screen readers, as every icon button in the games bar does.
+
 ## [1.16.1]
 
 ### Highlights

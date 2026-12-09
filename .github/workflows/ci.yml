@@ -12,17 +12,21 @@ on:
     # A release goes up as stacked parts, each based on the one before: a part's PR runs the quick tier
     # (it stands on its own), and a PR into main (the first part, each part once it is retargeted, the
     # release) runs the whole matrix. Every merge into main runs it again (push above).
+    # `edited` is for the retarget: a part moved onto main must run the whole matrix then, not at its next push.
+    # Every job's `if` starts with (github.event.action != 'edited' || github.event.changes.base), so a title or
+    # body edit runs nothing (tests/test_ci_contract.py checks each job carries it).
     branches: [main, 'line/**']
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   workflow_dispatch:
 
 # Nothing in CI writes to the repository: the token is read-only for every job.
 permissions:
   contents: read
 
-# A newer push to the same PR cancels the run it supersedes.
+# A newer push to the same PR cancels the run it supersedes. A title or body edit gets a group of its own, so the
+# empty run it makes never cancels a real one.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ (github.event.action == 'edited' && !github.event.changes.base) && '-edit' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -32,7 +36,7 @@ jobs:
   # Auto Release would not fire (1.13.0, 2026-10-06). Bump the patch, or label
   # the PR not-a-release when it truly ships nothing.
   version:
-    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name == 'pull_request' && github.base_ref == 'main')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -70,6 +74,10 @@ jobs:
             if [ "$age" -gt "$FRESH_DAYS" ]; then echo "::error::$f was last refreshed $age days ago; run scripts/build_catalog_snapshot.py for $HEAD_V"; stale=1; else echo "$f: $age days"; fi
           done
           exit $stale
+      # The release build downloads the Almanac's tiles and craft pack by pin (zimi/assets/almanac-*.json). A pin to a
+      # draft or a file never uploaded is a 404 only after the merge, when the version is tagged and spent.
+      - name: Every pinned release file downloads
+        run: python3 scripts/data_release.py verify
 
   # THE WHOLE SUITE, in three kinds of job that run side by side (the old single
   # `test` job took ~55 minutes: 83% of it was tests that drive a real browser).
@@ -77,16 +85,20 @@ jobs:
   #   test-quick    every test that does not need a browser, in parallel
   #                 (pytest-xdist), plus the node tests and the packaging checks
   #   test-browser  the browser tests (the `browser` marker, set in
-  #                 tests/conftest.py), split over 16 shards (--shard i/16, which
-  #                 puts every test module in exactly one shard), one browser
+  #                 tests/conftest.py), split over 32 shards (--shard i/32, which
+  #                 puts every test in exactly one shard), one browser
   #                 per runner
-  #   test          the one check that is green only when both are; the name the
+  #   local-gate    the tests that move the 3D view (`local_gate`, `screen_walk`)
+  #                 run on a machine with a GPU (scripts/local_gate.py); this job
+  #                 only checks that their pass is attached to the commit
+  #   test          the one check that is green only when all are; the name the
   #                 branch protection and the release know
   #
-  # Nothing is dropped: the quick tier is `-m "not browser"`, the shards are
-  # `-m browser`, and together they are the old `pytest tests/`.
+  # Nothing is dropped: the quick tier is `-m "not browser"`, the shards are the
+  # browser tests the local gate leaves, and tests/test_ci_contract.py checks that
+  # the three selections together are the old `pytest tests/`.
   test-quick:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -180,13 +192,13 @@ jobs:
 
 
   test-browser:
-    name: test-browser (${{ matrix.shard }}/16)
-    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main')
+    name: test-browser (${{ matrix.shard }}/32)
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -225,19 +237,37 @@ jobs:
       - name: Install kiwix-serve
         run: .github/ci/install_kiwix_serve.sh
 
-      # --shard i/N: the browser modules, balanced by measured time, each in exactly one
-      # shard (tests/conftest.py); tests/test_ci_contract.py checks the shards
+      # --shard i/N: the browser tests, balanced by measured time, each in exactly one shard (a module whole unless
+      # it outweighs a shard's share, then cut in runs of its tests; tests/conftest.py); tests/test_ci_contract.py checks the shards
       # add up to the whole. One browser per runner: software GL
       # draws on every core, so two at once starved each other's frames into timeouts. A browser test that fails is run up to twice more: on a
       # shared runner drawing 3D in software a frame can stall for seconds, and a
-      # real defect still fails all three times (--reruns, pytest-rerunfailures). Tests marked local_gate time
-      # 3D frames that software GL can't draw fast enough; the full local run on every bake keeps them.
+      # real defect still fails all three times (--reruns, pytest-rerunfailures). Tests that move the 3D view
+      # (`local_gate`, `screen_walk`) are not here: software GL can't draw their frames in time, and the local-gate job
+      # below requires their pass from a machine with a GPU instead.
       # pytest-timeout ends a hung test (the modules' timeout marks), and the job's own limit ends a hung shard.
-      - name: Run the browser tests (shard ${{ matrix.shard }} of 16)
-        timeout-minutes: 60
+      # 32 shards: with the movement tests in the local gate, tests/shard_weights.json puts the heaviest shard near
+      # 12 minutes, so a job (about a minute of setup) stays near 15. Fewer shards at once, if runners queue, cost wall
+      # time; more cost a minute of setup each.
+      # -v, not -q: a shard that the step limit kills prints nothing at the end, so the log itself must name the test it was in.
+      # ZIMI_CI_LOG=1 (tests/conftest.py) prints each test's start and each failure's traceback as it happens, for the same reason.
+      # A shard's budget: 300 s a test (a module's timeout mark can grant more), and at most 2 reruns a shard, so the
+      # heaviest shard plus every rerun at its timeout still ends inside the step's limit and prints its summary
+      # (tests/test_ci_contract.py checks the sum). A test that fails the same way every time is tried three times;
+      # a few of those used to fill the hour and hide the rest.
+      # The environment this shard ran in, as the local gate's variables (tests/browser_env.py), so a failure here
+      # replays locally: `ZIMI_AT_ISO=<time> python -m pytest <test>` (the time of day alone has been enough).
+      - name: The config this shard runs at
         run: |
-          pip install "pytest-rerunfailures>=14" "pytest-timeout>=2.3"
-          python -m pytest tests/ -m "browser and not local_gate" --shard ${{ matrix.shard }}/16 -q --durations=25 --reruns 2 --timeout 900 --junitxml=junit-shard-${{ matrix.shard }}.xml
+          echo "ZIMI_AT_ISO=$(date -u +%Y-%m-%dT%H:%M:%SZ) runner=${RUNNER_OS}-${RUNNER_ARCH} ${ImageOS:-}/${ImageVersion:-} cores=$(nproc) gl=software(SwiftShader) cpu-throttle=none frames=normal viewport=the test's own, else 1280x720 dpr 1"
+
+      - name: Run the browser tests (shard ${{ matrix.shard }} of 32)
+        timeout-minutes: 25
+        env:
+          ZIMI_CI_LOG: "1"
+        run: |
+          pip install "pytest-rerunfailures>=16.7" "pytest-timeout>=2.3"
+          python -m pytest tests/ -m "browser and not local_gate and not screen_walk" --shard ${{ matrix.shard }}/32 -v --durations=25 --reruns 2 --max-suite-reruns 2 --timeout 300 --junitxml=junit-shard-${{ matrix.shard }}.xml
 
       # The timing report: the shards are dealt by the seconds in tests/shard_weights.json. Download these
       # when one shard runs much longer than its siblings and run scripts/shard_weights.py on them.
@@ -250,20 +280,45 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # The tests CI leaves out (`local_gate`, `screen_walk`: flights, descents, walks, drives, the overlap walks) run on a
+  # machine with a GPU. scripts/local_gate.py runs them against a clean HEAD and, on a full pass, prints the command
+  # that attaches a `local-gate` commit status to that commit. This job runs no tests: it fails unless the pull
+  # request's head commit carries that status. A push after the run needs a new run; then re-run this job. Its name is
+  # not `local-gate`: that name is the status's alone, so a required `local-gate` check is met only by a real gate run.
+  local-gate-check:
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: read
+    steps:
+      - name: The local gate passed on this commit
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          state=$(gh api "repos/${{ github.repository }}/commits/$SHA/status" --jq '[.statuses[] | select(.context == "local-gate")][0].state // "missing"')
+          echo "local-gate on $SHA: $state"
+          if [ "$state" != success ]; then
+            echo "::error::no successful local-gate status on $SHA: run python3 scripts/local_gate.py on this commit, attach its result with the command it prints, then re-run this job"
+            exit 1
+          fi
+
   test:
-    if: always() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
-    needs: [test-quick, test-browser, portable]
+    if: always() && (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
+    needs: [test-quick, test-browser, local-gate-check, portable]
     runs-on: ubuntu-latest
     steps:
       - name: Every test job passed
         run: |
-          echo "quick: ${{ needs.test-quick.result }}, browser: ${{ needs.test-browser.result }}, portable: ${{ needs.portable.result }}"
-          [ "${{ needs.test-quick.result }}" = success ] && [ "${{ needs.test-browser.result }}" = success ] && [ "${{ needs.portable.result }}" = success ]
+          echo "quick: ${{ needs.test-quick.result }}, browser: ${{ needs.test-browser.result }}, local gate: ${{ needs.local-gate-check.result }}, portable: ${{ needs.portable.result }}"
+          [ "${{ needs.test-quick.result }}" = success ] && [ "${{ needs.test-browser.result }}" = success ] && [ "${{ needs.local-gate-check.result }}" = success ] && [ "${{ needs.portable.result }}" = success ]
 
   # The portable headless Linux build (#137), built and run from a copied folder on both architectures: the
   # same script the release runs, so the tag never meets it for the first time. 22.04 for the glibc floor.
   portable:
-    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main')
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
     strategy:
       fail-fast: false
       matrix:
@@ -306,7 +361,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, macos-15-intel, macos-latest, windows-latest]
 
-    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main')
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -361,8 +416,10 @@ jobs:
       # no failure summary at all. The Windows leg of the 1.9.0 tag died at 30%
       # of the suite with nothing but an exit code, and the only way to know
       # which test was running is to have streamed its name before it ran.
+      # `-m "not slow"`: the engine-strength matches take minutes of CPU and are not about the platform (the quick job
+      # runs them); the Go match alone passed 900 s on the Intel runner.
       - name: Run the test suite as the desktop build runs it
-        run: python -m pytest tests/ -v -rf --tb=short -n auto --dist loadgroup
+        run: python -m pytest tests/ -m "not slow" -v -rf --tb=short -n auto --dist loadgroup
 
       # PyInstaller on the runner the AppImage and snap are actually built on.
       # This catches a bundle that stops building at all, which is the other
@@ -443,7 +500,7 @@ jobs:
   # zimi is, and drives `zimi-mcp` over stdio (lean and full: handshake, tools,
   # search, read), then checks none of the dependencies it leaves out came in.
   zimi-mcp:
-    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main')
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -476,7 +533,7 @@ jobs:
   # fails if one declared bundled is missing, or one that sets itself up
   # could not here (voices: a venv with pip, or uv).
   pip-clean:
-    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main')
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -508,7 +565,7 @@ jobs:
   # UID they cannot read), and the Quadlet unit we ship must be one systemd
   # accepts. Both are checked here rather than promised in the README.
   podman:
-    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main')
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -568,7 +625,7 @@ jobs:
           echo "the Quadlet unit renders to a service with the userns mapping intact"
 
   docker:
-    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main')
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

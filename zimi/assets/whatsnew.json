@@ -56,5 +56,18 @@
   "zimi_games": [
    "A game opened from search has its header, Help and Menu, and the Games ZIM works fully in Kiwix."
   ]
+ },
+ "1.16.2": {
+  "zimi_almanac": [
+   "Land anywhere and look around.",
+   "See your own maps on the 3D globe.",
+   "Relive any night sky, launch or eclipse.",
+   "Visit Mars, Io, Titan and Saturn's rings."
+  ],
+  "zimi_games": [
+   "Fifteen new games, for kids and for everyone.",
+   "Watch any game played to learn how it goes.",
+   "A kids room made for little hands."
+  ]
  }
 }
