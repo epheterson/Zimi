@@ -25,9 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ARTICLES = ("Mount_Rainier", "Lake_Baikal", "Sahara", "Fjord", "Aurora", "Tea")
 SHAPES = {"landscape": (1200, 800), "portrait": (600, 1200), "panorama": (2400, 600)}
 DESKTOP = {"width": 1280, "height": 800}
-PHONE = {"width": 390, "height": 844}
-
-
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 def _picture(w, h):
     from conftest_zim import solid_png
 

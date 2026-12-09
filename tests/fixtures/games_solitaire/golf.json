@@ -8,7 +8,7 @@
    "stat": "0:00",
    "state": "97d810e3",
    "sub": "",
-   "table": "443fd209",
+   "table": "d4bf885c",
    "undoOff": true,
    "watch": "",
    "won": false
@@ -21,7 +21,7 @@
    "stat": "0:00",
    "state": "97d810e3",
    "sub": "",
-   "table": "8bd4bc61",
+   "table": "e72d48f4",
    "undoOff": true,
    "watch": "",
    "won": false
@@ -34,7 +34,7 @@
    "stat": "0:00",
    "state": "62227a7e",
    "sub": "",
-   "table": "635b7a7b",
+   "table": "11572ca8",
    "undoOff": false,
    "watch": "",
    "won": false
@@ -44,10 +44,10 @@
    "label": "out of moves",
    "moves": 36,
    "sheet": "No moves left15 cards left in the columns. Fewer is better.Played 1 \u00b7 Won 0 \u00b7 Best score 15UndoNew game",
-   "stat": "0:04",
+   "stat": "0:03",
    "state": "25a27180",
    "sub": "",
-   "table": "83529f1b",
+   "table": "e0da4d5a",
    "undoOff": false,
    "watch": "",
    "won": false
@@ -57,10 +57,10 @@
    "label": "out of moves, undone",
    "moves": 35,
    "sheet": "",
-   "stat": "0:04",
+   "stat": "0:03",
    "state": "5137d1a9",
    "sub": "",
-   "table": "95e646dd",
+   "table": "84af8e72",
    "undoOff": false,
    "watch": "",
    "won": false
@@ -73,7 +73,7 @@
    "stat": "0:04",
    "state": "25a27180",
    "sub": "",
-   "table": "4888c656",
+   "table": "85fcc7f5",
    "undoOff": false,
    "watch": "",
    "won": false
@@ -86,7 +86,7 @@
    "stat": "0:00",
    "state": "6d93092e",
    "sub": "",
-   "table": "b93c91ca",
+   "table": "382f01cf",
    "undoOff": false,
    "watch": "",
    "won": false
@@ -99,7 +99,7 @@
    "stat": "0:00",
    "state": "f36a0a1c",
    "sub": "",
-   "table": "cf0cea41",
+   "table": "3f737d7d",
    "undoOff": true,
    "watch": "",
    "won": false
@@ -112,7 +112,7 @@
    "stat": "0:00",
    "state": "504c0263",
    "sub": "",
-   "table": "3a5adab0",
+   "table": "df18da70",
    "undoOff": true,
    "watch": "",
    "won": true
@@ -125,7 +125,7 @@
    "stat": "0:00",
    "state": "504c0263",
    "sub": "",
-   "table": "3a5adab0",
+   "table": "df18da70",
    "undoOff": true,
    "watch": "",
    "won": true
@@ -134,11 +134,11 @@
    "fact": "",
    "label": "shell new game",
    "moves": 0,
-   "sheet": "GolfNew gameSettingsHow to playHistoryStatsAbout this gameZimi \u00b7 Powered by Kiwix",
+   "sheet": "GolfNew gameSettingsHow to playWatch and learnHistoryStatsAbout this gameZimi \u00b7 Powered by Kiwix",
    "stat": "0:00",
-   "state": "6b2cb8e5",
+   "state": "247b713b",
    "sub": "",
-   "table": "963f4341",
+   "table": "6558e4d9",
    "undoOff": true,
    "watch": "",
    "won": false
@@ -148,5 +148,5 @@
  "hseed": 45,
  "plays": "stray:7 stock stock stock tap:44>waste tap:32>waste tap:7>waste tap:34>waste stock stock stock tap:29>waste drag:41>waste stock stock tap:10>waste drag:50>waste tap:38>waste stock stock stock stock drag:22>waste stray:30 stock tap:39>waste tap:40>waste drag:15>waste tap:16>waste stock stray:42 drag:20>waste stray:5 tap:47>waste tap:46>waste stock tap:48>waste stock drag:28>waste tap:3>waste drag:3>waste tap:47>waste stock tap:8>waste stock stock stock stock tap:6>waste stock tap:19>waste",
  "seed": 35,
- "trace": "3a1ab57ce3c67c2cc53f099de48524cd0c2fcbc7e2bb12420b482c2cda4b7ce9cd20f782718ff82e1220653b1dc5a815e3b2396c0e4cecb766a38b363b26c5b2b8e996350ef91165f4c31a86f444c28031bbe44b6bb6f8522c1a9f15e98b7fa482eb86b2c0540b164a233aff3d6493d2f5aeece74bea3a076cab2880985f4812b45afbf09072a6ff90e1ef211e5c932629927b1ac9510f8425105f677bc2e6031093e6aa1a8de2d33727f841a0e7dd13ec7527a97e119d4b5371d5f279f22092b0708ca6214d254414fecbda59a73c8bed974dd0f16dfe60f7b08bb5064e970adb36dabcdf36f0d4fd812124371768a8864e3e2a8ee795e1488a762189e0ec3f09bea679a73729e4"
+ "trace": "c1eb48c904d776f8caec5c2a287b1d1e3c868aa2e0f7e9feb79d12d5e92a2bb808e1270363ce01a7f4dda8b904d5493c0ec7605e3d1d1813d87b91bc487a3e82ae86d73cd40cd7dc60d33f85f5a1b15e9e452996319ba567f2ede95ebdc5ae1a2479b502d52d014d0d953fc1d64992a63eaac8a885df247b5358ddeff1b27a1403ab5d41c69e554e4da8d36ee4efe726a4c66c3ef2a8f6d74e7f1225db048c742e39b099a193d392f8b3a42b0ce6d16444814aa1432571d38afff6e46e98615f2a6d80580163eb512adc80e8d023e9eb82a16cd560faa7b92f0b1403ae7453512ae723ba602f2f73bc31042548c9d818eb8b4ceaac756dd9c7360ea11bfe9d53d1dc791a1716440e"
 }

@@ -24,6 +24,8 @@ PEER_STALE_SECONDS = 120
 BROWSE_REFRESH_SECONDS = 30
 PEER_LIST_TTL_SECONDS = 60
 PEER_LIST_MAX_BYTES = 5 * 1024 * 1024  # 5MB cap on a peer's /list response
+PEER_LIST_TIMEOUT_S = 5  # an older peer's bare /list
+PEER_FEED_TIMEOUT_S = 3  # a peer's catalog feed
 
 _peers: dict[str, dict] = {}
 _peers_lock = threading.Lock()
@@ -490,13 +492,54 @@ def pullable(rows):
     return [r for r in rows if not (isinstance(r, dict) and r.get("parts"))]
 
 
-def fetch_peer_list(peer_name: str):
-    """Proxy a peer's /list endpoint, cached for PEER_LIST_TTL_SECONDS.
-    Returns the parsed JSON list or None if the peer is unknown / the
-    fetch fails / the response is malformed."""
-    import json
+def _peer_get(host, port, path, timeout):
     import urllib.request
 
+    req = urllib.request.Request(
+        f"http://{host}:{port}{path}", headers={"User-Agent": "Zimi-peer/1.0"}
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read(PEER_LIST_MAX_BYTES)
+
+
+def _fetch_peer_json_list(host, port):
+    """A peer's bare /list: what an older Zimi offers."""
+    import json
+
+    try:
+        parsed = json.loads(_peer_get(host, port, "/list", PEER_LIST_TIMEOUT_S))
+    except (OSError, ValueError):
+        return None
+    return pullable(parsed) if isinstance(parsed, list) else None
+
+
+def _fetch_peer_feed(host, port):
+    """A peer's /catalog/search feed as /list-shaped rows with the catalog's
+    details (title, size, date, language, flavour, article count, torrent).
+    ``(rows, older)``: ``older`` is True when the peer answered but has no
+    feed (a 404, or something that is not one), so its /list is worth a try;
+    an unreachable or erroring peer is not asked twice."""
+    import urllib.error
+
+    from zimi import library as _lib
+
+    try:
+        body = _peer_get(host, port, "/catalog/search", PEER_FEED_TIMEOUT_S)
+    except urllib.error.HTTPError as e:
+        return None, e.code in (404, 410)
+    except (OSError, ValueError):
+        return None, False
+    try:
+        return _lib.peer_catalog_rows(body), False
+    except (ValueError, _lib.ET.ParseError):
+        return None, True
+
+
+def fetch_peer_list(peer_name: str):
+    """A peer's library, cached for PEER_LIST_TTL_SECONDS: its catalog feed
+    when it serves one, else its /list. Returns the rows or None if the peer
+    is unknown / unreachable / sends something malformed. Fetched only when
+    the Catalog asks (the route), never on a timer."""
     full_key = None
     host = None
     port = None
@@ -516,16 +559,15 @@ def fetch_peer_list(peer_name: str):
     if cached and (now - cached[0]) < PEER_LIST_TTL_SECONDS:
         return cached[1]
 
-    url = f"http://{host}:{port}/list"
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Zimi-peer/1.0"})
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            data = resp.read(PEER_LIST_MAX_BYTES)
-        parsed = json.loads(data)
-        if not isinstance(parsed, list):
-            return None
-        parsed = pullable(parsed)
-    except (OSError, ValueError):
+    from zimi import library as _lib
+
+    # mDNS is unauthenticated: only LAN and loopback addresses are read.
+    if not _lib._is_lan_host(host):
+        return None
+    parsed, older = _fetch_peer_feed(host, port)
+    if parsed is None and older:
+        parsed = _fetch_peer_json_list(host, port)
+    if parsed is None:
         return None
 
     with _peer_list_lock:

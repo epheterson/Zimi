@@ -728,6 +728,10 @@ class BTBackend(ABC):
     # seeding what it downloaded, owns its own limits and port, and its files
     # cross into the library through path mappings.
     external = False
+    # Whether add_torrent honours options["only_file"]: one file of a
+    # multi-file torrent, saved under its bare name. An engine that cannot is
+    # never handed a torrent that needs it (the download goes over HTTP).
+    supports_file_select = False
     # Set when another engine is taking over (switch_engine): a download
     # running on this one stops polling it and asks for the new engine.
     retired = False
@@ -1088,6 +1092,8 @@ class LibtorrentBackend(BTBackend):
         else:
             atp = lt.load_torrent_file(source)
         atp.save_path = dest_dir
+        if options and options.get("only_file"):
+            self._select_one_file(lt, atp, options["only_file"])
         # No auto_managed: Zimi is the manager (ledger enforces caps,
         # policy passes stop seeds). Auto-management would resurrect
         # paused torrents behind our back.
@@ -1098,7 +1104,9 @@ class LibtorrentBackend(BTBackend):
         # forever (never downloads, never seeds). Clear paused so it starts;
         # Zimi drives pause()/resume() explicitly from here on.
         atp.flags &= ~lt.torrent_flags.paused
-        if options and options.get("seed_mode"):
+        # Not with a selected file: seed mode claims every piece of the
+        # torrent, and the other files' pieces are not on this disk.
+        if options and options.get("seed_mode") and not options.get("only_file"):
             # Caller vouches the payload on disk is complete and verified —
             # only set for the post-download library re-seed, where every
             # piece was hash-checked as it arrived and the file was merely
@@ -1113,6 +1121,35 @@ class LibtorrentBackend(BTBackend):
                 return tid  # duplicate add — already managed
             self._handles[tid] = self._add_resolving_duplicate(atp, dest_dir)
         return tid
+
+    supports_file_select = True
+
+    @staticmethod
+    def _select_one_file(lt, atp, name: str) -> None:
+        """Confine a multi-file torrent to the one file whose last path part
+        is ``name``, and lay it at ``save_path/name`` (the Archive's item
+        torrent holds every dated build under the item's folder). Raises
+        when the file is not in the torrent or the engine would not put it
+        where Zimi looks: a seed pointed at the wrong path would otherwise
+        download the whole item again."""
+        ti = atp.ti
+        if ti is None:
+            raise RuntimeError("only_file needs the torrent's metadata")
+        fs = ti.files()
+        index = next(
+            (
+                i
+                for i in range(fs.num_files())
+                if fs.file_path(i).replace("\\", "/").rsplit("/", 1)[-1] == name
+            ),
+            None,
+        )
+        if index is None:
+            raise RuntimeError(f"{name} is not in this torrent")
+        ti.rename_file(index, name)
+        if ti.files().file_path(index) != name:
+            raise RuntimeError(f"could not lay {name} at the top of the save path")
+        atp.file_priorities = [4 if i == index else 0 for i in range(fs.num_files())]
 
     # A staging seed that was just remove()d still holds its info-hash for a
     # brief window: libtorrent's remove_torrent is async, so re-adding the

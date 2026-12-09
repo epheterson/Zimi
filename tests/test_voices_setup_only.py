@@ -15,13 +15,13 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from test_voices import _fake_build, bare, data  # noqa: E402,F401  (fixtures)
+from tests.kit_voices import _fake_build, bare, data  # noqa: E402,F401  (fixtures)
 from zimi import voices  # noqa: E402
 
 
 def _put_files_here(tag):
     """The voice as the old image left it: every pinned file at its pinned size, and its record."""
-    pin = voices.VOICES[tag]
+    pin = voices.VOICES[tag][0]
     folder = voices._engine_dir(pin.engine)
     os.makedirs(folder, exist_ok=True)
     for name, _url, size in pin.files:
@@ -29,9 +29,10 @@ def _put_files_here(tag):
             f.write(b"x" * size)
     voices._set_installed(
         pin.engine,
-        tag,
+        pin.id,
         {
             "id": pin.id,
+            "tag": tag,
             "revision": pin.revision,
             "bytes": voices._bytes(tag),
             "files": [n for n, _u, _s in pin.files],
@@ -94,7 +95,7 @@ def test_a_failed_setup_says_why_and_keeps_the_files(bare, no_network, monkeypat
     assert voices.start_download("fr")[0]
     voices._fetcher.join(10)
     assert voices.downloading()["error"] == "fr" and voices.downloading()["reason"]
-    assert "fr" in voices.installed()
+    assert voices.installed_tag("fr")
     assert {r["tag"]: r for r in voices.manage_payload()["voices"]}["fr"]["needs_setup"]
 
 
@@ -113,7 +114,7 @@ def test_automatically_sets_the_engine_up_on_the_first_word(
 
 
 def test_a_voice_with_its_engine_is_not_offered_again(data, monkeypatch):
-    from test_voices import install
+    from tests.kit_voices import install
 
     install("en-US")
     monkeypatch.setattr(voices, "runtime", lambda engine: ["/engine"])
@@ -128,11 +129,11 @@ def test_a_voice_with_its_engine_is_not_offered_again(data, monkeypatch):
 def test_a_voice_removed_while_the_first_word_is_asked_for_does_not_crash(monkeypatch):
     from zimi import outbound
 
-    answers = iter([{"fr": {"engine": "x"}}, {}])   # a removal lands between two reads of the installed list
+    answers = iter([{"fr_FR-siwis-medium": {"engine": "piper", "tag": "fr", "id": "fr_FR-siwis-medium"}}, {}])   # a removal lands between two reads of the installed list
     monkeypatch.setattr(voices.POLICY, "mode", lambda: (outbound.AUTO, False))
     monkeypatch.setattr(voices, "_offer_tag", lambda lang, accent: "fr")
     monkeypatch.setattr(voices, "_usable", lambda engine: True)
     monkeypatch.setattr(voices, "installed", lambda: next(answers))
-    monkeypatch.setattr(voices, "_needs_setup", lambda tag, rec: False)
+    monkeypatch.setattr(voices, "_needs_setup", lambda pin, rec: False)
     monkeypatch.setattr(voices, "start_download", lambda tag: None)
     voices._maybe_fetch("fr", "")   # a second read of installed() would raise KeyError or StopIteration

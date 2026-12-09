@@ -248,6 +248,22 @@ class TestParts(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_missing_part_with_every_one_of_the_676_chunk_names_present(self):
+        tmp = tempfile.mkdtemp(prefix="zimi-parts-")
+        try:
+            first = os.path.join(tmp, "big_en_all_2026-01.zimaa")
+            names = zimparts._chunk_names(first)
+            self.assertEqual(len(names), 676)
+            for n in names:
+                open(n, "wb").close()
+            self.assertIsNone(zimparts.missing_part(first))  # no name past the last to index
+            os.remove(names[-1])
+            self.assertIsNone(zimparts.missing_part(first))  # a missing last chunk leaves no gap
+            os.remove(names[-3])
+            self.assertEqual(zimparts.missing_part(first), os.path.basename(names[-3]))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_a_byte_cut_through_the_index_loses_full_text_and_aligned_keeps_it(self):
         """Why the fixture cuts between clusters: libzim reads a Xapian index
         only when it sits whole in one chunk. zimsplit never cuts inside a
@@ -284,7 +300,7 @@ class TestUpdates(_Library):
             download_url=newer["download_url"].replace("split", "whole"),
         )
         saved = (library._full_catalog, library._check_streetzim_updates)
-        library._full_catalog = lambda: [newer, whole]
+        library._full_catalog = lambda **kw: [newer, whole]
         library._check_streetzim_updates = lambda installed: []
         try:
             names = {u["name"] for u in library._check_updates()}

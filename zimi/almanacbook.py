@@ -680,8 +680,16 @@ def _find_markers(doc, pos, take_out=True):
             n = colour[xref] - 1
             key = "zs-%d" % (n - SVG_MARK) if n >= SVG_MARK else "zm-%d" % n
             pos[key] = (k, pymupdf.Rect(info["bbox"]))
-            if take_out:
-                page.delete_image(xref)
+    if take_out:
+        for xref in colour:
+            _blank_image(doc, xref)
+
+
+def _blank_image(doc, xref):
+    """A marker image drawn as nothing: an image mask whose one sample leaves the page as it is. Done on the object once,
+    which is what page.delete_image does after finding the object again on every page it sits on."""
+    doc.update_object(xref, "<</Type/XObject/Subtype/Image/Width 1/Height 1/ImageMask true/BitsPerComponent 1>>")
+    doc.update_stream(xref, b"\x80", compress=False, new=True)
 
 
 _PLACE = re.compile(r'<img src="(z[ms]-\d+)\.png" style="width:([\d.]+)pt;height:([\d.]+)pt">')
@@ -1020,13 +1028,13 @@ def _furniture(doc, book, pos):
         page = doc[row[0]]
         x0, x1 = end[1].x1 + 4, num[1].x1 - _number_width(doc, row[0], num[1]) - 4
         y = end[1].y1 - 2.5
-        shape = page.new_shape()
-        x = x0
-        while x + LEADER_DOT <= x1:
-            shape.draw_circle((x + LEADER_DOT / 2, y), LEADER_DOT / 2.6)
-            x += LEADER_DOT + LEADER_GAP
-        shape.finish(color=None, fill=LEADER_COLOUR, width=0)
-        shape.commit()
+        dots = int((x1 - x0 + LEADER_GAP) // (LEADER_DOT + LEADER_GAP)) if x1 - x0 >= LEADER_DOT else 0
+        if dots:   # one dashed stroke with round caps is the row of dots (a circle each cost a path apiece)
+            shape = page.new_shape()
+            first = x0 + LEADER_DOT / 2
+            shape.draw_line((first, y), (first + (dots - 1) * (LEADER_DOT + LEADER_GAP), y))
+            shape.finish(color=LEADER_COLOUR, fill=None, width=LEADER_DOT / 1.3, lineCap=1, dashes="[0 %g] 0" % (LEADER_DOT + LEADER_GAP))
+            shape.commit()
         page.insert_link(
             {
                 "kind": pymupdf.LINK_GOTO,

@@ -20,13 +20,13 @@ import fake_lt  # noqa: E402
 
 from zimi import btclient, library, p2p  # noqa: E402
 from zimi import qbittorrent as qbt  # noqa: E402
-from tests.test_qbittorrent import (
+from tests.kit_qbittorrent import (
     REMOTE_DL,
     REMOTE_LIB,
     FakeQbt,
     _torrent,
 )  # noqa: E402
-from tests.test_transmission import FakeTransmission  # noqa: E402
+from tests.kit_transmission import FakeTransmission  # noqa: E402
 
 
 @pytest.fixture

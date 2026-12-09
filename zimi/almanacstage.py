@@ -27,17 +27,31 @@ import os
 import re
 import shutil
 
+# The Almanac's files (SCRIPTS, LAZY, STYLES) are listed once, in almanacfiles.py.
+from .almanacfiles import LAZY, SCRIPTS, STYLES
+
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 HOST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin", "almanac")
 GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin", "games")
 #: Zimi's footer, taken from static/ by name into each own ZIM (the Games' staging in ownzims too): the one definition Home
 #: also inlines (http.py), so the address and the wordmark are written only there.
 FOOTER = ("zimifooter.js", "zimifooter.css")
+#: The kit's two stylesheets, taken from static/ the same way into the Games ZIM (games.css imports them), so a token or a
+#: shared rule is written once for the site and for it. The Almanac's page links the tokens (Red, the scale) and takes only
+#: the kit's scroller rule (hscroll_rules); the rest of kit.css is for pages built on it.
+TOKENS = ("tokens.css",)
+KIT = TOKENS + ("kit.css",)
+SHARED = FOOTER + KIT
 
 
-def copy_footer(dest):
-    for fn in FOOTER:
+def _copy_static(names, dest):
+    for fn in names:
         shutil.copyfile(os.path.join(STATIC, fn), os.path.join(dest, fn))
+
+
+def copy_shared(dest):
+    """Everything an own ZIM takes from static/ by name: the footer and the kit."""
+    _copy_static(SHARED, dest)
 
 
 #: The Golden Record's pictures and their table (file, caption, credit, public domain or not).
@@ -51,59 +65,6 @@ GOLDEN_LINE_COMMUNITY = "the 8 public-domain NASA pictures are shown, and the ot
 #: The page's languages, Zimi's ten: each one's strings are packed in (i18n/<code>.json), English standing under the rest.
 LANGUAGES = ("ar", "de", "en", "es", "fr", "he", "hi", "pt", "ru", "zh")
 
-#: What the Almanac loads, in order (they share one global scope). app.js's
-#: _ALMANAC_MODULES (index.html's head), then what it adds on open and on use.
-SCRIPTS = (
-    "capability.js",
-    "almanac-links.js",
-    "almanac-orrery.js",
-    "almanac-sky.js",
-    "almanac-skygl.js",
-    "almanac-onesky.js",
-    "zone-places.js",
-    "almanac-skyfacts.js",
-    "almanac-skyscene.js",
-    "almanac.js",
-    "almanac-vsop87.js",
-    "almanac-ephem.js",
-    "almanac-earth.js",
-)
-#: Loaded later, on first use, by the Almanac itself (by relative URL).
-LAZY = (
-    "almanac-sun.js",
-    "almanac-staticglobe.js",
-    "almanac-look.js",
-    "almanac-oneland.js",
-    "almanac-skyland.js",
-    "almanac-skyfind.js",
-    "almanac-terrain.js",
-    "almanac-terrainshade.js",
-    "almanac-standlook.js",
-    "almanac-standhost.js",
-    "almanac-standgl.js",
-    "almanac-stand.js",
-    "almanac-oneair.js",
-    "almanac-sites.js",
-    "almanac-sites-ground.js",
-    "almanac-sites-drive.js",
-    "almanac-sites-launch.js",
-    "almanac-sites-trail.js",
-    "almanac-missions.js",
-    "almanac-missions-plan.js",
-    "almanac-sent.js",
-    "almanac-padview.js",
-    "almanac-sats.js",
-    "almanac-orrery3d.js",
-    "almanac-fly.js",
-    "almanac-debug3d.js",
-    "almanac-tides.js",
-    "almanac-tides.css",
-    "almanac-reference.css",
-    "almanac-reference.js",
-    "almanac-navdata.js",
-    "almanac-tables.js",
-)
-STYLES = ("almanac.css",)
 #: Data and assets the pages fetch (files or whole folders under static/).
 DATA = (
     *(os.path.join("i18n", "%s.json" % lang) for lang in LANGUAGES),
@@ -176,6 +137,8 @@ GUARDED = frozenset(
         "_MAPS_SVG",
         "_mapHere",
         "_armTapRelay",
+        "_buildBrokenReload",
+        "_buildCheck",
         "_chromeImmersive",
         "_chromeReset",
         "_getPrefLanguages",
@@ -206,18 +169,18 @@ _MORE_DECL = re.compile(r",\s*([A-Za-z_$][\w$]*)\s*=(?!=)")
 _WIRING = re.compile(r"^([A-Za-z_$][\w$]*)\s*(?:\.|\[|=[^=])")
 _IDENT = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]*")
 _ABS_STATIC = re.compile(r"""(['"(=])/static/""")
-#: tokens.css's one rule for every sideways scroller's bar, between these marks.
+#: kit.css's one rule for every sideways scroller's bar, between these marks.
 HSCROLL_MARKS = ("/* hscroll:start", "/* hscroll:end */")
 
 
 def hscroll_rules():
-    """The scrollers' bar rule from tokens.css (hidden to a finger, shown on hover
+    """The scrollers' bar rule from kit.css (hidden to a finger, shown on hover
     to a mouse), which the Almanac's rows and pills read as they do in Zimi."""
-    with open(os.path.join(STATIC, "tokens.css"), encoding="utf-8") as f:
+    with open(os.path.join(STATIC, "kit.css"), encoding="utf-8") as f:
         css = f.read().replace("\r\n", "\n")
     start, end = (css.find(m) for m in HSCROLL_MARKS)
     if start < 0 or end < start:
-        raise StageError("tokens.css has no hscroll block")
+        raise StageError("kit.css has no hscroll block")
     return "\n" + css[start : end + len(HSCROLL_MARKS[1])] + "\n"
 
 
@@ -512,7 +475,7 @@ def stage(dest, community=False):
         f.write(shell_css)
     for fn in os.listdir(HOST):
         shutil.copyfile(os.path.join(HOST, fn), os.path.join(dest, fn))
-    copy_footer(dest)
+    _copy_static(FOOTER + TOKENS, dest)
     _snapshots(dest)
     if community:
         _community_golden_record(dest)

@@ -87,15 +87,29 @@ def test_no_seed_when_backend_unavailable(monkeypatch):
     lib._seed_after_http_download({"filename": "x.zim", "url": "https://k/x.zim"})
 
 
-def test_saved_metadata_torrent_file_preferred(monkeypatch):
+def test_saved_metadata_torrent_file_preferred(monkeypatch, tmp_path):
+    tfile = tmp_path / "x.torrent"
+    tfile.write_bytes(b"d4:infod4:name5:x.zimee")
     backend = _wire(
         monkeypatch,
         backend=MagicMock(),
-        meta={"x.zim": {"torrent_file": "/data/bt/torrents/x.torrent"}},
+        meta={"x.zim": {"torrent_file": str(tfile)}},
     )
     lib._seed_after_http_download({"filename": "x.zim", "url": "https://k/x.zim"})
     _args, kwargs = backend.add_torrent.call_args
-    assert _args[0] == "/data/bt/torrents/x.torrent"
+    assert _args[0] == str(tfile)
+
+
+def test_a_recorded_torrent_file_gone_from_disk_falls_back_to_the_companion(monkeypatch, tmp_path):
+    """A torrent file that was recorded but is no longer on disk is no source: the companion URL is."""
+    backend = _wire(
+        monkeypatch,
+        backend=MagicMock(),
+        meta={"x.zim": {"torrent_file": str(tmp_path / "gone.torrent")}},
+    )
+    lib._seed_after_http_download({"filename": "x.zim", "url": "https://k/x.zim"})
+    _args, kwargs = backend.add_torrent.call_args
+    assert _args[0] == "https://k/x.zim.torrent"
 
 
 def test_add_torrent_failure_is_swallowed(monkeypatch):

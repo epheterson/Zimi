@@ -160,3 +160,101 @@ def test_check_updates_unflavored_zim_still_works(monkeypatch, tmp_path):
     updates = library._check_updates()
     assert len(updates) == 1
     assert updates[0]["latest_date"] == "2026-04"
+
+
+def _wiktionary_env(monkeypatch, tmp_path, catalog_files, installed="wiktionary_en_all_maxi_2024-05.zim"):
+    (tmp_path / installed).write_bytes(b"")
+    monkeypatch.setattr(server, "ZIM_DIR", str(tmp_path))
+    monkeypatch.setattr(server, "get_zim_files", lambda: {"wiktionary_en_all": str(tmp_path / installed)})
+    items = [
+        {
+            "name": "wiktionary_en_all",
+            "title": "Wiktionary",
+            "date": fn.rsplit("_", 1)[1][:7] + "-15",
+            "download_url": "https://download.kiwix.org/zim/wiktionary/" + fn + ".meta4",
+            "size_bytes": 1,
+        }
+        for fn in catalog_files
+    ]
+    monkeypatch.setattr(library, "_fetch_kiwix_catalog", lambda **kw: (len(items), list(items), None))
+
+
+def test_a_flavour_no_longer_published_follows_the_newest_one(monkeypatch, tmp_path):
+    _wiktionary_env(
+        monkeypatch,
+        tmp_path,
+        ["wiktionary_en_all_nopic_2026-11.zim", "wiktionary_en_all_mini_2026-11.zim"],
+    )
+    updates = library._check_updates()
+    assert len(updates) == 1
+    assert "_nopic_2026-11" in updates[0]["download_url"]
+    assert library._renames.replaced_by("wiktionary_en_all_nopic") == str(tmp_path / "wiktionary_en_all_maxi_2024-05.zim")
+
+
+def test_a_flavour_still_published_is_not_followed(monkeypatch, tmp_path):
+    _wiktionary_env(
+        monkeypatch,
+        tmp_path,
+        ["wiktionary_en_all_maxi_2024-05.zim", "wiktionary_en_all_nopic_2026-11.zim"],
+    )
+    assert library._check_updates() == []
+
+
+def test_a_catalog_page_that_failed_is_not_read_as_no_longer_published(monkeypatch, tmp_path):
+    """The maxi sits on a page that did not arrive: the newer nopic on the page that did is no reason to replace it."""
+    _wiktionary_env(
+        monkeypatch,
+        tmp_path,
+        ["wiktionary_en_all_nopic_2026-11.zim", "wiktionary_en_all_maxi_2024-05.zim"],
+    )
+    full = library._fetch_kiwix_catalog(start=0)[1]
+
+    def paged(start=0, **kw):
+        return (2, [full[0]], None) if start == 0 else (2, [], "timed out")
+
+    monkeypatch.setattr(library, "_fetch_kiwix_catalog", paged)
+    assert library._check_updates() == []
+
+
+def test_a_flavour_no_longer_published_prefers_an_untagged_build_to_the_mini(monkeypatch, tmp_path):
+    """An untagged build is a full one: it ranks above mini, as the library's collision rule ranks it."""
+    _wiktionary_env(
+        monkeypatch,
+        tmp_path,
+        ["wiktionary_en_all_2026-11.zim", "wiktionary_en_all_mini_2026-11.zim"],
+    )
+    updates = library._check_updates()
+    assert len(updates) == 1
+    assert updates[0]["download_url"].endswith("/wiktionary_en_all_2026-11.zim.meta4")
+
+
+def test_a_re_issued_month_is_an_update(monkeypatch, tmp_path):
+    """Kiwix re-issues a month under a letter: 2026-07b is newer than the 2026-07 installed."""
+    _wiktionary_env(
+        monkeypatch,
+        tmp_path,
+        ["wiktionary_en_all_maxi_2026-07b.zim"],
+        installed="wiktionary_en_all_maxi_2026-07.zim",
+    )
+    updates = library._check_updates()
+    assert len(updates) == 1
+    assert updates[0]["download_url"].endswith("_maxi_2026-07b.zim.meta4")
+
+
+def test_a_re_issue_matches_by_its_file_when_the_catalog_name_disagrees(monkeypatch, tmp_path):
+    _wiktionary_env(
+        monkeypatch,
+        tmp_path,
+        ["wiktionary_en_all_maxi_2026-09b.zim"],
+        installed="wiktionary_en_all_maxi_2026-07.zim",
+    )
+    items = library._fetch_kiwix_catalog()[1]
+    items[0]["name"] = "wiktionary_english"
+    monkeypatch.setattr(library, "_fetch_kiwix_catalog", lambda **kw: (len(items), items, None))
+    updates = library._check_updates()
+    assert len(updates) == 1
+    assert updates[0]["download_url"].endswith("_maxi_2026-09b.zim.meta4")
+
+
+def test_a_re_issue_is_titled_without_its_date():
+    assert library._title_from_filename("wiktionary_en_all_maxi_2026-07b.zim")["name"] == "wiktionary_en_all_maxi"

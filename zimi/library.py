@@ -25,6 +25,7 @@ import urllib.request
 from urllib.parse import urlparse, urlencode, quote
 
 import zimi.server as _srv
+from zimi import nearbycatalog
 from zimi import renames as _renames
 from zimi import zimparts
 from zimi.safety import join_inside, loggable
@@ -37,6 +38,7 @@ log = logging.getLogger("zimi")
 USER_AGENT = "Zimi/%s (+https://github.com/epheterson/Zimi)" % getattr(
     _srv, "ZIMI_VERSION", "unknown"
 )
+TORRENT_FETCH_TIMEOUT_S = 20  # one catalog .torrent, fetched to seed or to keep
 
 
 # Hosts we trust to serve ZIM and .torrent companion URLs. Kiwix runs
@@ -535,6 +537,7 @@ def _load_download_schedule():
                 "locked": True,
                 "upload_restrict": False,
                 "upload_trickle_kb": _DEFAULT_UPLOAD_TRICKLE_KB,
+                "tz": None,
             }
     cfg_path = _download_schedule_config_path()
     try:
@@ -559,6 +562,9 @@ def _load_download_schedule():
             "locked": False,
             "upload_restrict": bool(cfg.get("upload_restrict", False)),
             "upload_trickle_kb": trickle,
+            # The zone the window was set in; None = server local time
+            # (a window saved before zones were kept).
+            "tz": _valid_tz(cfg.get("tz")),
         }
     except (OSError, json.JSONDecodeError, ValueError):
         return {
@@ -568,11 +574,12 @@ def _load_download_schedule():
             "locked": False,
             "upload_restrict": False,
             "upload_trickle_kb": _DEFAULT_UPLOAD_TRICKLE_KB,
+            "tz": None,
         }
 
 
 def _save_download_schedule(
-    enabled, start, end, upload_restrict=None, upload_trickle_kb=None
+    enabled, start, end, upload_restrict=None, upload_trickle_kb=None, tz=None
 ):
     """Persist the download window. Returns False if the config is env-locked
     or the write fails.
@@ -588,6 +595,7 @@ def _save_download_schedule(
         upload_restrict = cur["upload_restrict"]
     if upload_trickle_kb is None:
         upload_trickle_kb = cur["upload_trickle_kb"]
+    tz = _valid_tz(tz) or cur["tz"]
     try:
         trickle = max(1, int(upload_trickle_kb))
     except (ValueError, TypeError):
@@ -602,6 +610,7 @@ def _save_download_schedule(
                 "end": end,
                 "upload_restrict": bool(upload_restrict),
                 "upload_trickle_kb": trickle,
+                "tz": tz,
             },
         )
         # A policy change is a transition — push the right cap now instead of
@@ -616,6 +625,64 @@ def _save_download_schedule(
 def _now_local_minutes():
     lt = time.localtime()
     return lt.tm_hour * 60 + lt.tm_min
+
+
+def _valid_tz(name):
+    """An IANA zone name this machine's Python can use, or None.
+
+    Docker images run on UTC unless TZ is set, so a window read in the
+    server's own time is hours off for the person who set it. Without a TZ,
+    the window keeps the zone of the browser that saved it. A machine without
+    zone data (Windows with no tzdata package) answers None and falls back
+    to its own local time, which on a desktop is the person's anyway."""
+    if not isinstance(name, str) or not name or len(name) > 64:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+
+        ZoneInfo(name)
+        return name
+    except (ValueError, KeyError, OSError, ImportError):
+        return None
+
+
+def _operator_tz():
+    """The zone the operator gave this server (TZ), or None. It wins over the
+    zone of whoever set the window: the operator chose it on purpose."""
+    return _valid_tz(os.environ.get("TZ", "").lstrip(":"))
+
+
+def _window_tz(sched):
+    """The zone the window is read in: TZ, else the one it was saved in,
+    else None (the server's local time)."""
+    return _operator_tz() or sched.get("tz")
+
+
+def _server_tz_name():
+    """This machine's own zone, as a name to show beside the window's times:
+    TZ when set, else what /etc/localtime points at, else the abbreviation
+    (UTC in a container nobody gave a zone)."""
+    name = _operator_tz()
+    if name:
+        return name
+    try:
+        target = os.path.realpath("/etc/localtime")
+        _, sep, tail = target.partition("/zoneinfo/")
+        if sep and _valid_tz(tail):
+            return tail
+    except OSError:
+        pass
+    return time.strftime("%Z") or "UTC"
+
+
+def _now_minutes_in(tz):
+    """Minutes since midnight now in zone ``tz``; server local time without one."""
+    if _valid_tz(tz):
+        from zoneinfo import ZoneInfo
+
+        now = datetime.datetime.now(ZoneInfo(tz))
+        return now.hour * 60 + now.minute
+    return _now_local_minutes()
 
 
 def _within_download_window(now_min=None):
@@ -644,7 +711,7 @@ def _in_window_now(sched=None, now_min=None):
     if start is None or end is None:
         return True
     if now_min is None:
-        now_min = _now_local_minutes()
+        now_min = _now_minutes_in(_window_tz(sched))
     return _in_window(now_min, start, end)
 
 
@@ -681,6 +748,10 @@ def _download_schedule_status():
         "start": sched["start"],
         "end": sched["end"],
         "locked": sched["locked"],
+        # The zone the times are read in, as a name to show, and the time
+        # there now, so nobody has to guess whose clock the window follows.
+        "tz": _window_tz(sched) or _server_tz_name(),
+        "tz_now": _fmt_hhmm(_now_minutes_in(_window_tz(sched))),
         "in_window": _within_download_window(),
         # The global download-speed cap lives with the BT down limit — one
         # number governs every transport (see p2p.get_download_limit_kb).
@@ -979,8 +1050,12 @@ def _ensure_magnets_locked(spacing, network_ok, _p2p):
         os.path.basename(path)
         for path in glob.glob(os.path.join(_srv.ZIM_DIR, "*.zim"))
     }
+    # A StreetZim map has no magnet of its own (its torrent holds the whole
+    # item); it seeds from the item's torrent, named from the file.
     missing = [
-        f for f in sorted(installed) if not (manifest.get(f) or {}).get("info_hash")
+        f
+        for f in sorted(installed)
+        if not (manifest.get(f) or {}).get("info_hash") and not _is_streetzim_map(f)
     ]
     if not missing:
         return 0
@@ -990,7 +1065,7 @@ def _ensure_magnets_locked(spacing, network_ok, _p2p):
     catalog_urls = {f: u + ".torrent" for f, u in _cached_catalog_zim_urls().items()}
 
     keep_files = _p2p.is_mirror_enabled()
-    tdir = os.path.join(_srv.ZIMI_DATA_DIR, "bt", "torrents")
+    tdir = _srv.torrents_dir()
     updated = 0
     unresolved = 0
     for filename in missing:
@@ -1008,9 +1083,9 @@ def _ensure_magnets_locked(spacing, network_ok, _p2p):
                     catalog_urls[filename], headers={"User-Agent": USER_AGENT}
                 )
                 with urllib.request.urlopen(
-                    req, timeout=20, context=_srv.SSL_CTX
+                    req, timeout=TORRENT_FETCH_TIMEOUT_S, context=_srv.SSL_CTX
                 ) as resp:
-                    data = resp.read(8 * 1024 * 1024)
+                    data = resp.read(_srv.TORRENT_MAX_BYTES)
             except Exception:
                 data = None
             time.sleep(spacing)
@@ -1080,7 +1155,7 @@ def _record_torrent_metadata(filename, *, info_hash, torrent_url, staging_dir):
     if info_hash:
         entry["magnet"] = "magnet:?xt=urn:btih:" + info_hash
     # Preserve any .torrent file left in staging (staging/<name>.torrent)
-    tdir = os.path.join(_srv.ZIMI_DATA_DIR, "bt", "torrents")
+    tdir = _srv.torrents_dir()
     for cand in (
         os.path.join(staging_dir, filename + ".torrent"),
         os.path.join(staging_dir, os.path.splitext(filename)[0] + ".torrent"),
@@ -1269,6 +1344,7 @@ def reseed_from_ledger():
         )
         return 0
     meta_all = _get_torrent_metadata()
+    catalog_urls = _cached_catalog_zim_urls()
     readded = 0
     for filename in list(ledger):
         if filename in managed:
@@ -1276,18 +1352,19 @@ def reseed_from_ledger():
         if not os.path.exists(os.path.join(_srv.ZIM_DIR, filename)):
             unrecord_seed(filename)
             continue
-        meta = meta_all.get(filename) or {}
-        source = meta.get("torrent_file")
-        if not (source and os.path.isfile(source)):
-            source = meta.get("torrent_url")
-        if not source:
+        source = _torrent_source_for(
+            filename, meta_all.get(filename), catalog_urls=catalog_urls
+        )
+        if not source or not _engine_can_carry(backend, filename):
             log.debug("reseed: no torrent source recorded for %s", filename)
             continue
         try:
             # Verify the file we already have, then seed — never fetch.
             # That's libtorrent's native behavior when save_path points at
             # the existing file; Zimi enforces the ratio cap in the ledger.
-            backend.add_torrent(source, dest_dir=_srv.ZIM_DIR, options=None)
+            backend.add_torrent(
+                source, dest_dir=_srv.ZIM_DIR, options=_select_options(filename) or None
+            )
             readded += 1
         except Exception as e:
             log.debug("reseed of %s failed: %s", filename, e)
@@ -1698,6 +1775,7 @@ def _kick_magnet_resolution():
     manifest = _get_torrent_metadata()
     if not any(
         not (manifest.get(os.path.basename(p)) or {}).get("info_hash")
+        and not _is_streetzim_map(os.path.basename(p))
         for p in glob.glob(os.path.join(_srv.ZIM_DIR, "*.zim"))
     ):
         return None
@@ -2021,6 +2099,14 @@ def _download_installed(download_url, local_bases):
     return dl_base.lower() in local_bases
 
 
+#: The namespaces an OPDS catalog feed (Kiwix's, another Zimi's) is read with.
+_OPDS_NS = {
+    "atom": "http://www.w3.org/2005/Atom",
+    "opds": "http://opds-spec.org/2010/catalog",
+    "dc": "http://purl.org/dc/terms/",
+}
+
+
 def _parse_opds_items(root, ns, icon_base, source=""):
     """The entries of an OPDS feed as catalog items. ``icon_base`` completes a
     relative thumbnail link; ``source`` tags every item (community ZIMs)."""
@@ -2039,6 +2125,7 @@ def _parse_opds_items(root, ns, icon_base, source=""):
         media_count = 0
         size_bytes = 0
         download_url = ""
+        torrent_url = ""
         icon_url = ""
 
         # Most fields are in the Atom namespace (default)
@@ -2071,15 +2158,14 @@ def _parse_opds_items(root, ns, icon_base, source=""):
             rel = link.get("rel", "")
             href = link.get("href", "")
             ltype = link.get("type", "")
-            if (
-                rel == "http://opds-spec.org/acquisition/open-access"
-                and ltype == "application/x-zim"
-            ):
+            if rel == nearbycatalog.OPDS_ACQUISITION and ltype == "application/x-zim":
                 download_url = href
                 try:
                     size_bytes = int(link.get("length", "0"))
                 except (ValueError, TypeError):
                     pass
+            elif rel == nearbycatalog.OPDS_ACQUISITION and ltype == "application/x-bittorrent":
+                torrent_url = href
             elif rel == "http://opds-spec.org/image/thumbnail":
                 icon_url = icon_base + href if href.startswith("/") else href
         # The icon shipped with the snapshot loads at once and offline; the
@@ -2116,10 +2202,57 @@ def _parse_opds_items(root, ns, icon_base, source=""):
             "icon_url": icon_url,
             "installed": installed,
         }
+        if torrent_url:
+            item["torrent_url"] = torrent_url
         if source:
             item["source"] = source
         items.append(item)
     return items
+
+
+def parse_peer_catalog(feed):
+    """The items of another Zimi's catalog feed (nearbycatalog.py), read with
+    the parser the Kiwix feed uses; ``feed`` is its bytes or its parsed root.
+    Links are the peer's own absolute URLs."""
+    root = ET.fromstring(feed) if isinstance(feed, (bytes, str)) else feed
+    return _parse_opds_items(root, _OPDS_NS, "")
+
+
+def peer_catalog_rows(xml_bytes):
+    """Another Zimi's feed as /list-shaped rows (what the peer pills and the
+    Nearby section read), each with the details the feed carries."""
+    root = ET.fromstring(xml_bytes)
+    atom = "{http://www.w3.org/2005/Atom}"
+    exports = {
+        (e.findtext(atom + "id") or "")[len("urn:zimi:") :]
+        for e in root.findall(atom + "entry")
+        if e.findtext(atom + "zimiExport")
+    }
+    rows = []
+    for it in parse_peer_catalog(root):
+        file, err = _validate_zim_filename(urlparse(it.get("download_url", "")).path)
+        if file is None:
+            continue
+        stem, _date = _srv._extract_zim_date(file)
+        flavour = nearbycatalog.split_name(file)[1]
+        row = {
+            "file": file,
+            "name": stem,
+            "title": it.get("title") or stem,
+            "description": it.get("summary", ""),
+            "language": it.get("language", ""),
+            "category": it.get("category", ""),
+            "date": it.get("date", ""),
+            "flavour": flavour,
+            "article_count": it.get("article_count", 0),
+            "size_bytes": it.get("size_bytes", 0),
+        }
+        if it.get("torrent_url"):
+            row["torrent_url"] = it["torrent_url"]
+        if file in exports:
+            row["zimi_export"] = True
+        rows.append(row)
+    return rows
 
 
 def _fetch_kiwix_catalog(
@@ -2265,11 +2398,7 @@ def _fetch_kiwix_catalog(
         return 0, [], "Catalog fetch failed"
 
     # Parse OPDS (Atom) XML
-    ns = {
-        "atom": "http://www.w3.org/2005/Atom",
-        "opds": "http://opds-spec.org/2010/catalog",
-        "dc": "http://purl.org/dc/terms/",
-    }
+    ns = _OPDS_NS
     try:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError as e:
@@ -2602,22 +2731,16 @@ def _mirror_sync_locked(_p2p):
     _set_mirror_progress("seeding", 0, len(todo))
     for _mi, filename in enumerate(todo):
         _set_mirror_progress("seeding", _mi + 1, len(todo))
-        source = None
-        meta = saved.get(filename) or {}
-        tfile = meta.get("torrent_file")
-        if tfile and os.path.isfile(tfile):
-            source = tfile
-        elif meta.get("torrent_url"):
-            source = meta["torrent_url"]
-        elif filename in catalog_urls:
-            source = catalog_urls[filename] + ".torrent"
-        if not source:
+        source = _torrent_source_for(filename, saved.get(filename), catalog_urls=catalog_urls)
+        if not source or not _engine_can_carry(backend, filename):
             continue
         try:
             # Verify the existing file, then seed it — never fetch. That's
             # libtorrent's native behavior when save_path points at the
             # installed file; mirrors seed without a cap.
-            backend.add_torrent(source, dest_dir=_srv.ZIM_DIR, options=None)
+            backend.add_torrent(
+                source, dest_dir=_srv.ZIM_DIR, options=_select_options(filename) or None
+            )
             added += 1
             record_seed(filename, origin="mirror")
         except Exception as e:
@@ -2631,7 +2754,57 @@ def _mirror_sync_locked(_p2p):
 _catalog_torrents_archived = False
 
 
-def archive_catalog_torrents(spacing=0.4, _max_bytes=5 * 1024 * 1024):
+def _archive_one_torrent(url, dest, max_bytes, redirects=True):
+    """Keep one .torrent at ``dest``. Returns the bytes kept, 0 when it was
+    not a torrent or could not be fetched. ``redirects=False`` for a LAN
+    peer: one that passed the LAN-host check must not send us elsewhere."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        opened = (
+            urllib.request.urlopen(req, timeout=TORRENT_FETCH_TIMEOUT_S, context=_srv.SSL_CTX)
+            if redirects
+            else _NO_REDIRECT_OPENER.open(req, timeout=TORRENT_FETCH_TIMEOUT_S)
+        )
+        with opened as resp:
+            data = resp.read(max_bytes + 1)
+        # bencoded dict or it isn't a torrent (error pages, redirects)
+        if not data.startswith(b"d") or len(data) > max_bytes:
+            return 0
+        tmp = dest + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, dest)
+        return len(data)
+    except Exception as e:
+        log.debug("torrent archive: %s failed: %s", os.path.basename(dest), e)
+        return 0
+
+
+def _archive_streetzim_torrents(tdir, spacing, max_bytes):
+    """Mirror mode holds the item torrent of every current StreetZim build,
+    under the build's own name like the catalog's, from the listing already
+    on hand (a machine that has none holds none). Returns how many it kept."""
+    from zimi import p2p as _p2p
+    from zimi import streetzim
+
+    if _p2p.is_offline():
+        return 0
+    items = streetzim.get(allow_refresh=False)[0]
+    todo = []
+    for it in items:
+        found = streetzim.torrent_for_url(it.get("download_url", ""))
+        dest = os.path.join(tdir, found[1] + ".torrent") if found else ""
+        if found and not os.path.exists(dest):
+            todo.append((found[0], dest))
+    kept = 0
+    for url, dest in todo:
+        if _archive_one_torrent(url, dest, max_bytes):
+            kept += 1
+        time.sleep(spacing)
+    return kept
+
+
+def archive_catalog_torrents(spacing=0.4, _max_bytes=_srv.TORRENT_MAX_BYTES):
     """Mirror-mode duty: hold the .torrent for EVERY catalog item, not just
     installed ones — ~40-80 MB total for the full Kiwix catalog (measured
     avg ~34 KB each). With the persisted catalog and DHT this makes a
@@ -2648,14 +2821,14 @@ def archive_catalog_torrents(spacing=0.4, _max_bytes=5 * 1024 * 1024):
         return 0
     _catalog_torrents_archived = True
 
-    tdir = os.path.join(_srv.ZIMI_DATA_DIR, "bt", "torrents")
+    tdir = _srv.torrents_dir()
     os.makedirs(tdir, exist_ok=True)
 
     # Full catalog, all pages (English slice, as before).
     catalog = _full_catalog("eng")
     if not catalog:
         _catalog_torrents_archived = False  # retry next run
-        return 0
+        return _archive_streetzim_torrents(tdir, spacing, _max_bytes)
     urls = {f: u + ".torrent" for f, u in _catalog_zim_urls(catalog).items()}
 
     fetched = 0
@@ -2667,22 +2840,12 @@ def archive_catalog_torrents(spacing=0.4, _max_bytes=5 * 1024 * 1024):
         dest = os.path.join(tdir, filename + ".torrent")
         if os.path.exists(dest):
             continue
-        try:
-            req = urllib.request.Request(turl, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=20, context=_srv.SSL_CTX) as resp:
-                data = resp.read(_max_bytes + 1)
-            # bencoded dict or it isn't a torrent (error pages, redirects)
-            if not data.startswith(b"d") or len(data) > _max_bytes:
-                continue
-            tmp = dest + ".tmp"
-            with open(tmp, "wb") as f:
-                f.write(data)
-            os.replace(tmp, dest)
+        got = _archive_one_torrent(turl, dest, _max_bytes)
+        if got:
             fetched += 1
-            fetched_bytes += len(data)
-        except Exception as e:
-            log.debug("torrent archive: %s failed: %s", filename, e)
+            fetched_bytes += got
         time.sleep(spacing)
+    fetched += _archive_streetzim_torrents(tdir, spacing, _max_bytes)
     _set_mirror_progress(None)
     if fetched:
         log.info(
@@ -3051,6 +3214,51 @@ ENGINE_RESTARTS = 3
 STATUS_FAIL_S = 120
 
 
+# Why a download is on HTTP instead of BitTorrent: a short code on the record
+# (the row maps it to a line in the person's language) and one info line in the
+# server log. "switched" and "off" (BitTorrent turned off) are the person's own
+# choices and get no line in the row.
+BT_FALLBACK_CODES = (
+    "off",
+    "no_engine",
+    "no_torrent",
+    "cant_carry",
+    "no_peers",
+    "stalled",
+    "engine_error",
+    "restarts",
+    "switched",
+)
+
+
+BT_FALLBACK_SILENT = ("off", "switched")
+
+
+def fallback_row_key(dl):
+    """The i18n key of the line a row shows for why it is on HTTP, "" when it
+    shows none (on BitTorrent, no reason, or the person's own choice). The row
+    holds no list of codes: whatever key arrives is looked up and shown."""
+    code = dl.get("fallback")
+    if not code or code in BT_FALLBACK_SILENT or dl.get("_source") == "bt":
+        return ""
+    return "dl_fb_" + code
+
+
+def _why_not_bt(backend, torrent_url, torrent_enabled):
+    """The fallback code for a download that cannot start on BitTorrent."""
+    if not backend:
+        return "no_engine" if torrent_enabled else "off"
+    if not torrent_url:
+        return "no_torrent"
+    return "cant_carry"
+
+
+def _bt_fallback(dl, code):
+    dl["fallback"] = code
+    log.info("Download %s is on HTTP, not BitTorrent: %s", dl.get("filename", ""), code)
+    return "fallback"
+
+
 def _try_bt_download(
     backend,
     dl,
@@ -3092,12 +3300,14 @@ def _try_bt_download(
     # path); the download itself needs no per-torrent options — the global
     # rate caps govern bandwidth and the ledger governs the ratio cap.
     try:
-        tid = backend.add_torrent(torrent_url, dest_dir=staging_dir, options=None)
+        tid = backend.add_torrent(
+            torrent_url, dest_dir=staging_dir, options=_select_options(dl["filename"]) or None
+        )
     except Exception as e:
         log.warning(
             "BT add_torrent failed for %s: %s — falling back to HTTP", dl["filename"], e
         )
-        return "fallback"
+        return _bt_fallback(dl, "engine_error")
 
     started = time.time()
     was_paused = False
@@ -3125,7 +3335,7 @@ def _try_bt_download(
                 "Switch-to-direct requested for %s — falling back to HTTP",
                 dl["filename"],
             )
-            return "fallback"
+            return _bt_fallback(dl, "switched")
 
         # Propagate UI pause/resume to the engine — without this, "paused" is a
         # lie: the flag flips in the dl dict while bytes keep flowing.
@@ -3169,7 +3379,7 @@ def _try_bt_download(
                 backend.remove(tid, delete_files=True)
             except Exception:
                 pass
-            return "fallback"
+            return _bt_fallback(dl, "engine_error")
         try:
             status = backend.status(tid)
         except Exception as e:
@@ -3196,7 +3406,7 @@ def _try_bt_download(
                 backend.remove(tid, delete_files=True)
             except Exception:
                 pass
-            return "fallback"
+            return _bt_fallback(dl, "engine_error")
 
         poll_fails, failing_since = 0, None
         if backend.retired:
@@ -3253,7 +3463,7 @@ def _try_bt_download(
                     backend.remove(tid, delete_files=True)
                 except Exception:
                     pass
-                return "fallback"
+                return _bt_fallback(dl, "engine_error")
             # Never install a structurally invalid file. Existence and size
             # prove nothing on their own — the corrupt-ZIM class of bug (the
             # old two-phase metadata GID) installed full-size garbage ZIMs
@@ -3270,7 +3480,7 @@ def _try_bt_download(
                     backend.remove(tid, delete_files=True)
                 except Exception:
                     pass
-                return "fallback"
+                return _bt_fallback(dl, "engine_error")
             try:
                 os.makedirs(os.path.dirname(dl["dest"]), exist_ok=True)
                 tid = backend.install(tid, staged, dl["dest"]) or tid
@@ -3289,7 +3499,7 @@ def _try_bt_download(
                 log.warning(
                     "BT: %s stays where the engine put it: %s", dl["filename"], staged
                 )
-                return "fallback"
+                return _bt_fallback(dl, "engine_error")
             # Post-world resilience: remember how to seed this file with
             # zero internet — infohash + .torrent survive in ZIMI_DATA_DIR
             # even after the sidecar forgets the download.
@@ -3356,7 +3566,7 @@ def _try_bt_download(
                     seed_gid = backend.add_torrent(
                         _src,
                         dest_dir=os.path.dirname(dl["dest"]),
-                        options={"seed_mode": True},
+                        options={"seed_mode": True, **_select_options(dl["filename"])},
                     )
                     if seed_gid:
                         tid = seed_gid  # track the library seed, not staging
@@ -3394,7 +3604,7 @@ def _try_bt_download(
                 backend.remove(tid, delete_files=True)
             except Exception:
                 pass
-            return "fallback"
+            return _bt_fallback(dl, "engine_error")
 
         # Stall detection. Track byte progress so a swarm that connects but
         # never sends data can't hang forever.
@@ -3426,7 +3636,7 @@ def _try_bt_download(
                 backend.remove(tid, delete_files=True)
             except Exception:
                 pass
-            return "fallback"
+            return _bt_fallback(dl, "no_peers")
 
         # (b) Peers present but no bytes for no_progress_timeout — a choked or
         # seedless-but-peered swarm dodges the 0-peers check above and would
@@ -3448,7 +3658,7 @@ def _try_bt_download(
                 backend.remove(tid, delete_files=True)
             except Exception:
                 pass
-            return "fallback"
+            return _bt_fallback(dl, "stalled")
 
         time.sleep(poll_interval)
 
@@ -3476,21 +3686,22 @@ def _seed_after_http_download(dl):
         backend = _p2p.get_backend(data_dir=_srv.ZIMI_DATA_DIR)
     except Exception:
         backend = None
-    if not backend:
+    if not backend or not _engine_can_carry(backend, dl["filename"]):
         return
     # Torrent source: saved metadata first, then the Kiwix companion URL.
-    meta = _get_torrent_metadata().get(dl["filename"]) or {}
-    source = meta.get("torrent_file") or meta.get("torrent_url")
-    if not source:
-        source = _resolve_torrent_url(dl["url"])
+    source = _torrent_source_for(
+        dl["filename"], _get_torrent_metadata().get(dl["filename"]), url=dl["url"]
+    )
     if not source:
         return
     try:
-        # No per-torrent options: libtorrent verifies then seeds the file we
+        # No ratio option: libtorrent verifies then seeds the file we
         # already have when save_path points at it — never fetches. Zimi
         # enforces the user's cap in the ledger (a positive engine cap would
         # count this session's download = 0 and stop the seed immediately).
-        backend.add_torrent(source, dest_dir=_srv.ZIM_DIR, options=None)
+        backend.add_torrent(
+            source, dest_dir=_srv.ZIM_DIR, options=_select_options(dl["filename"]) or None
+        )
         record_seed(dl["filename"])
         log.info(
             "Seeding HTTP-downloaded %s (cap %sx, Zimi-enforced)",
@@ -3509,6 +3720,12 @@ def _resolve_torrent_url(url):
     trust only Kiwix-controlled hosts to avoid attacker-controlled metadata
     being injected via a third-party URL.
     """
+    from zimi import streetzim
+
+    # StreetZim's builds: the Archive item's torrent, one file selected.
+    found = streetzim.torrent_for_url(url)
+    if found:
+        return found[0]
     if not _is_trusted_kiwix_url(url):
         return None
     if url.endswith(".torrent"):
@@ -3518,6 +3735,67 @@ def _resolve_torrent_url(url):
     if not url.endswith(".zim"):
         return None
     return url + ".torrent"
+
+
+def _is_streetzim_map(filename):
+    from zimi import streetzim
+
+    return streetzim.is_map_file(filename)
+
+
+def _select_options(filename):
+    """Engine options for a ZIM whose torrent holds more than that ZIM: a
+    StreetZim item's torrent lists every dated build, and only this file is
+    wanted. Empty for everything else."""
+    from zimi import streetzim
+
+    return {"only_file": filename} if streetzim.is_map_file(filename) else {}
+
+
+def _engine_can_carry(backend, filename):
+    """An engine that cannot select one file never gets a torrent that needs it."""
+    return not _select_options(filename) or getattr(backend, "supports_file_select", False)
+
+
+_local_torrent_path = nearbycatalog.torrent_file_path
+
+
+def _torrent_source_for(filename, meta, catalog_urls=None, url=None):
+    """Where an installed file's torrent comes from, one chain for every
+    caller (restart reseed, mirror seeding, seeding after an HTTP download):
+    the recorded torrent file when it is still on disk, the recorded torrent
+    URL, the catalog's URL + ".torrent" (``catalog_urls``: filename -> .zim
+    URL), the StreetZim seed, then the companion of the download ``url``.
+    None when nothing names one."""
+    meta = meta or {}
+    tfile = meta.get("torrent_file")
+    if tfile and os.path.isfile(tfile):
+        return tfile
+    if meta.get("torrent_url"):
+        return meta["torrent_url"]
+    if catalog_urls and filename in catalog_urls:
+        return catalog_urls[filename] + ".torrent"
+    seed = _streetzim_seed_source(filename)
+    if seed:
+        return seed
+    return _resolve_torrent_url(url) if url else None
+
+
+def _streetzim_seed_source(filename):
+    """Where an installed StreetZim map's torrent comes from when nothing was
+    recorded for it: the copy a mirror archived, else the Archive's own
+    (named from the map, never a request unless offline is off)."""
+    from zimi import p2p as _p2p
+    from zimi import streetzim
+
+    if not streetzim.is_map_file(filename):
+        return None
+    kept = _local_torrent_path(filename)
+    if os.path.isfile(kept):
+        return kept
+    if _p2p.is_offline():
+        return None
+    return streetzim.torrent_url_for_file(filename)
 
 
 def _detect_flavor(filename_or_base):
@@ -3560,7 +3838,7 @@ _FULL_CATALOG_PAGE_SIZE = 500
 _FULL_CATALOG_TOTAL_TIMEOUT = 90.0
 
 
-def _full_catalog(lang=""):
+def _full_catalog(lang="", report=None):
     """Every catalog entry across all pages, served from the SWR cache when warm.
 
     Defaults to the SAME (query, lang, count) the browse UI warms — empty lang,
@@ -3581,7 +3859,12 @@ def _full_catalog(lang=""):
     matching how the browse UI's client-side fetch already parallelizes pages
     (see _fetchCatalogItems in app.js). A page that errors is simply omitted
     rather than truncating the rest of an otherwise-successful fetch.
+
+    ``report``: a dict that gets ``complete`` (every page arrived), for a
+    caller that may only conclude something from what is absent.
     """
+    report = {} if report is None else report
+    report["complete"] = False
     total, items, err = _fetch_kiwix_catalog(
         query="", lang=lang, count=_FULL_CATALOG_PAGE_SIZE, start=0, _internal=True
     )
@@ -3590,6 +3873,7 @@ def _full_catalog(lang=""):
     all_items = list(items or [])
     starts = list(range(len(all_items), total, _FULL_CATALOG_PAGE_SIZE))
     if not starts:
+        report["complete"] = True
         return all_items
 
     pages = {}
@@ -3632,6 +3916,7 @@ def _full_catalog(lang=""):
         page = pages.get(start)
         if page:
             all_items.extend(page)
+    report["complete"] = all(pages.get(start) for start in starts)
     return all_items
 
 
@@ -3734,7 +4019,8 @@ def _check_updates():
     # Full catalog across all pages — reuses the browse UI's warm SWR cache
     # (empty lang, count 500), so the common path makes no extra Kiwix requests.
     # The community catalog's copy (read from memory, no request) is matched alike.
-    all_items = _full_catalog() + community_items()
+    fetched = {}
+    all_items = _full_catalog(report=fetched) + community_items()
     if not all_items:
         return updates
 
@@ -3759,7 +4045,9 @@ def _check_updates():
         url_fname = dl_url.rsplit("/", 1)[-1]
         url_fname = re.sub(r"\.meta4$", "", url_fname)
         url_fname = re.sub(r"\.zim$", "", url_fname)
-        url_prefix = re.sub(r"_\d{4}-\d{2}$", "", url_fname)
+        url_prefix, url_date = _srv._extract_zim_date(url_fname + ".zim")
+        if url_date and url_date.startswith(cat_date):
+            cat_date = url_date  # a re-issue's letter (2026-07b) makes it newer than the month it re-issues
         prefixes = [cat_name]
         if url_prefix and url_prefix != cat_name:
             prefixes.append(url_prefix)
@@ -3789,6 +4077,12 @@ def _check_updates():
             if renamed_to:
                 _, cat_date, item = renamed_to
                 best = (renamed_to[0], cat_date, item)
+        followed = None
+        if not best and fetched.get("complete"):  # "no longer published" needs every page: a missing one may hold it
+            followed = _flavour_successor(inst, catalog_index, installed_files)
+            if followed:
+                _, cat_date, item = followed
+                best = (followed[0], cat_date, item)
         if best:
             _, cat_date, item = best
             upd = {
@@ -3800,10 +4094,11 @@ def _check_updates():
                 "title": item.get("title", ""),
                 "size_bytes": item.get("size_bytes", 0),
             }
-            if renamed_to:
+            if renamed_to or followed:
                 # The new file has another name; the download that follows
                 # removes this one and carries its settings across.
-                upd["renamed_to"] = renamed_to[0]
+                if renamed_to:
+                    upd["renamed_to"] = renamed_to[0]
                 new_base = _srv._extract_zim_date(
                     item.get("download_url", "")
                     .rsplit("/", 1)[-1]
@@ -3824,6 +4119,34 @@ def _installed_creator(path):
     except Exception as e:
         log.debug("could not read the Creator of %s: %s", path, e)
     return ""
+
+
+def _flavour_successor(inst, catalog_index, installed_files):
+    """(prefix, date, item) of the newest other flavour of the same book, when the installed flavour is no longer
+    published at all (Kiwix stopped making wiktionary_en_all maxi; nopic goes on). A flavour that is still
+    published, even at an older date, is left to the ordinary check; and a flavour the library already holds is
+    not offered again."""
+    flavor = _detect_flavor(inst["filebase"])
+    if not flavor:
+        return None
+    book = inst["prefix"][: -len(flavor) - 1] if inst["prefix"].endswith("_" + flavor) else None
+    if not book:
+        return None
+    best = None
+    for prefixes, cat_date, cat_flavor, item in catalog_index:
+        if cat_flavor == flavor:
+            if any(inst["filebase"].startswith(p + "_") for p in prefixes):
+                return None  # still published
+            continue
+        match = [p for p in prefixes if p == (f"{book}_{cat_flavor}" if cat_flavor else book)]
+        if not match or cat_date <= inst["date"]:
+            continue
+        if any(f["prefix"] == match[0] for f in installed_files):
+            continue  # exact: every flavour's file starts with the untagged build's prefix
+        key = (cat_date, _srv._FLAVOR_RANKS[cat_flavor])
+        if best is None or key > best[0]:
+            best = (key, (match[0], cat_date, item))
+    return best[1] if best else None
 
 
 def _renamed_successor(inst, catalog_index, installed_files):
@@ -4028,7 +4351,7 @@ def _download_from_url(dl, url, tmp_dest, pause_resumes_left=PAUSE_RESUMES_MAX):
 
 def _title_from_filename(filename):
     """Extract a readable title from a ZIM filename for history events."""
-    name = re.sub(r"_\d{4}-\d{2}\.zim$", "", filename).replace(".zim", "")
+    name = _srv._extract_zim_date(filename)[0]
     # Try OPDS cache for a proper title
     for _ts, _total, items in _opds_cache.values():
         for it in items:
@@ -4138,6 +4461,16 @@ def _carry_zim_state(old, new):
         log.warning("Could not carry %s's settings to %s: %s", old, new, e)
 
 
+def _replacement_checks_out(path):
+    """True when the file that replaces an older one opens and holds entries; only then does the older one go."""
+    try:
+        archive = _srv.open_archive(path)
+        return int(archive.all_entry_count) > 0
+    except Exception as e:
+        log.warning("Replacement %s does not open: %s", loggable(os.path.basename(path)), loggable(type(e).__name__))
+        return False
+
+
 def _post_download_finalize(dl):
     """Bookkeeping shared by both the HTTP-mirror and BT success paths.
 
@@ -4147,11 +4480,13 @@ def _post_download_finalize(dl):
     # Remove older versions of the same ZIM
     removed_versions = []
     prefix, new_date = _srv._extract_zim_date(dl["filename"])
-    old_short = _remove_renamed_predecessor(dl, removed_versions)
-    # Almanac HD replaces what it replaces itself (almanachd.on_installed); an older copy of its data is listed in
-    # Manage > Storage, never removed unasked.
+    checks_out = _replacement_checks_out(dl["dest"]) if (new_date or dl.get("replaces")) else False
+    old_short = _remove_renamed_predecessor(dl, removed_versions) if checks_out else None
+    # Almanac HD's other size goes in almanachd.on_installed; an older month of the same size goes here, like any ZIM.
     almanac = dl.get("_source") == "almanac_hd"
-    if new_date and not almanac:
+    if new_date and not checks_out:
+        log.warning("Keeping the older version of %s: the new file did not check out", dl["filename"])
+    elif new_date:
         try:
             for f in os.listdir(_srv.ZIM_DIR):
                 if (
@@ -4278,8 +4613,16 @@ def _download_thread(dl):
                 _backend = None
             if _backend and _torrent_url is None:
                 _torrent_url = _resolve_torrent_url(dl["url"]) or ""
-            if not (_backend and _torrent_url):
+            if not (
+                _backend
+                and _torrent_url
+                and _engine_can_carry(_backend, dl["filename"])
+            ):
                 _bt_outcome = None if _bt_outcome is None else "fallback"
+                _bt_fallback(
+                    dl,
+                    _why_not_bt(_backend, _torrent_url, _p2p.is_torrent_enabled()),
+                )
                 break
             try:
                 _bt_outcome = _try_bt_download(
@@ -4290,13 +4633,13 @@ def _download_thread(dl):
                 )
             except Exception as e:
                 log.warning("BT path raised: %s — falling back to HTTP", e)
-                _bt_outcome = "fallback"
+                _bt_outcome = _bt_fallback(dl, "engine_error")
             if _bt_outcome != "restart":
                 break
         if _bt_outcome == "restart":
             # Out of restarts: HTTP brings the file, so the torrent the last
             # engine may still hold goes (remove never touches the library).
-            _bt_outcome = "fallback"
+            _bt_outcome = _bt_fallback(dl, "restarts")
             if dl.get("bt_info_hash"):
                 # The retired engine, and the live one when it is the same
                 # client restarted, may each still hold it.
@@ -4398,6 +4741,8 @@ def _download_thread(dl):
             raise RuntimeError("downloaded file does not match its checksum")
         # Atomic rename: tmp → final
         os.replace(tmp_dest, dl["dest"])
+        if dl.get("_source") == "peer":
+            _adopt_peer_torrent(dl["filename"], dl["dest"])
         dl["done"] = True  # Mark done immediately so UI shows completion
         if dl.get("_chunk"):
             # A chunk of Almanac HD's Maximum, staged out of the library's sight: the book goes in once all are here.
@@ -4492,20 +4837,7 @@ def _fetch_mirrors(meta4_url):
         return []
 
 
-def _validate_zim_filename(filename):
-    """Validate a .zim filename for safe use as a download destination.
-
-    Returns (clean_basename, None) or (None, error). Strips any directory
-    component so a crafted name can never escape ZIM_DIR.
-    """
-    filename = os.path.basename(filename or "")
-    if not filename or ".." in filename:
-        return None, "Invalid filename in URL"
-    if not filename.endswith(".zim"):
-        return None, "Only .zim files can be downloaded"
-    if not re.match(r"^[\w.\-]+$", filename):
-        return None, "Invalid characters in filename"
-    return filename, None
+_validate_zim_filename = nearbycatalog.validate_zim_filename
 
 
 def _live_download_id(filename):
@@ -4784,6 +5116,99 @@ def _start_download(url, size_bytes=None, actor=None):
     )
 
 
+def _peer_torrent_pending(filename):
+    """Where a peer's torrent waits until the pulled file proves it."""
+    return _local_torrent_path(filename) + ".peer"
+
+
+def _fetch_peer_torrent(peer_base, filename, _max_bytes=_srv.TORRENT_MAX_BYTES):
+    """Fetch the peer's .torrent of a file being pulled from it and hold it
+    aside. It joins the torrent cache only once the pulled file matches it
+    (_adopt_peer_torrent). Best effort and quiet: a peer without one answers
+    404 and nothing changes."""
+    dest = _local_torrent_path(filename)
+    if os.path.exists(dest):
+        return 0
+    try:
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+    except OSError:
+        return 0
+    return _archive_one_torrent(
+        f"{peer_base}/torrent/{quote(filename + '.torrent')}",
+        _peer_torrent_pending(filename),
+        _max_bytes,
+        redirects=False,
+    )
+
+
+def _bdecode(data, i=0, depth=0):
+    """(value, next index) of the bencoded element at ``i``; ValueError on
+    anything malformed. Strings stay bytes."""
+    if depth > 32:
+        raise ValueError("too deep")
+    c = data[i : i + 1]
+    if c == b"i":
+        end = data.index(b"e", i)
+        return int(data[i + 1 : end]), end + 1
+    if c == b"l":
+        i, out = i + 1, []
+        while data[i : i + 1] != b"e":
+            v, i = _bdecode(data, i, depth + 1)
+            out.append(v)
+        return out, i + 1
+    if c == b"d":
+        i, out = i + 1, {}
+        while data[i : i + 1] != b"e":
+            k, i = _bdecode(data, i, depth + 1)
+            out[k], i = _bdecode(data, i, depth + 1)
+        return out, i + 1
+    if c.isdigit():
+        colon = data.index(b":", i)
+        n = int(data[i:colon])
+        if colon + 1 + n > len(data):
+            raise ValueError("short string")
+        return data[colon + 1 : colon + 1 + n], colon + 1 + n
+    raise ValueError("bad bencode")
+
+
+def _torrent_describes(data, filename, size):
+    """Whether the .torrent names ``filename`` with exactly ``size`` bytes
+    (a single file, or one entry of a multi-file torrent)."""
+    try:
+        top, _ = _bdecode(data)
+        info = top[b"info"]
+        if b"files" not in info:
+            return info.get(b"name") == filename.encode() and info.get(b"length") == size
+        return any(
+            f.get(b"length") == size and f.get(b"path", [None])[-1] == filename.encode()
+            for f in info[b"files"]
+        )
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+        return False
+
+
+def _adopt_peer_torrent(filename, zim_path):
+    """Move the held-aside peer torrent into the torrent cache when the pulled
+    file matches it; discard it when it does not."""
+    pending = _peer_torrent_pending(filename)
+    data = nearbycatalog.read_torrent_file(pending)
+    if not data and not os.path.exists(pending):
+        return False
+    try:
+        ok = _torrent_describes(data, filename, os.path.getsize(zim_path))
+        if ok:
+            os.replace(pending, _local_torrent_path(filename))
+            return True
+    except OSError:
+        pass
+    try:
+        os.remove(pending)
+    except OSError:
+        pass
+    log.info("peer torrent for %s does not match the file: discarded", loggable(filename))
+    return False
+
+
 def _start_peer_download(peer_name, filename, size_bytes=None, actor=None):
     """Download a ZIM directly from a discovered LAN peer over HTTP.
 
@@ -4827,6 +5252,11 @@ def _start_peer_download(peer_name, filename, size_bytes=None, actor=None):
                 break
 
     url = f"http://{host}:{int(port)}/dl/{quote(filename)}"
+    threading.Thread(
+        target=_fetch_peer_torrent,
+        args=(f"http://{host}:{int(port)}", filename),
+        daemon=True,
+    ).start()
     return _enqueue_zim_download(
         url,
         [url],
@@ -4939,6 +5369,8 @@ def _get_downloads():
                     "paused": bool(dl.get("paused", False)),
                     "source": dl.get("_source", "http"),
                     "bt_peers": dl.get("bt_peers", 0),
+                    "fallback": dl.get("fallback", ""),
+                    "fallback_key": fallback_row_key(dl),
                     "checking": bool(dl.get("checking")),
                     "switching_direct": bool(dl.get("switch_direct", False)),
                     "reused_bytes": dl.get("reused_bytes", 0),

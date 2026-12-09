@@ -87,6 +87,7 @@ def _install(venv):
     exe = importer._venv_bin(str(venv), "warc2zim")
     os.makedirs(os.path.dirname(exe))
     open(exe, "w").close()
+    open(importer._venv_bin(str(venv), "python"), "w").close()
     with open(os.path.join(str(venv), ".zimi-sidecar.json"), "w") as f:
         json.dump({"warc2zim": "2.3.1", "python": "3.14"}, f)
 

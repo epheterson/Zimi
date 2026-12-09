@@ -195,6 +195,10 @@ def _mirror_env(tmp_path, monkeypatch):
     monkeypatch.setattr(p2p, "is_torrent_enabled", lambda: True)
     monkeypatch.setattr(p2p, "is_mirror_enabled", lambda: True)
     monkeypatch.setattr(p2p, "should_pause_for_disk_pressure", lambda d: False)
+    # The shipped StreetZim listing is not part of these tests' world.
+    from zimi import streetzim
+
+    monkeypatch.setattr(streetzim, "get", lambda allow_refresh=True: ([], "none", "", False))
     return zim_dir
 
 

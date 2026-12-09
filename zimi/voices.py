@@ -57,7 +57,7 @@ import unicodedata
 import urllib.parse
 import urllib.request
 
-from zimi import outbound, subproc
+from zimi import outbound, pinned, subproc
 from zimi.safety import loggable
 
 log = logging.getLogger("zimi")
@@ -72,7 +72,15 @@ DOWNLOADED = (PIPER, KOKORO)  # the engines whose voices are a download
 # change here; Manage then offers "Newer voice", and nothing downloads on its
 # own. ``files`` is ((name, url, bytes), ...), sizes measured at the pin: a
 # download that is not exactly that size is not installed.
-Pin = collections.namedtuple("Pin", "engine id voice revision files license credit")
+# ``name`` is what a person reads for the voice (never translated), ``accent``
+# the i18n word key of its accent ("voices_accent_scottish") or None.
+Pin = collections.namedtuple(
+    "Pin",
+    "engine id voice revision files license credit name accent",
+    defaults=(None, None),
+)
+# Kokoro's speakers for one language tag: the first is the default.
+Speaker = collections.namedtuple("Speaker", "key name accent", defaults=(None,))
 
 PIPER_REVISION = "v1.0.0"
 PIPER_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/"
@@ -89,19 +97,25 @@ KOKORO_ID = "kokoro-v1.0.int8"
 KOKORO_MODEL, KOKORO_VOICES = "kokoro-v1.0.int8.onnx", "voices-v1.0.bin"
 KOKORO_SIZES = {KOKORO_MODEL: 92361271, KOKORO_VOICES: 28214398}
 KOKORO_TAG = "kokoro"  # the one download, in Manage and the Dictionary alike
-# Kokoro's languages: the speaker for each, the best graded in hexgrad's
-# VOICES.md for v1.0, and how its words become phonemes (misaki for English
-# and Chinese in voicehelper.py, espeak-ng's code for the rest). Japanese
-# would need misaki's MeCab dictionary, a download of its own: not yet.
+# Kokoro's languages: how its words become phonemes (misaki for English and
+# Chinese in voicehelper.py, espeak-ng's code for the rest) and its speakers,
+# the best graded in hexgrad's VOICES.md for v1.0 first. Japanese would need
+# misaki's MeCab dictionary, a download of its own: not yet. English's extra
+# speakers are named from VOICES.md; that every one is a key of
+# voices-v1.0.bin is not checked yet (the model is not on the build machine).
 KOKORO_LANGS = {
-    "en-US": ("af_heart", "en-us"),  # A
-    "en-GB": ("bf_emma", "en-gb"),  # B-
-    "es": ("ef_dora", "es"),  # ungraded; the only Spanish woman
-    "fr": ("ff_siwis", "fr-fr"),  # B-
-    "it": ("if_sara", "it"),  # C, as im_nicola
-    "pt-BR": ("pf_dora", "pt-br"),  # ungraded
-    "hi": ("hf_alpha", "hi"),  # C, as the other three
-    "zh": ("zf_xiaobei", "zh"),  # D, as all eight
+    "en-US": ("en-us", (Speaker("af_heart", "Heart"), Speaker("af_bella", "Bella"), Speaker("am_michael", "Michael"))),  # A, A-, C+
+    "en-GB": ("en-gb", (Speaker("bf_emma", "Emma"), Speaker("bm_george", "George"), Speaker("bm_fable", "Fable"))),  # B-, C, C
+    "es": ("es", (Speaker("ef_dora", "Dora"),)),  # ungraded; the only Spanish woman
+    "fr": ("fr-fr", (Speaker("ff_siwis", "Siwis"),)),  # B-
+    "it": ("it", (Speaker("if_sara", "Sara"),)),  # C, as im_nicola
+    "pt-BR": ("pt-br", (Speaker("pf_dora", "Dora"),)),  # ungraded
+    "hi": ("hi", (Speaker("hf_alpha", "Alpha"),)),  # C, as the other three
+    "zh": ("zh", (Speaker("zf_xiaobei", "Xiaobei"),)),  # D, as all eight
+}
+# Speaker key -> the language tag it speaks.
+_KOKORO_SPEAKER_TAG = {
+    sp.key: tag for tag, (_code, sps) in KOKORO_LANGS.items() for sp in sps
 }
 
 
@@ -112,13 +126,14 @@ def _voice_url(voice_id, suffix, revision=PIPER_REVISION):
     return PIPER_BASE_URL + revision + "/" + urllib.parse.quote(path)
 
 
-def _piper(vid, onnx, cfg, license, credit, revision=PIPER_REVISION):
+def _piper(vid, onnx, cfg, license, credit, revision=PIPER_REVISION, name=None, accent=None):
     # The small config first: one that will not come is found out before 60 MB.
     files = tuple(
         (vid + suffix, _voice_url(vid, suffix, revision), size)
         for suffix, size in ((".onnx.json", cfg), (".onnx", onnx))
     )
-    return Pin(PIPER, vid, None, revision, files, license, credit)
+    name = name or vid.split("-")[1].replace("_", " ").title()
+    return Pin(PIPER, vid, None, revision, files, license, credit, name, accent)
 
 
 def _kokoro():
@@ -134,41 +149,52 @@ def _kokoro():
         files,
         "Apache-2.0",
         "Kokoro-82M by hexgrad",
+        "Kokoro",
     )
 
 
+# Each tag's voices, the first the default. The tag keys a language (or an
+# accent of one), the pin's id the voice.
 # fmt: off
 VOICES = {
-    KOKORO_TAG: _kokoro(),
-    "ca": _piper("ca_ES-upc_ona-medium", 63201294, 4875, "CC BY-SA 3.0", "Festcat corpus, Universitat Politècnica de Catalunya"),
-    "cs": _piper("cs_CZ-jirka-medium", 63201294, 5025, "CC0", NABU),
-    "da": _piper("da_DK-talesyntese-medium", 63201294, 4878, "CC0", SPRAKBANKEN),
-    "de": _piper("de_DE-thorsten-medium", 63201294, 4819, "CC0", "Thorsten Müller, Thorsten-Voice"),
-    "en-US": _piper("en_US-ljspeech-medium", 63531379, 4972, "public domain", "LJ Speech, Keith Ito and LibriVox"),
-    "en-GB": _piper("en_GB-cori-medium", 63531379, 4966, "public domain", "LibriVox"),
-    "es-ES": _piper("es_ES-davefx-medium", 63201294, 4817, "CC0", NABU),
-    "es-MX": _piper("es_MX-ald-medium", 63201294, 4889, "Unlicense", "Ald Mexican Spanish dataset, Rafael Pantoja"),
-    "fa": _piper("fa_IR-amir-medium", 63531379, 4958, "CC0", "Datacula"),
-    "fi": _piper("fi_FI-harri-medium", 63201294, 4873, "CC0", "Finnish single-speaker dataset, Bryan Park"),
-    "fr": _piper("fr_FR-siwis-medium", 63201294, 4875, "CC BY 4.0", "SIWIS French speech corpus, University of Edinburgh"),
-    "hi": _piper("hi_IN-rohan-medium", 62950044, 5041, "CC BY 4.0", "Indic TTS, IIT Madras", PIPER_ROHAN_REVISION),
-    "hu": _piper("hu_HU-anna-medium", 63201294, 5018, "CC0", NABU),
-    "it": _piper("it_IT-paola-medium", 63511038, 7099, "CC0", "Paola Persico, Voice-Dataset-Italian"),
-    "lv": _piper("lv_LV-aivars-medium", 63511038, 7242, "CC0", "Raivis Dejus"),
-    "nb": _piper("no_NO-talesyntese-medium", 63201294, 4880, "CC0", SPRAKBANKEN),
-    "ne": _piper("ne_NP-chitwan-medium", 62950044, 5043, "CC0", NABU),
-    "nl": _piper("nl_NL-pim-medium", 63516050, 5037, "CC0", NABU),
-    "pl": _piper("pl_PL-gosia-medium", 63201294, 4814, "CC0", NABU),
-    "pt-BR": _piper("pt_BR-faber-medium", 63201294, 4855, "CC0", NABU),
-    "pt-PT": _piper("pt_PT-tugão-medium", 63201294, 5026, "CC0", NABU),
-    "ro": _piper("ro_RO-mihai-medium", 63201294, 4877, "CC0", NABU),
-    "ru": _piper("ru_RU-denis-medium", 63201294, 4823, "CC0", NABU),
-    "sk": _piper("sk_SK-lili-medium", 63201294, 4963, "CC0", NABU),
-    "sl": _piper("sl_SI-artur-medium", 63200492, 4970, "CC BY 4.0", "Artur studio TTS corpus, ppisljar"),
-    "sv": _piper("sv_SE-nst-medium", 63104526, 4157, "CC0", "NST, " + SPRAKBANKEN),
-    "tr": _piper("tr_TR-fahrettin-medium", 63201294, 5022, "CC0", NABU),
-    "uk": _piper("uk_UA-ukrainian_tts-medium", 76735663, 2002, "CC0", NABU),
-    "vi": _piper("vi_VN-vais1000-medium", 63201294, 4860, "CC BY 4.0", "VAIS-1000 corpus"),
+    KOKORO_TAG: (_kokoro(),),
+    "ca": (_piper("ca_ES-upc_ona-medium", 63201294, 4875, "CC BY-SA 3.0", "Festcat corpus, Universitat Politècnica de Catalunya"),),
+    "cs": (_piper("cs_CZ-jirka-medium", 63201294, 5025, "CC0", NABU),),
+    "da": (_piper("da_DK-talesyntese-medium", 63201294, 4878, "CC0", SPRAKBANKEN),),
+    "de": (_piper("de_DE-thorsten-medium", 63201294, 4819, "CC0", "Thorsten Müller, Thorsten-Voice"),),
+    "en-US": (
+        _piper("en_US-ljspeech-medium", 63531379, 4972, "public domain", "LJ Speech, Keith Ito and LibriVox", name="Linda"),
+        _piper("en_US-kristin-medium", 63531379, 4968, "public domain", "Kristin, LibriVox readers", name="Kristin"),
+        _piper("en_US-bryce-medium", 63531379, 4966, "public domain", "Bryce Beattie", name="Bryce"),
+    ),
+    "en-GB": (
+        _piper("en_GB-alba-medium", 63201294, 4888, "CC BY 4.0", "Alba, CSTR, University of Edinburgh", accent="voices_accent_scottish"),
+        _piper("en_GB-northern_english_male-medium", 63201294, 4847, "CC BY-SA 4.0", "Northern English male voice, OpenSLR 83", name="Northern", accent="voices_accent_northern"),
+        _piper("en_GB-cori-medium", 63531379, 4966, "CC BY 4.0", "Hi-Fi Multi-Speaker English TTS Dataset, NVIDIA Corporation (voice of Cori Samuel, LibriVox)", accent="voices_accent_southern"),
+    ),
+    "es-ES": (_piper("es_ES-davefx-medium", 63201294, 4817, "CC0", NABU),),
+    "es-MX": (_piper("es_MX-ald-medium", 63201294, 4889, "Unlicense", "Ald Mexican Spanish dataset, Rafael Pantoja"),),
+    "fa": (_piper("fa_IR-amir-medium", 63531379, 4958, "CC0", "Datacula"),),
+    "fi": (_piper("fi_FI-harri-medium", 63201294, 4873, "CC0", "Finnish single-speaker dataset, Bryan Park"),),
+    "fr": (_piper("fr_FR-siwis-medium", 63201294, 4875, "CC BY 4.0", "SIWIS French speech corpus, University of Edinburgh"),),
+    "hi": (_piper("hi_IN-rohan-medium", 62950044, 5041, "CC BY 4.0", "Indic TTS, IIT Madras", PIPER_ROHAN_REVISION),),
+    "hu": (_piper("hu_HU-anna-medium", 63201294, 5018, "CC0", NABU),),
+    "it": (_piper("it_IT-paola-medium", 63511038, 7099, "CC0", "Paola Persico, Voice-Dataset-Italian"),),
+    "lv": (_piper("lv_LV-aivars-medium", 63511038, 7242, "CC0", "Raivis Dejus"),),
+    "nb": (_piper("no_NO-talesyntese-medium", 63201294, 4880, "CC0", SPRAKBANKEN),),
+    "ne": (_piper("ne_NP-chitwan-medium", 62950044, 5043, "CC0", NABU),),
+    "nl": (_piper("nl_NL-pim-medium", 63516050, 5037, "CC0", NABU),),
+    "pl": (_piper("pl_PL-gosia-medium", 63201294, 4814, "CC0", NABU),),
+    "pt-BR": (_piper("pt_BR-faber-medium", 63201294, 4855, "CC0", NABU),),
+    "pt-PT": (_piper("pt_PT-tugão-medium", 63201294, 5026, "CC0", NABU),),
+    "ro": (_piper("ro_RO-mihai-medium", 63201294, 4877, "CC0", NABU),),
+    "ru": (_piper("ru_RU-denis-medium", 63201294, 4823, "CC0", NABU),),
+    "sk": (_piper("sk_SK-lili-medium", 63201294, 4963, "CC0", NABU),),
+    "sl": (_piper("sl_SI-artur-medium", 63200492, 4970, "CC BY 4.0", "Artur studio TTS corpus, ppisljar"),),
+    "sv": (_piper("sv_SE-nst-medium", 63104526, 4157, "CC0", "NST, " + SPRAKBANKEN),),
+    "tr": (_piper("tr_TR-fahrettin-medium", 63201294, 5022, "CC0", NABU),),
+    "uk": (_piper("uk_UA-ukrainian_tts-medium", 76735663, 2002, "CC0", NABU),),
+    "vi": (_piper("vi_VN-vais1000-medium", 63201294, 4860, "CC BY 4.0", "VAIS-1000 corpus"),),
 }
 # fmt: on
 
@@ -176,17 +202,99 @@ VOICES = {
 # licence that forbids commercial use, or none stated. Arabic has no clean
 # voice yet and keeps the basic one.
 EXCLUDED = {
+    "en_GB-alan-low": "All Rights Reserved",
+    "en_GB-alan-medium": "All Rights Reserved",
     "hi_IN-pratham-medium": "CC BY-NC-SA",
     "hi_IN-priyamvada-medium": "CC BY-NC-SA",
     "zh_CN-huayan-medium": "licence unknown",
     "zh_CN-huayan-x_low": "licence unknown",
 }
+# English voices whose model cards forbid commercial use, restrict it to
+# research, state no licence, or carry speakers without one: every quality.
+_ENGLISH_EXCLUDED = (
+    ("en_GB", "semaine", "CC BY-NC"),
+    ("en_US", "hfc_female", "CC BY-NC"),
+    ("en_US", "hfc_male", "CC BY-NC"),
+    ("en_US", "l2arctic", "CC BY-NC"),
+    ("en_US", "ryan", "CC BY-NC-SA"),
+    ("en_US", "lessac", "research use only"),
+    ("en_US", "amy", "no licence stated"),
+    ("en_US", "danny", "no licence stated"),
+    ("en_US", "kusal", "no licence stated"),
+    ("en_US", "arctic", "11 of 18 speakers without a licence"),
+)
+for _locale, _name, _why in _ENGLISH_EXCLUDED:
+    for _quality in ("x_low", "low", "medium", "high"):
+        EXCLUDED["%s-%s-%s" % (_locale, _name, _quality)] = _why
+del _locale, _name, _why, _quality
 
 
 def needs_credit(license):
     """Whether a licence asks for its credit to be shown (CC BY, Apache);
     CC0, public domain and the Unlicense do not."""
     return str(license).startswith(("CC BY", "Apache"))
+
+
+# ── a voice's names ───────────────────────────────────────────────────────
+# Three spellings of one voice. Its *id*, for people and the wire:
+# "piper:<model id>", "kokoro:<speaker>", "say:<voice name>". Its *token*,
+# what choose() hands the engines and the cache: the language's tag when it
+# is that tag's default voice, else "<tag>:<model id or speaker>". Its *pin*:
+# the download that brings it (Kokoro's speakers all share one).
+_ID_RE = re.compile(r"^(piper|kokoro|say):[^\x00-\x1f\x7f]{1,80}$")
+_PICKS_MAX = 64  # languages one person's picks may name
+
+
+def _pins(tag):
+    return VOICES.get(tag) or ()
+
+
+def _pin_by_id(model_id):
+    """``(tag, pin)`` of the pinned download whose model is ``model_id``, or
+    (None, None)."""
+    for tag, pins in VOICES.items():
+        for pin in pins:
+            if pin.id == model_id:
+                return tag, pin
+    return None, None
+
+
+def _pin_for(key):
+    """``(tag, pin)`` a download or removal named: a tag (its default
+    voice), a model id, or a voice id of Piper's or Kokoro's."""
+    if isinstance(key, str):
+        if key in VOICES:
+            return key, VOICES[key][0]
+        kind, _, rest = key.partition(":")
+        if kind == KOKORO and rest in _KOKORO_SPEAKER_TAG:
+            return KOKORO_TAG, VOICES[KOKORO_TAG][0]
+        if kind == PIPER:
+            key = rest
+        return _pin_by_id(key)
+    return None, None
+
+
+def voice_id(engine, key):
+    return "%s:%s" % (engine, key)
+
+
+def _token(tag, key, default):
+    """The voice ``key`` of ``tag`` as choose() names it."""
+    return tag if key == default else "%s:%s" % (tag, key)
+
+
+def _split_token(token):
+    """``(tag, key or None)``: the tag a voice token is for, and which of
+    its voices when it is not the default."""
+    tag, _, key = str(token).partition(":")
+    return tag, key or None
+
+
+def _default_key(tag, engine=PIPER):
+    if engine == KOKORO:
+        return KOKORO_LANGS[tag][1][0].key
+    pins = _pins(tag)
+    return pins[0].id if pins else None
 
 
 # The setting: Ask first / Automatically / Never (outbound.py).
@@ -1564,14 +1672,28 @@ def _downloaded_voices(engine):
     have = installed()
     out = {}
     if engine == KOKORO:
-        if KOKORO_TAG in have:
+        if _kokoro_rec(have):
             for tag in KOKORO_LANGS:
                 out.setdefault(_primary(tag), {})[_kokoro_region(tag)] = tag
         return out
-    for tag, rec in have.items():
-        if rec["engine"] == engine:
-            out.setdefault(_primary(tag), {})[_region_of(rec["id"])] = tag
+    for tag in {r["tag"] for r in have.values() if r["engine"] == engine}:
+        rec = _piper_rec(tag, have)
+        out.setdefault(_primary(tag), {})[_region_of(rec["id"])] = tag
     return out
+
+
+def _kokoro_rec(have):
+    """Kokoro's record: its one model, whatever tag the manifest gave it."""
+    return next((r for r in have.values() if r["engine"] == KOKORO), None)
+
+
+def _piper_rec(tag, have):
+    """The installed Piper voice that says ``tag`` when no pick names
+    another: the tag's default voice, else the first installed by id."""
+    first = _default_key(tag)
+    mine = [r for r in have.values() if r["engine"] == PIPER and r["tag"] == tag]
+    mine.sort(key=lambda r: (r["id"] != first, r["id"]))
+    return mine[0] if mine else None
 
 
 def _piper_voices():
@@ -1642,6 +1764,7 @@ def set_choice(lang, engine):
     manage._write_app_update_prefs(**{CHOICES_KEY: saved})
     with _lock:
         _choices = saved
+    announce()
     return True
 
 
@@ -1702,6 +1825,7 @@ def set_region(lang, region):
     manage._write_app_update_prefs(**{REGIONS_KEY: saved})
     with _lock:
         _region_choices = saved
+    announce()
     return True
 
 
@@ -1712,15 +1836,61 @@ def _engine_order(primary):
     return ((chosen,) if chosen else ()) + tuple(e for e in ENGINES if e != chosen)
 
 
-def choose(lang, accent="", engine=None):
-    """``(engine, voice)`` to say ``lang`` with, or None. An accent's region
-    asks first for an engine with that region's voice, then any voice of the
-    language: the engine chosen in Manage, else Kokoro before Piper before
-    ``say`` before espeak-ng. ``engine`` asks for that one alone (the
-    Dictionary's Other voices)."""
+def tag_for(primary, region=""):
+    """The tag (a pinned voice's, or Kokoro's) a language in a region is
+    said under: the region's, else the home region's, else the language's;
+    None when no voice is pinned for the language."""
+    known = set(VOICES) | set(KOKORO_LANGS)
+    home = _HOME_REGION.get(primary, primary.upper())
+    for region in ((region or "").upper(), home, ""):
+        tag = primary + "-" + region if region else primary
+        if tag in known:
+            return tag
+    return None
+
+
+def _pick_key(primary, region=""):
+    """The tag a person's pick for a language in a region is kept under: tag_for's, else the language
+    itself (a language only a System voice says is listed under it: picker_tags)."""
+    return tag_for(primary, region) or primary
+
+
+def _picked(tag, picks):
+    """``(engine, voice)`` of the voice ``picks`` names for ``tag`` when it is
+    here and can run, else None: the caller goes on as if nothing was picked."""
+    engine, _, key = str((picks or {}).get(tag) or "").partition(":")
+    if not key:
+        return None
+    have = installed()
+    if engine == PIPER:
+        rec = have.get(key)
+        if rec and rec["tag"] == tag and runtime(PIPER):
+            return PIPER, _token(tag, key, _default_key(tag))
+    elif engine == KOKORO:
+        speakers = KOKORO_LANGS.get(tag, ("", ()))[1]
+        if _kokoro_rec(have) and runtime(KOKORO) and key in {s.key for s in speakers}:
+            return KOKORO, _token(tag, key, _default_key(tag, KOKORO))
+    elif engine == SAY:
+        if key in (_say_voices().get(_primary(tag)) or {}).values():
+            return SAY, key
+    return None
+
+
+def choose(lang, accent="", engine=None, picks=None):
+    """``(engine, voice)`` to say ``lang`` with, or None. ``picks``
+    ({tag: voice id}, a person's choices) name a voice that is here: it says
+    its language first. Else an accent's region asks first for an engine
+    with that region's voice, then any voice of the language: the engine
+    chosen in Manage, else Kokoro before Piper before ``say`` before
+    espeak-ng. ``engine`` asks for that one alone (the Dictionary's Other
+    voices)."""
     primary = _primary(lang)
     region = (accent or (lang.split("-", 1)[1] if "-" in lang else "")).upper()
     region = region or region_choices().get(primary, "")
+    if picks:
+        got = _picked(_pick_key(primary, region), picks)
+        if got and (engine is None or engine == got[0]):
+            return got
     order = (engine,) if engine else _engine_order(primary)
     tables = [(e, _voices(e).get(primary) or {}) for e in order]
     if region:
@@ -1858,10 +2028,11 @@ def valid_lang(lang, accent=""):
 def _request(engine, voice):
     """What a downloaded voice's engine is given besides the text: its
     files, and Kokoro's speaker and phoneme code (voicehelper.py)."""
+    tag, key = _split_token(voice)
     if engine == PIPER:
-        rec = installed().get(voice)
-        return {"model": os.path.join(_piper_dir(), rec["id"] + ".onnx")}
-    speaker, code = KOKORO_LANGS[voice]
+        return {"model": os.path.join(_piper_dir(), _piper_model(tag, key) + ".onnx")}
+    code, speakers = KOKORO_LANGS[tag]
+    speaker = key or speakers[0].key
     folder = _engine_dir(KOKORO)
     return {
         "model": os.path.join(folder, KOKORO_MODEL),
@@ -1894,12 +2065,21 @@ def _cache_voice(engine, voice):
     Kokoro's by the speaker within it too, so a newer voice (or another
     speaker) for the same language never answers with the old one's audio."""
     if engine == KOKORO:
-        rec = installed().get(KOKORO_TAG)
-        return (rec["id"] if rec else KOKORO_ID) + "-" + KOKORO_LANGS[voice][0]
+        tag, key = _split_token(voice)
+        rec = _kokoro_rec(installed())
+        return (rec["id"] if rec else KOKORO_ID) + "-" + (key or KOKORO_LANGS[tag][1][0].key)
     if engine == PIPER:
-        rec = installed().get(voice)
-        return rec["id"] if rec else voice
+        return _piper_model(*_split_token(voice)) or voice
     return voice
+
+
+def _piper_model(tag, key=None):
+    """The model id a Piper voice token runs: the one it names, else the
+    tag's installed voice (_piper_rec)."""
+    if key:
+        return key
+    rec = _piper_rec(tag, installed())
+    return rec["id"] if rec else None
 
 
 class Busy(Exception):
@@ -1915,7 +2095,7 @@ class Failed(Exception):
 _failures = collections.OrderedDict()  # audio path -> True, the latest last
 
 
-def speak(text, lang, accent="", engine=None, limit=TEXT_MAX, fetch=True):
+def speak(text, lang, accent="", engine=None, limit=TEXT_MAX, fetch=True, picks=None):
     """WAV bytes of ``text`` said in ``lang``, or None when no engine can
     say it. ``engine``: that engine or none. Raises Busy when one can but
     did not get to it, Failed when it tried and could not. Cached by engine,
@@ -1927,7 +2107,7 @@ def speak(text, lang, accent="", engine=None, limit=TEXT_MAX, fetch=True):
         return None
     if fetch:
         _maybe_fetch(lang, accent)
-    where = _audio(text, lang, accent, engine, limit)
+    where = _audio(text, lang, accent, engine, limit, picks)
     if where is None:
         return None
     engine, voice, text, path = where
@@ -1975,7 +2155,7 @@ def speak(text, lang, accent="", engine=None, limit=TEXT_MAX, fetch=True):
     return _cached(path)
 
 
-def _audio(text, lang, accent="", engine=None, limit=TEXT_MAX):
+def _audio(text, lang, accent="", engine=None, limit=TEXT_MAX, picks=None):
     """(engine, voice, text, path): who says the word and where its audio
     is kept, or None when no engine here can say it."""
     text = clean_text(text, limit)
@@ -1984,7 +2164,7 @@ def _audio(text, lang, accent="", engine=None, limit=TEXT_MAX):
         return None
     if engine is not None and engine not in ENGINES:
         return None
-    picked = choose(lang, accent, engine)
+    picked = choose(lang, accent, engine, picks)
     if not picked:
         return None
     engine, voice = picked
@@ -2013,13 +2193,13 @@ def say_ahead(text, lang):
         return False
 
 
-def said(text, lang, accent="", engine=None, limit=TEXT_MAX):
+def said(text, lang, accent="", engine=None, limit=TEXT_MAX, picks=None):
     """None when no voice here says the word, else {"made": its audio is
     there, "failed": the engine could not say it last time}. Nothing is
     said or fetched: the page asks this after its audio failed. Missing,
     made (audio that would not play) or failed: the word is the device's.
     Neither: the voice was busy, and the next tap asks again."""
-    where = _audio(text, lang, accent, engine, limit)
+    where = _audio(text, lang, accent, engine, limit, picks)
     if where is None:
         return None
     path = where[3]
@@ -2256,19 +2436,36 @@ def _rec_files(rec):
     return [rec["id"] + ".onnx", rec["id"] + ".onnx.json"]
 
 
+def _manifest(engine):
+    """An engine's manifest as {model id: record with its "tag"}. A manifest
+    from before voices were keyed by model id is keyed by tag (a key that is
+    not its record's id): each record is read under its id, and the tag it
+    was keyed by stays its tag. Kokoro's model is one record, KOKORO_TAG,
+    whatever its manifest named it (Chinese's, before it said every
+    language)."""
+    out = {}
+    for key, rec in _read_manifest(engine).items():
+        if not (isinstance(rec, dict) and isinstance(rec.get("id"), str)):
+            continue
+        vid = rec["id"]
+        if engine == KOKORO:
+            tag, rec = KOKORO_TAG, dict(rec, voice=None)
+        elif isinstance(rec.get("tag"), str):
+            tag = rec["tag"]
+        else:
+            tag = _pin_by_id(vid)[0] or key
+        out[vid] = dict(rec, tag=tag)
+    return out
+
+
 def installed():
-    """{tag: {"engine", "id", "revision", "bytes", "files", "voice"}} for the
-    downloaded voices on disk, every engine's (one manifest per engine's
-    folder). Kokoro's model is one record, KOKORO_TAG, whatever its manifest
-    named it (Chinese's, before it said every language)."""
+    """{model id: {"engine", "tag", "id", "revision", "bytes", "files",
+    "voice"}} for the downloaded voices on disk, every engine's (one manifest
+    per engine's folder). Two voices of one tag sit side by side."""
     out = {}
     for engine in DOWNLOADED:
         folder = _engine_dir(engine)
-        for t, r in _read_manifest(engine).items():
-            if engine == KOKORO and isinstance(r, dict):
-                t, r = KOKORO_TAG, dict(r, voice=None)
-            if not (isinstance(r, dict) and isinstance(r.get("id"), str)):
-                continue
+        for vid, r in _manifest(engine).items():
             # The model itself must be here; a config alone says nothing.
             if not all(
                 os.path.isfile(os.path.join(folder, f))
@@ -2276,20 +2473,30 @@ def installed():
                 if not f.endswith(".json")
             ):
                 continue
-            out[t] = dict(r, engine=engine)
+            out[vid] = dict(r, engine=engine)
     return out
 
 
-def _set_installed(engine, tag, rec):
-    """Write one tag's record into its engine's manifest (None takes it out)."""
+def installed_tag(tag, have=None):
+    """A tag's installed record (its default voice's, else the first), or
+    None: what "is this language's voice here" asks."""
+    have = installed() if have is None else have
+    if tag == KOKORO_TAG:
+        return _kokoro_rec(have)
+    return _piper_rec(tag, have)
+
+
+def _set_installed(engine, vid, rec):
+    """Write one voice's record into its engine's manifest, keyed by its model
+    id (None takes it out). An old tag-keyed manifest is rewritten by id."""
     from zimi import server as _srv
 
     # Kokoro's folder holds one model: its record replaces whatever was there.
-    data = {} if engine == KOKORO else _read_manifest(engine)
+    data = {} if engine == KOKORO else _manifest(engine)
     if rec is None:
-        data.pop(tag, None)
+        data.pop(vid, None)
     else:
-        data[tag] = rec
+        data[vid] = rec
     os.makedirs(_engine_dir(engine), exist_ok=True)
     done = _srv._atomic_write_json(os.path.join(_engine_dir(engine), MANIFEST), data)
     _forget_fingerprint()  # Kokoro's model is part of it
@@ -2319,25 +2526,30 @@ def _offer_tag(lang, accent=""):
     return tags[0] if tags else None
 
 
-def _bytes(tag):
-    """A pinned download's size; ``tag`` may be the Pin itself."""
-    pin = tag if isinstance(tag, Pin) else VOICES[tag]
+def _bytes(pin):
+    """A pinned download's size; ``pin`` may be a tag (its default voice)."""
+    pin = pin if isinstance(pin, Pin) else _pin_for(pin)[1]
     return sum(size for _name, _url, size in pin.files)
 
 
-def _needs_setup(tag, rec):
+def _rec_of(pin, have=None):
+    """``pin``'s installed record, or None."""
+    have = installed() if have is None else have
+    return have.get(pin.id)
+
+
+def _needs_setup(pin, rec):
     """A voice whose files are here but whose engine is not: a Docker image
     that no longer carries the engines, updated over a data folder that does
     have the voices. One tap sets the engine up; the files are not fetched
     again."""
-    engine = VOICES[tag].engine
-    return bool(rec) and not runtime(engine) and _usable(engine)
+    return bool(rec) and not runtime(pin.engine) and _usable(pin.engine)
 
 
-def _offer_bytes(tag):
-    """What fetching ``tag`` downloads now: the engines, where they are not
+def _offer_bytes(pin):
+    """What fetching ``pin`` downloads now: the engines, where they are not
     here yet, and each model file that is not already on disk."""
-    pin = VOICES[tag]
+    pin = pin if isinstance(pin, Pin) else _pin_for(pin)[1]
     folder = _engine_dir(pin.engine)
     files = sum(
         size
@@ -2347,8 +2559,7 @@ def _offer_bytes(tag):
     return files + setup_bytes(pin.engine)
 
 
-def _is_current(tag, rec):
-    pin = VOICES[tag]
+def _is_current(pin, rec):
     return (
         rec["id"] == pin.id
         and rec.get("revision") == pin.revision
@@ -2356,11 +2567,11 @@ def _is_current(tag, rec):
     )
 
 
-def can_download(tag=None):
+def can_download(key=None):
     """Whether a voice may be fetched now: its engine is here to use it (any
-    engine, with no tag), and the setting is not Never (ZIMI_OFFLINE is
-    Never)."""
-    engines = [VOICES[tag].engine] if tag else DOWNLOADED
+    engine, with no key), and the setting is not Never (ZIMI_OFFLINE is
+    Never). ``key``: a tag, or any name _pin_for takes."""
+    engines = [_pin_for(key)[1].engine] if key else DOWNLOADED
     return any(_usable(e) for e in engines) and POLICY.mode()[0] != outbound.NEVER
 
 
@@ -2386,21 +2597,24 @@ def cancel_download():
     return True
 
 
-def start_download(tag):
-    """Fetch the pinned voice ``tag`` in the background. ``(ok, error)``:
+def start_download(key):
+    """Fetch the pinned voice ``key`` (a tag for its default voice, or a
+    voice id) in the background. ``(ok, error)``:
     error is "unknown", "never" (the setting, or ZIMI_OFFLINE), "noengine"
-    (nothing here could run it, or set it up), "installed" or "busy" (one at
-    a time). An engine not here yet is set up first, in the same download."""
-    if not isinstance(tag, str) or tag not in VOICES:
+    (nothing here could run it, or set it up), "installed", "already" (this
+    very voice is on its way: asking again changes nothing) or "busy" (one
+    at a time). An engine not here yet is set up first, in the same download."""
+    tag, pin = _pin_for(key)
+    if pin is None:
         return False, "unknown"
     if POLICY.mode()[0] == outbound.NEVER:
         return False, "never"
-    if not _usable(VOICES[tag].engine):
+    if not _usable(pin.engine):
         return False, "noengine"
-    rec = installed().get(tag)
-    if rec and _is_current(tag, rec) and not _needs_setup(tag, rec):
+    rec = _rec_of(pin)
+    if rec and _is_current(pin, rec) and not _needs_setup(pin, rec):
         return False, "installed"
-    if not runtime(VOICES[tag].engine) and setup_problem():
+    if not runtime(pin.engine) and setup_problem():
         return False, "blocked"  # said in words by setup_problem()
     global _fetcher
     # A download just cancelled stops at its next chunk: Download again
@@ -2410,14 +2624,19 @@ def start_download(tag):
     if stopping:
         stopping.join(FETCH_TIMEOUT_S)
     with _lock:
+        if _download.get("voice") == pin.id and not _download.get("cancel"):
+            return False, "already"
         if _download.get("tag"):
             return False, "busy"
         _download.clear()
-        _download.update({"tag": tag, "done": 0, "total": _bytes(tag)})
+        _download.update(
+            {"tag": tag, "voice": pin.id, "done": 0, "total": _bytes(pin)}
+        )
         _fetcher = threading.Thread(
-            target=_fetch_voice, args=(tag,), daemon=True, name="voice-fetch"
+            target=_fetch_voice, args=(tag, pin), daemon=True, name="voice-fetch"
         )
         _fetcher.start()
+    announce()
     return True, None
 
 
@@ -2428,9 +2647,9 @@ def _maybe_fetch(lang, accent):
     if POLICY.mode()[0] != outbound.AUTO:
         return
     tag = _offer_tag(lang, accent)
-    if tag and _usable(VOICES[tag].engine):
-        rec = installed().get(tag)   # one read: a removal between two cannot leave the second without its record
-        if rec is None or _needs_setup(tag, rec):
+    if tag and _usable(VOICES[tag][0].engine):
+        rec = installed_tag(tag)  # one read: a removal between two cannot leave the second without its record
+        if rec is None or _needs_setup(VOICES[tag][0], rec):
             start_download(tag)
 
 
@@ -2439,26 +2658,22 @@ def _fetch_file(url, dest, expect):
     from zimi.library import USER_AGENT
 
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    got = 0
+
+    def progress(chunk, _total):
+        with _lock:
+            if _download.get("cancel"):
+                raise _Cancelled()
+            _download["done"] = _download.get("done", 0) + len(chunk)
+
     # certifi's bundle: a frozen desktop build has no system certificates.
-    with (
-        urllib.request.urlopen(
-            req, timeout=FETCH_TIMEOUT_S, context=_srv.SSL_CTX
-        ) as resp,
-        open(dest, "wb") as f,
-    ):
-        while True:
-            chunk = resp.read(FETCH_CHUNK)
-            if not chunk:
-                break
-            got += len(chunk)
-            if got > expect:
-                raise ValueError("larger than the pinned voice")
-            f.write(chunk)
-            with _lock:
-                if _download.get("cancel"):
-                    raise _Cancelled()
-                _download["done"] = _download.get("done", 0) + len(chunk)
+    got, _digest = pinned.stream_to(
+        urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S, context=_srv.SSL_CTX),
+        dest,
+        limit=expect,
+        chunk_size=FETCH_CHUNK,
+        too_big="larger than the pinned voice",
+        after=progress,
+    )
     if got != expect:
         raise ValueError("not the pinned voice's size")
 
@@ -2470,8 +2685,7 @@ def _have_file(path, size):
         return False
 
 
-def _fetch_voice(tag):
-    pin = VOICES[tag]
+def _fetch_voice(tag, pin):
     folder = _engine_dir(pin.engine)
     parts = []
     try:
@@ -2501,21 +2715,34 @@ def _fetch_voice(tag):
             _fetch_file(url, part, size)
         for part, final in parts:
             os.replace(part, final)
-        old = installed().get(tag)
+        # What this download replaces: the same model at an older pin, or a
+        # model an earlier release pinned for the tag and this one does not.
+        old = [
+            r
+            for r in installed().values()
+            if r["engine"] == pin.engine
+            and r["tag"] == tag
+            and (r["id"] == pin.id or _pin_by_id(r["id"])[1] is None)
+            and not _is_current(pin, r)
+        ]
         _set_installed(
             pin.engine,
-            tag,
+            pin.id,
             {
                 "id": pin.id,
+                "tag": tag,
                 "revision": pin.revision,
-                "bytes": _bytes(tag),
+                "bytes": _bytes(pin),
                 "files": [name for name, _url, _size in pin.files],
                 "voice": pin.voice,
             },
         )
-        if old and not _is_current(tag, old):
+        if old:
             _stop_workers((pin.engine,))
-            _delete_voice_files(old)
+            for rec in old:
+                if rec["id"] != pin.id:
+                    _set_installed(rec["engine"], rec["id"], None)
+                _delete_voice_files(rec)
         log.info("Voices: %s (%s) installed", tag, pin.id)
         with _lock:
             _download.clear()
@@ -2532,6 +2759,7 @@ def _fetch_voice(tag):
         for part, _final in parts:
             if os.path.exists(part):
                 os.remove(part)
+        announce()  # done, cancelled or failed: every window repaints
 
 
 def _drop_audio(engine, rec):
@@ -2564,38 +2792,56 @@ def _delete_voice_files(rec):
 def remove(tag):
     """Take a downloaded voice away, and its audio with it. The language
     falls back at once to the next engine. False when it was not installed."""
-    rec = installed().get(tag) if isinstance(tag, str) else None
+    rec = _removal(tag)
     if not rec:
         return False
-    _set_installed(rec["engine"], tag, None)
+    _set_installed(rec["engine"], rec["id"], None)
     _stop_workers((rec["engine"],))  # its memory back, and nothing stale
     _delete_voice_files(rec)
     log.info("Voices: %s (%s) removed", loggable(tag), loggable(rec["id"]))
+    announce()
     return True
+
+
+def _removal(key):
+    """The installed record ``key`` names: a model id or voice id exactly, or
+    a tag (its default voice, else the first installed)."""
+    if not isinstance(key, str):
+        return None
+    have = installed()
+    if key in have:
+        return have[key]
+    model = _pin_for(key)[1]
+    if model is not None and model.id in have:
+        return have[model.id]
+    return installed_tag(key, have) if key in VOICES else None
 
 
 # ── what the pages see ────────────────────────────────────────────────────
 
 
-def page_payload():
+def page_payload(picks=None):
     """For the Dictionary, fetched once: what the server can say, and the
-    clearer voices it could fetch for a language that has none yet."""
+    clearer voices it could fetch for a language that has none yet.
+    ``picks``: the requester's voice choices, part of the audio's address."""
     mode, locked = POLICY.mode()
     have = installed()
     langs = can_say()
     offers = {}
-    for tag, pin in VOICES.items():
+    for tag, pins in VOICES.items():
+        pin = pins[0]
         # can_download(tag), the setting read once rather than per voice.
         if mode == outbound.NEVER or not _usable(pin.engine):
             continue
-        if tag in have and not _needs_setup(tag, have[tag]):
+        rec = installed_tag(tag, have)
+        if rec and not _needs_setup(pin, rec):
             continue
         for lang in _pin_langs(tag):
             # A language a downloaded voice already says needs nothing more:
             # which one says it is Manage's choice, not the Dictionary's.
             if (langs.get(lang) or {}).get("engine") not in DOWNLOADED:
                 # The engines first where they are not here: one figure.
-                offers.setdefault(lang, {"tag": tag, "bytes": _offer_bytes(tag)})
+                offers.setdefault(lang, {"tag": tag, "bytes": _offer_bytes(pin)})
     return {
         "langs": langs,
         # Which voices are here, in the address of every word's audio: a
@@ -2603,7 +2849,7 @@ def page_payload():
         # copy of the word in the old voice (Eric, 2026-10-03: English
         # downloaded "but it's still robotic"). Kokoro's carries its
         # speakers, so a new speaker for a language is a new address too.
-        "stamp": _stamp(have),
+        "stamp": _stamp(have, picks),
         "offers": offers,
         "downloading": downloading(),
         "mode": mode,
@@ -2613,26 +2859,52 @@ def page_payload():
     }
 
 
-def _stamp(have):
-    """The voices here and the choices made, as a word's audio address
-    carries them: either changing is a new address."""
-    parts = sorted(_stamp_part(t, r) for t, r in have.items())
+def _stamp(have, picks=None):
+    """The voices here and the choices made (the server's, and ``picks``, the
+    requester's own), as a word's audio address carries them: any changing is
+    a new address."""
+    parts = sorted(_stamp_part(r) for r in have.values())
     parts += sorted("%s=%s" % kv for kv in choices().items())
     parts += sorted("%s:%s" % kv for kv in region_choices().items())
+    if picks:
+        mine = "|".join(sorted("%s=%s" % kv for kv in picks.items()))
+        parts.append("p" + hashlib.sha1(mine.encode("utf-8")).hexdigest()[:8])
     return "-".join(parts) or "none"
 
 
-def _stamp_part(tag, rec):
-    part = "%s.%s" % (tag, rec["id"])
-    if tag == KOKORO_TAG:
-        speakers = ",".join(s for s, _code in KOKORO_LANGS.values())
+def _stamp_part(rec):
+    part = "%s.%s" % (rec["tag"], rec["id"])
+    if rec["tag"] == KOKORO_TAG:
+        speakers = ",".join(sp.key for _code, sps in KOKORO_LANGS.values() for sp in sps)
         part += "." + hashlib.sha1(speakers.encode("utf-8")).hexdigest()[:8]
     return part
 
 
-def _manage_row(tag, rec):
-    pin = VOICES[tag]
-    setup = _needs_setup(tag, rec)
+def _stale(rec):
+    """Whether an installed voice is not the pinned one (a newer pin, or a
+    model no release pins any more)."""
+    pin = _pin_by_id(rec["id"])[1]
+    return pin is None or not _is_current(pin, rec)
+
+
+def _row_rec(tag, pin, have):
+    """The record a tag's default voice's row stands for: its own, else a
+    voice an earlier release pinned for the tag (shown as "newer")."""
+    rec = _rec_of(pin, have)
+    if rec:
+        return rec
+    return next(
+        (
+            r
+            for r in have.values()
+            if r["tag"] == tag and _pin_by_id(r["id"])[1] is None
+        ),
+        None,
+    )
+
+
+def _manage_row(tag, pin, rec):
+    setup = _needs_setup(pin, rec)
     if tag == KOKORO_TAG:
         engine = KOKORO if rec and runtime(KOKORO) else None
     else:
@@ -2641,11 +2913,13 @@ def _manage_row(tag, rec):
     row = {
         "tag": tag,
         "voice": pin.id,
+        "name": pin.name,
+        "accent": pin.accent,
         "kind": pin.engine,
         "bytes": (
             rec.get("bytes", _bytes(pin))
             if rec and not setup
-            else _offer_bytes(tag)
+            else _offer_bytes(pin)
         ),
         "license": pin.license,
         "credit": pin.credit,
@@ -2653,7 +2927,7 @@ def _manage_row(tag, rec):
         "runnable": _usable(pin.engine),
         "installed": bool(rec),
         "needs_setup": setup,
-        "newer": bool(rec) and not _is_current(tag, rec),
+        "newer": bool(rec) and _stale(rec),
         "engine": engine,
     }
     if tag == KOKORO_TAG:
@@ -2700,11 +2974,11 @@ def _lang_row(primary, have, chosen, fetch_ok):
     options = engines_for(primary)
     picked = choose(primary)
     tags = _piper_tags(primary)
-    here = [t for t in tags if t in have]
+    here = [t for t in tags if installed_tag(t, have)]
     offer = None
     if fetch_ok:
-        stale = [t for t in here if not _is_current(t, have[t])]
-        unrunnable = [t for t in here if _needs_setup(t, have[t])]
+        stale = [t for t in here if _stale(installed_tag(t, have))]
+        unrunnable = [t for t in here if _needs_setup(VOICES[t][0], installed_tag(t, have))]
         want = stale or unrunnable or ([] if here else tags)
         if want:
             offer = {
@@ -2726,14 +3000,19 @@ def _lang_row(primary, have, chosen, fetch_ok):
     }
 
 
-def manage_payload():
-    """For Settings > Languages and Voices: the setting, and every pinned
-    voice with its licence and credit, whether its engine is here, and what
-    speaks its language now (piper, kokoro, say or espeak, or none). Kokoro
-    is one row, "langs" its languages. "langs": every language a pinned
-    voice or an engine here says, one row each (_lang_row)."""
+def manage_payload(picks=None):
+    """For Settings > Languages and Voices: the setting, and each tag's
+    default pinned voice with its licence and credit, whether its engine is
+    here, and what speaks its language now (piper, kokoro, say or espeak, or
+    none). Kokoro is one row, "langs" its languages. "langs": every language a
+    pinned voice or an engine here says, one row each (_lang_row). "tags":
+    every voice of every tag, for the picker (_tag_row), with the requester's
+    ``picks``."""
     have = installed()
-    rows = [_manage_row(t, have.get(t)) for t in VOICES]
+    rows = [
+        _manage_row(t, pins[0], _row_rec(t, pins[0], have))
+        for t, pins in VOICES.items()
+    ]
     chosen = choices()
     fetch_ok = _usable(PIPER) and POLICY.mode()[0] != outbound.NEVER
     primaries = {_primary(t) for t in VOICES if t != KOKORO_TAG}
@@ -2746,6 +3025,8 @@ def manage_payload():
         "versions": versions(),
         "voices": rows,
         "langs": langs,
+        "tags": [_tag_row(t, have, picks) for t in picker_tags()],
+        "stamp": _stamp(have, picks),
         "downloading": downloading(),
         # Why no voice can be set up here, when none is here and none is offered.
         "problem": (
@@ -2762,3 +3043,227 @@ def manage_payload():
             "env": bool(os.environ.get(CACHE_DIR_ENV)),
         },
     }
+
+
+# ── a voice per language: what the picker lists, and who picked what ─────
+
+SAMPLES_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "assets", "voice-samples"
+)
+SAMPLE_SUFFIX = ".m4a"
+SAMPLE_URL = "/dictionary/voices/sample/"
+# A person's picks, {tag: voice id} as JSON, in their settings (users.py).
+PICKS_SETTING = "zimi_voice_picks"
+VOICES_TOPIC = "voices"
+
+
+def announce(owner=None, by=None):
+    """The voices changed for ``owner`` (None: every window): a pick, a
+    download or removal, a setting."""
+    from zimi import changes
+
+    changes.announce(VOICES_TOPIC, owner, by)
+
+
+def sample_name(vid):
+    """The file name of a voice's clip: its id, without the colon a Windows
+    file name cannot hold."""
+    return vid.replace(":", "_") + SAMPLE_SUFFIX
+
+
+def clip_voice_ids():
+    """The id of every voice that has a clip: each pinned Piper voice and
+    each Kokoro speaker. System voices are the device's own and have none."""
+    ids = [
+        voice_id(pin.engine, pin.id)
+        for tag, pins in VOICES.items()
+        if tag != KOKORO_TAG
+        for pin in pins
+    ]
+    ids += [voice_id(KOKORO, key) for key in _KOKORO_SPEAKER_TAG]
+    return ids
+
+
+# The pinned voices are fixed for a release: one set, looked up per row.
+_CLIP_VOICE_IDS = frozenset(clip_voice_ids())
+
+
+def sample_file(vid):
+    """The clip's path for an offered voice id with a clip on disk, else
+    None. Only ids this release offers get a path: the name never reaches
+    the file system otherwise."""
+    if not isinstance(vid, str) or vid not in _CLIP_VOICE_IDS:
+        return None
+    path = os.path.join(SAMPLES_DIR, sample_name(vid))
+    return path if os.path.isfile(path) else None
+
+
+def picker_tags():
+    """The tags the picker lists: every pinned voice's and Kokoro's, then a
+    language only a System voice says (under its language)."""
+    tags = {t for t in VOICES if t != KOKORO_TAG} | set(KOKORO_LANGS)
+    pinned = {_primary(t) for t in tags}
+    tags |= {p for p in _say_voices() if p not in pinned}
+    return sorted(tags)
+
+
+def _say_rows(tag):
+    """The System voices that say ``tag`` (the one of its region, or every
+    one of a language that has no tag of its own)."""
+    by_region = _say_voices().get(_primary(tag)) or {}
+    if tag not in VOICES and tag not in KOKORO_LANGS:
+        names = sorted(set(by_region.values()))
+    else:
+        name = by_region.get(_kokoro_region(tag))
+        names = [name] if name else []
+    return [_voice_row(voice_id(SAY, n), n, None, SAY, True, 0) for n in names]
+
+
+def _clip_url(vid):
+    return SAMPLE_URL + vid if sample_file(vid) else None
+
+
+def _voice_row(vid, name, accent, kind, here, size, pin=None):
+    """One voice as the picker lists it; ``pin`` gives a downloaded voice its
+    licence, credit and clip (a System voice has none of them)."""
+    return {
+        "id": vid,
+        "name": name,
+        "accent": accent,
+        "kind": kind,
+        "here": here,
+        "bytes": size,
+        "license": pin.license if pin else "",
+        "credit": pin.credit if pin else "",
+        "credit_required": needs_credit(pin.license) if pin else False,
+        "sample": _clip_url(vid) if pin else None,
+    }
+
+
+def _voice_rows(tag, have):
+    """Every voice of ``tag`` the picker offers: the Clear (Piper) ones, the
+    Natural (Kokoro) ones, then the System ones: [{id, name, accent, kind,
+    here, bytes, license, credit, credit_required, sample}]. ``here``: it
+    would speak now; ``bytes``: what is left to download (the size on disk
+    for one that is here); the Natural speakers share one download."""
+    rows = []
+    for pin in _pins(tag) if tag != KOKORO_TAG else ():
+        rec = _rec_of(pin, have)
+        here = bool(rec and runtime(PIPER))
+        size = rec.get("bytes", _bytes(pin)) if here else _offer_bytes(pin)
+        rows.append(
+            _voice_row(voice_id(PIPER, pin.id), pin.name, pin.accent, PIPER, here, size, pin)
+        )
+    if tag in KOKORO_LANGS:
+        pin = VOICES[KOKORO_TAG][0]
+        rec = _kokoro_rec(have)
+        here = bool(rec and runtime(KOKORO))
+        size = rec.get("bytes", _bytes(pin)) if here else _offer_bytes(pin)
+        for sp in KOKORO_LANGS[tag][1]:
+            rows.append(
+                _voice_row(voice_id(KOKORO, sp.key), sp.name, sp.accent, KOKORO, here, size, pin)
+            )
+    return rows + _say_rows(tag)
+
+
+def _id_of(engine, voice):
+    """A voice id for what choose() returned, or None (espeak has none)."""
+    if engine == PIPER:
+        model = _piper_model(*_split_token(voice))
+        return voice_id(PIPER, model) if model else None
+    if engine == KOKORO:
+        tag, key = _split_token(voice)
+        return voice_id(KOKORO, key or KOKORO_LANGS[tag][1][0].key)
+    return voice_id(SAY, voice) if engine == SAY else None
+
+
+def _tag_row(tag, have, picks):
+    """One tag in the picker: its voices, the person's ``pick`` (None when
+    it names a voice this tag does not offer) and the voice ``saying`` it
+    now."""
+    rows = _voice_rows(tag, have)
+    pick = (picks or {}).get(tag)
+    said = choose(tag, picks=picks)
+    return {
+        "tag": tag,
+        "lang": _primary(tag),
+        "region": tag.split("-", 1)[1].upper() if "-" in tag else "",
+        "voices": rows,
+        "pick": pick if pick in {r["id"] for r in rows} else None,
+        "saying": _id_of(*said) if said else None,
+    }
+
+
+def parse_picks(raw):
+    """{tag: voice id} from a person's stored picks (a JSON object, or its
+    text): the well-formed pairs only, so what the settings store or a page
+    sends is never trusted past this."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    out = {}
+    for tag, vid in raw.items() if isinstance(raw, dict) else ():
+        if len(out) >= _PICKS_MAX:
+            break
+        if (
+            isinstance(tag, str)
+            and _LANG_RE.match(tag)
+            and isinstance(vid, str)
+            and _ID_RE.match(vid)
+        ):
+            out[tag] = vid
+    return out
+
+
+def person_picks(name):
+    """A signed-in person's picks, from their synced settings."""
+    from zimi import users
+
+    ent = users.load_settings(name)["settings"].get(PICKS_SETTING)
+    return parse_picks(ent["v"]) if ent else {}
+
+
+def pick_tag(lang, voice):
+    """The tag a pick of ``voice`` (an id, or None to clear) for ``lang``
+    (a tag, or a language with an accent) is for; None when the picker does
+    not offer that voice for that language."""
+    if not isinstance(lang, str) or not _LANG_RE.match(lang):
+        return None
+    tags = picker_tags()
+    tag = lang if lang in tags else _pick_key(_primary(lang), lang.partition("-")[2])
+    if tag not in tags:
+        return None
+    if voice is not None and voice not in {
+        r["id"] for r in _voice_rows(tag, installed())
+    }:
+        return None
+    return tag
+
+
+def set_pick(name, lang, voice, by=None):
+    """Keep ``name``'s pick of ``voice`` (None clears it) for ``lang`` in
+    their settings, announced to their windows. ``(tag, picks)``; (None,
+    None) when the picker does not offer it, (tag, None) when the settings
+    could not be written."""
+    from zimi import users
+
+    tag = pick_tag(lang, voice)
+    if tag is None:
+        return None, None
+    # The picks are one setting: read, change and write it under the settings store's own (reentrant) lock,
+    # so two windows picking for two languages at once both keep theirs.
+    with users._lock:
+        picks = person_picks(name)
+        if voice is None:
+            picks.pop(tag, None)
+        else:
+            picks[tag] = voice
+        ok, _err, _doc = users.change_settings(
+            name, {PICKS_SETTING: {"v": json.dumps(picks, sort_keys=True)}}, by=by
+        )
+    if not ok:
+        return tag, None
+    announce(name, by)
+    return tag, picks

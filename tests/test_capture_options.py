@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import zimi.crawler as crawler  # noqa: E402
 import zimi.creator as creator  # noqa: E402
-from tests.test_creator_site import (  # noqa: E402,F401
+from tests.kit_creator_site import (  # noqa: E402,F401
     AGENTS,
     BASE,
     HOSTED,

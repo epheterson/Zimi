@@ -1,0 +1,90 @@
+/* ZimiKit's shared rules: the pieces every page that draws on Zimi's tokens uses the same way. One source for the site (inlined
+   by http.py after tokens.css) and the Games ZIM (imported by games.css, copied in at stage time). Colour, size and time come
+   from tokens.css; nothing here declares a value of its own except a layout rule's own numbers. */
+/* The section label: what every list's heading looks like, on Home and in every app (13, strong, caps, the quiet ink).
+   A page's own title (.head h2) is a different thing and stays a title. */
+:is(.cat-heading, .discover-label, .shelf-h h2, .section-h, .sec-h h2, .lang-h h2, .fg-h2) {
+  font-family: inherit; font-size: var(--fs-small); font-weight: var(--fw-strong); line-height: 1.5; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text2);
+}
+/* hscroll:start Every sideways scroller's bar, one rule ("on Macs, the scroll bar usually shows up when
+   you hover over a scrollable area"). A finger swipes and sees no bar. A mouse gets a thin bar that is always there but
+   clear, and takes the thumb's colour on hover: the room is the same either way, so a row never jumps when it shows. A new scroller adds .hscroll, or its name here; one that
+   floats over the 3D scene in a fixed height (.hscroll-none) keeps no bar, as a bar would sit on the picture.
+   The Games ZIM loads this file; the Almanac ZIM carries this block (almanacstage.py). */
+:root { --hs-thumb: var(--text2); }
+@supports (color: color-mix(in srgb, red, blue)) { :root { --hs-thumb: color-mix(in srgb, var(--text2) 60%, transparent); } }
+.hscroll, .pills-row, .lang-pills, .catalog-lang-scroll, .games-row-list, .manage-tabs, .voice-default,
+  .discover-scroll, .chips, .strip, .trail, .am-ev, .ap-row, .tb-tabs, .tk-seg, .tb-eq-m, .alm-tiles, .sh-nav, .ar-daily .ar-games, .ar-featured .ar-games, .ar-world .ar-games, .ar-table, .rc-trail,
+  .hscroll-none, .ae-chips, .ae-go-pills, .as-strip, #ae-views { scrollbar-width: none; }
+.hscroll::-webkit-scrollbar, .pills-row::-webkit-scrollbar, .lang-pills::-webkit-scrollbar,
+  .catalog-lang-scroll::-webkit-scrollbar, .games-row-list::-webkit-scrollbar,
+  .manage-tabs::-webkit-scrollbar, .voice-default::-webkit-scrollbar, .discover-scroll::-webkit-scrollbar,
+  .chips::-webkit-scrollbar, .strip::-webkit-scrollbar, .trail::-webkit-scrollbar, .am-ev::-webkit-scrollbar,
+  .ap-row::-webkit-scrollbar, .tb-tabs::-webkit-scrollbar, .tk-seg::-webkit-scrollbar,
+  .tb-eq-m::-webkit-scrollbar, .alm-tiles::-webkit-scrollbar, .sh-nav::-webkit-scrollbar, .ar-daily .ar-games::-webkit-scrollbar, .ar-featured .ar-games::-webkit-scrollbar, .ar-world .ar-games::-webkit-scrollbar, .ar-table::-webkit-scrollbar, .rc-trail::-webkit-scrollbar, .hscroll-none::-webkit-scrollbar,
+  .ae-chips::-webkit-scrollbar, .ae-go-pills::-webkit-scrollbar, .as-strip::-webkit-scrollbar,
+  #ae-views::-webkit-scrollbar { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  /* Chrome and Safari: a ::-webkit-scrollbar of our own is a classic bar, drawn even where the system's bars are overlays
+     (macOS), and always there, so it never changes the row's height. The standard properties go back to auto here: once
+     either is set, Chrome ignores ::-webkit-scrollbar. The thumb reads its colour from a property of the row, set on
+     hover: Chrome does not repaint a thumb styled by row:hover::-webkit-scrollbar-thumb, but it does when the row's own
+     style changes. */
+  .hscroll, .pills-row, .lang-pills, .catalog-lang-scroll, .games-row-list, .manage-tabs, .voice-default,
+    .discover-scroll, .chips, .strip, .trail, .am-ev, .ap-row, .tb-tabs, .tk-seg, .tb-eq-m, .alm-tiles, .sh-nav, .ar-daily .ar-games, .ar-featured .ar-games, .ar-world .ar-games, .ar-table, .rc-trail { scrollbar-width: auto; scrollbar-color: auto; --hs-now: transparent; }
+  .hscroll:hover, .pills-row:hover, .lang-pills:hover, .catalog-lang-scroll:hover, .games-row-list:hover,
+    .manage-tabs:hover, .voice-default:hover, .discover-scroll:hover, .chips:hover, .strip:hover,
+    .trail:hover, .am-ev:hover, .ap-row:hover, .tb-tabs:hover, .tk-seg:hover, .tb-eq-m:hover,
+    .alm-tiles:hover, .sh-nav:hover, .ar-daily .ar-games:hover, .ar-featured .ar-games:hover, .ar-world .ar-games:hover, .ar-table:hover, .rc-trail:hover { --hs-now: var(--hs-thumb); }
+  .hscroll::-webkit-scrollbar, .pills-row::-webkit-scrollbar, .lang-pills::-webkit-scrollbar,
+    .catalog-lang-scroll::-webkit-scrollbar, .games-row-list::-webkit-scrollbar,
+    .manage-tabs::-webkit-scrollbar, .voice-default::-webkit-scrollbar, .discover-scroll::-webkit-scrollbar,
+    .chips::-webkit-scrollbar, .strip::-webkit-scrollbar, .trail::-webkit-scrollbar,
+    .am-ev::-webkit-scrollbar, .ap-row::-webkit-scrollbar, .tb-tabs::-webkit-scrollbar,
+    .tk-seg::-webkit-scrollbar, .tb-eq-m::-webkit-scrollbar, .alm-tiles::-webkit-scrollbar, .sh-nav::-webkit-scrollbar, .ar-daily .ar-games::-webkit-scrollbar, .ar-featured .ar-games::-webkit-scrollbar, .ar-world .ar-games::-webkit-scrollbar, .ar-table::-webkit-scrollbar, .rc-trail::-webkit-scrollbar { display: block; width: 6px; height: 6px; background: transparent; }
+  .hscroll::-webkit-scrollbar-thumb, .pills-row::-webkit-scrollbar-thumb, .lang-pills::-webkit-scrollbar-thumb,
+    .catalog-lang-scroll::-webkit-scrollbar-thumb, .games-row-list::-webkit-scrollbar-thumb,
+    .manage-tabs::-webkit-scrollbar-thumb, .voice-default::-webkit-scrollbar-thumb,
+    .discover-scroll::-webkit-scrollbar-thumb, .chips::-webkit-scrollbar-thumb,
+    .strip::-webkit-scrollbar-thumb, .trail::-webkit-scrollbar-thumb, .am-ev::-webkit-scrollbar-thumb,
+    .ap-row::-webkit-scrollbar-thumb, .tb-tabs::-webkit-scrollbar-thumb, .tk-seg::-webkit-scrollbar-thumb,
+    .tb-eq-m::-webkit-scrollbar-thumb, .alm-tiles::-webkit-scrollbar-thumb, .sh-nav::-webkit-scrollbar-thumb, .ar-daily .ar-games::-webkit-scrollbar-thumb, .ar-featured .ar-games::-webkit-scrollbar-thumb, .ar-world .ar-games::-webkit-scrollbar-thumb, .ar-table::-webkit-scrollbar-thumb, .rc-trail::-webkit-scrollbar-thumb { background: var(--hs-now); border-radius: 3px; }
+  /* Firefox, which has no ::-webkit-scrollbar: the standard thin bar, clear until hover. */
+  @supports not selector(::-webkit-scrollbar) {
+    .hscroll, .pills-row, .lang-pills, .catalog-lang-scroll, .games-row-list, .manage-tabs, .voice-default,
+      .discover-scroll, .chips, .strip, .trail, .am-ev, .ap-row, .tb-tabs, .tk-seg, .tb-eq-m, .alm-tiles, .sh-nav, .ar-daily .ar-games, .ar-featured .ar-games, .ar-world .ar-games, .ar-table, .rc-trail { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+    .hscroll:hover, .pills-row:hover, .lang-pills:hover, .catalog-lang-scroll:hover, .games-row-list:hover,
+      .manage-tabs:hover, .voice-default:hover, .discover-scroll:hover, .chips:hover, .strip:hover,
+      .trail:hover, .am-ev:hover, .ap-row:hover, .tb-tabs:hover, .tk-seg:hover, .tb-eq-m:hover,
+      .alm-tiles:hover, .sh-nav:hover, .ar-daily .ar-games:hover, .ar-featured .ar-games:hover, .ar-world .ar-games:hover, .ar-table:hover, .rc-trail:hover { scrollbar-color: var(--hs-thumb) transparent; }
+  }
+}
+/* hscroll:end */
+/* Grids of things to pick, one layout wherever a person picks among things (Home's library and apps today; written for the
+   Games shelf, Bookshelf and ZimiTube to take as they are). .pick-grid: cards that keep a card's width (--pick-card) and
+   are never stretched past it by much: as many as fit, so 1 on a phone, 2 at 820, 3 at 1280 and 4 at --pick-max, where
+   the page stops. .pick-tiles: launcher tiles, one size on every screen (a rounded
+   icon square over a one-word name), packed from the start edge at one gap and never stretched to fill the row.
+   A tile is .pick-tile > .pick-ic + .pick-name, drawn as a tile only inside .pick-tiles (the same markup is a row elsewhere). Reading views, Settings and forms keep their own widths. */
+.pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--pick-card)), 1fr)); }
+.pick-tiles { display: grid; grid-template-columns: repeat(auto-fill, var(--pick-tile)); gap: var(--sp-4) var(--pick-gap); justify-content: start; }
+.pick-tiles .pick-tile { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); min-width: 0; width: var(--pick-tile); text-align: center; }
+.pick-tiles .pick-ic { width: var(--pick-icon); height: var(--pick-icon); flex: none; border-radius: var(--r-sheet); display: flex; align-items: center; justify-content: center; }
+.pick-tiles .pick-name { max-width: 100%; font-size: var(--fs-small); font-weight: var(--fw-regular); line-height: 1.35; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Reduced motion, once, for every page that loads the kit: slide, scale, spin and shake stop. A page that keeps its own
+   animation setting (the Games' data-anim) answers for itself; data-motion="full" is a person choosing to see motion. */
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]):not([data-anim]) *, html:not([data-motion="full"]):not([data-anim]) *::before,
+  html:not([data-motion="full"]):not([data-anim]) *::after {
+    animation-duration: 0.001ms !important; animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important; scroll-behavior: auto !important;
+  }
+}
+/* Focus: a 2px ring at a 2px offset on everything that has no ring of its own. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* A control drawn smaller than a finger keeps a finger's hit area: a transparent 44px box over it on a coarse pointer. The
+   row it sits in leaves the extra 8px above and below, so neighbours' hit areas never overlap. */
+.zk-hit { position: relative; }
+@media (pointer: coarse) {
+  .zk-hit::after { content: ""; position: absolute; inset-block: min(0px, calc((100% - var(--target)) / 2)); inset-inline: min(0px, calc((100% - var(--target)) / 2)); }
+}

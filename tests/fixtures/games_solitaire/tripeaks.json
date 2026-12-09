@@ -8,7 +8,7 @@
    "stat": "0:00",
    "state": "a209378e",
    "sub": "",
-   "table": "fb7bb6ee",
+   "table": "550073e",
    "undoOff": true,
    "watch": "",
    "won": false
@@ -21,7 +21,7 @@
    "stat": "0:01",
    "state": "d00114ab",
    "sub": "",
-   "table": "2434bc7c",
+   "table": "23105164",
    "undoOff": false,
    "watch": "",
    "won": false
@@ -34,7 +34,7 @@
    "stat": "0:02",
    "state": "befb403d",
    "sub": "",
-   "table": "ecb779e3",
+   "table": "71bd95ac",
    "undoOff": false,
    "watch": "",
    "won": false
@@ -47,7 +47,7 @@
    "stat": "0:06",
    "state": "caeffbc",
    "sub": "",
-   "table": "f17b47ce",
+   "table": "9a2c14cf",
    "undoOff": false,
    "watch": "",
    "won": false
@@ -60,7 +60,7 @@
    "stat": "0:06",
    "state": "958ee16c",
    "sub": "",
-   "table": "3addfbe8",
+   "table": "1ec6bd75",
    "undoOff": false,
    "watch": "",
    "won": false
@@ -73,7 +73,7 @@
    "stat": "0:06",
    "state": "caeffbc",
    "sub": "",
-   "table": "69c5a144",
+   "table": "aaaf7cf1",
    "undoOff": false,
    "watch": "",
    "won": false
@@ -86,7 +86,7 @@
    "stat": "0:00",
    "state": "8dc3b94",
    "sub": "",
-   "table": "4c9b4d51",
+   "table": "64d3c5c7",
    "undoOff": false,
    "watch": "",
    "won": false
@@ -99,7 +99,7 @@
    "stat": "0:00",
    "state": "3f4fa64c",
    "sub": "",
-   "table": "b7e59940",
+   "table": "fddefc0c",
    "undoOff": true,
    "watch": "",
    "won": false
@@ -112,7 +112,7 @@
    "stat": "0:00",
    "state": "70b32b0f",
    "sub": "",
-   "table": "4c80bcca",
+   "table": "bb1def0e",
    "undoOff": true,
    "watch": "",
    "won": true
@@ -125,7 +125,7 @@
    "stat": "0:00",
    "state": "70b32b0f",
    "sub": "",
-   "table": "4c80bcca",
+   "table": "bb1def0e",
    "undoOff": true,
    "watch": "",
    "won": true
@@ -134,11 +134,11 @@
    "fact": "",
    "label": "shell new game",
    "moves": 0,
-   "sheet": "TriPeaksNew gameSettingsHow to playHistoryStatsAbout this gameZimi \u00b7 Powered by Kiwix",
+   "sheet": "TriPeaksNew gameSettingsHow to playWatch and learnHistoryStatsAbout this gameZimi \u00b7 Powered by Kiwix",
    "stat": "0:00",
-   "state": "89683c36",
+   "state": "8b03fe36",
    "sub": "",
-   "table": "bc216f0f",
+   "table": "50391ba9",
    "undoOff": true,
    "watch": "",
    "won": false
@@ -148,5 +148,5 @@
  "hseed": 47,
  "plays": "tap:37>waste tap:51>waste tap:0>waste tap:25>waste stray:20 stock drag:34>waste tap:35>waste tap:23>waste tap:24>waste stock stock tap:6>waste tap:5>waste tap:45>waste tap:46>waste stock stray:17 stock stray:19 tap:27>waste drag:41>waste tap:42>waste stock drag:28>waste drag:16>waste stock drag:1>waste stray:22 stock drag:29>waste stock stock tap:20>waste stock stray:18 stray:20 tap:22>waste stock stock drag:17>waste drag:18>waste tap:19>waste stock stray:19 drag:50>waste stock stock stock stock stock stray:30 stray:11 stock stock drag:13>waste stock stock stock stock stock stray:19 stock stock tap:1>waste stray:25 tap:15>waste tap:16>waste drag:17>waste tap:39>waste",
  "seed": 36,
- "trace": "07fa7f6772a920697a30b99b07c7a88f78c6fa2c676560eda5aa1fe2c57ce1afb26087653661bad7d7cbf10b2df3c0396b77f4137e9241bbd7f3a4d894edc9287a0f9332a24ade00b5caa08d29401ceda9ae024ef607a4ca303cb57a5a308f0d2e0d1a27af19dffb1c57ce296075428082ca00452be54d76e4c05e382c2fd4ca0006e1739cf2e91898b7c828c79413ada5d52440afc83154337dce80f246ee1904953ec8b17b9e8719b907c61c5684eff4f75e878dd1b7d762a161970c91e361589618b04691fb94dea83be741ee42cea16eb00717a619fe4af372cf589cbbb37432e1f7c11f14248e8890bac1855bae284adc0e3bd67abcd66ef04ce6450dd2bcd8b22c0686a9f2d9ea6d64b1852552be9fda23025a5ad0870ad94bf121e572037970c5cd7f1c3e0045ac1dcce4e177b0f6f46765c8b44670f631148442ac86877bf099546c3371f8810e227c1c3b0d2a9a78090653a5fd"
+ "trace": "a668405626daf31b83cf8c6c38b5289a851e7c88a257b65ae567b08361b44cbb3867bcd0b6646d6304b02da45b36932ee17fefb856a4b85517176fdcd8a7eb6afc2c1e654edd40f1a742740b4d9c1dc6390a39db1259150a0c8c1c17160f815fffbe754f2d38490e96b34694c7a9aa404e657a402b8e180c5f71eb3e67feded2c58e4db90b6d323239d88bba364be3e927ce0a924a49322914c92063c8aabac24d9cb25d5409881ea19f6a42873034982d57cd170a4927ad924500563316c16c8e51154b020ce1a5acc773c6feb76134ab11ed4e79d909d48840dc4dcf44eca4efdbe9ce14156b78b0ac512fed4211f71a30e59fd5877537bb23641fe4dc9c1638587fddc20d636824472e441614ce6a85dcdd7e5db686c92690bd9804f73a63bb4dfa4871b3f6fc2f328a5fc6a19a09a138f79b30461dde2cdfd2f6f430aa7b0ff0f00ccff493bc5c2b90b9d89a6502b25122256fb30378"
 }

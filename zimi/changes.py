@@ -19,7 +19,11 @@ import threading
 # "saved" (its saved store, users.sync_user_data), each an account's own;
 # "library" (a ZIM added, removed or replaced, server._set_listing), every
 # window's (announced for owner None).
-TOPICS = ("settings", "saved", "library", "debuglog")  # "debuglog": the server's debug log switched, every window's (debuglog.py)
+# "voices": a person's voice pick (their account's), and a voice downloaded,
+# removed or a voice setting changed (every window's, voices.py).
+TOPICS = ("settings", "saved", "library", "debuglog", "voices")  # "debuglog": the server's debug log switched, every window's (debuglog.py)
+# What a window with no account hears: the server-wide topics.
+SERVER_WIDE = ("library", "voices")
 _LOG_MAX = 256  # announcements kept for a stream that was busy writing
 
 # This run of the server: a window's place in the log ("<boot>.<seq>") from
@@ -72,7 +76,7 @@ def wait_marked(after, owner, timeout):
         if latest == after:
             return latest, []
         if not _log or _log[0][0] > after + 1:
-            mine = TOPICS if owner else ("library",)
+            mine = TOPICS if owner else SERVER_WIDE
             out = [(after, {"topic": t, "by": None}) for t in mine]
             out[-1] = (latest, out[-1][1])
             return latest, out

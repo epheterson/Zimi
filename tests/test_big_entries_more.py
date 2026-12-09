@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from libzim.writer import Creator  # noqa: E402
 
 from conftest_zim import split_fixture_zim  # noqa: E402
-from test_big_entries import _Doc, big_pdf  # noqa: E402
+from tests.kit_big_entries import _Doc, big_pdf  # noqa: E402
 import zimi.server as server  # noqa: E402
 from zimi import epub  # noqa: E402
 

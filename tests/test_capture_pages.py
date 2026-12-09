@@ -23,8 +23,8 @@ import zimi.crawler as crawler  # noqa: E402
 import zimi.creator as creator  # noqa: E402
 import zimi.manage as manage  # noqa: E402
 from libzim.reader import Archive  # noqa: E402
-from tests.test_capture_defaults import _cli, _store, data_dir  # noqa: E402,F401
-from tests.test_capture_round2 import (  # noqa: E402,F401
+from tests.kit_capture_defaults import _cli, _store, data_dir  # noqa: E402,F401
+from tests.kit_capture_round2 import (  # noqa: E402,F401
     HEADER,
     MEDIA,
     OTHER,
@@ -33,7 +33,7 @@ from tests.test_capture_round2 import (  # noqa: E402,F401
     _kept,
     needs_browser,
 )
-from tests.test_creator_site import (  # noqa: E402,F401
+from tests.kit_creator_site import (  # noqa: E402,F401
     AGENTS,
     BASE,
     COOKIES,

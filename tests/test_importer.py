@@ -52,6 +52,7 @@ def _fake_sidecar(data_dir):
     os.makedirs(os.path.dirname(exe))
     with open(exe, "w") as f:
         f.write("#!/bin/sh\n")
+    open(importer._venv_bin(venv, "python"), "w").close()
     with open(os.path.join(venv, ".zimi-sidecar.json"), "w") as f:
         json.dump({"warc2zim": "2.3.1", "python": "3.14"}, f)
     return venv, exe
@@ -111,6 +112,34 @@ def test_partial_install_reads_as_not_installed(data_dir):
     os.makedirs(os.path.dirname(exe))
     open(exe, "w").close()  # script present, marker missing → half-install
     assert importer.sidecar_status()["installed"] is False
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a venv's python is a symlink on POSIX")
+def test_a_sidecar_whose_python_is_gone_reads_as_not_installed(data_dir, tmp_path):
+    """A container replaced on update loses the Python uv fetched into its home; the venv in the data folder
+    survives with its python link dangling, and running warc2zim fails with "No such file or directory"."""
+    venv, _exe = _fake_sidecar(data_dir)
+    py = importer._venv_bin(venv, "python")
+    os.remove(py)
+    os.symlink(str(tmp_path / "gone" / "python3.14"), py)
+    assert importer.sidecar_status()["installed"] is False
+
+
+def test_uv_keeps_the_python_it_fetches_in_the_data_folder(data_dir):
+    venv = importer.sidecar_dir()
+    envs = []
+
+    def run(cmd, sink, env=None):
+        envs.append(env)
+        return 0
+
+    importer.build_venv(venv, "3.14", ["warc2zim"], venv + "/never", lambda _l: None, run=run, uv="/x/uv")
+    want = os.path.join(os.path.dirname(venv), importer.UV_PYTHON_DIRNAME)
+    assert [e["UV_PYTHON_INSTALL_DIR"] for e in envs] == [want, want]
+    assert want.startswith(str(data_dir))
+    # uv's cache is not left to a home a container may not let it write (Docker's is /), and goes with the build.
+    caches = {e["UV_CACHE_DIR"] for e in envs}
+    assert len(caches) == 1 and not os.path.exists(caches.pop())
 
 
 # ── venv management ─────────────────────────────────────────────────────────

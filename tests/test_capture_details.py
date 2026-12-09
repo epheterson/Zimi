@@ -21,9 +21,9 @@ import zimi.creator as creator  # noqa: E402
 import zimi.manage as manage  # noqa: E402
 import zimi.server as _srv  # noqa: E402
 from libzim.reader import Archive  # noqa: E402
-from tests.test_capture_defaults import _cli, _store, data_dir  # noqa: E402,F401
-from tests.test_create_routes import clean_job  # noqa: E402,F401
-from tests.test_creator_site import (  # noqa: E402,F401
+from tests.kit_capture_defaults import _cli, _store, data_dir  # noqa: E402,F401
+from tests.kit_create_routes import clean_job  # noqa: E402,F401
+from tests.kit_creator_site import (  # noqa: E402,F401
     BASE,
     COOKIES,
     HOSTED,
@@ -38,14 +38,11 @@ from tests.test_creator_site import (  # noqa: E402,F401
     fixture_server,
     zimit_docker,
 )
+from tests.kit_capture_details import MANY_TAGS, SITE, _meta  # noqa: E402,F401
 
-MANY_TAGS = ";".join(f"t{i}" for i in range(31))
 SESSION = "sessionid-4f9c1e7a6b"
-SITE = {"mode": "site", "source": "https://www.example.org/docs/"}
 
 
-def _meta(path, key):
-    return bytes(Archive(path).get_metadata(key)).decode("utf-8")
 
 
 # ── the table ───────────────────────────────────────────────────────────────

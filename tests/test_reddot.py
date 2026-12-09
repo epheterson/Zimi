@@ -13,30 +13,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.server as srv  # noqa: E402
 from arcticzim_fixture import LISTING, POST, SUBS  # noqa: E402
-from zimi import reddot  # noqa: E402
+from zimi import importer, reddot  # noqa: E402
 from zimi.creator import CreateError  # noqa: E402
-
-FILES = {
-    "subreddits/": SUBS.encode(),
-    "r/kiwix/top_page_1/": LISTING.encode(),
-    "r/kiwix/top_page_2": LISTING.replace("abc12", "zzz99").encode(),
-    "r/kiwix/new_page_1/": LISTING.replace("42", "1").encode(),
-    "r/kiwix/abc12/": POST.encode(),
-}
+from tests.kit_reddot import FILES, _library  # noqa: E402,F401
 
 
-def _library(tmp_path, monkeypatch, zims):
-    from conftest_zim import build_fixture_zim
 
-    zdir = tmp_path / "zims"
-    zdir.mkdir()
-    for filename, metadata, files in zims:
-        build_fixture_zim(str(zdir / filename), metadata, files=files)
-    monkeypatch.setattr(srv, "ZIM_DIR", str(zdir))
-    monkeypatch.setattr(srv, "ZIMI_DATA_DIR", str(tmp_path / "data"))
-    os.makedirs(str(tmp_path / "data"), exist_ok=True)
-    reddot._reset_for_tests()
-    srv.load_cache(force=True)
 
 
 # ── names ──────────────────────────────────────────────────────────────────
@@ -504,6 +486,7 @@ def test_a_sidecar_from_before_the_sqlalchemy_pin_is_reinstalled(tmp_path, monke
     exe = reddot._exe()
     os.makedirs(os.path.dirname(exe), exist_ok=True)
     open(exe, "w").close()
+    open(importer._venv_bin(venv, "python"), "w").close()  # python.exe on Windows
     with open(os.path.join(venv, reddot._MARKER), "w") as f:
         f.write('{"tool": "arcticzim"}\n')  # what 1.10.2 wrote
     assert reddot.sidecar_status()["installed"] and not reddot.sidecar_status()["current"]

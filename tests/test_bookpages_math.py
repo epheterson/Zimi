@@ -29,7 +29,7 @@ sys.path.insert(
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import books_sources_fixture as fx  # noqa: E402
-from test_books_sources import _fetch, _libretexts, shelf_lib  # noqa: E402,F401
+from tests.kit_books_sources import _fetch, _libretexts, shelf_lib  # noqa: E402,F401
 
 BOOK = "Bookshelves/Probability_Theory/Probability_Mathematical_Statistics_and_Stochastic_Processes_(Siegrist)"
 ROOT = "_zimi_book_/index/page_10114"
@@ -339,7 +339,7 @@ def _wiki_formula(kind, tex, svg):
 
 def wikibook():
     """sv Wikibooks with a book whose chapters have formulas."""
-    from test_books_sources import MWOFFLINER
+    from tests.kit_books_sources import MWOFFLINER
 
     chapters = ("Trianglar", "Cirklar", "Ytor")
     entries = {

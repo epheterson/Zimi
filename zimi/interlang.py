@@ -7,6 +7,7 @@ Dependencies: imports from zimi.server for core state (locks, pools, config).
 """
 
 import hashlib
+import json
 import logging
 import os
 import random as _random
@@ -598,6 +599,31 @@ def _almanac_cache_store(key, result):
         _almanac_resolve_cache[key] = dict(result)
 
 
+# The English Wikipedia title of each Q-ID the 3D view links by beyond the curated set (its landmarks and the things
+# sent away: scripts/build_qid_titles.py). A card asks with the Q-ID alone; on a Wikipedia with no Q-ID index this
+# title is how its article is still found. Read once, on the first batch that needs it; absent (a package without
+# the file) means no fallback for those Q-IDs, as before.
+_ALMANAC_VIEW_TITLES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "almanac-qid-titles.json")
+_almanac_view_titles = None
+_almanac_view_titles_lock = threading.Lock()
+
+
+def _almanac_known_titles():
+    """{qid: English title} for the 3D view's own Q-IDs (empty when the file is missing or unreadable)."""
+    global _almanac_view_titles
+    if _almanac_view_titles is None:
+        with _almanac_view_titles_lock:
+            if _almanac_view_titles is None:
+                try:
+                    with open(_ALMANAC_VIEW_TITLES_PATH, encoding="utf-8") as f:
+                        got = json.load(f).get("titles") or {}
+                    _almanac_view_titles = got if isinstance(got, dict) else {}
+                except (OSError, ValueError, AttributeError) as e:
+                    log.debug("almanac view titles unreadable: %s", loggable(e))
+                    _almanac_view_titles = {}
+    return _almanac_view_titles
+
+
 def _almanac_title_from_path(path):
     """Derive a human title from a ZIM article path.
 
@@ -656,7 +682,8 @@ def resolve_almanac_qids(qids, langs=None, titles=None):
           connections and SQLite serializes internally), so it needs neither
           libzim nor _zim_lock and stays fast for a ~250-Q-ID batch.
       (b) EXACT-TITLE fallback for Q-IDs (a) missed, using the curated English
-          title supplied in `titles`: in a Wikipedia ZIM a title maps
+          title supplied in `titles`, else the 3D view's own title for that
+          Q-ID (_almanac_known_titles): in a Wikipedia ZIM a title maps
           deterministically to the entry path, so a direct get_entry_by_path
           (with redirect resolution) resolves it with no index. English-family
           candidates only — the strict-language rule stays. This touches libzim,
@@ -710,8 +737,8 @@ def resolve_almanac_qids(qids, langs=None, titles=None):
                 }
                 found = True
                 break
-        if not found and titles:
-            t = titles.get(q)
+        if not found:
+            t = (titles or {}).get(q) or _almanac_known_titles().get(q)
             if isinstance(t, str) and t.strip():
                 misses.append((q, t.strip()))
     if misses:
@@ -1428,9 +1455,7 @@ def get_article_languages(zim_name, article_path, qid=_QID_UNKNOWN):
         return {"languages": []}
 
     # Determine the source ZIM's project type and language
-    src_info = next(
-        (z for z in (_srv._zim_list_cache or []) if z.get("name") == zim_name), None
-    )
+    src_info = _srv.zim_record(zim_name)
     src_lang = src_info.get("language", "en") if src_info else "en"
 
     zim_list = _srv._zim_list_cache or []

@@ -133,6 +133,8 @@ SOURCES = {
     "satellites": ("satellites",),
     # The satellite catalogue: the same "Satellite data from the internet" setting.
     "satcatalog": ("satellites",),
+    # The shared fetch both of them refresh through.
+    "snapcache": ("satellites",),
     "almanachd": ("almanac_hd",),
     "voices": ("voices",),
     # Add-ons: the browser, SingleFile, video and warc2zim, fetched once into the data folder.
@@ -240,7 +242,7 @@ def inventory():
         },
         {
             "id": "streetzim",
-            "hosts": ["archive.org"],
+            "hosts": ["archive.org", "streetzim.web.app"],
             "state": asked(),
             "control": "offline",
         },

@@ -32,11 +32,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fieldguide_fixture as fx  # noqa: E402
 import zimi.server as srv  # noqa: E402
 from zimi import fieldguide as fg  # noqa: E402
+from tests.kit_fieldguide import AMBIGUOUS, CHOKING_WORDS, LANGS, NOT_ABOUT_HELP, SENTENCES, TYPED  # noqa: E402,F401
 
 FIXTURES = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "fixtures", "fieldguide"
 )
-LANGS = ("en", "es", "fr", "de", "pt", "ru", "ar", "he", "hi", "zh")
 # What a source's text layer gives and a quote does not: bullet glyphs, the
 # whitespace of wrapped lines, hyphens (a word split at a line end).
 _GLYPHS = ""
@@ -353,113 +353,6 @@ def test_no_authored_instruction_in_the_data():
 
 # ── what is typed ───────────────────────────────────────────────────────────
 
-TYPED = {
-    "bleeding": {
-        "en": [
-            "bleeding",
-            "tourniquet",
-            "how to stop bleeding",
-            "Stop Bleeding!",
-            "my friend is bleeding",
-            "blood",
-        ],
-        "fr": ["saignement", "il saigne"],
-        "de": ["blutung", "blutet"],
-        "es": ["sangrando", "sangrado"],
-        "ru": ["кровотечение"],
-        "ar": ["ينزف"],
-        "zh": ["止血"],
-    },
-    "water": {
-        "en": ["drinking water", "purify water", "boil water", "thirsty"],
-        "es": ["agua potable", "purificar agua"],
-        "de": ["wasser abkochen", "trinkwasser"],
-        "ru": ["питьевая вода"],
-        "zh": ["饮用水"],
-    },
-    "lost": {
-        "en": [
-            "i am lost",
-            "i'm lost",
-            "which way is south",
-            "which way is north",
-            "no gps",
-        ],
-        "es": ["estoy perdido"],
-        "zh": ["迷路", "我迷路了"],
-    },
-    "cold": {
-        "en": ["hypothermia", "frostbite", "he has hypothermia"],
-        "es": ["hipotermia"],
-        "de": ["unterkühlung"],
-        "zh": ["低温症"],
-    },
-    "heat": {
-        "en": ["heat stroke", "dehydration"],
-        "es": ["golpe de calor"],
-        "de": ["hitzschlag"],
-    },
-    "not_breathing": {
-        "en": ["cpr", "not breathing", "he is not breathing", "she stopped breathing"],
-        "es": ["reanimación", "no respira"],
-    },
-    "heart_attack": {
-        "en": ["heart attack", "chest pain", "i think i am having a heart attack"],
-        "es": ["infarto"],
-        "de": ["herzinfarkt"],
-    },
-    "burns": {
-        "en": ["scald", "clothes on fire", "my clothes are on fire"],
-        "es": ["quemadura"],
-        "fr": ["brûlure"],
-    },
-    "shock": {
-        "en": ["going into shock", "signs of shock"],
-        "es": ["estado de choque"],
-        "fr": ["état de choc"],
-    },
-    "recovery_position": {
-        "en": ["unconscious", "recovery position", "he passed out"],
-        "de": ["bewusstlos"],
-    },
-    "emergency_call": {"en": ["call 911", "what to tell 911", "how to call 911"]},
-    "broken_bone": {
-        "en": ["broken leg", "broken arm", "how to splint"],
-        "de": ["beinbruch"],
-    },
-    "bites": {
-        "en": ["snake bite", "bee sting", "bitten by a snake"],
-        "de": ["schlangenbiss"],
-    },
-    "allergic": {"en": ["allergic reaction", "anaphylaxis", "epipen"]},
-    "poison": {
-        "en": ["poisoning", "poison control", "my child swallowed bleach"],
-        "de": ["vergiftung"],
-    },
-    "carbon_monoxide": {
-        "en": ["carbon monoxide", "co poisoning", "carbon monoxide detector"]
-    },
-    "shelter": {"en": ["build a shelter", "make a fire", "stay warm"]},
-    "food": {"en": ["preserve food", "hungry", "food safety"]},
-    "signal": {"en": ["signal for help", "sos", "distress signal"]},
-    "flood": {
-        "en": ["flood", "flash flood", "water rising", "the water is rising"],
-        "es": ["inundación"],
-        "de": ["hochwasser"],
-    },
-    "earthquake": {
-        "en": ["earthquake", "aftershock"],
-        "es": ["terremoto"],
-        "zh": ["地震"],
-    },
-    "wildfire": {"en": ["wildfire", "forest fire"], "es": ["incendio forestal"]},
-    "storm": {"en": ["tornado", "hurricane", "thunderstorm"], "fr": ["ouragan"]},
-    "power_out": {
-        "en": ["power outage", "blackout", "no power"],
-        "de": ["stromausfall"],
-        "es": ["apagón"],
-    },
-}
 
 
 @pytest.mark.parametrize("sid", sorted(TYPED))
@@ -470,20 +363,6 @@ def test_typed_words_name_their_situation(sid):
             assert fg.lookup(text, lang)[1] == "card", (lang, text)
 
 
-# A bare word that could be about anything is a small link, never the card.
-AMBIGUOUS = {
-    "water": "water",
-    "signal": "signal",
-    "storm": "storm",
-    "food": "food",
-    "fire": "wildfire",
-    "generator": "power_out",
-    "shock": "shock",
-    "cold": "cold",
-    "burn": "burns",
-    "lost": "lost",
-    "shelter": "shelter",
-}
 
 
 # A parent types "baby": the infant passage leads, never the adult's thrusts.
@@ -524,19 +403,6 @@ def test_a_bare_ambiguous_word_is_a_link_not_a_card(word):
     assert h["kind"] == "link" and h["installed"] == []
 
 
-# What a frightened person types, which must reach the card that answers it.
-SENTENCES = {
-    "cut leg": "bleeding",
-    "cut finger": "bleeding",
-    "bleeding hand": "bleeding",
-    "my friend has a deep cut": "bleeding",
-    "i cant breathe": "choking",
-    "i can't breathe": "choking",
-    "heimlich": "choking",
-    "something stuck in throat": "choking",
-    "stay put": "lost",
-    "lost at night": "lost",
-}
 
 
 @pytest.mark.parametrize("text", sorted(SENTENCES))
@@ -566,17 +432,6 @@ def test_heart_attack_and_chest_pain_do_not_land_on_cpr():
     assert fg.match("cardiac arrest") == "not_breathing"
 
 
-CHOKING_WORDS = [
-    "choking",
-    "he is choking",
-    "heimlich",
-    "heimlich maneuver",
-    "can't breathe",
-    "i cant breathe",
-    "I can't breathe",
-    "something stuck in throat",
-    "something is stuck in my throat",
-]
 
 
 @pytest.mark.parametrize("text", CHOKING_WORDS)
@@ -619,27 +474,6 @@ def test_the_choking_card_is_the_armys_words_and_an_open_infant_source():
     ]
 
 
-# Searches that are about something else and must get nothing.
-NOT_ABOUT_HELP = [
-    "sed",
-    "brand",
-    "generator docs",
-    "signal processing",
-    "water cycle",
-    "the lost city of atlantis",
-    "burn notice",
-    "heat pump installation",
-    "food network",
-    "storm of the century lyrics",
-    "cold war",
-    "shock absorber",
-    "knots",
-    "python tutorial",
-    "wikipedia",
-    "",
-    "   ",
-    "x" * 200,
-]
 
 
 @pytest.mark.parametrize("text", NOT_ABOUT_HELP)
@@ -925,6 +759,10 @@ def served(library):
 
     from zimi.http import ZimHandler
 
+    # Another test on this worker may have loaded a different folder's list since the module's library was set up
+    # (xdist deals one module's tests across workers), so the server is handed the library's list again here.
+    srv.load_cache(force=True)
+    fg._reset_for_tests()
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield "http://127.0.0.1:%d" % httpd.server_address[1]
@@ -1045,6 +883,10 @@ def build_dir(tmp_path, monkeypatch):
     monkeypatch.delenv("ZIMI_OFFLINE", raising=False)
     fg._reset_for_tests()
     yield tmp_path / "zims"
+    # A test here loads the build folder's list; hand the folder back and reload, or the module's served
+    # library is left listing the build folder for whatever runs next on this worker.
+    monkeypatch.undo()
+    srv.load_cache(force=True)
     fg._reset_for_tests()
 
 
@@ -1353,16 +1195,7 @@ def test_a_fresh_install_still_gets_the_words(served, monkeypatch):
 
 
 def test_a_signed_in_visitor_gets_the_library_with_the_words(served):
-    import time
-
-    # The pages come from the library's ZIM list as the server holds it: right after another test of the module reloaded it
-    # (served_empty puts it back), the list may be a moment behind, so the answer is waited for, not read once.
-    end = time.time() + 20
-    while True:
-        status, body = _get(served, "/fieldguide/situation?id=flood")
-        if (status == 200 and body["answers"]) or time.time() > end:
-            break
-        time.sleep(0.25)
+    status, body = _get(served, "/fieldguide/situation?id=flood")
     assert status == 200 and body["answers"], "the installed pages are listed"
 
 

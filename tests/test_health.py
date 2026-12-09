@@ -194,3 +194,38 @@ def test_second_start_is_rejected_while_running(tmp_path, monkeypatch):
         assert "running" in msg
     finally:
         health._lock.release()
+
+
+def test_a_cancel_cannot_land_between_a_run_ending_and_its_letting_go(monkeypatch):
+    """The run ends (phase over, stop flag cleared) just after a cancel saw "running":
+    the stop flag must not stay set for the next check."""
+    import threading
+
+    ender = []
+
+    class Racy(dict):
+        fired = False
+
+        def __getitem__(self, key):
+            val = dict.__getitem__(self, key)
+            if key == "phase" and not Racy.fired:
+                Racy.fired = True
+
+                def end_run():
+                    health._set(phase="done")
+                    health._stop.clear()
+
+                t = threading.Thread(target=end_run)
+                ender.append(t)
+                t.start()
+                t.join(0.5)  # the run's ending waits for the cancel to finish, or finishes first
+            return val
+
+    racy = Racy(health._state)
+    racy["phase"] = "running"
+    monkeypatch.setattr(health, "_state", racy)
+    health._stop.clear()
+    health.cancel_check()
+    for t in ender:
+        t.join(2)
+    assert not health._stop.is_set()
