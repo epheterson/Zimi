@@ -272,10 +272,62 @@
       var qs = makeQuestions(vis, all, QUESTIONS, Math.random, T);
       building = false;
       if (qs.length < 3) { status.say(T('sky.empty')); return; }
-      g = { place: place, ms: ms, qs: qs, at: 0, score: 0, ans: null, tap: null, study: true };
-      study();
+      var fresh = { g: { place: place, ms: ms, qs: qs, at: 0, score: 0, ans: null, tap: null, study: true }, vis: vis, all: all };
+      if (ZimiShell.defer(fresh)) return;   // the demo has the page: this game waits for it to end
+      g = fresh.g; study();
     });
   }
+
+  // Watch and learn: the sky studied, a ring named, a name to find tapped wrong, the player's own game set aside. The sky is the one
+  // on screen, or the one for the time zone's guessed place when there is none (it needs no library, no network and no location).
+  var CLEAR_STEP = 0.1, CLEAR_RADIUS = 0.85;
+  function demoSky() {
+    if (g && g.qs && g.qs.length >= 2) return { g: Object.assign({}, g), vis: vis, all: all };
+    var place = guessPlace(Intl.DateTimeFormat().resolvedOptions().timeZone, new Date().getTimezoneOffset()), ms = momentFor(Date.now(), place.lat, place.lon, 'tonight');
+    var v = visibleObjects(ms, place.lat, place.lon), a = everyName(ms, place.lat, place.lon);
+    return { g: { place: place, ms: ms, qs: makeQuestions(v, a, QUESTIONS, Math.random, T) }, vis: v, all: a };
+  }
+  // A spot on the dome far from every object: a tap there is a clear miss.
+  function emptySpot(list) {
+    var best = { x: 0, y: 0 }, far = -1;
+    for (var x = -CLEAR_RADIUS; x <= CLEAR_RADIUS; x += CLEAR_STEP) for (var y = -CLEAR_RADIUS; y <= CLEAR_RADIUS; y += CLEAR_STEP) {
+      if (Math.hypot(x, y) > CLEAR_RADIUS) continue;
+      var near = Math.min.apply(null, list.map(function (o) { var p = Sky.dome(o.alt, o.az); return Math.hypot(p.x - x, p.y - y); }));
+      if (near > far) { far = near; best = { x: x, y: y }; }
+    }
+    return best;
+  }
+  function tourSteps() {
+    var Tour = root.ZimiTour, out = [], first = q(), second = g.qs[1];
+    var named = vis.filter(function (o) { return o.id === second.id; })[0];
+    function add(text, run) { out.push({ text: text, run: run }); }
+    add(T('explain.sk.intro'), function () { Tour.mark(els.dome); });
+    add(T('explain.sk.ring'), function () { begin(); Tour.mark(els.dome); });
+    add(T('explain.sk.answer', { answer: first.answer }), function () { chooseName(first.choices.indexOf(first.answer)); Tour.mark(els.choices); });
+    add(T('explain.sk.find', { name: name(named) }), function () { advance(); Tour.mark(els.dome); });
+    add(T('explain.sk.miss', { name: name(named), n: QUESTIONS }), function () { answerFind(emptySpot(vis)); Tour.mark(els.dome); });
+    return out;
+  }
+  var watchApi = {
+    script: 'tour.js', unit: 'step',
+    tour: function () {
+      return root.ZimiTour.session({
+        main: '.sk-main', steps: tourSteps, done: T('explain.sk.done'),
+        park: function () { return { g: g, vis: vis, all: all, done: done, cursorOn: cursorOn }; },
+        demo: function () {
+          var one = demoSky();
+          g = one.g; g.at = 0; g.score = 0; g.ans = null; g.tap = null; g.study = true; vis = one.vis; all = one.all; done = false; cursorOn = false;
+          study();
+        },
+        restore: function (back, got) {
+          g = back.g; vis = back.vis; all = back.all; done = back.done; cursorOn = false;
+          if (!g && got) { g = got.g; vis = got.vis; all = got.all; }
+          if (!g) { if (!building) start(); return; }
+          if (g.study) study(); else ask();
+        }
+      });
+    }
+  };
 
   els.choices.addEventListener('click', function (e) { var b = e.target.closest('.rk-choice'); if (b) chooseName(+b.dataset.i); });
   els.dome.addEventListener('click', tapDome);
@@ -302,8 +354,9 @@
   });
   root.addEventListener('resize', function () { if (g) draw(g.ans !== null && g.ans !== undefined); });
   ZimiShell.game({
+    watch: watchApi,
     about: function () { return T('sky.about'); },
-    inProgress: function () { return !!g && !done && (g.at > 0 || g.ans !== null && g.ans !== undefined); },
+    inProgress: function () { return !ZimiShell.isWatching() && !!g && !done && (g.at > 0 || g.ans !== null && g.ans !== undefined); },
     menu: function () {
       return { options: [
         Play.optionRow(T('sky.where'), [['guess', T('sky.where.guess')], ['gps', T('sky.where.gps')], ['n', T('sky.where.n')], ['s', T('sky.where.s')]], pending.where, function (v) { pending.where = v; }, 'pl-grid'),
@@ -318,9 +371,11 @@
     wikiZim = a && Lib.primaryLang(a.zim.language) === 'en' ? a.zim.name : '';
     var kept = ZimiShell.saved();
     if (kept && kept.g && kept.g.qs && kept.g.qs.length) {
-      g = kept.g; vis = visibleObjects(g.ms, g.place.lat, g.place.lon); all = everyName(g.ms, g.place.lat, g.place.lon);
+      var back = kept.g, backVis = visibleObjects(back.ms, back.place.lat, back.place.lon), backAll = everyName(back.ms, back.place.lat, back.place.lon);
       // A round kept before the study existed (no study flag) and not yet answered starts with the study, as a new one does.
-      if (!('study' in g) && g.at === 0 && (g.ans === null || g.ans === undefined)) g.study = true;
+      if (!('study' in back) && back.at === 0 && (back.ans === null || back.ans === undefined)) back.study = true;
+      if (ZimiShell.defer({ g: back, vis: backVis, all: backAll })) return;   // a demo already has the page: the kept round comes back when it ends
+      g = back; vis = backVis; all = backAll;
       if (g.study) study(); else ask();
     } else { if (kept) ZimiShell.forget(); start(); }
   });

@@ -67,6 +67,7 @@
   var status = Play.status(els.msg);
   // The state kept: which set and middle letter, the outer letters as laid out, the words found (those the lists lack too).
   var g = null, typed = '', pendingMode = null, done = false, dict = '', asking = false, known = {};
+  var watch = null, parked = null;   // Watch and learn: the demo's control, the player's own puzzle set aside
   var today = ZimiShell.day('');   // a daily's date when opened as one (the server's day), else the device's
 
   function entry() { return PUZZLES[g.idx]; }
@@ -120,9 +121,9 @@
   function paintAll() { Lib.englishNote(T, 'lang.enWords', true); paintHive(); paintInput(); paintProgress(); }
 
   // ── playing ──
-  function type(c) { if (done || asking) return; if (!typed) status.say(T('bee.go')); typed += c; paintInput(); }
-  function erase() { if (done || asking) return; typed = typed.slice(0, -1); paintInput(); }
-  function shuffle() { if (done) return; g.outer = Lib.shuffle(g.outer, Math.random); paintHive(); }
+  function type(c) { if (done || asking || watch) return; if (!typed) status.say(T('bee.go')); typed += c; paintInput(); }
+  function erase() { if (done || asking || watch) return; typed = typed.slice(0, -1); paintInput(); }
+  function shuffle() { if (done || watch) return; g.outer = Lib.shuffle(g.outer, Math.random); paintHive(); }
   // The word just found rises out of the input and fades, so the entry is felt, not only read in the line below.
   function ghost(word, pang) {
     if (Play.reducedMotion()) return;
@@ -143,7 +144,7 @@
     return Lib.hasPage(dict, word).then(function (ok) { return ok ? true : Lib.hasPage(dict, 'A/' + word); }).then(function (ok) { return (known[word] = ok); });
   }
   function submit() {
-    if (done || asking) return;
+    if (done || asking || watch) return;
     var word = typed, why = refusal(word, letters(), g.center, g.found);
     if (why) { status.reason(T('bee.' + why)); ZimiShell.shake(els.input); if (why === 'badLetters' || why === 'already') { typed = ''; paintInput(); } return; }
     asking = true;
@@ -154,7 +155,7 @@
   }
   function finish() {
     done = true;
-    if (!g.counted) {   // a finished puzzle comes back finished: it is counted once
+    if (!g.counted && ZimiShell.mayRecord()) {   // a finished puzzle comes back finished: it is counted once
       g.counted = true;
       var stats = Play.load(STATS_KEY, { queens: 0 });
       stats.queens = (stats.queens || 0) + 1; Play.save(STATS_KEY, stats);
@@ -195,16 +196,53 @@
     }
   });
 
+  // Watch and learn: a practice puzzle; each word is typed into the input, then offered with what it is worth (explain-words.js):
+  // short words first, then longer ones and the pangram, which uses all seven letters.
+  function watchStep(ctl, order, at) {
+    if (watch !== ctl) return;
+    if (at >= order.length) { ctl.finish(T('explain.bee.done', { n: g.found.length, points: score(), rank: T('bee.rank.' + rankOf(score(), maxPoints(entry(), g.center))) })); return; }
+    var word = order[at], X = root.ZimiExplain.words, l = letters();
+    var rank = T('bee.rank.' + rankOf(score() + points(word, l), maxPoints(entry(), g.center)));
+    ctl.offer(X.beeWhy(root.BeeEngine, word, l, g.center, rank), function () {
+      if (watch !== ctl) return;
+      typed = word; paintInput(); award(word); watchStep(ctl, order, at + 1);
+    });
+  }
+  ZimiShell.game({
+    watch: {
+      script: 'explain-words.js', unit: 'step',
+      start: function (ctl) {
+        parked = { g: g, typed: typed, done: done, known: known }; watch = ctl;
+        g = fresh('practice'); typed = ''; done = false; known = {};
+        paintAll(); ctl.say(T('explain.bee.intro', { center: g.center.toUpperCase() }));
+        watchStep(ctl, root.ZimiExplain.words.beeOrder(root.BeeEngine, entry(), g.center), 0);
+      },
+      // takeover: the demo's puzzle goes on as yours; stop: your own puzzle comes back; new: the New game pane follows
+      stop: function (kind, wasPending, late) {
+        watch = null; typed = '';
+        if (kind !== 'takeover') { g = parked.g; typed = parked.typed; done = parked.done; known = parked.known; parked = null; }
+        if (kind !== 'takeover' && late) { install(late.g); return; }   // the first puzzle arrived while the demo ran
+        if (g) { paintAll(); status.say(T('bee.go')); }
+      }
+    }
+  });
+
   // The English Wiktionary of the library, if there is one: it judges words the lists lack.
   Lib.library().then(function (list) {
     var w = Lib.englishWiktionary(list);
     dict = w ? w.name : '';
-    var kept = ZimiShell.saved();
-    if (kept && kept.g && PUZZLES[kept.g.idx] && (kept.g.mode !== 'daily' || kept.g.date === today)) {
-      g = kept.g; typed = ''; paintAll(); status.say(T('bee.go'));
-      if (rankOf(score(), maxPoints(entry(), g.center)) === 'queenBee') finish();
-    } else { if (kept) ZimiShell.forget(); start('daily'); }
+    var kept = ZimiShell.saved(), fits = kept && kept.g && PUZZLES[kept.g.idx] && (kept.g.mode !== 'daily' || kept.g.date === today);
+    if (kept && !fits) ZimiShell.forget();
+    var first = { g: fits ? kept.g : null };
+    if (ZimiShell.defer && ZimiShell.defer(first)) return;   // a demo has the page: its stop puts this puzzle up
+    install(first.g);
   });
-  ZimiShell.persist({ save: function () { return g && g.found.length ? { g: g } : null; } });
+  // The first puzzle: the kept one, or the day's.
+  function install(k) {
+    if (!k) { start('daily'); return; }
+    g = k; typed = ''; paintAll(); status.say(T('bee.go'));
+    if (rankOf(score(), maxPoints(entry(), g.center)) === 'queenBee') finish();
+  }
+  ZimiShell.persist({ save: function () { return !watch && g && g.found.length ? { g: g } : null; } });
   root.__bee = { get g() { return g; }, get dict() { return dict; }, get typed() { return typed; }, get asking() { return asking; } };
 })(this);

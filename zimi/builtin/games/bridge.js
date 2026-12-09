@@ -544,13 +544,20 @@
 
   // ── Layout ──────────────────────────────────────────────────────────────
   var AUCTION_W_MAX = 236, AUCTION_AIR = 6;
-  function geo(m) { return T.geometry(m, T.rowsFor(m, HAND)); }
+  // During the auction West's and East's three-card stacks (1.4 cards tall) rise level with North's when the bidding box, at its
+  // smallest, would reach up into them: the box and its top row of bids stay clear of the stacks.
+  var STACK_TALL = 1.4, BOX_AIR = 4;
+  function geo(m, st) {
+    var g = T.geometry(m, T.rowsFor(m, HAND));
+    if (st && st.phase === 'auction' && g.statusY - BOX_GAP - boxHeight(BID_H_MIN, false) < g.yTop + STACK_TALL * g.ch + BOX_AIR) g.sideTop = g.northY;
+    return g;
+  }
   var cardLabel = function (id) { return Z.cardName(id); };
   // The person looking sits at the bottom (view.viewer); the other seats follow clockwise. Their hand is
   // face down while it is not their turn to act, except dummy, which everyone sees once it is down.
   var relOf = function (seat, V) { return (seat - V + SEATS) % SEATS; };
   function place(st, m, view) {
-    var g = geo(m), slots = T.feltSlots(g), cards = [], c = st.contract, sweep = view && st.trick.length === SEATS ? view.sweep : null;
+    var g = geo(m, st), slots = T.feltSlots(g), cards = [], c = st.contract, sweep = view && st.trick.length === SEATS ? view.sweep : null;
     var L = T.looking(view), V = L.V, up = L.up;
     var actor = st.phase === 'play' && st.trick.length < SEATS ? controller(st, st.turn) : -1;
     // Your hand (face up, playable when you are the one to play it).
@@ -641,14 +648,16 @@
     }
     function paintBox(st, m) {
       var g = geo(m), V = seats.view(), mine = st.phase === 'auction' && st.turn === V, legal = mine ? legalCalls(st, V) : [];
+      var wasTight = auctionEl.classList.contains('br-tight'), wasMax = auctionEl.style.maxHeight;
+      auctionEl.classList.remove('br-tight'); auctionEl.style.maxHeight = '';   // its natural height is measured with the caption and no cap
       var shown = !auctionEl.hidden, natural = shown ? auctionEl.scrollHeight : 0;
       var sig = JSON.stringify([mine, V, legal, Math.round(g.statusY), g.W, natural, shown ? auctionEl.style.top : 0]);
-      if (sig === boxSig) return;
+      if (sig === boxSig) { if (wasTight) { auctionEl.classList.add('br-tight'); auctionEl.style.maxHeight = wasMax; auctionEl.scrollTop = auctionEl.scrollHeight; } return; }
       boxSig = sig;
       boxEl.textContent = '';
       boxEl.hidden = !mine;
       Z.pageEls().table.classList.toggle('br-bidding', mine);   // the hands' card counts (above everything) would sit on the bids
-      auctionEl.style.maxHeight = '';
+      auctionEl.style.maxHeight = ''; auctionEl.classList.remove('br-tight');
       if (!mine) return;
       // What is left between the auction's top and the box's bottom edge (both in the table's own coordinates).
       var wide = !!g.short, room = g.statusY - BOX_GAP - (shown ? parseFloat(auctionEl.style.top) + BOX_GAP : 0), rowH = BID_H_MAX;
@@ -656,6 +665,7 @@
       boxEl.classList.toggle('br-wide-box', wide);
       if (shown && boxHeight(rowH, wide) + natural > room) {
         auctionEl.style.maxHeight = Math.max(room - boxHeight(rowH, wide), AUCTION_H_MIN) + 'px';
+        auctionEl.classList.add('br-tight');   // the caption (the status line says the same) gives its two lines to the calls, so no half line shows at the top
         auctionEl.scrollTop = auctionEl.scrollHeight;
       }
       boxEl.style.setProperty('--br-bid-h', rowH + 'px');
@@ -674,7 +684,7 @@
         row.appendChild(b);
       });
       boxEl.appendChild(grid); boxEl.appendChild(row);
-      boxEl.style.bottom = Math.round(m.H - g.statusY + BOX_GAP) + 'px';
+      boxEl.style.bottom = Math.round(m.foot + m.H - g.statusY + BOX_GAP) + 'px';
     }
     function hud(st) {
       var m = board.metrics(), c = st.contract;
@@ -695,8 +705,32 @@
       }
       return out;
     }
+    // Watch and learn: each call offered with its reason (explain-tricks.js words the cards); the call that ends the auction names the
+    // contract, the declarer and the dummy.
+    function callWordsFor(st, seat, call, next) {
+      var p = parseCall(call), a = analyze(st), hand = st.hands[seat], len = lengths(hand), v = { who: cn(seat), call: callText(call), hcp: hcp(hand) }, kind, text;
+      var mine = a.bids.some(function (b) { return team(b.seat) === team(seat); }), own = a.bids.some(function (b) { return b.seat === seat; });
+      if (p.type === 'double' || p.type === 'redouble') kind = p.type === 'double' ? 'bridgeDouble' : 'bridgeRedouble';
+      else if (p.type === 'pass') kind = a.bids.length ? 'bridgePass' : 'bridgePassOpen';
+      else {
+        if (p.den < NT) { v.suit = DEN_NAME[p.den]; v.n = len[p.den]; }
+        kind = !a.bids.length ? (p.den === NT ? 'bridgeOpenNT' : 'bridgeOpen') : !mine ? 'bridgeOvercall' : !own ? 'bridgeRespond' : 'bridgeRebid';
+      }
+      text = root.ZimiExplain.tricks.bid(kind, v).text;
+      if (next.phase === 'play') text += ' ' + root.ZimiExplain.tricks.bid('bridgeContract', { contract: contractText(next), dummy: cn(next.contract.dummy) }).text;
+      else if (next.result && next.result.passedOut) text += ' ' + TX('bridge.passedOut');
+      return text;
+    }
+    function watchAuction(st) {
+      var seat = st.turn, call = aiBid(st, seat), next = applyCall(st, seat, call);
+      tg.watchStep(callWordsFor(st, seat, call, next), function () { session.follow(next); afterCall(); });
+    }
     function drive() {
       var st = session.state;
+      if (tg.watching) {
+        if (st.phase === 'auction') { watchAuction(st); return; }
+        if (st.phase === 'dealEnd' || st.phase === 'over') { tg.watchHand(st, st.phase === 'over'); return; }
+      }
       if (st.phase === 'auction') { if (seats.person(st.turn)) seats.ensure(st.turn, tg.repaint); else session.later(aiBidTurn, AI_MS); return; }
       if (st.phase === 'dealEnd' || st.phase === 'over') { finishDeal(); return; }
       tg.turn(st);
@@ -761,14 +795,24 @@
       if (!isLegal(st, seat, id)) { t.flash(TX('cards.follow', { suit: TX('cards.suit.' + ['clubs', 'diamonds', 'hearts', 'spades'][Z.suit(st.trick[0].id)]) })); return false; }
       return tg.play(id, seat);
     }
-    function newGame() { tg.restart(freshGame(Z.shuffled(Math.random))); }
+    // Watching plays only the last deal of the match: one auction and one hand are enough to learn from.
+    function newGame() { tg.restart(tg.watching ? dealFor(Z.shuffled(Math.random), DEALS - 1, [0, 0]) : freshGame(Z.shuffled(Math.random))); }
 
     tg = T.trickGame({
       id: 'bridge', n: SEATS, view: view, ms: { ai: AI_MS, hold: HOLD_MS, sweep: SWEEP_MS }, drive: drive, handEnd: 'dealEnd',
       seatOpts: { cpuNames: NAMES, onChange: function () { repaint(); } },
       actor: actorOf, control: function (st) { return controller(st, st.turn); }, shown: function (st, V) { return st.dummyShown && st.contract && st.contract.dummy === V; },
       winner: function (st) { return trickWinner(st.trick, trumpOf(st)); }, resolve: resolveTrick, nextHand: nextDeal, clear: function () { shown = -1; },
-      legal: isLegal, play: playCard, aiPlay: aiPick
+      legal: isLegal, play: playCard, aiPlay: aiPick,
+      watch: {
+        intro: 'explain.tricks.intro.bridge', lines: resultLines,
+        R: {
+          // Dummy's hand is played by declarer: its cards are worded as the dummy's.
+          name: function (seat) { var c = session.state.contract; return c && seat === c.dummy ? TX('explain.bridge.dummy', { name: cn(seat) }) : cn(seat); },
+          legal: legalPlays, trump: function (st) { return trumpOf(st); }, suit: function (id) { return Z.suit(id); }, power: function (id) { return high(id); },
+          winner: function (tr, st) { return trickWinner(tr, trumpOf(st)); }, partner: function (seat) { return partnerOf(seat); }
+        }
+      }
     });
     seats = tg.seats; idOf = tg.idOf;
     function auctionLines(st) {

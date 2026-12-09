@@ -1,6 +1,6 @@
-"""FreeCell's Hint in the Menu is one bulb with its name under it, and the hint's glow is a ring that shows on pale cards.
+"""FreeCell's Hint in the bar is one bulb with a name, and the hint's glow is a ring that shows on pale cards.
 
-A playtester saw two bulbs and no label in the Menu's Hint tile (the page's own icon and the Menu's, no text), and a glow too
+A playtester saw two bulbs and no label on FreeCell's Hint (the page's own icon and the shell's, no text), and a glow too
 thin to find on white cards in the dark theme.
 
 Run: pytest tests/test_games_freecell_hint_browser.py -v
@@ -60,25 +60,32 @@ def _page(browser, site, scheme="dark", lang="en"):
     return pg
 
 
-def test_the_menus_hint_tile_has_one_icon_and_its_name(browser, site):
+# Hint is the bar's button in every game that has one, so FreeCell's is no longer a Menu tile: the same promise (one bulb,
+# named, a full target) is now kept in the bar.
+BAR_HINT = """() => {
+  const b = document.getElementById('zc-hint'), r = b.getBoundingClientRect();
+  const drawn = [...b.children].filter(c => getComputedStyle(c).display !== 'none').length;
+  return { inBar: !!b.closest('.ar-bar'), inSheet: !!b.closest('.gs-sheet'), ownIcons: drawn, mask: getComputedStyle(b, '::before').maskImage !== 'none',
+           name: b.getAttribute('aria-label'), w: r.width, h: r.height };
+}"""
+
+
+def test_the_bars_hint_is_one_icon_with_its_name(browser, site):
     pg = _page(browser, site)
+    got = pg.evaluate(BAR_HINT)
+    assert got["inBar"] and not got["inSheet"], got
+    assert got["ownIcons"] == 0 and got["mask"] and got["name"] == "Hint", got  # the page's own bulb is not drawn beside the bar's
+    assert got["w"] == 44 and got["h"] == 44, got
     pg.click(".gs-menu-btn")
-    tile = pg.wait_for_selector(".gs-sheet:not([hidden]) #zc-hint")
-    got = pg.evaluate(
-        "() => { const t = document.getElementById('zc-hint'); return { svgs: t.querySelectorAll('svg').length, label: (t.querySelector('.gs-item-l') || {}).textContent, text: t.textContent.trim() }; }"
-    )
-    assert got["svgs"] == 1 and got["label"] == "Hint" and got["text"] == "Hint", got
-    box = tile.bounding_box()
-    assert box["width"] > 90, box  # a tile as wide as its neighbours, not a sliver
+    pg.wait_for_selector(".gs-sheet:not([hidden])")
+    assert pg.locator(".gs-sheet #zc-hint").count() == 0
     if os.environ.get("SHOTS"):
         pg.screenshot(path=os.path.join(os.environ["SHOTS"], "freecell-menu-hint.png"))
 
 
-def test_the_menus_hint_tile_is_named_in_the_players_language(browser, site):
+def test_the_bars_hint_is_named_in_the_players_language(browser, site):
     pg = _page(browser, site, lang="es")
-    pg.click(".gs-menu-btn")
-    pg.wait_for_selector(".gs-sheet:not([hidden]) #zc-hint")
-    assert pg.inner_text("#zc-hint").strip() == "Pista"
+    assert pg.evaluate(BAR_HINT)["name"] == "Pista"
 
 
 def test_the_hints_glow_is_a_ring_that_shows_on_a_pale_card(browser, site):

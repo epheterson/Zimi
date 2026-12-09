@@ -253,7 +253,7 @@
   root.ZimiTeenPatti = api;
 
   // ── The page ────────────────────────────────────────────────────────────
-  var AI_MS = 700, END_MS = 700;
+  var AI_MS = 700, END_MS = 700, WATCH_HANDS = 3;
   function boot() {
     var d = root.document, t, board, session, view = { flash: '' };
     // Seats are the Computer or a Person. The computer players keep their own names and styles.
@@ -331,8 +331,31 @@
       return out;
     }
 
+    // Watch and learn: four computers play a few hands, each bet and each answer to a side show offered with its sentence (explain-poker.js).
+    var watch = null, watchHands = 0, watchDealt = false;
+    var watchWords = {
+      name: who, hand: function (seat) { return describe(session.state.hands[seat]); }, prev: prevActive,
+      cost: function (seat, type) { return type === 'see' || type === 'pack' ? 0 : cost(session.state, seat, type); },
+      compare: function (a, b) { return compare(evaluate(session.state.hands[a]), evaluate(session.state.hands[b])); }
+    };
+    function watchTurn(st) {
+      var seat, a, E = root.ZimiExplain.poker;
+      if (st.phase === 'over' || (st.phase === 'handEnd' && watchHands >= WATCH_HANDS)) { watch.on.finish(T.sayLines(resultLines(st)) + ' ' + TX('explain.tp.end')); return; }
+      if (st.phase === 'handEnd') {
+        watch.step(T.sayLines(resultLines(st)), function () { watchHands++; watchDealt = false; session.follow(nextHand(session.state, order())); drive(); });
+      } else if (!watchDealt) {
+        watch.step(TX('explain.tp.deal', { boot: BOOT, who: who(st.turn) }), function () { watchDealt = true; drive(); });
+      } else if (st.phase === 'side') {
+        seat = st.side.to; a = aiRespond(st, seat, Math.random);
+        watch.step(E.teenpatti(watchWords, st, seat, a ? 'accept' : 'refuse').text, function () { session.follow(respondSide(session.state, seat, a)); drive(); });
+      } else {
+        seat = st.turn; a = aiAct(st, seat, Math.random);
+        watch.step(E.teenpatti(watchWords, st, seat, a.type).text, function () { session.follow(act(session.state, seat, a.type)); drive(); });
+      }
+    }
     function drive() {
       var st = session.state;
+      if (watch && watch.on) { watchTurn(st); return; }
       if (st.phase === 'over') { gameOver(); return; }
       if (st.phase === 'handEnd') { session.later(handOver, END_MS); return; }
       if (st.phase === 'side') { if (seats.person(st.side.to)) seats.ensure(st.side.to, repaint); else session.later(aiRespondTurn, AI_MS); return; }
@@ -403,9 +426,21 @@
       stat: function () { return ''; },
       cascadeOrder: function (st) { return st.hands[seats.view()].map(function (id) { return { id: id }; }); },
       winLines: function (sec, st) { return [TX('tp.allChips', { n: st.chips[seats.view()] })]; },
-      rules: TX('tp.rules', { a: cpu(1), b: cpu(2), c: cpu(3) })
+      rules: TX('tp.rules', { a: cpu(1), b: cpu(2), c: cpu(3) }), saveOff: function () { return !!(watch && watch.on); }
     });
     board = t.board; session = t.session;
+    watch = T.watcher({
+      seats: seats, script: 'explain-poker.js', intro: 'explain.tp.intro',
+      begin: function () {
+        watchHands = 0; watchDealt = true; view.flash = '';
+        var fresh = newGame(order(), Math.floor(Math.random() * SEATS));
+        fresh.people = [0, 1, 2, 3];   // no person at this table: the match runs until one seat holds the target or is the last able to pay the boot
+        session.reset(fresh); repaint(); drive();
+      },
+      // takeover: the round on show goes on (hands, chips, the pot), with the person's seat a person again; a fresh deal after it
+      // starts at the ordinary handoff
+      fresh: startGame, resume: function () { session.state.people = seats.people(); deal(); }
+    });
     api.session = session; api.board = board;
     startGame();
   }

@@ -21,7 +21,7 @@ GAMES = os.path.join(
     "builtin",
     "games",
 )
-PHONE = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 MAX_CHARS = 90000
 # page: the fewest painted shapes its opening table has (a bare frame is a handful)
 BOARDS = {
@@ -46,7 +46,7 @@ BOARDS = {
     "noughts": 9,
     "snakesandladders": 20,
     "hnefatafl": 40,
-    "janggi": 40,
+    "janggi": 36,  # 32 pieces written as characters, plus the frame
     "makruk": 40,
     "draughts": 40,
     "ur": 10,

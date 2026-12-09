@@ -208,8 +208,13 @@
 
     function drive() {
       var st = session.state;
-      if (st.phase === 'bid') { if (seats.person(st.turn)) seats.ensure(st.turn, tg.repaint); else session.later(aiBidTurn, AI_MS); return; }
+      if (st.phase === 'bid') { if (tg.watching) watchBid(st); else if (seats.person(st.turn)) seats.ensure(st.turn, tg.repaint); else session.later(aiBidTurn, AI_MS); return; }
       tg.turn(st);
+    }
+    // Watch and learn: a bid is offered with its reason, the estimate the computer bids by (the dealer's banned bid noted).
+    function watchBid(st) {
+      var seat = st.turn, n = aiBid(st, seat), est = Math.round(estimate(st.hands[seat], st.trump, st.players));
+      tg.watchStep(root.ZimiExplain.tricks.bid(n !== est && seat === st.dealer ? 'ohhellBanned' : 'ohhell', { who: nm(seat), n: n, est: est }).text, function () { session.follow(placeBid(st, seat, n)); drive(); });
     }
     function aiBidTurn() {
       var st = session.state;
@@ -241,7 +246,11 @@
       id: 'ohhell', n: SEATS, view: view, ms: { ai: AI_MS, hold: HOLD_MS, sweep: SWEEP_MS }, drive: drive, handEnd: 'handEnd',
       seatOpts: { cpuNames: Array.apply(null, Array(SEATS)).map(function (x, i) { return Seats.cpuName(i); }) },
       winner: function (st) { return trickWinner(st.trick, st.trump); }, resolve: resolveTrick, nextHand: nextHand, handOver: function () { handSheet(session.state); }, gameOver: gameOver,
-      legal: isLegal, why: whyNot, play: playCard, aiPlay: aiPick
+      legal: isLegal, why: whyNot, play: playCard, aiPlay: aiPick,
+      watch: {
+        intro: 'explain.tricks.intro.ohhell', lines: function (st) { return tg.order().map(function (seat) { return nm(seat) + ': ' + TX('ohhell.note', { bid: st.bids[seat], took: st.tricks[seat] }) + '.'; }).concat(finalLines(st)); },
+        R: { name: function (s) { return nm(s); }, legal: legalPlays, trump: function (st) { return st.trump; }, suit: Z.suit, power: high, winner: function (tr, st) { return trickWinner(tr, st.trump); } }
+      }
     });
     seats = tg.seats; mine = tg.mine;
     t = tg.create({

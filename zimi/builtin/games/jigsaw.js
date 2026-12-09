@@ -123,10 +123,12 @@
   Play.applyTheme();
   var PREFS_KEY = 'zimi.games.jigsaw.prefs', BEST_KEY = 'zimi.games.jigsaw.best';
   var PICTURE_TRIES = 10, SCENE_W = 800, SCENE_H = 600, TRAY_RATIO = 0.55, MAX_BOARD_W = 640, TICK_MS = 500, SNAP_MS = 160;
-  var els = { area: $('jg-area'), board: $('jg-board'), ghost: $('jg-ghost'), msg: $('jg-msg'), time: $('jg-time'), peek: $('jg-peek'), credit: $('jg-credit'), read: $('jg-read'), newBtn: $('jg-new') };
+  var els = { area: $('jg-area'), board: $('jg-board'), ghost: $('jg-ghost'), msg: $('jg-msg'), time: $('jg-time'), peek: $('jg-peek'), credit: $('jg-credit'), read: $('jg-read'), actions: $('jg-actions'), newBtn: $('jg-new') };
   var line = Play.status(els.msg), pending = null;   // a choice made in the New game pane, taken when it starts
   var zim = null, zimTitle = '';
   var prefs = Play.load(PREFS_KEY, { count: 24, today: false });
+  // The kids room starts on Easy, which for a jigsaw is the fewest pieces.
+  if (root.ZimiShell) root.ZimiShell.presetOnce('level', function () { prefs.count = COUNTS[0]; Play.save(PREFS_KEY, prefs); });
   var puzzle = null, timer = null, today = Lib.dayKey(new Date()), z = 1;
 
   function el(tag, cls) { var e = document.createElement(tag); if (cls) e.className = cls; return e; }
@@ -213,6 +215,11 @@
   function pause() { if (puzzle && puzzle.since) { puzzle.ms += performance.now() - puzzle.since; puzzle.since = 0; } }
   function resume() { if (puzzle && !puzzle.done && !puzzle.since) puzzle.since = performance.now(); }
   Play.onHidden(pause);
+  // The clock waits while the Menu or any sheet is up, and starts again only if it was running.
+  var clockHeld = false;
+  ZimiShell.onHold(function (on) {
+    if (on) { clockHeld = !!(puzzle && puzzle.since); pause(); } else if (clockHeld) { clockHeld = false; resume(); }
+  });
   document.addEventListener('visibilitychange', function () { if (!document.hidden) resume(); });
 
   function build(pic, count, daily) {
@@ -229,7 +236,8 @@
     say('');
     puzzle = { pic: pic, count: count, cols: g.cols, rows: g.rows, aspect: aspect, pieces: pieces, ms: 0, since: performance.now(), done: false, daily: daily };
     layout(); paintHud();
-    els.credit.textContent = T('jigsaw.picture', { credit: pic.credit }) + (pic.note ? ' ' + pic.note : '');
+    els.credit.textContent = T('jigsaw.picture', { credit: pic.credit }) + (pic.note ? '\n' + pic.note : '');   // (its own line: the credit has no full stop, so a space ran the two together)
+    els.actions.hidden = false;
     els.read.hidden = !pic.path;   // the picture's article, at hand while playing and on the end sheet
     if (pic.path) { els.read.textContent = readLabel(pic); Lib.articleLink(els.read, pic.zim, pic.path); }
     if (!timer) timer = setInterval(function () { if (puzzle && puzzle.since && !puzzle.done) paintClock(); }, TICK_MS);
@@ -287,17 +295,21 @@
     pause(); puzzle.done = true; paintHud();
     els.area.classList.add('whole');   // the picture lifts and the seams fade
     var key = (zim || 'drawn') + ':' + puzzle.pieces.length, best = Play.load(BEST_KEY, {}), ms = Math.round(puzzle.ms);
-    var newBest = !best[key] || ms < best[key];
-    if (newBest) { best[key] = ms; Play.save(BEST_KEY, best); }
+    var newBest = Play.keepBest(BEST_KEY, best, key, ms, true);
     var more = [];
-    if (puzzle.pic.path) {
-      var read = el('a', 'ar-btn'); read.textContent = readLabel(puzzle.pic);
-      more.push(Lib.articleLink(read, puzzle.pic.zim, puzzle.pic.path));
-    }
+    // The sheet carries the article; the page's own row of buttons would peek out above it.
+    els.actions.hidden = true;
+    // The picture's credit moves into the sheet for the end: the win's stamp and the sheet itself land over where it sits on the page.
+    var credit = document.createElement('p');
+    credit.className = 'jg-credit jg-credit-end'; credit.textContent = els.credit.textContent;
+    more.push(credit);
+    els.credit.style.visibility = 'hidden';
+    var card = puzzle.pic.path && Lib.articleCard(T, puzzle.pic.zim, puzzle.pic.path, puzzle.pic.title);
+    if (card) more.push(card);
     line.say(T('jigsaw.done'));
     ZimiShell.endSheet({
       result: 'win', after: Play.reducedMotion() ? 0 : SNAP_MS * 2,
-      extra: more,
+      extra: more, onClose: function () { els.actions.hidden = false; els.credit.style.visibility = ''; },
       stats: [[T('play.time'), Play.fmtClock(ms)], [T('play.best'), Play.fmtClock(newBest ? ms : best[key])]]
     });
   }
@@ -317,8 +329,10 @@
     newPuzzle(prefs.count, !!prefs.today && !!zim);
   });
   ZimiShell.game({
+    // Help and the splash show the article this picture came from, once there is one.
+    splashCard: function () { return puzzle && puzzle.pic && puzzle.pic.path ? Lib.articleCard(T, puzzle.pic.zim, puzzle.pic.path, puzzle.pic.title) : null; },
     about: function () { return Lib.note(T, 'pictures', zim); },
-    inProgress: function () { return !!puzzle && !puzzle.done && puzzle.pieces.some(function (p) { return p.locked; }); },
+    inProgress: function () { return !ZimiShell.isWatching() && !!puzzle && !puzzle.done && puzzle.pieces.some(function (p) { return p.locked; }); },
     menu: function () {
       var now = pending || { count: prefs.count, today: prefs.today }, rows = [];
       rows.push(Play.optionRow(T('jigsaw.pieces'), COUNTS.map(function (n) { return [n, Play.num(n)]; }), now.count, function (v) { pending = { count: v, today: now.today }; now = pending; }));
@@ -353,12 +367,62 @@
     layout(); paintHud();
     if (solved(puzzle.pieces)) finish(); else resume();
   }
-  ZimiShell.persist({
-    save: function () {
-      if (!puzzle) return null;
-      return { pic: puzzle.pic, count: puzzle.count, daily: !!puzzle.daily, date: today, ms: Math.round(elapsed()),
-        pieces: puzzle.pieces.map(function (p) { return { fx: p.fx, fy: p.fy, locked: p.locked }; }) };
+  // Watch and learn: a 12-piece puzzle put together on the real board (corners first, then the rest), the player's own puzzle set aside.
+  // The picture comes from the same source a game uses (the library's, or one drawn), so it works with no library.
+  var tourCard = null, TOUR_PIECES = 12;
+  function saved() {
+    if (!puzzle) return null;
+    return { pic: puzzle.pic, count: puzzle.count, daily: !!puzzle.daily, date: today, ms: Math.round(elapsed()),
+      pieces: puzzle.pieces.map(function (p) { return { fx: p.fx, fy: p.fy, locked: p.locked }; }) };
+  }
+  function clearBoard() {
+    puzzle = null; els.area.classList.remove('whole');
+    els.area.querySelectorAll('.jg-piece').forEach(function (n) { n.parentNode.removeChild(n); });
+  }
+  function tourOrder(P) {
+    var last = P.cols * P.rows - 1, corners = [0, P.cols - 1, last - P.cols + 1, last], rest = [];
+    for (var i = 0; i <= last; i++) if (corners.indexOf(i) < 0) rest.push(i);
+    return corners.concat(rest);
+  }
+  function tourSteps() {
+    var Tour = root.ZimiTour, P = puzzle, order = tourOrder(P), out = [];
+    function add(text, run) { out.push({ text: text, run: run }); }
+    function put(i) { var p = P.pieces[order[i]]; Tour.mark(p.node); lock(p); }
+    add(T('explain.jg.intro', { n: P.pieces.length }), function () { Tour.mark(els.area); });
+    add(T('explain.jg.snap'), function () { put(0); });
+    add(T('explain.jg.peek'), function () { Tour.mark(els.peek); put(1); });
+    add(T('explain.jg.edges'), function () { put(2); put(3); });
+    add(T('explain.jg.keep', { n: P.pieces.length - 5 }), function () { for (var i = 4; i < order.length - 1; i++) put(i); Tour.mark(null); });
+    add(T('explain.jg.last'), function () {
+      var p = P.pieces[order[order.length - 1]];   // placed like lock() does, without the end sheet: the demo finishes by itself
+      p.locked = true; p.node.classList.add('locked'); p.node.style.zIndex = 0; p.node.style.left = p.home.x + 'px'; p.node.style.top = p.home.y + 'px';
+      P.done = true; pause(); paintHud(); els.area.classList.add('whole');
+      tourCard = P.pic.path && Lib.articleCard(T, P.pic.zim, P.pic.path, P.pic.title);
+      if (tourCard) els.area.parentNode.insertBefore(tourCard, els.area.nextSibling);
+    });
+    return out;
+  }
+  var watchApi = {
+    script: 'tour.js', unit: 'step',
+    tour: function () {
+      return root.ZimiTour.session({
+        main: function () { return els.area; }, steps: tourSteps, done: T('explain.jg.done'),
+        park: function () { var snap = saved(); pause(); clearBoard(); return { snap: snap }; },
+        // One ticket for every picture being fetched: the demo's drops a New game's pending one, and the restore drops the demo's.
+        demo: function () {
+          var ticket = ++building;
+          return getPicture(false).then(function (pic) { if (ticket !== building) return; say(''); build(pic, TOUR_PIECES, false); pause(); });
+        },
+        restore: function (back) {
+          building++;
+          if (tourCard) { tourCard.remove(); tourCard = null; }
+          clearBoard(); els.actions.hidden = false;
+          if (back.snap) restore(back.snap); else newPuzzle(prefs.count, false);
+        }
+      });
     }
-  });
+  };
+  ZimiShell.game({ watch: watchApi });
+  ZimiShell.persist({ save: saved });
   root.__jig = { get puzzle() { return puzzle; }, lock: lock };
 })(this);

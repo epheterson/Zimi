@@ -39,7 +39,7 @@
   root.ZimiYukon = api;
 
   function boot() {
-    K.page({ rules: R, id: 'yukon', title: 'Yukon', cols: COLS, place: place, auto: true, deal: function () { return newState(Z.shuffled(Z.random())); }, almostWon: api.almostWon });
+    K.page({ rules: R, id: 'yukon', watch: 'yukon.watch.intro', title: 'Yukon', cols: COLS, place: place, auto: true, deal: function () { return newState(Z.shuffled(Z.random())); }, almostWon: api.almostWon });
   }
   if (root.document && root.document.getElementById('zc-table')) boot();
 })(typeof globalThis !== 'undefined' ? globalThis : window);

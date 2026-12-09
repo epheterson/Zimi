@@ -173,7 +173,7 @@
   }
 
   // ── phases ──
-  function cover(p, next) { Pass.cover({ name: who(p), text: T('pass.only', { name: who(p) }), onReady: next }); }
+  function cover(p, next) { if (ZimiShell.isWatching()) { next(); return; } Pass.cover({ name: who(p), text: T('pass.only', { name: who(p) }), onReady: next }); }
 
   function startWriting() { g.phase = 'write'; g.turn = 0; g.fakes = []; g.options = null; g.votes = []; cover(0, renderWrite); fillPool(); }
   function renderWrite() {
@@ -272,10 +272,55 @@
     building = false; reset(); startWriting();
   }
 
+  // Watch and learn: one round for two players on the real page (no cover between them: the demo has nothing to hide), the
+  // player's own game set aside. The word is the one on screen, or a built-in one when there is none, so it works with no library.
+  var DEMO_FAKES = ['a small tool for scraping pots clean', 'a kind of wet, grey sea mist'];
+  function demoWord() {
+    var w = g && g.words && g.words[g.round];
+    return w ? { word: w.word, real: w.real, path: '' } : builtInWords(1)[0];
+  }
+  function submitFake(text) {
+    var field = $('bl-fake'); field.value = text; field.dispatchEvent(new Event('input'));
+    root.ZimiTour.mark(field);
+  }
+  function press() { els.actions.querySelector('button').click(); }
+  function tourSteps() {
+    var Tour = root.ZimiTour, w = g.words[0], out = [];
+    function add(text, run) { out.push({ text: text, run: run }); }
+    function optionOf(by) { return g.options.findIndex(function (o) { return o.by === by; }); }
+    add(T('explain.bl.intro', { word: w.word }), function () { Tour.mark(els.card.querySelector('.bl-word')); });
+    add(T('explain.bl.write', { name: who(0), fake: DEMO_FAKES[0] }), function () { submitFake(DEMO_FAKES[0]); });
+    add(T('explain.bl.pass', { name: who(1) }), function () { Tour.mark(els.actions); press(); submitFake(DEMO_FAKES[1]); });
+    add(T('explain.bl.vote', { name: who(0), real: w.real }), function () { press(); Tour.mark(els.card.querySelector('.bl-options')); });
+    add(T('explain.bl.pick', { name: who(0), other: who(1) }), function () { vote(optionOf(-1)); vote(optionOf(0)); });
+    add(T('explain.bl.reveal'), function () { Tour.mark(els.card.querySelector('.bl-board')); });
+    return out;
+  }
+  var watchApi = {
+    script: 'tour.js', unit: 'step',
+    tour: function () {
+      return root.ZimiTour.session({
+        main: '.bl-main', steps: tourSteps, done: T('explain.bl.done'),
+        park: function () { Pass.dismiss(); return { g: g, done: done }; },
+        demo: function () {
+          var one = demoWord();
+          g = { zim: '', players: 2, rounds: ROUNDS, round: 0, phase: 'write', turn: 0, words: [one], fakes: [], options: null, votes: [], totals: [0, 0], voters: [], round_points: null }; done = false;
+          renderWrite();
+        },
+        restore: function (back) {
+          g = back.g; done = back.done; reset();
+          if (!g || !g.words.length || g.phase === 'load' || g.phase === 'done') { if (!building) start(3); return; }
+          paint();
+          if (g.phase === 'write') cover(g.turn, renderWrite); else if (g.phase === 'vote') cover(g.turn, renderVote); else reveal();
+        }
+      });
+    }
+  };
   els.newBtn.addEventListener('click', function () { var n = pendingPlayers || (g ? g.players : 3); pendingPlayers = null; start(n); });
   ZimiShell.game({
+    watch: watchApi,
     about: function () { return Lib.note(T, 'words', dict); },
-    inProgress: function () { return !!g && !done && (g.round > 0 || g.phase !== 'write' || g.turn > 0 || g.fakes.length > 0); },
+    inProgress: function () { return !ZimiShell.isWatching() && !!g && !done && (g.round > 0 || g.phase !== 'write' || g.turn > 0 || g.fakes.length > 0); },
     menu: function () {
       return { options: [Play.optionRow(T('bl.players'), PLAYER_CHOICES.map(function (n) { return [n, Play.num(n)]; }), pendingPlayers || (g ? g.players : 3), function (v) { pendingPlayers = v; })] };
     },

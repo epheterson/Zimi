@@ -209,10 +209,13 @@
     runsDone: runsDone, isWon: isWon, hasMove: hasMove, bestMove: bestMove, why: why, almostWon: almostWon, place: place
   };
   root.ZimiSpider = api;
+  // What Watch and learn plays by (explain-tableau.js): suits count when building, and a deal is its last resort.
+  var WATCH = { rules: api, tableau: COLUMNS, foundation: [], cells: [], sameSuit: true, joins: sameRun, draw: dealRow };
 
   // ── The page ────────────────────────────────────────────────────────────
   function boot() {
     var page, session, board;
+    var watch = Z.solitaireWatch({ script: 'explain-tableau.js', intro: 'spider.watch.intro', won: isWon, plan: function (st, ctx) { return root.ZimiExplain.tableau(WATCH, Z, st, ctx); } });
     var suits = Z.daily() ? DAILY_SUITS : Z.store.get(SUITS_KEY, 1);   // a daily is two suits
     if (!SUIT_SETS[suits]) suits = 1;
 
@@ -223,7 +226,7 @@
     }
 
     page = Z.solitairePage({
-      rules: api, id: 'spider' + suits, saveId: 'spider', place: place, cols: COLS, newGame: newGame, stock: dealRow,
+      rules: api, id: 'spider' + suits, saveId: 'spider', saveOff: watch.active, blocked: watch.active, place: place, cols: COLS, newGame: newGame, stock: dealRow,
       score: function (st) { return st.score; },
       stuck: Z.stuckWhen(api, hasMove),
       why: why,
@@ -253,6 +256,7 @@
       }
     });
     session = page.session; board = page.board;
+    watch.attach(page);
     page.start();
   }
 

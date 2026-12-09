@@ -28,7 +28,7 @@
   var suitOf = function (id) { return Math.floor(id / 10); };
   var other = function (seat) { return 1 - seat; };
   var valueName = function (v) { return COURT[v] ? TX('scopa.court.' + COURT[v]) : String(v); };
-  var seatName = function (i) { return i === 0 ? TX('cards.you') : root.ZimiText.ZIMI; };
+  var seatName = function (i) { return NAMES[i]; };
   var nameOf = function (id) { return TX('cards.name', { rank: valueName(value(id)), suit: TX('scopa.suit.' + SUIT_NAMES[suitOf(id)]) }); };
   var sumOf = function (ids) { return ids.reduce(function (n, c) { return n + value(c); }, 0); };
   var nameList = function (ids) { return ids.map(nameOf).join(', '); };
@@ -286,8 +286,16 @@
       return out;
     }
 
+    // Watch and learn: both seats computers; each play is offered with its sentence (explain-fishing.js), and the hand's count.
+    var watch = null;
+    var wordsOf = { name: who, card: nameOf, value: function (id) { return valueName(value(id)); }, list: nameList, isSette: function (id) { return id === SETTEBELLO; } };
+    function watchTurn(st) {
+      var seat = st.turn, mv = aiMove(st, seat), nx = play(st, seat, mv.id, mv.set);
+      watch.step(root.ZimiExplain.fishing.scopa(wordsOf, st, seat, mv, nx).text, function () { doMove(seat, mv.id, mv.set); });
+    }
     function drive() {
       var st = session.state;
+      if (watch && watch.on && st.phase === 'play' && !busy()) { watchTurn(st); return; }
       if (st.phase === 'sweep') { session.later(finish, 300); return; }
       if (st.phase === 'play' && !busy()) { if (seats.person(st.turn)) seats.ensure(st.turn, refresh); else session.later(aiTurn, AI_MS); }
     }
@@ -334,10 +342,12 @@
     }
     function handOver() {
       var st = session.state;
+      if (watch && watch.on) { watch.step(T.sayLines(resultLines(st)) + ' ' + TX('explain.tricks.nextFollows'), startNextHand); return; }
       T.lineSheet(TX('cards.fact.hand', { n: st.handNo + 1 }), resultLines(st), [{ label: TX('cards.nextHand'), primary: true, onclick: startNextHand }]);
     }
     function gameOver() {
       var st = session.state, w = gameWinner(st.scores), won = seats.isYou(w), lines = resultLines(st);
+      if (watch && watch.on) { watch.on.finish(T.sayLines(lines) + ' ' + TX('explain.tricks.wholeGame')); return; }
       lines.unshift(won ? TX('scopa.youWin') : seats.hotseat() ? TX('scopa.wins', { name: who(w) }) : TX('cards.result.them', { a: st.scores[w], b: st.scores[1 - w] }));
       if (won) session.win(st.scores[0]); else session.lose(seats.hotseat() ? { name: who(w) } : '', lines, seats.hotseat() ? undefined : st.scores[0], true);
     }
@@ -392,9 +402,19 @@
       stat: function () { return ''; },
       cascadeOrder: function (st) { return cards40(st).slice(0, 24).map(function (id) { return { id: id }; }); },
       winLines: function (sec, st) { return [TX('spades.result.won', { a: st.scores[seats.view()], b: st.scores[1 - seats.view()], hands: Z.plural(st.handNo + 1, 'hand') })].concat(resultLines(st)); },
-      rules: TX('scopa.rules')
+      rules: TX('scopa.rules'), saveOff: function () { return !!(watch && watch.on); }, undoOff: function () { return !!(watch && watch.on); }
     });
     board = t.board; session = t.session;
+    watch = T.watcher({
+      seats: seats, script: 'explain-fishing.js', intro: 'explain.scopa.intro',
+      begin: function () {
+        view.sel = null; view.build = []; view.show = null; view.flash = '';
+        setNames(seats.name(0), seats.name(1));
+        session.reset(newGame(Z.shuffled(Math.random).filter(function (c) { return c < DECK; }), Math.floor(Math.random() * 2)));
+        deal();
+      },
+      fresh: startGame, resume: function (again) { setNames(seats.name(0), seats.name(1)); refresh(); if (again) drive(); }
+    });
     api.session = session; api.board = board;
     startGame();
   }
