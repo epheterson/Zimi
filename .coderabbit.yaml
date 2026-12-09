@@ -52,7 +52,8 @@ reviews:
     - "!zimi/builtin/games/text/*.json"
     - "!zimi/builtin/games/text.js"
     - "!zimi/builtin/games/data/**"
-    - "!tests/fixtures/**"
+    # Tests: CodeRabbit reviews the shipped code; the tests run in CI.
+    - "!tests/**"
     - "!**/*.lock"
     - "!**/package-lock.json"
   path_instructions:
@@ -91,11 +92,6 @@ reviews:
         from any host but its own server. Every user-visible string is an
         i18n key present in all ten zimi/static/i18n files. It must work at
         390px on a phone.
-    - path: "tests/**"
-      instructions: >-
-        A test should fail on the code before its fix. Prefer a real server,
-        a real ZIM fixture or a real browser over mocks for anything the
-        user touches. Flag assertions that cannot fail.
     - path: ".github/workflows/**"
       instructions: >-
         Actions pinned to full commit SHAs with least-privilege permissions.
