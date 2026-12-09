@@ -56,5 +56,12 @@
   "zimi_games": [
    "A game opened from search has its header, Help and Menu, and the Games ZIM works fully in Kiwix."
   ]
+ },
+ "1.16.2": {
+  "zimi_games": [
+   "Fifteen new games, with a unified informative game start page.",
+   "Watch any game played to learn how it goes.",
+   "Colours every player can tell apart (#156)."
+  ]
  }
 }

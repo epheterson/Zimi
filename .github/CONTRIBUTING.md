@@ -16,8 +16,10 @@ Which command, when:
 | When | Command |
 |---|---|
 | While editing | the files you touched: `python3 -m pytest tests/test_x.py -q`, and for a `.cjs` file `python3 scripts/run_node_tests.py <word in its name>` |
-| Before a NAS deploy | the quick tier, plus the tests that cover what you changed: `python3 -m pytest -m "not browser" -n auto --dist loadgroup -q`, `python3 scripts/run_node_tests.py`, then the browser files for the area you touched |
-| CI (every ready PR) | everything: the quick tier, the node tests, and the browser tests in 4 shards (`pytest -m browser --shard I/4 -n auto --dist loadgroup`) |
+| Before a push or a NAS deploy | CI's quick tier and the node tests, read from ci.yml: `python3 scripts/local_gate.py --quick`, then the browser files for the area you touched |
+| Before a PR into main is ready | the local gate on a clean HEAD: `python3 scripts/local_gate.py` (the `local_gate` and `screen_walk` tests, the ones that move the 3D view, on this machine's GPU, twice: in the default environment, then in the clock, CPU speed, frame pacing and device drawn from the seed pinned in `.local-gate/pin.json`). When both pass it prints the commit, the counts, and a `gh api .../statuses/<sha>` command; run that to attach a `local-gate` status to the commit. A failed test is retried once alone: green then is a flake, logged in `.local-gate/flakes.log`. Between releases, `--explore` tries a fresh seed and pins it when something fails; `--seed N` runs one |
+| CI (every ready PR into main) | the quick tier, the node tests, and the other browser tests in 32 shards (`-m "browser and not local_gate and not screen_walk" --shard I/32`); its `local-gate` job runs no tests and fails unless the head commit carries a successful `local-gate` status (a new push needs a new local run) |
+| After a failure | a fix is verified at the config that failed, never at a fresh draw: `python3 scripts/local_gate.py --verify .local-gate/failures/<test>.json` (red at the record's commit, green at HEAD), or for a CI failure its shard's `ZIMI_AT_ISO` line |
 | Anywhere, the whole thing | `python3 -m pytest -n auto --dist loadgroup -q` and `python3 scripts/run_node_tests.py` |
 
 Things to know:

@@ -7,15 +7,16 @@ second request per ZIM, and there are 2,652 of them.
 It turns out not to be needed. A torrent's infohash is the SHA-1 of its
 bencoded `info` dictionary, and every value Kiwix puts in that dictionary is
 also in the metalink: the file name, its length, the piece length, the piece
-hashes, and the whole-file md5/sha1/sha256. Rebuild the dictionary from the
+hashes, and the whole-file md5 and sha1. Rebuild the dictionary from the
 metalink, bencode it, hash it, and you have the infohash without ever asking
 for the torrent.
 
-Verified against Kiwix's own `.torrent` files on five ZIMs spanning 0.2 MB to
-16 GB: exact match every time. The one detail that makes a first attempt fail
-is that `md5sum` is stored as hex TEXT while `sha1` and `sha256` are stored as
-raw BYTES, so a uniform reading of the metalink's hex produces a plausible,
-wrong hash.
+Kiwix's torrents are made on request by their mirror software, so a change in
+how it writes them changes the infohash of every file at once, old ones too.
+The info dict once held md5sum as hex text and sha1 and sha256 as
+raw bytes. It now holds md5sum and sha1 both as hex text, and no sha256. The
+snapshot build checks ten real torrents against this before it ships anything,
+which is how that change was caught.
 
 This runs at snapshot build time, never on a user's machine. Deriving magnets
 on demand would mean one metalink fetch per catalog entry, which is exactly
@@ -37,13 +38,12 @@ _PIECES = re.compile(r'<pieces\s+length="(\d+)"[^>]*>(.*?)</pieces>', re.S)
 _HASH = re.compile(r'<hash\s+type="([^"]+)">([0-9a-fA-F]+)</hash>')
 _PIECE_HASH = re.compile(r"<hash>([0-9a-fA-F]{40})</hash>")
 
-# How each whole-file hash is stored in the info dict. Kiwix's torrents carry
-# all three; md5sum as hex text, the other two as raw bytes. Getting this wrong
-# yields a well-formed infohash that matches nothing.
+# The whole-file hashes in the info dict, and how each is stored. Kiwix's
+# torrents carry md5sum and sha1, both as hex text. A key too many, or one
+# stored as bytes, yields a well-formed infohash that matches nothing.
 _WHOLE_FILE_HASHES = (
     ("md5", b"md5sum", "hex"),
-    ("sha-1", b"sha1", "raw"),
-    ("sha-256", b"sha256", "raw"),
+    ("sha-1", b"sha1", "hex"),
 )
 
 
