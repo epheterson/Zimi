@@ -299,6 +299,7 @@ OVERLAP_VIEWS = [
 ]
 
 
+@pytest.mark.local_gate
 def test_no_two_landmark_labels_overlap(served):
     """Mars, the Moon and the Earth at a phone's size: with Landmarks on, no drawn label's box meets another's."""
     from playwright.sync_api import sync_playwright

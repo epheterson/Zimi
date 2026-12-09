@@ -125,3 +125,64 @@ def test_a_map_outside_the_allowlist_has_no_dice_and_no_home(tmp_path, monkeypat
     monkeypatch.setattr(srv, "zim_allowed", lambda name: False)
     assert search._random_map_place("osm-hawaii") is None
     assert search._map_home_view("osm-hawaii") is None
+
+
+# ── a place people know ────────────────────────────────────────────────────
+
+SHOPS_AND_A_CITY = {
+    "search-data/manifest.json": json.dumps({"chunks": {"ta": 6, "ci": 1}, "sub_chunks": {}}).encode(),
+    "search-data/ta.json": json.dumps(
+        [_place("Tacos Zarate", "poi", 19.4, -99.1), _place("Farmacia Uno", "poi", 19.41, -99.12), _place("Lupita", "poi", 19.42, -99.13)]
+    ).encode(),
+    "search-data/ci.json": json.dumps([_place("Guadalajara", "place", 20.67, -103.35, s="city")]).encode(),
+}
+
+
+def test_a_notable_draw_lands_on_a_known_place_not_a_shop(tmp_path, monkeypatch):
+    _library(tmp_path, monkeypatch, "osm-mexico-2026-09-08.zim", {"Scraper": "streetzim/1.0"}, SHOPS_AND_A_CITY)
+    archive = srv.open_archive(os.path.join(srv.ZIM_DIR, "osm-mexico-2026-09-08.zim"))
+    names = {mapsearch.random_place(archive, random.Random(seed), notable=True)["name"] for seed in range(25)}
+    assert names == {"Guadalajara"}, names
+    plain = {mapsearch.random_place(archive, random.Random(seed))["name"] for seed in range(25)}
+    assert "Tacos Zarate" in plain or "Farmacia Uno" in plain or "Lupita" in plain, "the plain draw is unchanged: it can land on any named thing"
+
+
+def test_a_notable_draw_on_a_map_of_shops_still_answers(tmp_path, monkeypatch):
+    files = {
+        "search-data/manifest.json": json.dumps({"chunks": {"ta": 3}, "sub_chunks": {}}).encode(),
+        "search-data/ta.json": json.dumps([_place("Tacos Zarate", "poi", 19.4, -99.1)]).encode(),
+    }
+    _library(tmp_path, monkeypatch, "osm-shops-2026-09-08.zim", {"Scraper": "streetzim/1.0"}, files)
+    archive = srv.open_archive(os.path.join(srv.ZIM_DIR, "osm-shops-2026-09-08.zim"))
+    assert mapsearch.random_place(archive, random.Random(1), notable=True)["name"] == "Tacos Zarate"
+
+
+def _wait_for_notable_pool(timeout=10):
+    import time
+
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if mapsearch._notable_pools and not mapsearch._notable_building:
+            return
+        time.sleep(0.02)
+    raise AssertionError("the known places were never read")
+
+
+def test_the_games_dice_ask_for_a_known_place(tmp_path, monkeypatch):
+    _library(tmp_path, monkeypatch, "osm-mexico-2026-09-08.zim", {"Scraper": "streetzim/1.0"}, SHOPS_AND_A_CITY)
+    assert search._random_map_place("osm-mexico", notable=True) is not None
+    _wait_for_notable_pool()
+    assert {search._random_map_place("osm-mexico", notable=True)["title"] for _ in range(10)} == {"Guadalajara"}
+
+
+def test_a_notable_draw_on_a_request_reads_no_chunks(tmp_path, monkeypatch):
+    """The first press with the pool unread is an ordinary draw: the
+    24-chunk read happens in the background, never inside the request."""
+    _library(tmp_path, monkeypatch, "osm-mexico-2026-09-08.zim", {"Scraper": "streetzim/1.0"}, SHOPS_AND_A_CITY)
+    archive = srv.open_archive(os.path.join(srv.ZIM_DIR, "osm-mexico-2026-09-08.zim"))
+    mapsearch.manifest_for(archive)
+    reads = []
+    real = mapsearch._read_json
+    monkeypatch.setattr(mapsearch, "_read_json", lambda a, p, m: (reads.append(p), real(a, p, m))[1])
+    assert mapsearch.random_place(archive, random.Random(1), notable=True, build_notable=False) is not None
+    assert len([p for p in reads if p.startswith("search-data/") and p.endswith(".json")]) <= 4

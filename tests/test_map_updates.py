@@ -41,6 +41,7 @@ def test_the_date_is_read_from_either_shape(filename, base, date):
 def test_a_streetzim_file_takes_a_name_that_survives_an_update():
     assert srv._zim_short_name("osm-hawaii-2026-09-08.zim") == "osm-hawaii"
     assert srv._zim_short_name("osm-hawaii-2026-10-01.zim") == "osm-hawaii"
+    assert srv._zim_short_name("osm-canada-2026-10-24b.zim") == "osm-canada", "a second build of the day"
     assert srv._zim_short_name("maps_en_samoa_2026-06.zim") == "maps_en_samoa"
 
 
@@ -162,7 +163,7 @@ def test_check_updates_carries_streetzim_updates_even_without_the_kiwix_catalog(
         "get_zim_files",
         lambda: {"osm-hawaii": str(tmp_path / "osm-hawaii-2026-09-08.zim")},
     )
-    monkeypatch.setattr(lib, "_full_catalog", lambda: [])
+    monkeypatch.setattr(lib, "_full_catalog", lambda **kw: [])
     monkeypatch.setattr(
         streetzim,
         "get",
