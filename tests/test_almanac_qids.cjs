@@ -96,6 +96,20 @@ const refCtx = {}; vm.createContext(refCtx);
 vm.runInContext(grab(ref, /var AR_CAL_SYSTEMS = \[[^\]]+\];/, 'AR_CAL_SYSTEMS') + grab(ref, /var AR_HOLIDAY_COLS = \[[^\]]+\];/, 'AR_HOLIDAY_COLS'), refCtx);
 allCovered('every calendar the tables print links', refCtx.AR_CAL_SYSTEMS, (s) => 'cal:' + s);
 allCovered('the orrery\'s planets link', ['mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'sun', 'moon'], (p) => 'planet:' + p);
+// The 3D view: every world, moon, dwarf and comet it draws, every probe it tracks and every craft round the Earth has
+// a sheet whose name is its article (almanac-info.js _aeArrivalKey: planet:<key>, probe:<key>, or a craft's own link).
+const viewSrc = ['almanac-earth.js', 'almanac-minor.js', 'almanac-small.js'].map(read).join('\n');
+const NOT_A_WORLD = { kuiper: 'a cloud of points', neo: 'a cloud of points', trojans: 'a cloud of points', pele: 'a plume on Io', prometheus: 'a plume on Io' };
+const moonRows = grab(read('almanac-minor.js'), /var AMN_MOONS = \[[\s\S]*?\n\];/, 'AMN_MOONS');
+const viewBodies = [...new Set([...viewSrc.matchAll(/\{ key: '([a-z0-9]+)'/g), ...moonRows.matchAll(/^\s*\['([a-z0-9]+)'/gm)].map((m) => m[1]))]
+  .filter((k) => !NOT_A_WORLD[k]);
+check(viewBodies.length > 50,'the 3D view draws ' + viewBodies.length + ' worlds');
+allCovered('every world the 3D view draws links', viewBodies, (k) => 'planet:' + k);
+const tracked = Object.keys(JSON.parse(read('earth/space-tracks-v1.json')).tracks).filter((k) => viewBodies.indexOf(k) < 0);
+allCovered('every probe the 3D view tracks links', tracked, (k) => 'probe:' + k);
+const orbCtx = {}; vm.createContext(orbCtx);
+vm.runInContext(grab(read('almanac-earth.js'), /var AE_ORBITERS = \{[\s\S]*?\} \};/, 'AE_ORBITERS').replace(/Date\.UTC\([^)]*\)/g, '0'), orbCtx);
+allCovered('every craft round the Earth links', Object.keys(orbCtx.AE_ORBITERS), (k) => orbCtx.AE_ORBITERS[k].link || 'probe:' + k);
 allCovered('the Chinese zodiac links', ['rat', 'ox', 'tiger', 'rabbit', 'dragon', 'snake', 'horse', 'goat', 'monkey', 'rooster', 'dog', 'pig'], (z) => 'zodiac:' + z);
 
 // ── The tables ──────────────────────────────────────────────────────────
@@ -110,6 +124,8 @@ check(Object.values(tb.TB_SOURCE_LINKS).every(covered), 'every cited source is i
 // The constants pages: every row's key is linked or listed, with the reason.
 const PLAIN_ROWS = {
   day: 'a day is the plain unit the next rows are counted in',
+  ring_shallow: 'a shading factor this scene chose by eye, not a named thing',
+  ring_unlit: 'a shading factor this scene chose by eye, not a named thing',
   julian_century: 'no article of its own (a hundred Julian years)',
   moon_k: 'a ratio of two radii, not a named thing',
   light_au: 'a sum of two things (light, the AU), not one article',
@@ -170,12 +186,27 @@ const PLAIN_ROWS = {
   gnd_warm: 'a figure the ground\'s drawing chose, not a named thing',
   gnd_slice: 'a figure the ground\'s drawing chose, not a named thing',
   gnd_trees: 'a figure the ground\'s drawing chose, not a named thing',
+  gnd_air: 'a figure the ground\'s drawing chose, not a named thing',
+  gnd_air_near: 'a figure the ground\'s drawing chose, not a named thing',
+  gnd_gen: 'a figure the ground\'s drawing chose, not a named thing',
+  gnd_bounce: 'a figure the ground\'s drawing chose, not a named thing',
+  gnd_cavity: 'a figure the ground\'s drawing chose, not a named thing',
+  gnd_rock_slope: 'a figure the ground\'s drawing chose, not a named thing',
+  gnd_cover: 'a figure the ground\'s drawing chose, not a named thing',
+  gnd_veg_far: 'a figure the ground\'s drawing chose, not a named thing',
   sat_sky_mag: 'a limit this layer chose, not a named thing',
   sun_rotation: 'the rate of one reference frame, not an article of its own',
   sun_diff_rot: 'three coefficients of one fit',
   sun_granules: 'how many cells this view draws, not a named thing',
   sun_prom_height: 'the height this view draws prominences at',
   sun_flare: 'the rise and fade this view draws a flare with',
+  sun_cycles: 'a count of the cycles the table holds',
+  sun_cycle_mean: 'three figures of the cycle model, not a named thing',
+  sun_spot_lat: 'three figures of the butterfly fit, not a named thing',
+  sun_spot_joy: 'a tilt coefficient of the spot model',
+  sun_spot_groups: 'how many groups this view draws per unit of the sunspot number',
+  sun_spot_life: 'the life this view draws a group with',
+  sun_spot_size: 'the size this view draws a spot at',
   heli_beacon: 'the flash rate of a light, not a named thing',
   air_rayleigh: 'a coefficient of the sky model, not a named thing',
   air_rayleigh_h: 'a scale height of the sky model, not a named thing',
@@ -183,6 +214,10 @@ const PLAIN_ROWS = {
   air_mie_h: 'a scale height of the sky model, not a named thing',
   air_ozone: 'a coefficient of the sky model, not a named thing'
 };
+// The Moments' rows are this model's own figures (the launches, the train's spacing, the orbit it is drawn on), not named things.
+['mom_train_days', 'mom_release_after', 'mom_release_arc', 'mom_hold', 'mom_raise', 'mom_raise2', 'mom_shell_43', 'mom_shell_53', 'mom_shell_532',
+  'mom_shell_70', 'mom_shell_976', 'mom_elements', 'mom_table', 'mom_gap0', 'mom_gap_rate', 'mom_ecc', 'mom_bucket', 'mom_step', 'mom_mag',
+  'mom_re', 'mom_mu', 'mom_j2', 'mom_model', 'mom_lost', 'mom_tail_share', 'mom_recent', 'mom_ecl_count', 'mom_ecl_back', 'mom_ecl_method', 'mom_launch_az', 'mom_launch_pitch', 'mom_zenith_alt', 'mom_shadow_heading', 'mom_view_fov', 'mom_partial_loss', 'mom_loss_stride', 'mom_train_rule', 'mom_release_other', 'mom_mag_other', 'mom_rl_reach', 'mom_rl_launch_rule', 'mom_rl_night', 'mom_rl_items', 'mom_rl_score', 'mom_search_max'].forEach((k) => { PLAIN_ROWS[k] = 'a figure of the Moments model, not a named thing'; });
 const rowsSrc = grab(tbSrc, /var TB_CONST_ROWS = \{[\s\S]*?\n\};/, 'TB_CONST_ROWS');
 const rowKeys = [...rowsSrc.matchAll(/^\s+\['([a-z0-9_]+)', /gm)].map((m) => m[1]);
 check(rowKeys.length >= 50, rowKeys.length + ' constants rows read');

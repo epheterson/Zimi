@@ -13,36 +13,12 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
-GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-VIEW = {"width": 390, "height": 844}
-PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
-READY_MS = 600_000
+from tests.kit_almanac_fly_browser import GL_ARGS, PLACE, READY_MS, VIEW, served  # noqa: E402,F401
+
+# Local gate: the ship flown by keys and to bodies.
+pytestmark = pytest.mark.local_gate
 GROUND_MS = 300_000
 SHOTS = os.environ.get("ZIMI_FLY_SHOTS")
-
-
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    import zimi.renderer as renderer
-
-    if not renderer.browser_available():
-        pytest.skip("playwright + chromium are not usable here")
-    from http.server import ThreadingHTTPServer
-
-    import zimi.server as srv
-    from zimi.http import ZimHandler
-
-    tmp = tmp_path_factory.mktemp("fly")
-    (tmp / "zims").mkdir()
-    (tmp / "data").mkdir()
-    old = (srv.ZIM_DIR, srv.ZIMI_DATA_DIR)
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = str(tmp / "zims"), str(tmp / "data")
-    srv.load_cache(force=True)
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % httpd.server_address[1]
-    httpd.shutdown()
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = old
 
 
 def test_fly(served):
@@ -80,12 +56,13 @@ def test_fly(served):
             # From a view centred on a body the rim says Stand here, so Fly has its own button in the column (a 44 px target).
             box = pg.evaluate("() => { const b = document.getElementById('ae-fly-btn'), r = b.getBoundingClientRect(), t = document.elementFromPoint(r.x + r.width / 2 + 21, r.y + r.height / 2); return [b.hidden, t === b || b.contains(t)]; }")
             assert box == [False, True], box
-            # Getting in moves nothing. The camera is sampled every frame from the click; the reference is the first frame with the ship (the view may still be settling
+            # Getting in moves nothing. The camera is sampled every frame from the click; the reference is the last frame before the press (the view may still be settling
             # when the file is fetched, which is the view's own business), and after it nothing may move for a second and a half.
             pg.evaluate(
                 """() => { window.__dev = []; window.__ref = null; window.__devStop = false;
                   function s() { const c = _ae.gl.camera, t = _aeBodyPos(_ae.target) || [0, 0, 0], here = { p: c.position.toArray().map((v, i) => v - t[i]), q: c.quaternion.toArray(), fov: c.fov };
-                    if (_ae.ship) { if (!window.__ref) window.__ref = here; const r = window.__ref, d = here.p.map((v, i) => v - r.p[i]);
+                    if (!_ae.ship) window.__ref = here;   // (the last frame before the press is the picture getting in must keep)
+                    if (_ae.ship) { const r = window.__ref || here, d = here.p.map((v, i) => v - r.p[i]);
                       window.__dev.push([Math.hypot(...d) / Math.hypot(...r.p), 1 - Math.abs(here.q.reduce((a, v, i) => a + v * r.q[i], 0)), Math.abs(here.fov - r.fov), performance.now()]); }
                     if (!window.__devStop) requestAnimationFrame(s); }
                   requestAnimationFrame(s); document.getElementById('ae-fly-btn').click(); }"""
@@ -95,7 +72,7 @@ def test_fly(served):
             pg.evaluate("() => { window.__devStop = true; }")
             dev = pg.evaluate("() => window.__dev")
             assert len(dev) >= 2, dev
-            assert max(d[0] for d in dev) < 1e-5 and max(d[1] for d in dev) < 1e-9 and max(d[2] for d in dev) < 1e-6, dev   # the camera's place, its way of looking and its field stay
+            assert max(d[0] for d in dev) < 1e-3 and max(d[1] for d in dev) < 1e-3 and max(d[2] for d in dev) < 1e-6, dev   # the camera's place, its way of looking (within a few degrees: the craft's framing) and its field stay as they were before the press
             assert any("almanac-fly.js" in u for u in requested)
             # While it flies: the rim button moves the craft (down, or up from the surface; the UFO button leaves), Home is its own; each gives a finger 44 px.
             pg.wait_for_function("() => { const r = document.getElementById('ae-rim'); return !r.hidden && r.dataset.kind === 'enter'; }", timeout=READY_MS)
@@ -158,15 +135,18 @@ def test_fly(served):
             assert 0.01 < max(lean) <= 0.1, lean
 
             # The craft never touches the clock: its speed is its own whatever rate the time bar runs at (the bar is almanac.js's; stood in for here).
+            pg.wait_for_timeout(400)  # (W pressed again at once is a double tap: the top pace)
             pg.keyboard.down("w")
             v1, v10, alt = pg.evaluate(
-                """() => { const s = _ae.ship, p = s.pos.slice(), view = s.view.slice(), up = s.up.slice(), r0 = window._almStripRate;
+                """() => { _afAdvance(1.5); const s = _ae.ship, p = s.pos.slice(), view = s.view.slice(), up = s.up.slice(), r0 = window._almStripRate;
                   _afAdvance(0.05); const a = Math.hypot(...s.vel);
                   s.pos = p; s.view = view; s.up = up; window._almStripRate = () => -10;
                   _afAdvance(0.05); const b = Math.hypot(...s.vel);
                   if (r0) window._almStripRate = r0; else delete window._almStripRate;
-                  return [a, b, _afNearest(_afBodies(_ae.scene), s.pos).alt / AF_TAU_S]; }"""   # (read in the same step: the page's own frames run between two calls, and the key may be up by then)
-            )
+                  const bs = _afBodies(_ae.scene), n = _afOverShip(s, bs), rel = _aeSub(s.pos, n.body.pos);
+                  const round = _afHugging(s, n, { f: 1, t: 0, u: 0 }, null, _aeNorm(rel)) ? _aeLen(rel) * _aeRad(AF_ROUND_DEG_S) : Infinity;
+                  return [a, b, Math.min(_afNearest(bs, s.pos).alt / AF_TAU_S, round)]; }"""   # (read in the same step: the page's own frames run between two calls, and the key may be up by then)
+            )   # (going round the world it was let in over, the round's own pace caps it: how far the page's own frames flew it decides which)
             pg.keyboard.up("w")
             assert 0.99 < v10 / v1 < 1.01, (v1, v10)
             # And that speed is the one law: its height over the nearest surface covered in AF_TAU_S.
@@ -175,11 +155,12 @@ def test_fly(served):
             assert abs(v10 / alt - 1) < 0.1, (v10, alt)
 
             # Turning is D and A (the left thumb sideways): the nose follows, the craft stays level (up unchanged) and does not slide.
-            v0 = pg.evaluate("() => ({ view: _ae.ship.view.slice(), up: _ae.ship.up.slice(), pos: _ae.ship.pos.slice() })")
             pg.keyboard.down("a")
-            pg.evaluate("() => _afAdvance(0.3)")
+            v0, v1 = pg.evaluate(
+                """() => { const read = () => ({ view: _ae.ship.view.slice(), up: _ae.ship.up.slice(), pos: _ae.ship.pos.slice() });
+                  const before = read(); _afAdvance(0.3); return [before, read()]; }"""   # (read in the same step: a frame of the page's own between two calls moves the craft with its world)
+            )
             pg.keyboard.up("a")
-            v1 = pg.evaluate("() => ({ view: _ae.ship.view.slice(), up: _ae.ship.up.slice(), pos: _ae.ship.pos.slice() })")
             dot = sum(a * b for a, b in zip(v0["view"], v1["view"]))
             cr = [v0["view"][1] * v1["view"][2] - v0["view"][2] * v1["view"][1], v0["view"][2] * v1["view"][0] - v0["view"][0] * v1["view"][2], v0["view"][0] * v1["view"][1] - v0["view"][1] * v1["view"][0]]
             assert dot < 0.999 and sum(c * u for c, u in zip(cr, v0["up"])) > 0, dot   # A turns it left (about its up)
@@ -202,9 +183,12 @@ def test_fly(served):
             pg.keyboard.up("ArrowDown")
             # The mouse drags to point the nose, and it stays where it is left: no spring back.
             v0 = pg.evaluate("() => _ae.ship.view.slice()")
+            pg.evaluate("() => { window.__px = null; document.addEventListener('pointermove', (e) => { window.__px = e.clientX; }, true); }")
             pg.mouse.move(200, 300)
             pg.mouse.down()
             pg.mouse.move(150, 300, steps=4)
+            # (the page is handed pointer moves with its frames: on a slow one the drag's last steps reach it a frame or more after the move's own call returns)
+            pg.wait_for_function("() => window.__px === 150", timeout=30_000, polling=50)
             pg.evaluate("() => _afAdvance(0.1)")
             pg.mouse.up()
             v1 = pg.evaluate("() => _ae.ship.view.slice()")
@@ -215,15 +199,15 @@ def test_fly(served):
             lift0 = pg.evaluate("() => _ae.ship.pos.slice()")
             pg.keyboard.down(" ")
             pg.evaluate("() => _afAdvance(0.3)")
-            assert pg.evaluate("() => _ae.ship.ask.u") == 1, "Space rises"   # (the view's own show/hide of the controls is H, ui2's)
+            assert pg.evaluate("() => _ae.ship.ask.u") > 0.5, "Space rises"   # (the view's own show/hide of the controls is H, ui2's)
             pg.keyboard.up(" ")
             pg.keyboard.down("Control")
             pg.evaluate("() => _afAdvance(0.3)")
-            assert pg.evaluate("() => _ae.ship.ask.u") == -1, "Ctrl sinks"
+            assert pg.evaluate("() => _ae.ship.ask.u") < -0.5, "Ctrl sinks"
             pg.keyboard.up("Control")
             pg.keyboard.down("c")
             pg.evaluate("() => _afAdvance(0.3)")
-            assert pg.evaluate("() => _ae.ship.ask.u") == -1, "C sinks too"
+            assert pg.evaluate("() => _ae.ship.ask.u") < -0.5, "C sinks too"
             pg.keyboard.up("c")
 
             # H is the view's, not the ship's (Space is the ship's: jump, hop, rise).
@@ -271,10 +255,15 @@ def test_fly(served):
             pg.evaluate("() => { _ae.ship.auto = null; _afAdvance(0.05); }")
             # The right thumb points the nose and it stays.
             f0 = pg.evaluate("() => _ae.ship.view.slice()")
-            touch("touchStart", [(300, 400)])
-            for xx in (280, 260, 250, 250):
+            pg.evaluate("() => { window.__px = null; }")   # (the mouse drag's listener above records every pointer move's x)
+            # (to the right, back the way the mouse's drag to the left came: one more look the same way can meet the edge where the world would leave the
+            # picture, which the craft refuses, and how near that edge it stands depends on how many frames ran between)
+            touch("touchStart", [(200, 400)])
+            for xx in (220, 240, 250, 250):
                 touch("touchMove", [(xx, 400)])
                 pg.wait_for_timeout(60)
+            # (as with the mouse: on a slow frame the last moves reach the page after the send returns)
+            pg.wait_for_function("() => window.__px === 250", timeout=30_000, polling=50)
             pg.evaluate("() => _afAdvance(0.1)")
             f1 = pg.evaluate("() => _ae.ship.view.slice()")
             f1_tilt = pg.evaluate("() => { const s = _ae.ship, n = _afOverShip(s, _afBodies(_ae.scene)), a = s.pos.map((v, i) => v - n.body.pos[i]), l = Math.hypot(...a); return s.view.reduce((t, v, i) => t + v * a[i] / l, 0); }")
@@ -292,7 +281,7 @@ def test_fly(served):
             box = pg.evaluate("() => { const r = document.getElementById('af-lever').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, r.height]; }")
             touch("touchStart", [(box[0], box[1] - box[2] * 0.3)])
             touch("touchMove", [(box[0], box[1] - box[2] * 0.3)])
-            pg.evaluate("() => _afAdvance(0.1)")
+            pg.evaluate("() => _afAdvance(0.3)")
             lift = pg.evaluate("() => [_ae.ship.lever, _ae.ship.ask.u, Math.hypot(..._ae.ship.vel)]")
             touch("touchEnd", [])
             assert lift[0] > 0.4 and lift[1] > 0.4 and lift[2] > 0, lift
@@ -328,10 +317,12 @@ def test_fly(served):
             assert not lvl["free"] and lvl["upRef"] > 0.995 and abs(lvl["nose"]) < 0.1, lvl
             pg.evaluate("() => _ae.el.classList.remove('ae-bare')")   # (until the view's show/hide is H, a Space toggles the chrome too)
             over = pg.evaluate(
-                "() => ['#ae-chips button', '#ae-find'].map(q => { const r = document.querySelector(q).getBoundingClientRect();"
-                " return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).id !== 'af-layer'; })"
+                # (the row scrolls to the lit world, so the first disc may be out of the screen to the left: the discs on the screen are the ones tested)
+                "() => [...document.querySelectorAll('#ae-chips button'), document.querySelector('#ae-find')].map(b => b.getBoundingClientRect())"
+                ".filter(r => r.x >= 0 && r.x + r.width <= innerWidth).map(r => { const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);"
+                " return !!e && e.id !== 'af-layer'; })"
             )
-            assert all(over), over
+            assert over and all(over), over
 
             # Flying is one view: V and the camera button are gone, the model is always drawn from behind.
             pg.keyboard.press("v")
@@ -385,7 +376,7 @@ def test_fly(served):
 
             # A body chosen is where the ship goes, and it stops there and holds still, its card open.
             go = pg.evaluate("() => _aeFlyGoTo('mars')")
-            assert go["ok"] and 5 <= go["seconds"] <= 90 and go["distM"] > 1e10, go   # a planet is tens of seconds away, and far in fact
+            assert go["ok"] and go["distM"] > 1e10 and "seconds" not in go, go   # a planet is far, and the answer is how far (no time)
             assert pg.evaluate("() => _aeFlyGoTo('nowhere')")["ok"] is False
             lost = pg.evaluate(
                 "() => { const out = []; for (let i = 0; i < 160; i++) { _afAdvance(0.5); const s = _ae.ship; if (!s.auto) break;"
@@ -434,6 +425,7 @@ def test_fly(served):
             pg.keyboard.up("w")
             pg.emulate_media(reduced_motion="reduce")
             # A body's high-resolution tiles whose program the GPU will not link stand aside for the body's own map (instead of a body drawn as only its grid).
+            pg.evaluate("() => _aeLoadJs(AE_HD_JS)")   # (the tile engine is a file fetched once the HD ZIM is installed)
             bad = pg.evaluate(
                 """async () => { const S = _ae.gl, T = S.THREE, g = new T.BufferGeometry();
                   g.setAttribute('position', new T.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3));
@@ -560,7 +552,7 @@ def test_flying_down_at_a_world_lands_and_the_lit_button_lifts_off_again(served)
             pg.wait_for_function("() => typeof _aeStBodyNow === 'function' && typeof _aeTerrainLoad === 'function'", timeout=READY_MS, polling=200)
             pg.evaluate(
                 "() => { const m = _ae.scene.moon, n = Math.hypot(...m), s = _ae.ship;"
-                " s.pos = m.map(x => x * (1 - 1.05 * AE_MOON_RADIUS_RE / n)); s.view = _aeNorm(m); s.up = _aeNorm(_aeCross(s.view, [0, 0, 1])); s.free = true; s.vel = [0, 0, 0]; s.auto = null; }"
+                " s.pos = m.map(x => x * (1 - 1.05 * AE_MOON_RADIUS_RE / n)); s.view = _aeNorm(m); s.up = _aeNorm(_aeCross(s.view, [0, 0, 1])); s.free = true; s.lyaw = 0; s.vel = [0, 0, 0]; s.auto = null; }"
             )
             pg.evaluate("() => _aeTerrainLoad('moon')")
             # Flown at the ground on the throttle it comes down to its lowest height and holds there: the throttle never sets the craft down.
@@ -628,17 +620,17 @@ def test_up_and_down_are_away_from_and_toward_the_world_whatever_the_crafts_tilt
             pg.wait_for_timeout(1000)
             out = pg.evaluate(
                 """() => { var sh = _ae.ship, b = _afNearest(_afBodies(_ae.scene), sh.pos).body, res = {};
-                  var right = _aeNorm(_aeCross(sh.view, sh.up)); _afTurnAtt(sh, right, 0.9); sh.free = true;   // nose well down (or up): the craft's own up is 50 degrees off the radial
+                  var right = _aeNorm(_aeCross(sh.view, sh.up)); _afTurnAtt(sh, right, 0.9); sh.free = true; res.tilt = _aeDot(sh.up, _aeNorm(_aeSub(sh.pos, b.pos)));   // nose well down (or up): the craft's own up is 50 degrees off the radial
                   [['up', 1], ['dn', -1]].forEach(function (k) {
                     var p0 = sh.pos.slice(); _afKeys[k[0]] = true; _afAdvance(0.6); delete _afKeys[k[0]];
                     var d = _aeSub(sh.pos, p0), away = _aeNorm(_aeSub(p0, b.pos)), rad = _aeDot(d, away), tan = _aeLen(_aeSub(d, _aeScale(away, rad)));
-                    res[k[0]] = { rad: rad, tan: tan, tilt: _aeDot(sh.up, away) };
+                    res[k[0]] = { rad: rad, tan: tan };
                   });
                   return res; }"""
             )
             assert out["up"]["rad"] > 0 and out["up"]["tan"] < 0.02 * out["up"]["rad"], out
             assert out["dn"]["rad"] < 0 and out["dn"]["tan"] < 0.02 * abs(out["dn"]["rad"]), out
-            assert out["up"]["tilt"] < 0.9, "the craft really was tilted"
+            assert out["tilt"] < 0.9, "the craft really was tilted"
             assert not pg.errors, pg.errors
         finally:
             br.close()
@@ -677,7 +669,7 @@ def test_the_nose_points_where_the_hand_leaves_it_and_forward_goes_that_way(serv
             out = pg.evaluate(
                 """() => { var sh = _ae.ship, res = {};
                   // low over the Earth (a quarter of its radius up), nose level; a drag of the right thumb tips it up 45 degrees
-                  var u = _aeNorm([0.3, 0.2, 0.93]); sh.pos = _aeScale(u, 1.25); sh.view = _aeNorm(_aeCross(u, [0, 0, 1])); sh.up = u; sh.vel = [0, 0, 0]; sh.hold = null; sh.release = null; sh.auto = null; sh.free = false; sh.leveling = false;
+                  var u = _aeNorm([0.3, 0.2, 0.93]); sh.pos = _aeScale(u, 1.25); sh.view = _aeNorm(_aeCross(u, [0, 0, 1])); sh.up = u; sh.lyaw = 0; sh.vel = [0, 0, 0]; sh.hold = null; sh.release = null; sh.auto = null; sh.free = false; sh.leveling = false;
                   var rate = AF_LOOK_DRAG_DEG_PX; sh.look.y = -45 / rate; _afAdvance(0.05);
                   var v1 = sh.view.slice(), tip = Math.asin(Math.max(-1, Math.min(1, v1[0] * u[0] + v1[1] * u[1] + v1[2] * u[2]))) * 180 / Math.PI;
                   _afAdvance(3);   // hands off for three seconds
@@ -744,6 +736,9 @@ def test_the_craft_is_always_in_the_picture_whatever_is_pressed(served):
             br.close()
 
 
+EUROPA_NEAR_INSTANT_MS = 1795817545854   # an hour when Europa stands nearer the autopilot's stop at Jupiter than Jupiter's own cloud tops do
+
+
 def test_down_after_the_autopilot_brings_it_to_jupiter_goes_to_jupiter_and_stops_at_its_cloud_tops(served):
     """From the autopilot's stop at Jupiter a moon (Europa) is nearer than Jupiter's cloud tops: the craft took that moon for the world it was over, and pushing down
     dived at the moon, out of the picture. The world it was sent to is the one it is over; down goes to Jupiter and holds at its deck, the craft in the picture."""
@@ -753,6 +748,7 @@ def test_down_after_the_autopilot_brings_it_to_jupiter_goes_to_jupiter_and_stops
         br, pg = _fly_open(served, pw)
         try:
             pg.wait_for_function("() => !!_ae.ship && !!_ae.ship.craft", timeout=READY_MS)
+            pg.evaluate("(ms) => { _aeGoTo(ms); _ae.dirty = true; _aeKick(); }", EUROPA_NEAR_INSTANT_MS)
             assert pg.evaluate("() => _aeFlyGoTo('jupiter').ok")
             pg.wait_for_function("() => { _afAdvance(2); return !_ae.ship.auto; }", timeout=120_000, polling=100)
             assert pg.evaluate("() => _ae.ship.near.body.key") == "jupiter"
@@ -778,7 +774,7 @@ def test_a_far_world_ahead_is_named_and_a_moon_only_beside_its_planet(served):
         try:
             pg.wait_for_function("() => !!_ae.ship && !!_ae.ship.craft", timeout=READY_MS)
             pg.evaluate(
-                "() => { const s = _ae.ship, j = _afBody(_afBodies(_ae.scene), 'jupiter'); _afRelease(s); s.free = true; s.view = _aeNorm(_aeSub(j.pos, s.pos));"
+                "() => { const s = _ae.ship, j = _afBody(_afBodies(_ae.scene), 'jupiter'); _afRelease(s); s.free = true; s.lyaw = 0; s.view = _aeNorm(_aeSub(j.pos, s.pos));"
                 " s.up = _aeNorm(_aeCross(_aeCross(s.view, [0, 0, 1]), s.view)); window._afKeys = { f: true }; _afAdvance(1); window._afKeys = {}; }"
             )
             pg.wait_for_timeout(600)

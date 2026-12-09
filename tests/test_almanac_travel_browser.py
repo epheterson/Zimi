@@ -17,7 +17,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 PLACE = {"lat": 40.71, "lon": -74.01, "name": "New York"}
 POLL_MS = 100
 

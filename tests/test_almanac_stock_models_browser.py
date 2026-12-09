@@ -17,7 +17,10 @@ sys.path.insert(0, ROOT)
 from browser_slots import WEBGL_ARGS
 
 GL_ARGS = WEBGL_ARGS + ["--disable-accelerated-2d-canvas"]
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+
+# Local gate: a flight to each probe model.
+pytestmark = pytest.mark.local_gate
 PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
 READY_MS = 240_000
 # track key -> the stock model it draws

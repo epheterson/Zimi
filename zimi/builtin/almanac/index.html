@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>Zimi Almanac</title>
+<link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="shell.css">
 <link rel="stylesheet" href="almanac.css">
 <script>document.documentElement.classList.add('js');</script>
@@ -173,7 +174,7 @@ var ALMANAC_SCRIPTS = [
   'zone-places.js', 'almanac-skyfacts.js', 'almanac-skyscene.js', 'almanac.js'
 ];
 // The 3D view's files come after the page is shown (almanac.js _almLoadEarth), not with it.
-var _ALM_EARTH_SRCS = ['almanac-vsop87.js', 'almanac-ephem.js', 'almanac-earth.js'];
+var _ALM_EARTH_SRCS = ['almanac-3dmath.js', 'almanac-3dinput.js', 'almanac-earth.js'];
 
 // All at once, run in order.
 function loadScripts(list) {

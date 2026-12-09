@@ -15,7 +15,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+
+# Local gate: the mission player running and scrubbed through its phases.
+pytestmark = pytest.mark.local_gate
 PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
 READY_MS = 240_000
 
@@ -99,6 +102,7 @@ def test_go_to_lists_missions_and_apollo_11_starts_the_player(served):
                 polling=200,
             )
             pg.click("#ae-find")
+            pg.click("[data-ae-tab=moments]")   # the missions to ride are Moments'
             pg.wait_for_function(
                 "() => !document.getElementById('ae-go').hidden && document.querySelectorAll('#ae-go [data-ae-go^=\"ms:\"]').length > 0",
                 timeout=60_000,
@@ -106,7 +110,7 @@ def test_go_to_lists_missions_and_apollo_11_starts_the_player(served):
             keys = pg.evaluate(
                 "Array.from(document.querySelectorAll('#ae-go [data-ae-go^=\"ms:\"]')).map(b => b.getAttribute('data-ae-go'))"
             )
-            assert keys[:2] == ["ms:apollo11", "ms:perseverance"] and "ms:plan" not in keys, keys   # (no planner row in this release)
+            assert keys[:2] == ["ms:apollo11", "ms:voyager1"] and "ms:perseverance" not in keys and "ms:plan" not in keys, keys   # (Perseverance waits until its landing looks right; no planner row in this release)
             # Missions are not flight targets: nothing in the sweep of bodies starts a mission.
             assert pg.evaluate("() => !('ms:apollo11' in AE_TARGETS)")
             pg.click("#ae-go [data-ae-go='ms:apollo11']")
@@ -295,7 +299,8 @@ def test_a_coast_stands_close_and_looks_back_then_turns_to_look_ahead(served):
     with sync_playwright() as pw:
         br, pg, errors = _open_mission(pw, served, "apollo11")
         try:
-            coast, home = 6, 17
+            ks = pg.evaluate("() => _amMission().phases.map(p => p.k)")
+            coast, home = ks.index("alm_ms_ph_coast"), ks.index("alm_ms_ph_home")
             ref = pg.evaluate("() => AE_MISSION_REF")
             # reduced motion: the camera takes each shot at once, so what the shots are can be read straight off
             pg.emulate_media(reduced_motion="reduce")

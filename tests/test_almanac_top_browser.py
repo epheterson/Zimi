@@ -148,8 +148,9 @@ def test_the_pill_moves_when_the_next_section_fills_the_page(browser, served, wi
             pg.wait_for_timeout(120)
             m = pg.evaluate(probe)
             seen.add(m["cur"])
-            if m["next"] is not None and m["y"] < m["max"] - 4:
-                # The next section is not yet in the upper two fifths of the room (it would be the one named).
+            if m["next"] is not None and 1 <= m["y"] < m["max"] - 4:
+                # The next section is not yet in the upper two fifths of the room (it would be the one named). The very top is skipped:
+                # the hero is named there.
                 assert m["next"] >= 0.4 * m["room"] - 4, ("the next section fills the page but the old one is named", y, m)
             if m["own"] is not None and m["cur"] != "today":
                 assert m["own"] <= 0.4 * m["room"] + 4, ("a section is named before it fills the page", y, m)

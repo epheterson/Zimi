@@ -18,7 +18,8 @@ const ctx = { Math, Object, Array, String, JSON };
 vm.createContext(ctx);
 vm.runInContext([
   'function _almAsset(p) { return p; }',   // app.js: the address with its content hash; the path as it is is enough for the maths
-  'var AE_EARTH_RADIUS_KM = 6378.137, AE_SITE_FACTS = { launchTowerM: 122 }; function _aeT(k) { return k; }',
+  read('almanac-3dmath.js').match(/var AE_EARTH_RADIUS_KM = [^\n]*\nvar AE_EARTH_FLATTENING = [^\n]*/)[0],   // (WGS84)
+  'var AE_SITE_FACTS = { launchTowerM: 122 }; function _aeT(k) { return k; }',
   'function _aeDot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }',
   'function _aeLen(a) { return Math.sqrt(_aeDot(a, a)); }',
   'function _aeScale(a, k) { return [a[0] * k, a[1] * k, a[2] * k]; }',

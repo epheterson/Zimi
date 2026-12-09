@@ -12,7 +12,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
+from tests.kit_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
 
 PROBE = """() => {
   var S = _ae.gl, T = S.THREE, cam = S.camera;

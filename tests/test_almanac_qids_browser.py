@@ -24,7 +24,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_live_sky_browser import GL_ARGS, browser, served  # noqa: E402,F401
+from tests.kit_almanac_live_sky_browser import GL_ARGS, browser, served  # noqa: E402,F401
 
 PLACE = {"lat": 34.05, "lon": -118.24, "name": "Los Angeles, California, United States"}
 POLL_MS = 100
@@ -271,5 +271,56 @@ def test_with_nothing_resolved_nothing_is_a_link(browser, served):
                 )
                 == 0
             ), tile
+    finally:
+        ctx.close()
+
+
+def test_an_almanac_opened_before_the_library_listed_still_links(browser, served):
+    """Booting straight into the Almanac opens it before /list answers (the list is the slowest thing on a big
+    library). Its links were asked for with no encyclopedia known; once the list lands they are asked again."""
+    ctx = browser.new_context(
+        viewport={"width": 390, "height": 844}, service_workers="block"
+    )
+    ctx.add_init_script(
+        "localStorage.setItem('zimi_almanac_place', %s);"
+        % json.dumps(json.dumps(PLACE))
+    )
+    pg = ctx.new_page()
+    held = []
+    asked = []
+
+    def links(route):
+        qids = json.loads(route.request.post_data)["qids"]
+        asked.append(len(qids))
+        route.fulfill(
+            json={
+                "links": {
+                    q: {"zim": "wikipedia_en_all_maxi", "path": "A/" + q, "title": q}
+                    for q in qids
+                }
+            }
+        )
+
+    pg.route("**/almanac-links", links)
+    pg.route("**/list?layout=1", lambda route: held.append(route))
+    try:
+        pg.goto(served + "/#almanac", wait_until="load")
+        # The Almanac is drawn and its links module loaded while the list is still on its way.
+        pg.wait_for_function(
+            "() => window.AlmanacLinks && document.querySelector('#almanac-view .almanac-content')",
+            polling=POLL_MS,
+            timeout=60000,
+        )
+        assert held, "the list was answered before the Almanac opened"
+        assert not asked, "links asked for with no encyclopedia known"
+        held[0].fulfill(
+            json={"zims": [{"name": "wikipedia_en_all_maxi", "language": "en"}]}
+        )
+        pg.wait_for_function(
+            "() => document.querySelectorAll('.alm-link').length > 0",
+            polling=POLL_MS,
+            timeout=30000,
+        )
+        assert asked
     finally:
         ctx.close()

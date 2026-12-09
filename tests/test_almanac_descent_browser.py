@@ -12,13 +12,18 @@ import math
 import os
 import struct
 import sys
+import time
 import zlib
 
 import pytest
+from tests.phonekit import phone_context
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_almanac_rig_browser import PLACE, READY_MS, SUNLIT_OVER, _at, _fly, page, served  # noqa: E402, F401  (the fixtures and the craft's helpers)
+from tests.kit_almanac_rig_browser import PLACE, READY_MS, SUNLIT_OVER, _at, _fly, page, served  # noqa: E402, F401  (the fixtures and the craft's helpers)
+
+# Local gate: flying down from orbit to the ground.
+pytestmark = pytest.mark.local_gate
 
 GROUND_MS = 300_000
 # The two pictures as the match measured them, and the ground drawn again from the same place at the matched exposure and colour: what it shows there.
@@ -137,7 +142,7 @@ def test_the_earths_trees_are_there_on_the_way_down_and_are_the_same_trees(page)
         )
         assert got["alpha"] == 0 and got["alt"] > got["top"], got           # still above the band
         assert got["count"] > 200 and got["inScene"] and got["grass"], got
-        assert got["meshes"] == math.ceil(got["count"] / got["chunk"]) and got["corners"] > got["count"] * 12, got   # a few hundred trees to a mesh
+        assert got["meshes"] == math.ceil(got["count"] / got["chunk"]) + 1 and got["corners"] > got["count"] * 12, got   # a few hundred trees to a mesh, and one more for the shade they throw
         # One go against slices of a hundredth of a millisecond: the same corners in the same order.
         same = page.evaluate(
             """() => { const st = _ae.ship.gnd.st, flat = (job) => { const out = []; job.meshes.forEach((m) => { const a = m.geometry.attributes.position.array; for (let i = 0; i < a.length; i += 97) out.push(a[i]); }); return out; };
@@ -221,7 +226,7 @@ def _checker_png(z, x, y):
 @pytest.fixture(scope="module")
 def hd_page(page, served):
     """A second window of the same browser, with the synthetic Almanac HD answered to it."""
-    ctx = page.context.browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=1, has_touch=True, is_mobile=True, service_workers="block")
+    ctx = phone_context(page.context.browser, device_scale_factor=1, service_workers="block")
     ctx.add_init_script("try { localStorage.setItem('zimi_almanac_place', %r); sessionStorage.setItem('zimi_almanac_location', %r); } catch (e) {}" % (PLACE, PLACE))
     pg = ctx.new_page()
     state = {"installed": True, "base": HD_BASE, "parts": {}, "mode": "never", "can_change": False}
@@ -246,6 +251,23 @@ def hd_page(page, served):
     ctx.close()
 
 
+HD_STILL_S = 5   # the ground's tile count unchanged this long, nothing queued, loading or waiting for the GPU: every tile asked for is in
+HD_IN = """() => { _afAdvance(0.05); _ae.dirty = true; _aeKick(); const h = _ae.gl.hd, g = _ae.ship.gnd;
+  return { busy: h.queue.length + h.loading + (h.fresh ? h.fresh.length : 0), tiles: g.hd ? g.hd.tiles : -1, on: g.st.ground.uHd.value }; }"""
+
+
+def _tiles_settled(pg, timeout_s=120):
+    end, last, since = time.monotonic() + timeout_s, None, time.monotonic()
+    while time.monotonic() < end:
+        s = pg.evaluate(HD_IN)
+        if s != last:
+            last, since = s, time.monotonic()
+        elif s["busy"] == 0 and s["tiles"] > 10 and s["on"] == 1 and time.monotonic() - since >= HD_STILL_S:
+            return s
+        pg.wait_for_timeout(500)
+    raise AssertionError("the HD tiles never settled: %r" % last)
+
+
 def test_with_almanac_hd_the_craft_comes_down_to_a_ground_that_shows_the_tiles_where_the_globe_does(hd_page):
     pg = hd_page
     pg.evaluate("(ms) => _aeGoTo(ms)", NOON_THERE_MS)
@@ -260,12 +282,9 @@ def test_with_almanac_hd_the_craft_comes_down_to_a_ground_that_shows_the_tiles_w
     pg.wait_for_function("() => { _afAdvance(0.1); const g = _ae.ship && _ae.ship.gnd; return !!g && g.live; }", timeout=GROUND_MS, polling=500)
     try:
         assert pg.evaluate("_ae.ship.near.alt * AE_EARTH_RADIUS_KM") < top, "the craft is inside the band"
-        # The tiles the globe holds there are in the ground's own picture once they are in.
-        pg.wait_for_function(
-            "() => { _afAdvance(0.05); _ae.dirty = true; _aeKick(); const h = _ae.gl.hd, g = _ae.ship.gnd; return h.queue.length + h.loading === 0 && !!g.hd && g.hd.tiles > 10 && g.st.ground.uHd.value === 1; }",
-            timeout=120_000,
-            polling=500,
-        )
+        # The tiles the globe holds there are in the ground's own picture once they are in. The globe asks for them in batches, so its queue is
+        # empty between one batch and the next: the count has to hold still a while (several frames on a slow runner) before it is all of them.
+        _tiles_settled(pg)
         pg.wait_for_timeout(1500)   # (one more look at the tiles, AE_RIG_HD_EVERY_MS)
         pg.evaluate("() => { _afAdvance(0.05); _ae.dirty = true; _aeKick(); }")
         got = pg.evaluate(GROUND_AND_PLACES, [LOOK_KM, LOOK_PX])
@@ -273,6 +292,6 @@ def test_with_almanac_hd_the_craft_comes_down_to_a_ground_that_shows_the_tiles_w
         cut = (greens[len(greens) // 10] + greens[-len(greens) // 10]) / 2   # between the dark squares and the light
         assert greens[-len(greens) // 10] - greens[len(greens) // 10] > 30, ("the checker is not in the ground's picture", greens[:: len(greens) // 12])
         right = sum(1 for g, lat, lon in got["px"] if (g > cut) == ((int((lon + 180) / CELL_DEG) + int((90 - lat) / CELL_DEG)) % 2 == 0))
-        assert right / len(got["px"]) >= AGREE, (right / len(got["px"]), got["tiles"])
+        assert right / len(got["px"]) >= AGREE, (right / len(got["px"]), got["tiles"], greens[len(greens) // 10], greens[-len(greens) // 10])
     finally:
         pg.evaluate("() => _afStop(true)")

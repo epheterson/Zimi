@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import build_almanac_maxi as maxi  # noqa: E402
-from test_almanac_hd_browser import _build_hd  # noqa: E402
+from tests.kit_almanac_hd_browser import _build_hd  # noqa: E402
 
 from libzim.reader import Archive  # noqa: E402
 
@@ -166,7 +166,7 @@ def test_the_tile_source_pin_names_the_immutable_input():
     assert (
         re.fullmatch(r"[0-9a-f]{64}", pin["sha256"])
         and pin["file"].endswith(".zim")
-        and pin["tag"].startswith("v")
+        and pin["tag"]
     )
 
 

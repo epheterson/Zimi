@@ -1,4 +1,4 @@
-// The 3D Sun's spots (zimi/static/almanac-earth.js _aeSunSpots): made up,
+// The 3D Sun's spots (zimi/static/almanac-sun.js _aeSunSpots): made up,
 // but by the Sun's rules, and the same date always the same Sun.
 //
 //   1. The cycle: the sunspot number peaks with Cycle 25 (2024-2025) and is
@@ -35,8 +35,9 @@ vm.runInContext(
   'function t(k) { return k; } function _dateToJD(ms) { return JD_UNIX_EPOCH + ms / MS_PER_DAY; }', S);
 vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-orrery.js'), 'utf8'), S);
 vm.runInContext(require('./moon_model.cjs')(), S);
-vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-ephem.js'), 'utf8'), S);
+vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-3dmath.js'), 'utf8'), S);
 vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-earth.js'), 'utf8'), S);
+vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-sun.js'), 'utf8'), S);   // where the spots stand (the Sun close up's)
 
 const ssn = (y) => vm.runInContext('_aeSunspotNumber(' + y + ').r', S);
 const spots = (iso) => vm.runInContext('_aeSunSpots(' + Date.parse(iso) + ')', S);
@@ -58,6 +59,17 @@ function monthCount(y, m) {
 const max = monthCount(2025, 0), min19 = monthCount(2019, 11), min30 = monthCount(2030, 11);
 check(max > 8, '2025: many groups on the Sun: ' + max.toFixed(1));
 check(min19 < max / 4 && min30 < max / 4, '2019 and 2030: few (' + min19.toFixed(1) + ', ' + min30.toFixed(1) + ')');
+
+// Maxima of Cycles 23 and 24 show many spots, their minima almost none.
+const m2001 = monthCount(2001, 5), m2014 = monthCount(2014, 3), m2008 = monthCount(2008, 11), m2019b = monthCount(2019, 8);
+check(m2001 > 8 && m2014 > 5, 'maxima 2001 and 2014 are busy (' + m2001.toFixed(1) + ', ' + m2014.toFixed(1) + ')');
+check(m2008 < 2 && m2019b < 2, 'minima 2008 and 2019 are nearly bare (' + m2008.toFixed(1) + ', ' + m2019b.toFixed(1) + ')');
+const midLat = (iso) => { const g = spots(iso); return g.length ? g.reduce((s, x) => s + Math.abs(x.lat), 0) / g.length : 0; };
+let sumMid = 0; for (let d = 1; d < 360; d += 9) sumMid += midLat(new Date(Date.UTC(2001, 0, d)).toISOString());
+check(sumMid / 40 > 12 && sumMid / 40 < 30, 'at the 2001 maximum the spots sit in mid latitudes: ' + (sumMid / 40).toFixed(1));
+// No cycle or count wording anywhere in the Sun's pieces.
+const sunSrc = fs.readFileSync(path.join(STATIC, 'almanac-sun.js'), 'utf8');
+check(!/(sunspot count|spot count|solar cycle)['"`]/i.test(sunSrc), 'the close-up Sun shows no count or cycle wording');
 
 // 3. Sporer's law.
 function meanLat(y) {

@@ -33,7 +33,7 @@ GL_ARGS = (
     if sys.platform == "darwin"
     else WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
 )
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 PLACE = {"lat": 37.7749, "lon": -122.4194, "name": "San Francisco"}
 NIGHT = "2026-10-01T06:00:00Z"
 POLL_MS = 100

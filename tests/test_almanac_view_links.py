@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import zimi  # noqa: F401,E402
 from zimi import gamelinks  # noqa: E402
 from zimi import server as _srv  # noqa: E402
-from tests.test_almanac_links import _QidFixtureMixin, _make_qid_index  # noqa: E402
+from tests.kit_almanac_links import _QidFixtureMixin, _make_qid_index  # noqa: E402
 
 EARTH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zimi", "static", "earth")
 APOLLO_11, ISS, MARS, AFRICA = "Q43653", "Q25271", "Q111", "Q15"
@@ -36,6 +36,33 @@ class ClosedSetTests(unittest.TestCase):
         sent = json.load(open(os.path.join(EARTH, "sent-v1.json"), encoding="utf-8"))["objects"]
         assert all(o["qid"] in links for o in sent)
         assert sum(1 for v in links.values() if "x=lm:" in v) > 4000
+
+    def test_a_failed_load_is_retried_after_a_wait_not_on_every_article(self):
+        saved = gamelinks._almanac_3d, gamelinks._almanac_3d_partial
+        real_open = open
+        reads = []
+
+        def failing_open(path, *a, **kw):
+            if str(path).endswith("sent-v1.json"):
+                reads.append(1)
+                raise OSError("busy")
+            return real_open(path, *a, **kw)
+
+        try:
+            gamelinks._almanac_3d = gamelinks._almanac_3d_partial = None
+            with mock.patch("builtins.open", failing_open):
+                broken = gamelinks.almanac_3d_links()
+                for _ in range(5):
+                    assert gamelinks.almanac_3d_links() is broken  # no re-read per article
+            assert len(reads) == 1
+            assert ISS not in broken
+            assert gamelinks._almanac_3d is None  # never kept as the settled answer
+            when = gamelinks._almanac_3d_partial[0]
+            gamelinks._almanac_3d_partial = (when - gamelinks._ALMANAC_3D_RETRY_SECONDS - 1, broken)
+            assert ISS in gamelinks.almanac_3d_links()  # after the wait the files are read again
+            assert gamelinks._almanac_3d is not None
+        finally:
+            gamelinks._almanac_3d, gamelinks._almanac_3d_partial = saved
 
     def test_landmarks_carry_their_qids(self):
         for name, floor in (("landmarks-v1.json", 0.98), ("landmarks-earth-v1.json", 0.8)):

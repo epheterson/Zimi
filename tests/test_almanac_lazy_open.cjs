@@ -17,7 +17,7 @@ let failures = 0;
 function check(ok, label) {
   if (!ok) { console.error('FAIL: ' + label); failures++; } else console.log('ok: ' + label);
 }
-const src = fs.readFileSync(path.join(__dirname, '..', 'zimi', 'static', 'almanac-earth.js'), 'utf8');
+const src = ['almanac-earth.js', 'almanac-3dmath.js', 'almanac-3dinput.js'].map(f => fs.readFileSync(path.join(__dirname, '..', 'zimi', 'static', f), 'utf8')).join('\n');
 function fn(name) {
   const a = src.indexOf('\nfunction ' + name + '(') + 1;
   if (a <= 0) throw new Error(name);
@@ -38,7 +38,7 @@ const S0 = {
   _aeLen: (a) => Math.hypot(a[0], a[1], a[2]),
   _aeXyz: (v) => [v.x, v.y, v.z],
   _aeClamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)),
-  document: { head: { appendChild: (el) => scripts.push(el.src) }, createElement: () => ({ remove() {} }) },
+  document: {}, _almScript: (src) => { scripts.push(src); return new Promise(() => {}); },   // the Almanac's loader (almanac.js): asked, never answered here
   _ae: { target: 'earth', h: 844, w: 390, dirty: false, gl: null, ready: true }, _aeIsOpen: true,
 };
 vm.createContext(S0);
@@ -135,7 +135,7 @@ const call = (name, S, ...a) => { loads.length = 0; scripts.length = 0; S0._aeSc
     _aeIsPlanet: (k) => ['jupiter', 'pluto', 'io'].includes(k), _aeIsProbe: () => false, _aeTrackAt: () => [0, 0, 0] };
   T._aeTracksLoad = () => { T.tracksLoads++; };
   vm.createContext(T);
-  vm.runInContext([fn('_aeTracksNeeded'), fn('_aeTracked')].join('\n'), T);
+  vm.runInContext([fn('_aeAstWide'), fn('_aeTracksNeeded'), fn('_aeTracked')].join('\n'), T);
   const pluto = { track: 'planets', eph: 'Pluto' };
   const ask = (target, dist) => { T.tracksLoads = 0; T._ae.target = target; T._ae.dist = dist; const r = T._aeTracked(pluto, 2459000); return [T.tracksLoads, r]; };
   check(ask('earth', 40)[0] === 0 && ask('earth', 40)[1] === null, 'opening on the Earth, Pluto being asked for every frame does not fetch the table');

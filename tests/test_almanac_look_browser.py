@@ -36,7 +36,10 @@ GL_ARGS = (
     if sys.platform == "darwin"
     else WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
 )
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+
+# Local gate: the sky turned by the phone's orientation events.
+pytestmark = pytest.mark.local_gate
 PLACE = {"lat": 37.7749, "lon": -122.4194, "name": "San Francisco"}
 POLL_MS = 100
 SETTLE_S = 0.6
@@ -435,10 +438,13 @@ def test_a_held_phone_costs_no_frames_and_closing_gives_the_card_back(browser, s
         # the calendar load a few seconds after the page is shown. The world clock's once-a-second tick (the page behind Look) is not Look's cost and is not counted.
         pg.wait_for_function("() => !_almRevealing", timeout=10000)
         pg.evaluate(
-            "() => { window.__raf = 0; const r = window.requestAnimationFrame.bind(window);"
-            " window.requestAnimationFrame = (f) => r((t) => { if (!/_tzClockTick/.test(f.toString())) window.__raf++; f(t); }); }"
+            "() => { window.__raf = 0; window.__rafAt = performance.now(); const r = window.requestAnimationFrame.bind(window);"
+            " window.requestAnimationFrame = (f) => r((t) => { if (!/_tzClockTick/.test(f.toString())) { window.__raf++; window.__rafAt = performance.now(); } f(t); }); }"
         )
         pg.wait_for_function("() => performance.now() > _almShownAt + ALM_PANELS_SETTLE_MS + 4000", timeout=20000)
+        # Then a held phone is quiet: three seconds without a frame asked for. On a loaded machine the panels' last loads can come later than
+        # their usual settle, so the quiet is waited for; a page that keeps drawing never gets it and fails here.
+        pg.wait_for_function("() => performance.now() - window.__rafAt > 3000", timeout=30000, polling=POLL_MS)
         pg.evaluate("() => { window.__raf = 0; }")
         pg.wait_for_timeout(3000)
         assert pg.evaluate("() => window.__raf") == 0

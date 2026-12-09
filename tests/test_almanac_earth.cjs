@@ -28,6 +28,9 @@
 //      about 11.5 km a day of ranging error if ignored.
 //   6. A drag: the point under the finger follows it, at any roll of the
 //      view (the Moon's tilt in the observer's sky) and any elevation.
+//   6b. A calm turn: no drag turns faster than the calm rate on either axis,
+//      at any elevation and from any distance; a turn let go glides on and
+//      eases out by its half-life, bounded, and stops when told.
 //
 // Run: node tests/test_almanac_earth.cjs   (exit 0 = pass)
 
@@ -69,8 +72,9 @@ for (const fn of ['_dateToJD', '_jdnToGregorian', '_cnDeltaTdays', '_computeEcli
 // light, the day in seconds) and the formatter cache; it loads first in the app.
 vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-orrery.js'), 'utf8'), S);
 vm.runInContext(require('./moon_model.cjs')(), S);   // app.js's, which loads before every Almanac file
-vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-ephem.js'), 'utf8'), S);
-vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-earth.js'), 'utf8'), S);
+vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-3dmath.js'), 'utf8'), S);
+for (const f of ['almanac-3dinput.js', 'almanac-earth.js']) vm.runInContext(fs.readFileSync(path.join(STATIC, f), 'utf8'), S);
+vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-hd.js'), 'utf8'), S);   // the tile engine's file, which the view fetches when the HD ZIM is installed
 vm.runInContext(fs.readFileSync(path.join(STATIC, 'earth', 'satellite-7.1.0.min.js'), 'utf8'), S);
 
 const DEG = 180 / Math.PI;
@@ -249,7 +253,7 @@ const utc = (iso) => Date.parse(iso);
 // lands where the finger went, whatever the view's roll (the Moon's tilt in
 // the observer's sky) and the camera's elevation.
 {
-  const R = S.AE_MOON_RADIUS_RE, D = 7.5 * R, f = 900;
+  const R = S.AE_MOON_RADIUS_RE, D = 5 * R, f = 900;
   const k = S._aeDragRadPerPx(D, R, f);
   check(Math.abs(k - (D - R) / (R * f)) < 1e-12, 'a drag turns (D - R) / (R f) radians a pixel');
   check(S._aeDragRadPerPx(400, R, f) === S.AE_DRAG_RAD_PER_PX, 'from far out, no faster than the cap');
@@ -397,6 +401,63 @@ check(vm.runInContext('AE_EARTH_FRAG', S).includes('vec3 haze = vec3(0.05, 0.09,
   S._ae = { az: 1, el_: 0.4, hand: { dir: -1, daz: 0, del: 0 } };
   S._aeTurnBy(0.5, 0);
   check(S._ae.az === 1.5 && S._ae.hand.daz === 0.5, 'a turn while the view closes onto the hero still shows at once');
+}
+
+// ── 6b. A calm turn ─────────────────────────────────────────────────────────
+// The solar system seen from over the ecliptic's pole is where following the finger asked for the most: a turn in azimuth there runs
+// round a small circle, so a short drag was many turns. A drag is now the same bounded turn on either axis, wherever the view stands.
+{
+  const CALM = S.AE_DRAG_RAD_PER_PX, deg = r => r * 180 / Math.PI;
+  const view = (target, dist, elDeg) => { S._ae = { az: 0, el_: elDeg * Math.PI / 180, dist, target, roll: 0, h: 844, w: 390, gl: { camera: { fov: S.AE_FOV_DEG } } }; };
+  check(deg(CALM) >= 0.25 && deg(CALM) <= 0.5, 'the calm rate is a fraction of a degree a point (' + deg(CALM).toFixed(2) + ')');
+  let worst = 0;
+  for (const [target, dist] of [['sun', 70000], ['sun', 650], ['earth', 8.4], ['earth', 400], ['moon', 2.7], ['moon', 30]]) {
+    for (const el of [0, 37, 66.56, 84.9, -84.9]) {
+      view(target, dist, el);
+      S._aeDragBy(100, 0);
+      worst = Math.max(worst, Math.abs(S._ae.az) / 100);
+      view(target, dist, el);
+      S._aeDragBy(0, el > 0 ? -100 : 100);
+      worst = Math.max(worst, Math.abs(S._ae.el_ - el * Math.PI / 180) / 100);
+    }
+  }
+  check(worst <= CALM * (1 + 1e-9), 'no drag turns faster than the calm rate, from any distance and at any elevation (worst ' + deg(worst).toFixed(3) + ' deg a point)');
+  view('sun', 70000, 66.56);
+  S._aeDragBy(100, 0);
+  const across = Math.abs(S._ae.az);
+  view('sun', 70000, 66.56);
+  S._aeDragBy(0, -100);
+  const along = Math.abs(S._ae.el_ - 66.56 * Math.PI / 180);
+  check(Math.abs(across - along) < 1e-9 && Math.abs(deg(across) - 100 * deg(CALM)) < 1e-6, 'over the solar system a drag across turns as far as a drag along tilts (' + deg(across).toFixed(1) + ' degrees in 100 points)');
+  // Close in at a middle latitude nothing is capped: the ground still follows the finger.
+  view('earth', 1.5, 45);
+  const k = S._aeDragK();
+  S._aeDragBy(10, 0);
+  check(k < CALM / 2 && Math.abs(Math.abs(S._ae.az) - 10 * k / Math.cos(Math.PI / 4)) < 1e-12, 'close in, the ground under the finger still follows it');
+  // A pinch's hold solves with the exact rate, never the capped one.
+  check(S._aeDragTurn(10, 0, 0, 0.001, 1.4).daz === -10 * 0.001 / Math.cos(1.4), 'with no cap asked the turn is the exact one');
+
+  // The glide: read from the finger's last moves, capped, halving every AE_COAST_HALF_MS, ending by itself.
+  view('sun', 70000, 30);
+  const trail = (pxPerS, n) => Array.from({ length: n }, (_, i) => ({ t: 1000 + i * 16, x: 100 + pxPerS * i * 0.016, y: 300 }));
+  const slow = S._aeCoastFrom(trail(150, 6), 1000 + 5 * 16 + 4);
+  check(slow && Math.abs(slow.vx - 150) < 1e-6 && slow.vy === 0, 'a glide starts at the speed the finger left at');
+  const hard = S._aeCoastFrom(trail(5000, 6), 1000 + 5 * 16 + 4);
+  check(hard && Math.abs(hard.vx * CALM - S.AE_COAST_MAX_DEG_S * Math.PI / 180) < 1e-9, 'and never faster than the glide limit, however hard the flick');
+  check(S._aeCoastFrom(trail(30, 6), 1000 + 5 * 16 + 4) === null, 'a slow finger places the view: no glide');
+  check(S._aeCoastFrom(trail(900, 6), 1000 + 5 * 16 + S.AE_COAST_REST_MS + 20) === null, 'a finger that rested before lifting: no glide');
+  S._ae.coast = hard;
+  let ms = 0, half = null;
+  const az0 = S._ae.az, v0 = hard.vx;
+  while (S._aeStepCoast(16) && ms < 5000) { ms += 16; if (half === null && S._ae.coast && S._ae.coast.vx <= v0 / 2) half = ms; }
+  const turned = deg(Math.abs(S._ae.az - az0)), most = S.AE_COAST_MAX_DEG_S * S.AE_COAST_HALF_MS / 1000 / Math.LN2;
+  check(Math.abs(half - S.AE_COAST_HALF_MS) <= 16, 'the glide is half as fast after its half-life (' + half + ' ms)');
+  check(!S._ae.coast && ms < 2000 && turned > 5 && turned <= most * 1.05, 'the hardest flick glides ' + turned.toFixed(1) + ' degrees and stops by itself in ' + ms + ' ms');
+  // Anything that takes the view ends it at once: a zoom, a flight.
+  S._ae.coast = { vx: 500, vy: 0 };
+  S._ae.fly = { from: { dist: 1 }, toDist: 1 };
+  const before = S._ae.az;
+  check(S._aeStepCoast(16) === false && !S._ae.coast && S._ae.az === before, 'a flight ends the glide without another step');
 }
 
 hdSetTests().then(() => {

@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
 READY_MS = 240_000
 
@@ -138,6 +138,7 @@ def test_fly_to_the_apollo_11_site(served):
             # Off again, a landing site chosen in Go to: the flight there shows that one name and its card, alone.
             pg.evaluate("_aeLmSetLayer(false); _ae.lm = null; _aeRenderCard(); window._almReduceMotion = function () { return true; }; _aePreset('earth'); window._almReduceMotion = undefined;")
             pg.click("#ae-find")
+            pg.fill("#ae-go-q", "Apollo 11")   # (no tab lists the sites: the search reaches each one)
             pg.click("#ae-go [data-ae-go^='lm:moon:']:has-text('Apollo 11')")
             pg.wait_for_function(
                 "() => { _ae.dirty = true; _aeKick(); return !_ae.fly && _ae.target === 'moon' && (" + LABELS + ")().length > 0; }",
@@ -146,6 +147,61 @@ def test_fly_to_the_apollo_11_site(served):
             )
             assert "Apollo 11" in pg.evaluate(LABELS) and set(pg.evaluate(LABELS)) <= APOLLO
             assert "Apollo 11" in pg.inner_text("#ae-card")
+            assert not errors, errors
+            ctx.close()
+        finally:
+            br.close()
+
+
+FADE_SWEEP = """async () => {
+  var out = [], frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  for (var a = 0; a < 360; a += 10) {
+    _ae.az = a * Math.PI / 180; _ae.dirty = true; _aeKick();
+    await frame();
+    document.querySelectorAll('#ae-lms .ae-lm').forEach(function (b) {
+      if (!b.hidden) out.push({ a: a, name: b.textContent, op: b.style.opacity === '' ? 1 : +b.style.opacity, pe: getComputedStyle(b).pointerEvents });
+    });
+  }
+  return out;
+}"""
+
+
+def test_names_past_the_limb_show_dimmed_through_the_body_and_do_not_pop(served):
+    """A name round the limb fades to a dim level (a third of full) and is not for tapping, then is gone further round: turning
+    the Moon, every name that comes into view has been dim first, and the fade is continuous in how squarely it faces us."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        br = pw.chromium.launch(args=GL_ARGS)
+        try:
+            ctx = br.new_context(viewport=VIEW, device_scale_factor=2, has_touch=True, is_mobile=True, service_workers="block")
+            ctx.add_init_script(
+                "try { localStorage.setItem('zimi_almanac_place', %r); sessionStorage.setItem('zimi_almanac_location', %r); } catch (e) {}" % (PLACE, PLACE)
+            )
+            pg = ctx.new_page()
+            errors = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            pg.goto(served + "/#almanac", wait_until="load")
+            pg.wait_for_function("() => typeof openAlmanacEarth === 'function' && typeof _aeLoadThree === 'function'", timeout=120_000)
+            pg.evaluate("openAlmanacEarth({ target: 'moon' })")
+            pg.wait_for_function("() => typeof _aeReady === 'function' && _aeReady() && _aeIsOpen", timeout=READY_MS, polling=200)
+            pg.evaluate("_aePreset('moon')")
+            pg.wait_for_function("() => { _ae.dirty = true; _aeKick(); return !_ae.fly && !!_aeLm; }", timeout=60_000, polling=200)
+            pg.evaluate("() => document.getElementById('ae-lm-btn').click()")
+            pg.wait_for_function("() => { _ae.dirty = true; _aeKick(); return document.querySelectorAll('#ae-lms .ae-lm:not([hidden])').length > 0; }", timeout=60_000, polling=250)
+            # the fade itself: whole at the limb's near side, dim just past it, none far round, never rising as it goes round
+            fades = pg.evaluate("() => { var o = []; for (var f = 1; f >= -1; f -= 0.01) o.push(_aeLmFade(f)); return o; }")
+            assert fades[0] == 1 and fades[-1] == 0, fades
+            assert all(b <= a + 1e-9 for a, b in zip(fades, fades[1:])), "a name never brightens as it goes round the limb"
+            assert max(a - b for a, b in zip(fades, fades[1:])) < 0.1, "no pop: no step of the fade is more than a tenth"
+            dim = pg.evaluate("() => _aeLmFade(AE_LM_FACING - 0.1)")
+            assert abs(dim - 0.35) < 1e-9, dim
+            # turning the Moon: some name stands dim, not tappable, between full and gone
+            pg.evaluate("() => { _ae.dist = 3.8; _ae.dirty = true; }")   # (the whole Moon in view, its limb inside the screen)
+            sweep = pg.evaluate(FADE_SWEEP)
+            dimmed = [s for s in sweep if s["op"] < 1]
+            assert dimmed, "no name was ever drawn dimmed through the body"
+            assert all(0 < s["op"] < 1 and s["pe"] == "none" for s in dimmed), dimmed[:3]
             assert not errors, errors
             ctx.close()
         finally:

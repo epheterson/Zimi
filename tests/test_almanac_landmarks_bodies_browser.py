@@ -20,7 +20,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+
+# Local gate: flights to landmarks on other bodies.
+pytestmark = pytest.mark.local_gate
 PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
 READY_MS = 240_000
 LABELS = "() => Array.from(document.querySelectorAll('#ae-lms .ae-lm')).filter(b => !b.hidden).map(b => b.textContent)"
@@ -212,19 +215,15 @@ def test_landmarks_on_every_body_and_a_flight_to_a_rover(served):
             pg.evaluate("_aeLmSetLayer(false); _ae.lm = null; _aeRenderCard()")
             pg.click("#ae-find")
             pg.wait_for_function(
-                "() => document.querySelectorAll('#ae-go [data-ae-go^=\"lm:mars:\"]').length === 10",
+                "() => _aeGoLandingKeys().filter(k => k.indexOf('lm:mars:') === 0).length === 10",
                 timeout=60_000,
             )
             assert (
-                pg.evaluate(
-                    "document.querySelectorAll('#ae-go [data-ae-go^=\"lm:moon:\"]').length"
-                )
+                pg.evaluate("_aeGoLandingKeys().filter(k => k.indexOf('lm:moon:') === 0).length")
                 == 25
             )
-            headings = pg.evaluate(
-                "Array.from(document.querySelectorAll('#ae-go h4')).map(h => h.textContent)"
-            )
-            assert "Landing sites" in headings, headings
+            pg.fill("#ae-go-q", "Curiosity")   # no tab lists the sites: the search reaches each one
+            pg.wait_for_selector("#ae-go [data-ae-go^='lm:mars:']", timeout=30_000)
             pg.evaluate("() => { const rows = Array.from(document.querySelectorAll('#ae-go .ae-go-row')).filter(r => /Curiosity/.test(r.textContent) && /^lm:/.test(r.getAttribute('data-ae-go'))); const lm = _aeGoLmRow(rows[0].getAttribute('data-ae-go')); _aeShowGo(false); _aeLmOpen(lm.body, lm.row); _aeLmFly(lm.body, lm.row); }")   # the flight over a site (a tap in Go to now stands on the ground at a site that has one)
             pg.wait_for_function(
                 "() => { _ae.dirty = true; _aeKick(); return !_ae.fly && _ae.target === 'mars' && ("
@@ -289,9 +288,16 @@ BOXES = """() => Array.from(document.querySelectorAll('#ae-lms .ae-lm')).filter(
     var r = b.getBoundingClientRect(); return { n: b.textContent, x0: r.left, x1: r.right, y0: r.top, y1: r.bottom }; })"""
 # Views to try: each body whole, Mars turned to the Tharsis volcanoes (where Tempe Terra met Olympus Mons), the Moon
 # from its near side and low over Apollo 11.
+MARS_FACING = "_aePreset('mars'); var b = _aeLmBodies().filter(x => x.key === 'mars')[0], a = _aeAzElOf(_aeLmDir(b, %s, %s)); _ae.az = a.az; _ae.el_ = a.el"
+OLYMPUS = MARS_FACING % (18.6, -133.8)
+# The same, flown to from a view where every other name on Mars was shown: a name shown before the flight keeps no room after it.
+# (They did, so which names the view before had shown, and the default view's face goes with the clock, decided whether Olympus Mons
+# gave way to Ascraeus Mons or Valles Marineris.)
+OLYMPUS_AFTER_ALL = "_ae.lmWas = _aeLm.mars.filter(r => r[0] !== 'Olympus Mons'); " + OLYMPUS
 OVERLAP_VIEWS = [
     "_aePreset('mars')",
-    "_aePreset('mars'); var b = _aeLmBodies().filter(x => x.key === 'mars')[0], a = _aeAzElOf(_aeLmDir(b, 18.6, -133.8)); _ae.az = a.az; _ae.el_ = a.el",
+    OLYMPUS,
+    OLYMPUS_AFTER_ALL,
     "_aePreset('moon')",
     "_aePreset('earth')",
     "_aePreset('venus')",
@@ -347,7 +353,7 @@ def test_no_two_landmark_labels_overlap(served):
                     pg.evaluate("_ae.dirty = true; _aeKick()")
                     pg.wait_for_timeout(300)
                 boxes = pg.evaluate(BOXES)
-                if "18.6, -133.8" in view:
+                if view in (OLYMPUS, OLYMPUS_AFTER_ALL):
                     # Olympus Mons faces us at the middle of the disc: the best known name there is never the one to give way.
                     assert "Olympus Mons" in [b["n"] for b in boxes], boxes
                 for i, a in enumerate(boxes):
@@ -367,11 +373,13 @@ def test_no_two_landmark_labels_overlap(served):
 # Over Europe at three distances from the Earth's centre (Earth radii): the whole continent and more, the continent, a few countries.
 EUROPE_ZOOMS = [30.0, 14.0, 6.7]   # (without an installed map or HD the base map is only sharp down to about 6.65 Earth radii: the stop _aeCloseStop sets)
 EUROPE = (48.0, 10.0)
-EARTH_NAMES_MIN, EARTH_NAMES_MAX = 3, 12
+# (From 30 Earth radii the continents in front are two, Europe and Africa. A third came only from the view before: North America and
+# Denali, kept over Europe from the opening view of San Francisco.)
+EARTH_NAMES_MIN, EARTH_NAMES_MAX = 2, 12
 
 
 def test_earth_names_a_handful_at_each_zoom_and_none_overlap(served):
-    """Landmarks on, over Europe at three zooms: between 3 and 12 names, none on another, each more local as the view closes in."""
+    """Landmarks on, over Europe at three zooms: between 2 and 12 names, none on another, each more local as the view closes in."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:

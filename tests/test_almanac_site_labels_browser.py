@@ -16,17 +16,17 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_almanac_sites_browser as base  # noqa: E402
+import tests.kit_almanac_sites_browser as base  # noqa: E402
 
 base.GL_ARGS.append("--disable-accelerated-2d-canvas")
 served = base.served
 page = base.page
 
 # The strip is pictures: each button carries its name as its label (its own caption is clipped away), and the chosen thing's whole
-# name stands on a line over the strip (#as-name). What is read on the picture is that line and the named craters.
-NAMES = """() => Array.from(document.querySelectorAll('#as-name, #as-feats b')).filter(e => e.offsetWidth).map(e => {
+# name is the info corner's last line (said once: nothing else repeats it). What is read on the picture is the named craters.
+NAMES = """() => Array.from(document.querySelectorAll('#as-feats b')).filter(e => e.offsetWidth).map(e => {
   var r = e.getBoundingClientRect(), cs = getComputedStyle(e);
-  return { t: e.textContent, strip: !!e.closest('#as-strip') || e.id === 'as-name', x: r.left, y: r.top, w: r.width, h: r.height, px: parseFloat(cs.fontSize),
+  return { t: e.textContent, strip: !!e.closest('#as-strip'), x: r.left, y: r.top, w: r.width, h: r.height, px: parseFloat(cs.fontSize),
     plate: cs.backgroundColor, cut: Math.round((e.scrollHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)) / parseFloat(cs.lineHeight)) > 2, dim: [e.scrollHeight, e.clientHeight, cs.lineHeight, e.clientWidth],
     words: e.textContent.split(/\\s+/).every(w => { var s = document.createElement('span'); s.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:' + cs.font; s.textContent = w; document.body.appendChild(s); var ok = s.offsetWidth <= e.clientWidth; s.remove(); return ok; }) }; })"""
 
@@ -35,7 +35,7 @@ NAMES = """() => Array.from(document.querySelectorAll('#as-name, #as-feats b')).
 def test_every_name_at_a_site_is_readable_whole_and_clear_of_the_others(page, body, site):
     base._visit(page, body, site)
     page.wait_for_timeout(3000)
-    # Every button in the strip is named, and choosing the longest name puts it whole on the line over the strip.
+    # Every button in the strip is named, and choosing the longest name puts it whole in the info corner's last line.
     labels = page.evaluate("() => Array.from(document.querySelectorAll('#as-strip .as-item')).map(i => i.getAttribute('aria-label') || '')")
     assert labels and all(labels), labels
     longest = max(labels, key=len)
@@ -45,7 +45,7 @@ def test_every_name_at_a_site_is_readable_whole_and_clear_of_the_others(page, bo
     )
     page.wait_for_timeout(500)
     line = page.evaluate(
-        """() => { var n = document.getElementById('as-name'), r = n.getBoundingClientRect(), cs = getComputedStyle(n);
+        """() => { var n = Array.from(document.getElementById('ah-info').children).filter(c => c.textContent).pop(), r = n.getBoundingClientRect(), cs = getComputedStyle(n);
           return { said: n.textContent, px: parseFloat(cs.fontSize), oneLine: r.height < 2 * parseFloat(cs.fontSize),
             inside: r.left >= 0 && r.right <= innerWidth, whole: n.scrollWidth <= n.clientWidth }; }"""
     )

@@ -13,8 +13,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from test_almanac_places_browser import no_map  # noqa: E402,F401  (a fixture)
-from test_almanac_ux3d_browser import three_d  # noqa: E402,F401  (a fixture)
+from tests.kit_almanac_places_browser import no_map  # noqa: E402,F401  (a fixture)
+from tests.kit_almanac_ux3d_browser import three_d  # noqa: E402,F401  (a fixture)
 
 SHOTS = os.environ.get("SHEET_SHOTS", "")
 RECTS = """() => { var r = s => { var e = document.querySelector(s); if (!e) return null; var b = e.getBoundingClientRect();

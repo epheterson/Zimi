@@ -19,10 +19,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from test_almanac_places_browser import GL_ARGS, no_map  # noqa: E402,F401  (no_map is a fixture)
-from test_almanac_ux3d_browser import _open, _open_3d  # noqa: E402
+from tests.kit_almanac_places_browser import GL_ARGS, no_map  # noqa: E402,F401  (no_map is a fixture)
+from tests.kit_almanac_ux3d_browser import _open, _open_3d  # noqa: E402
 
-PHONE = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 LANDSCAPE = {"width": 844, "height": 390}
 DESKTOP = {"width": 1440, "height": 900}
 BAND_BOTTOM_PX = 52
@@ -64,9 +64,10 @@ def test_the_first_tap_on_search_opens_the_sheet_to_nearly_the_whole_view(
     pw, br, pg = _session(no_map, view)
     try:
         got = _first_tap(pg)
-        assert got["h"] >= least * got["vh"], got  # (it was 49% on the phone, 78% on a desktop)
-        if name != "landscape":  # (there the band stands beside the sheet)
-            assert got["top"] >= got["bandBottom"] - 1, got  # under the band, a strip of the view above it
+        # (it was 49% on the phone, 78% on a desktop; a landscape sheet starts under the band, so its share is of the view under the band)
+        room = got["vh"] - got["bandBottom"] if name == "landscape" else got["vh"]
+        assert got["h"] >= least * room, got
+        assert got["top"] >= got["bandBottom"] - 1, got  # under the band, a strip of the view above it
         assert not pg.errors, pg.errors
     finally:
         br.close()

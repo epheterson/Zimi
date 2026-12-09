@@ -15,7 +15,16 @@ var OS_STATE_CACHE_MS = 1000;   // the photometry is worked out again when the i
 
 // The way a view faces when nothing has said: toward the Sun's side of the sky, south in the northern hemisphere and north in the southern.
 // The card, Look and Stand here all start here (almanac-stand.js takes it when it is opened with no heading).
-function _osDefaultHeading(lat) { return lat >= 0 ? 180 : 0; }
+function _osDefaultHeading(lat) {
+  var face = typeof _momFacing === 'function' ? _momFacing() : null;   // at a Starlink Moment: toward the train (almanac-moments.js)
+  return face !== null ? face : lat >= 0 ? 180 : 0;
+}
+
+// How high a view looks when nothing has said (degrees): the fallback, or the Moment's pitch (a launch's climb, an eclipse's body).
+function _osDefaultPitch(fallback) {
+  var p = typeof _momPitch === 'function' ? _momPitch() : null;
+  return p !== null ? p : fallback;
+}
 
 // The one definition: whatever a caller leaves out takes the plainest value (Earth, the ground, now, facing north and level).
 function _osDef(o) {
@@ -183,32 +192,120 @@ function _osStandHere() {
   return _osStandOpen(def, function () { window.scrollTo(0, y); if (typeof _skyResume === 'function' && typeof _skyState !== 'undefined' && _skyState) _skyResume(); }, still ? { direct: true, still: still } : null)
     .then(function (ok) { if (!ok && still) still.remove(); return ok; });
 }
-// The card's picture held as a still over the 3D view while it opens, so the page never shows a globe: it fades out when Stand's first live
-// ground picture is drawn (h.firstFrame), or after OS_STILL_MAX_MS if that never comes.
-var OS_STILL_MAX_SIDE_PX = 2800, OS_STILL_MAX_MS = 6000, OS_STILL_FADE_MS = 450;
+// The card's picture held over the 3D view while it opens, so the page never shows a globe, and the move is one picture becoming the next:
+// it grows out of the card to fill the screen (the page dissolving behind it), its horizon about where the ground's will stand, and keeps
+// moving in a little while the ground is made; when Stand's first live ground picture is drawn (h.firstFrame), or after OS_STILL_MAX_MS if
+// that never comes, it goes on in to the ground's own scale and horizon as it fades, so the two line up. What lies under the card's horizon
+// (its sea, its sand) goes first, so the ground comes up under a sky still the card's; then the sky fades. Its own compositor animations:
+// the page's work while the 3D view loads does not stop them. Look's picture already fills the screen: it is held as it is and fades.
+var OS_STILL_MAX_SIDE_PX = 2800, OS_STILL_MAX_MS = 6000, OS_STILL_FADE_MS = 600, OS_STILL_GROUND_FADE_MS = 180, OS_STILL_GROW_MS = 420;
+var OS_STILL_HORIZON_SHARE = 0.58;   // where the ground view's horizon falls on a phone at the card's pitch, as a share of the height
+var OS_STILL_DRIFT = 1.4;            // how much further in the held picture moves while the ground is made: slow, but seen to move
+var OS_STILL_EASE = 'cubic-bezier(0.4, 0, 0.2, 1)', OS_STILL_DRIFT_EASE = 'cubic-bezier(0.2, 0.3, 0.6, 1)';   // (the drift moves from its first moment, and slows as the wait grows long)
+var OS_STILL_SKY_FEATHER = 0.01;     // the sky's own layer ends this share of the card's height under its horizon, softly
+var OS_STILL_LAYER = 'position:absolute;inset:0;width:100%;height:100%';
 function _osStill(canvas) {
   var s = typeof _skyState !== 'undefined' ? _skyState : null, src = canvas || (s && s.canvas);
   if (!src || !src.isConnected || !src.width || !src.height) return null;
   try {
-    var el = document.createElement('canvas'), W = window.innerWidth, H = window.innerHeight, k = Math.max(W / src.width, H / src.height), w = src.width * k, h = src.height * k;
-    var q = Math.min(window.devicePixelRatio || 1, OS_STILL_MAX_SIDE_PX / Math.max(W, H)); el.width = Math.round(W * q); el.height = Math.round(H * q);
-    el.getContext('2d').drawImage(src, (W - w) / 2 * el.width / W, (H - h) / 2 * el.height / H, w * el.width / W, h * el.height / H);
-    el.className = 'os-still'; el.setAttribute('aria-hidden', 'true');
-    el.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:10040;pointer-events:none;transition:opacity ' + OS_STILL_FADE_MS + 'ms ease';
-    document.body.appendChild(el);
-    return el;
+    var r = src.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+    if (!(r.width > 0 && r.height > 0)) return null;
+    var el = document.createElement('canvas'), q = Math.min(1, OS_STILL_MAX_SIDE_PX / Math.max(src.width, src.height)), g = el.getContext('2d');
+    el.width = Math.round(src.width * q); el.height = Math.round(src.height * q);
+    g.drawImage(src, 0, 0, el.width, el.height);
+    el.className = 'os-still'; el.style.cssText = OS_STILL_LAYER;
+    var wrap = document.createElement('div'), back = document.createElement('div'), pic = document.createElement('div');
+    wrap.className = 'os-still-wrap'; wrap.setAttribute('aria-hidden', 'true');
+    wrap.style.cssText = 'position:fixed;inset:0;overflow:hidden;z-index:10040;pointer-events:none';
+    back.style.cssText = 'position:absolute;inset:0';
+    pic.className = 'os-still-pic';
+    pic.style.cssText = 'position:absolute;left:' + r.left + 'px;top:' + r.top + 'px;width:' + r.width + 'px;height:' + r.height + 'px;transform-origin:0 0';
+    // Where the card's centre (its heading) and its horizon stand within its picture, CSS px, and its scale (CSS px a degree across).
+    var card = !canvas && s && s.W && s.span ? { cx: r.width / 2, hy: _skyYh(s) / s.H * r.height, ppd: r.width / s.span } : null;
+    var sky = card ? _osStillSky(el, card.hy / r.height) : null;
+    pic.appendChild(el); if (sky) pic.appendChild(sky);
+    wrap.appendChild(back); wrap.appendChild(pic);
+    document.body.appendChild(wrap);
+    var hold = card ? { k: Math.max(W / r.width, H * OS_STILL_HORIZON_SHARE / card.hy), y: H * OS_STILL_HORIZON_SHARE } : { k: Math.max(W / r.width, H / r.height), y: H / 2 };
+    var at = card || { cx: r.width / 2, hy: r.height / 2 };
+    back.style.background = _osStillFoot(g, el.width, el.height, (hold.y + hold.k * (r.height - at.hy)) / H);   // below the card's foot: its ground's colour
+    wrap._os = { pic: pic, el: el, sky: sky, back: back, r: r, at: at, card: card, hold: hold };
+    if (!_osStillMoves() || !pic.animate) { pic.style.transform = _osStillTransform(wrap._os, hold.k, hold.y); return wrap; }
+    var grow = OS_STILL_GROW_MS / (OS_STILL_GROW_MS + OS_STILL_MAX_MS);
+    back.animate([{ opacity: 0 }, { opacity: 1 }], { duration: OS_STILL_GROW_MS, easing: OS_STILL_EASE, fill: 'forwards' });
+    wrap._os.move = pic.animate([
+      { transform: _osStillTransform(wrap._os, 1, null), easing: OS_STILL_EASE },
+      { transform: _osStillTransform(wrap._os, hold.k, hold.y), offset: grow, easing: OS_STILL_DRIFT_EASE },
+      { transform: _osStillTransform(wrap._os, hold.k * OS_STILL_DRIFT, hold.y) }
+    ], { duration: OS_STILL_GROW_MS + OS_STILL_MAX_MS, fill: 'forwards' });
+    return wrap;
   } catch (e) { return null; }
 }
-function _osStillRelease(el) {
-  if (!el) return;
-  el.style.opacity = '0';
-  setTimeout(function () { el.remove(); }, OS_STILL_FADE_MS + 100);
+// The picture's sky alone, a layer over the whole one: everything under the horizon (at `share` of the height) cleared, with a soft edge.
+function _osStillSky(el, share) {
+  var c = document.createElement('canvas'), g = c.getContext('2d'), y = share * el.height, f = OS_STILL_SKY_FEATHER * el.height;
+  c.width = el.width; c.height = el.height; c.className = 'os-still-sky'; c.style.cssText = OS_STILL_LAYER;
+  g.drawImage(el, 0, 0);
+  var grad = g.createLinearGradient(0, y, 0, y + f);
+  grad.addColorStop(0, 'rgba(0,0,0,0)'); grad.addColorStop(1, '#000');
+  g.globalCompositeOperation = 'destination-out';
+  g.fillStyle = grad; g.fillRect(0, y, c.width, c.height - y);
+  return c;
+}
+function _osStillMoves() { return !(typeof _almReduceMotion === 'function' && _almReduceMotion()); }
+// The picture scaled by k about the card's centre and horizon, that point put at the screen's centre and height y (null: where it is on the card).
+function _osStillTransform(o, k, y) {
+  var W = window.innerWidth, tx = W / 2 - o.r.left - k * o.at.cx, ty = y == null ? 0 : y - o.r.top - k * o.at.hy;
+  if (y == null) tx = 0;
+  return 'translate(' + tx.toFixed(2) + 'px,' + ty.toFixed(2) + 'px) scale(' + k.toFixed(4) + ')';
+}
+// What fills the screen under the card's foot once the card has grown: the average colour of its bottom row from where the foot stands
+// (`from`, a share of the screen's height), darkening toward the screen's foot as near ground does, soon.
+var OS_STILL_FOOT_DARK = 0.55, OS_STILL_FOOT_FALL = 0.15;
+function _osStillFoot(g, w, h, from) {
+  try {
+    var d = g.getImageData(0, h - 1, w, 1).data, c = [0, 0, 0];
+    for (var i = 0; i < d.length; i += 4) { c[0] += d[i]; c[1] += d[i + 1]; c[2] += d[i + 2]; }
+    var n = d.length / 4, rgb = function (k) { return 'rgb(' + c.map(function (v) { return Math.round(v / n * k); }).join(',') + ')'; };
+    var at = Math.min(1, Math.max(0, from));
+    return 'linear-gradient(' + rgb(1) + ' ' + Math.round(at * 100) + '%,' + rgb(OS_STILL_FOOT_DARK) + ' ' + Math.round(Math.min(1, at + OS_STILL_FOOT_FALL) * 100) + '%)';
+  } catch (e) { return '#000'; }
+}
+// Where the ground view's picture puts the card's horizon and at what scale: the 3D canvas's lens and Stand's pitch (null before it is up).
+function _osStillGround(o) {
+  var st = typeof _ae !== 'undefined' && _ae ? _ae.stand : null, cv = st && _ae.gl && _ae.gl.renderer && _ae.gl.renderer.domElement;
+  if (!o.card || !cv || typeof _aeStandFov !== 'function' || typeof st.pitch !== 'number') return null;
+  var b = cv.getBoundingClientRect(), f = b.height / 2 / Math.tan(_aeStandFov() / 2);
+  if (!(f > 0)) return null;
+  return { k: f * DEG_TO_RAD / o.card.ppd, y: b.top + b.height / 2 + f * Math.tan(st.pitch) };
+}
+function _osStillFade(el, ms) {
+  return el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: 'ease-in-out', fill: 'forwards' });
+}
+function _osStillRelease(wrap) {
+  if (!wrap || !wrap.isConnected) return;
+  var o = wrap._os, done = function () { wrap.remove(); };
+  setTimeout(done, OS_STILL_FADE_MS + 150);
+  if (!o || !wrap.animate) { done(); return; }
+  var to = _osStillMoves() ? _osStillGround(o) : null, split = !!(to && o.sky);
+  // Lined up with the ground: what is under the horizon goes first and the sky after it; otherwise the whole picture fades as one.
+  _osStillFade(o.back, split ? OS_STILL_GROUND_FADE_MS : OS_STILL_FADE_MS);
+  _osStillFade(o.el, split ? OS_STILL_GROUND_FADE_MS : OS_STILL_FADE_MS);
+  if (o.sky) _osStillFade(o.sky, OS_STILL_FADE_MS).onfinish = done;
+  if (!to) return;
+  var now = getComputedStyle(o.pic).transform;   // from wherever the held picture has got to
+  if (o.move) o.move.cancel();
+  o.pic.animate([{ transform: now === 'none' ? _osStillTransform(o, o.hold.k, o.hold.y) : now }, { transform: _osStillTransform(o, to.k, to.y) }],
+    { duration: OS_STILL_FADE_MS, easing: OS_STILL_EASE, fill: 'forwards' });
 }
 // Stand here at a definition (the 3D view's files load on the first ask), then `back` when its own way back is taken.
 function _osStandOpen(def, back, opts) {
   if (!_os3DAvailable()) return Promise.resolve(false);
   if (typeof _aeStandOpen !== 'function' && typeof _almLoadEarth !== 'function') return Promise.resolve(false);
-  var ready = typeof _aeStandOpen === 'function' ? Promise.resolve() : _almLoadEarth().then(function () { return _aeStandReady(); });
+  // A picture growing out of the card grows first: the 3D view's files and its opening are work the page would stop that move for, and
+  // the view opening behind a picture still the card's size would cut the page away.
+  var grown = new Promise(function (res) { setTimeout(res, opts && opts.still && _osStillMoves() ? OS_STILL_GROW_MS : 0); });
+  var ready = grown.then(function () { return typeof _aeStandOpen === 'function' ? null : _almLoadEarth().then(function () { return _aeStandReady(); }); });
   var h = _osHandoffFrom(def, back);
   _osNightLoad();   // Stand's sky needs the place's dial too
   if (opts && opts.direct) {
@@ -398,9 +495,11 @@ function _osPaintObjects(ctx, s) {
     if (o.name && !named[o.name]) {
       named[o.name] = true;
       ctx.fillStyle = 'rgba(255,250,235,.8)'; ctx.font = (OS_LABEL_PX * dpr) + 'px sans-serif';
-      ctx.fillText(o.name, x + OS_LABEL_GAP_PX * dpr, y - OS_LABEL_GAP_PX * dpr);
+      var lw = ctx.measureText(o.name).width, lx = x + OS_LABEL_GAP_PX * dpr, edge = OS_LABEL_GAP_PX * dpr;
+      if (lx + lw > ctx.canvas.width - edge) lx = x - OS_LABEL_GAP_PX * dpr - lw;   // a label that would run off the picture goes to the object's other side
+      ctx.fillText(o.name, Math.max(edge, lx), y - OS_LABEL_GAP_PX * dpr);
     }
-    if (s.bodies && o.kind !== 'plume') s.bodies.push({ type: o.kind === 'rocket' ? 'rocket' : 'sat', name: o.name || '', x: x / dpr, y: y / dpr, r: 5, alt: o.el, az: o.az, km: o.km || 0 });
+    if (s.bodies && o.kind !== 'plume') s.bodies.push({ type: o.kind === 'rocket' ? 'rocket' : 'sat', named: true, name: o.name || '', x: x / dpr, y: y / dpr, r: 5, alt: o.el, az: o.az, km: o.km || 0 });
     drawn = true;
   });
   if (drawn) s.issUp = true;   // the sky repaints twice a second while one is up (its ISS timer)

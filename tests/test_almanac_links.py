@@ -14,6 +14,7 @@ The Q-ID index fixture uses the REAL schema from _build_qid_index so these
 exercise the same sqlite path production uses.
 """
 
+import json
 import os
 import re
 import sqlite3
@@ -22,27 +23,18 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
+from urllib.parse import unquote
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 
 import zimi  # noqa: F401  (forces module init via __init__ proxy)
 from zimi import http as _http  # noqa: E402
 from zimi import interlang as _interlang  # noqa: E402
 from zimi import server as _srv  # noqa: E402
+from tests.kit_almanac_links import _QidFixtureMixin, _make_qid_index  # noqa: E402,F401
 
 
-def _make_qid_index(dir_path, zim_name, path_to_qid):
-    """Write a minimal Q-ID index matching interlang._build_qid_index's schema."""
-    os.makedirs(dir_path, exist_ok=True)
-    db_path = os.path.join(dir_path, f"{zim_name}.qid.db")
-    conn = sqlite3.connect(db_path)
-    conn.execute("CREATE TABLE qids (path TEXT PRIMARY KEY, qid INTEGER)")
-    conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
-    conn.executemany("INSERT INTO qids VALUES (?,?)", list(path_to_qid.items()))
-    conn.execute("CREATE INDEX idx_qid ON qids(qid)")
-    conn.commit()
-    conn.close()
-    return db_path
 
 
 class _Handler:
@@ -58,58 +50,6 @@ class _Handler:
         return None
 
 
-class _QidFixtureMixin:
-    def _setup_qids(self):
-        self.tmp = tempfile.mkdtemp(prefix="zimi-alm-")
-        self._patch_dir = mock.patch.object(
-            _interlang, "_qid_index_dir", lambda: self.tmp
-        )
-        self._patch_dir.start()
-        # Isolate the pooled connections + on-demand cache for the temp dir.
-        self._saved_pool = dict(_interlang._qid_db_pool)
-        _interlang._qid_db_pool.clear()
-        self._saved_cache_conn = _interlang._qid_cache_conn
-        _interlang._qid_cache_conn = None
-        self._saved_zim_list = _srv._zim_list_cache
-        # An article opened in a reader frame starts a daemon worker that
-        # writes to the on-demand cache; record each so teardown can wait for
-        # them before the saved connection is put back.
-        self._passive_workers = []
-        real_extract = _srv._qid_passive_extract
-
-        def tracked_extract(*args, **kwargs):
-            self._passive_workers.append(threading.current_thread())
-            return real_extract(*args, **kwargs)
-
-        self._patch_passive = mock.patch.object(_srv, "_qid_passive_extract", tracked_extract)
-        self._patch_passive.start()
-        # Isolate the server-side resolved-batch memo so a prior test's answer
-        # can't satisfy this one (the key encodes library generation, not the
-        # zim-list contents these tests swap in place).
-        self._saved_alm_cache = dict(_interlang._almanac_resolve_cache)
-        _interlang._almanac_resolve_cache.clear()
-
-    def _teardown_qids(self):
-        self._patch_passive.stop()
-        for worker in self._passive_workers:
-            worker.join(timeout=10)
-        _interlang._almanac_resolve_cache.clear()
-        _interlang._almanac_resolve_cache.update(self._saved_alm_cache)
-        # Through the server's own close, which waits for a query in flight (a background build may be reading one).
-        with _interlang._qid_db_pool_lock:
-            names = list(_interlang._qid_db_pool)
-        for name in names:
-            _interlang._close_qid_db(name)
-        _interlang._qid_db_pool.update(self._saved_pool)
-        with _interlang._qid_cache_op_lock:  # a background build may be mid-query on it
-            if _interlang._qid_cache_conn is not None:
-                try:
-                    _interlang._qid_cache_conn.close()
-                except Exception:
-                    pass
-            _interlang._qid_cache_conn = self._saved_cache_conn
-        _srv._zim_list_cache = self._saved_zim_list
-        self._patch_dir.stop()
 
 
 class ResolveAlmanacQidsTests(_QidFixtureMixin, unittest.TestCase):
@@ -363,6 +303,91 @@ class TitleFallbackTests(_QidFixtureMixin, unittest.TestCase):
             )
         self.assertEqual(out["Q308"]["path"], "A/Mercury_(planet)")
         self.assertEqual(spy.enters, 0)
+
+
+class ViewTitlesTests(_QidFixtureMixin, unittest.TestCase):
+    """The 3D view's own Q-IDs (its landmarks, the things sent away) resolve with the Q-ID alone.
+
+    A card asks for one Q-ID and sends no title; on a Wikipedia with no Q-ID index (a full English one) the server's
+    table of the view's titles (zimi/assets/almanac-qid-titles.json) is how its article is found.
+    """
+
+    APOLLO_11, ISS = "Q43653", "Q25271"   # a Moon landing site and a Sent object
+
+    def setUp(self):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from conftest_zim import Creator, _Article
+
+        self._setup_qids()
+        self._zdir = tempfile.mkdtemp(prefix="zimi-alm-view-")
+        zpath = os.path.join(self._zdir, "wikipedia_en_view.zim")
+        with Creator(zpath).config_indexing(False, "eng") as creator:
+            creator.set_mainpath("A/Apollo_11")
+            creator.add_item(_Article("A/Apollo_11", "Apollo 11", b"<html><body><p>The first landing.</p></body></html>"))
+            creator.add_item(_Article("A/Space_station", "Space station", b"<html><body><p>A station.</p></body></html>"))
+            creator.add_redirection("A/International_Space_Station", "International Space Station", "A/Space_station", {})
+            creator.add_metadata("Language", "eng")
+        self._saved_pool = dict(_srv._archive_pool)
+        _srv._archive_pool["wikipedia_en_view"] = _srv.open_archive(zpath)
+        _srv._zim_list_cache = [{"name": "wikipedia_en_view", "language": "en", "entry_count": 3}]
+
+    def tearDown(self):
+        _srv._archive_pool.clear()
+        _srv._archive_pool.update(self._saved_pool)
+        self._teardown_qids()
+
+    def test_a_view_qid_resolves_without_a_title(self):
+        out = _srv.resolve_almanac_qids([self.APOLLO_11, self.ISS], ["en"], None)
+        self.assertEqual(out[self.APOLLO_11]["path"], "A/Apollo_11")
+        self.assertEqual(out[self.ISS]["path"], "A/Space_station")   # its redirect followed
+
+    def test_the_title_a_request_sends_comes_first(self):
+        out = _srv.resolve_almanac_qids([self.APOLLO_11], ["en"], {self.APOLLO_11: "Space station"})
+        self.assertEqual(out[self.APOLLO_11]["path"], "A/Space_station")
+
+    def test_no_table_no_fallback(self):
+        with mock.patch.object(_interlang, "_almanac_view_titles", {}):
+            self.assertEqual(_srv.resolve_almanac_qids([self.APOLLO_11], ["en"], None), {})
+
+    def test_not_in_english_only(self):
+        _srv._zim_list_cache = [{"name": "wikipedia_en_view", "language": "fr", "entry_count": 3}]
+        self.assertEqual(_srv.resolve_almanac_qids([self.APOLLO_11], ["fr"], None), {})
+
+
+class ViewTitlesDataTests(unittest.TestCase):
+    """The table covers what the 3D view links by, and names each Q-ID's own article."""
+
+    EARTH = os.path.join(ROOT, "zimi", "static", "earth")
+
+    def setUp(self):
+        _interlang._almanac_view_titles = None   # read from the file, as the server does
+        self.titles = _interlang._almanac_known_titles()
+
+    def _sent(self):
+        with open(os.path.join(self.EARTH, "sent-v1.json"), encoding="utf-8") as f:
+            return json.load(f)["objects"]
+
+    def test_every_thing_sent_has_its_title(self):
+        sent = self._sent()
+        missing = [o["id"] for o in sent if o.get("qid") and o["qid"] not in self.titles]
+        self.assertEqual(missing, [])
+
+    def test_a_sent_title_is_the_page_its_source_cites(self):
+        # sent-v1.json cites each object's English Wikipedia page: the table's title (Wikidata's sitelink) is that page
+        # or the one it redirects to (GPS III SV01 is USA-289), so nearly every one is spelled the same.
+        cited = [o for o in self._sent() if "en.wikipedia.org/wiki/" in o.get("src", "")]
+        same = sum(1 for o in cited if self.titles.get(o["qid"]) == unquote(o["src"].rsplit("/wiki/", 1)[-1]).replace("_", " "))
+        self.assertGreater(len(cited), 100)
+        self.assertGreater(same / len(cited), 0.95)
+
+    def test_landmarks_mostly_have_titles(self):
+        for name, floor in (("landmarks-v1.json", 0.8), ("landmarks-earth-v1.json", 0.8)):
+            with open(os.path.join(self.EARTH, name), encoding="utf-8") as f:
+                d = json.load(f)
+            qi = d["fields"].index("qid")
+            qids = {r[qi] for k, rows in d.items() if isinstance(rows, list) and k not in ("fields", "sources") for r in rows if r[qi]}
+            have = sum(1 for q in qids if q in self.titles)
+            self.assertGreaterEqual(have / len(qids), floor, (name, have, len(qids)))
 
 
 class ResolveCacheTests(_QidFixtureMixin, unittest.TestCase):

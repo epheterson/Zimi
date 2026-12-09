@@ -12,6 +12,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from almanac_phone_kit import READY_MS, VIEW, browser, served  # noqa: E402,F401  (a served Zimi and a software-GL Chromium)
+from tests.phonekit import phone_args  # noqa: E402
 
 SF = {"lat": 37.8063, "lon": -122.4659, "name": "San Francisco"}
 POLL_MS = 100
@@ -21,7 +22,7 @@ HOUR_MS = 3600 * 1000
 
 def test_the_clock_on_a_turn_leaves_its_time_readable_and_its_dot_whole(browser, served):  # noqa: F811
     try:
-        ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, service_workers="block", locale="en-US")
+        ctx = browser.new_context(**phone_args(VIEW), service_workers="block", locale="en-US")
         ctx.add_init_script("sessionStorage.setItem('zimi_almanac_location', %s);" % json.dumps(json.dumps(SF)))
         pg = ctx.new_page()
         errors = []

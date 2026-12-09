@@ -29,7 +29,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 PIN = os.path.join(ROOT, "zimi", "assets", "almanac-tiles.json")
-#: The HD craft folder, built once by hand (scripts/pack_almanac_craft.py) and pinned like the tiles: {file, size, sha256, tag}.
+#: The HD craft folder, built once (scripts/pack_almanac_craft.py), published with scripts/data_release.py and pinned like the tiles: {file, size, sha256, tag}.
 CRAFT_PIN = os.path.join(ROOT, "zimi", "assets", "almanac-craft.json")
 RELEASE_URL = "https://github.com/epheterson/Zimi/releases/download/{tag}/{file}"
 FLAVOUR = "maxi"
@@ -122,7 +122,7 @@ def fetch_tiles(cache, pin=None):
 def _date(name):
     import re
 
-    m = re.search(r"_(\d{4}-\d{2})([a-z]?)\.zim", name)
+    m = re.search(r"_(\d{4}-\d{2})([a-z]?)\.(?:zim|tar)", name)
     return (m.group(1), m.group(2)) if m else (None, None)
 
 
@@ -385,13 +385,16 @@ def build_craft_folder(folder):
     """Write the HD craft folder the flavour carries as hd/craft/ by hand: the stock craft at full detail (build_craft_hd.py), and every
     other craft the Sent chooser names, NASA's (build_craft_models.py --hd) and the reconstructions (build_sent_models.py --hd).
     Needs numpy, Pillow, DracoPy, fast-simplification and scipy, and the network for NASA's files. A release does not run this: it
-    takes the folder pinned in zimi/assets/almanac-craft.json (scripts/pack_almanac_craft.py makes the asset and the pin)."""
+    takes the folder pinned in zimi/assets/almanac-craft.json (scripts/pack_almanac_craft.py builds the asset; scripts/data_release.py publishes it and writes the pin)."""
     import subprocess
 
     here = os.path.dirname(os.path.abspath(__file__))
+    import build_craft_models as bcm
+
     for cmd in (
         ["build_craft_hd.py", "--out", folder],
-        ["build_craft_models.py", "--hd", folder],
+        # only the Sent chooser's craft: without --only it would also rewrite the app's own stock models (zimi/static/earth/) as a side effect
+        ["build_craft_models.py", "--hd", folder, "--only", ",".join(k for k in bcm.CRAFT if k not in bcm.STOCK)],
         ["build_sent_models.py", "--hd", folder],
     ):
         subprocess.run([sys.executable, os.path.join(here, cmd[0])] + cmd[1:], check=True)
@@ -415,7 +418,7 @@ def fetch_craft(cache, pin_path=CRAFT_PIN, required=False):
 
     if not os.path.exists(pin_path):
         if required:
-            raise SystemExit("no %s: pin the HD craft asset (scripts/pack_almanac_craft.py) or pass --no-craft" % _shown(pin_path))
+            raise SystemExit("no %s: publish the HD craft pack (scripts/data_release.py) or pass --no-craft" % _shown(pin_path))
         print("no %s: the flavour carries no HD craft" % _shown(pin_path))
         return None
     with open(pin_path, encoding="utf-8") as f:

@@ -16,84 +16,17 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
-GL_ARGS = WEBGL_ARGS
-VIEW = {"width": 390, "height": 844}
-PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
-READY_MS = 240_000
+from tests.kit_almanac_padview_browser import GL_ARGS, READY_MS, _page, served  # noqa: E402,F401
+
+# Local gate: a launch followed from the pad.
+pytestmark = pytest.mark.local_gate
 PAD_FILE = "almanac-padview.js"
 MIN_DRAWN_PX = 12  # the vehicle, or its glint far up, is at least this long on the screen (CSS pixels)
 MIN_RISE_M = 150  # the middle of the vehicle this far over the ground three seconds after the tower is cleared
-BENIGN_ERRORS = (
-    "Failed to load resource",
-)  # the Almanac HD index asked for and not there, the favicon
 
 
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    import zimi.renderer as renderer
-
-    if not renderer.browser_available():
-        pytest.skip("playwright + chromium are not usable here")
-    from http.server import ThreadingHTTPServer
-
-    import zimi.server as srv
-    from zimi.http import ZimHandler
-
-    tmp = tmp_path_factory.mktemp("pad")
-    (tmp / "zims").mkdir()
-    (tmp / "data").mkdir()
-    old = (srv.ZIM_DIR, srv.ZIMI_DATA_DIR)
-    httpd = None
-    try:
-        srv.ZIM_DIR, srv.ZIMI_DATA_DIR = str(tmp / "zims"), str(tmp / "data")
-        srv.load_cache(force=True)
-        httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        yield "http://127.0.0.1:%d" % httpd.server_address[1]
-    finally:
-        if httpd:
-            httpd.shutdown()
-            httpd.server_close()
-        srv.ZIM_DIR, srv.ZIMI_DATA_DIR = old
 
 
-def _page(br, served, requests=None, errors=None):
-    ctx = br.new_context(
-        viewport=VIEW,
-        device_scale_factor=1,
-        has_touch=True,
-        is_mobile=True,
-        service_workers="block",
-    )
-    ctx.add_init_script(
-        "try { localStorage.setItem('zimi_almanac_place', %r); sessionStorage.setItem('zimi_almanac_location', %r); } catch (e) {}"
-        % (PLACE, PLACE)
-    )
-    pg = ctx.new_page()
-    if requests is not None:
-        pg.on("request", lambda r: requests.append(r.url))
-    if errors is not None:
-        pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.on(
-            "console",
-            lambda m: (
-                errors.append(m.text)
-                if m.type == "error" and not any(b in m.text for b in BENIGN_ERRORS)
-                else None
-            ),
-        )
-    pg.goto(served + "/#almanac", wait_until="load")
-    pg.wait_for_function(
-        "() => typeof openAlmanacEarth === 'function' && typeof _aeLoadThree === 'function'",
-        timeout=120_000,
-    )
-    pg.evaluate("openAlmanacEarth({ target: 'earth' })")
-    pg.wait_for_function(
-        "() => typeof _aeReady === 'function' && _aeReady() && _aeIsOpen",
-        timeout=READY_MS,
-        polling=200,
-    )
-    return pg
 
 
 def _ready(pg):
@@ -136,9 +69,10 @@ def test_go_to_lists_each_pad_and_a_row_stands_the_person_there_from_a_cold_star
             pg = _page(br, served, errors=errors)
             assert pg.evaluate("() => typeof _asPointVert === 'undefined'")   # a cold start: no site visit has loaded its files
             pg.click("#ae-find")
-            pg.wait_for_selector("#ae-go-groups h4[data-g='alm_pad_at']", timeout=60_000)
+            pg.click("[data-ae-tab=moments]")
+            pg.wait_for_selector("#ae-go-groups h4[data-pill='ride']", timeout=60_000)
             rows = pg.evaluate(
-                "Array.from(document.querySelectorAll('#ae-go-groups h4[data-g=alm_pad_at] + .ae-go-list [data-ae-go]')).map(b => b.getAttribute('data-ae-go'))"
+                "Array.from(document.querySelectorAll('#ae-go-groups [data-ae-go^=\"pad:\"]')).map(b => b.getAttribute('data-ae-go'))"
             )
             assert rows == ["pad:apollo11", "pad:perseverance"], rows
             pg.click("#ae-go [data-ae-go='pad:apollo11']")
@@ -146,6 +80,29 @@ def test_go_to_lists_each_pad_and_a_row_stands_the_person_there_from_a_cold_star
             assert pg.evaluate("() => _pv.id === 'apollo11' && !!_ae.site && document.getElementById('ae-go').hidden")
             pg.click("#ae-back")
             pg.wait_for_function("() => !_ae.site && !document.getElementById('pv-hud') && _ae.target === 'earth'", timeout=60_000, polling=200)
+            assert errors == [], errors
+        finally:
+            br.close()
+
+
+def test_search_reaches_go_to_from_the_pad(served):
+    """At the pad the search circle is where it is in every other view, and Go to from there leaves the pad for the
+    place picked, with the clock the pad found."""
+    from playwright.sync_api import sync_playwright
+
+    errors = []
+    with sync_playwright() as pw:
+        br = pw.chromium.launch(args=GL_ARGS)
+        try:
+            pg = _page(br, served, errors=errors)
+            pg.evaluate("() => _aeGoPad('apollo11')")
+            _ready(pg)
+            assert pg.is_visible("#ae-find")
+            pg.click("#ae-find")
+            pg.wait_for_function("() => !document.getElementById('ae-go').hidden", timeout=10_000, polling=100)
+            pg.click("#ae-go [data-ae-go='mars']")
+            pg.wait_for_function("() => !_pv && !_ae.site && _ae.target === 'mars' && !document.getElementById('pv-hud')", timeout=60_000, polling=200)
+            assert pg.evaluate("() => _almRate === 1 && Math.abs(_aeDisplayMs() - Date.now()) < 60000")
             assert errors == [], errors
         finally:
             br.close()
@@ -257,5 +214,115 @@ def test_the_view_keeps_following_the_vehicle_far_up(served):
                 assert r["off"] < r["fov"] * 0.3, (s, r)   # near the middle of the picture, not just inside it
                 r["px"] = pg.evaluate("() => _pv.drawnPx")
                 assert r["px"] is not None and r["px"] >= MIN_DRAWN_PX, (s, r)   # and drawn large enough to find, at any range
+        finally:
+            br.close()
+
+
+# Every frame: the camera's distance from the Earth's centre (Earth radii) and the launch's second, while the view moves between the flight and the pad.
+_CAM_LOG = """() => { window.__cam = []; var f = function () {
+  var p = _ae.gl.camera.position, s = _ae.mission, v = window._pv;
+  window.__cam.push({ r: Math.hypot(p.x, p.y, p.z), t: s ? s.t : v ? (_aeDisplayMs() - v.zeroMs) / 1000 : null });
+  if (window.__cam.length < 3000) requestAnimationFrame(f); }; requestAnimationFrame(f); }"""
+ORBIT_R = 1.05  # the camera never leaves the ground's neighbourhood for orbit between the flight and the pad (Earth radii from the centre)
+
+
+def _to_pad_and_check(pg, at_s):
+    pg.evaluate(_CAM_LOG)
+    pg.click("#am-pad")
+    _ready(pg)
+    log = pg.evaluate("() => window.__cam")
+    far = max(e["r"] for e in log)
+    assert far < ORBIT_R, far  # one scene: the camera moves from the flight's view down to the pad, no zoom out to the whole Earth
+    times = [e["t"] for e in log if e["t"] is not None]
+    assert min(times) >= at_s - 1, (at_s, min(times))  # the launch goes on from the same second: never back to the count
+    assert pg.evaluate("() => (_aeDisplayMs() - _pv.zeroMs) / 1000") >= at_s - 1
+
+
+def test_the_flight_and_the_pad_are_one_scene_and_one_launch(served):
+    """Stand at the pad while following the flight moves the camera down to the pad at the same second; Follow the flight and Stand at the pad again
+    go back and forth without starting the launch over; the follow control says what it does and stands as tall as the row's discs."""
+    from playwright.sync_api import sync_playwright
+
+    errors = []
+    with sync_playwright() as pw:
+        br = pw.chromium.launch(args=GL_ARGS)
+        try:
+            pg = _page(br, served, errors=errors)
+            pg.evaluate("(id) => { ZimiCap.set('full'); _aeMissionStart(id); }", "apollo11")
+            pg.wait_for_function("() => !!_ae.mission && !!document.getElementById('am-pad')", timeout=READY_MS, polling=250)
+            pg.evaluate("() => { _ae.mission.paused = false; _amJump(_amMission(), 20); }")
+            pg.wait_for_timeout(1200)
+            _to_pad_and_check(pg, 20)
+            assert pg.evaluate("() => _almRate") > 0  # it was playing, it plays on
+            pg.evaluate("() => _aeGoTo(_pv.zeroMs + 40000)")
+            pg.wait_for_selector("#pv-follow:not([hidden])", timeout=20_000)
+            fol = pg.evaluate(
+                "() => { var b = document.getElementById('pv-follow'), r = b.getBoundingClientRect(), d = document.getElementById('pv-closer').getBoundingClientRect(); return { text: b.textContent.trim(), h: r.height, dh: d.height }; }"
+            )
+            assert fol["text"], fol  # its words, not an arrow alone
+            assert abs(fol["h"] - fol["dh"]) < 1, fol  # as tall as the discs beside it
+            pg.click("#pv-follow")
+            pg.wait_for_function("() => !!_ae.mission && !_ae.site && !!document.getElementById('am-pad')", timeout=60_000, polling=200)
+            t = pg.evaluate("() => _ae.mission.t")
+            assert t >= 39, t  # the flight at the pad's second
+            _to_pad_and_check(pg, t)
+            assert errors == [], errors
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("where", ["pad", "flight"])
+def test_now_during_a_launch_leaves_it_for_the_earth_today(served, where):
+    """Now during a launch (at the pad or following the flight) leaves the launch for the Earth as it is now: never a black screen of a launch with no vehicle."""
+    from playwright.sync_api import sync_playwright
+
+    errors = []
+    with sync_playwright() as pw:
+        br = pw.chromium.launch(args=GL_ARGS)
+        try:
+            pg = _page(br, served, errors=errors)
+            pg.evaluate("(id) => { ZimiCap.set('full'); _aeMissionStart(id); }", "apollo11")
+            pg.wait_for_function("() => !!_ae.mission && !!document.getElementById('am-pad')", timeout=READY_MS, polling=250)
+            pg.evaluate("() => _amJump(_amMission(), 20)")
+            if where == "pad":
+                pg.click("#am-pad")
+                _ready(pg)
+            pg.evaluate("() => _aeNow()")
+            pg.wait_for_function(
+                "() => !_ae.mission && !_ae.site && !window._pv && !document.getElementById('pv-hud') && _ae.target === 'earth'", timeout=10_000, polling=100
+            )
+            assert pg.evaluate("() => _aeIsNowMs(_aeDisplayMs(), Date.now()) && _almRate === 1")  # now, and running
+            assert errors == [], errors
+        finally:
+            br.close()
+
+
+# Every frame of the move down to the pad: the visit's phase, and whether the pad's vehicle is drawn.
+_DROP_LOG = """() => { window.__drop = []; const orig = _aeUpdateLabels;
+  _aeUpdateLabels = function () { orig.apply(this, arguments); const st = _ae.site, v = window._pv;
+    if (st) window.__drop.push({ phase: st.phase, drawn: !!(v && v.parts && Object.keys(v.parts).some(k => v.parts[k].live)) }); }; }"""
+
+
+def test_the_vehicle_stays_drawn_on_the_way_down_to_the_pad(served):
+    """Stand at the pad while following the flight: the camera's move down to the pad shows the vehicle all the way, not an empty pad until it lands."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        br = pw.chromium.launch(args=GL_ARGS)
+        try:
+            pg = _page(br, served)
+            pg.evaluate("(id) => { ZimiCap.set('full'); _aeMissionStart(id); }", "apollo11")
+            pg.wait_for_function("() => !!_ae.mission && !!document.getElementById('am-pad')", timeout=READY_MS, polling=250)
+            pg.evaluate("() => { _ae.mission.paused = false; _amJump(_amMission(), 20); }")
+            pg.wait_for_timeout(1200)
+            pg.evaluate(_DROP_LOG)
+            pg.click("#am-pad")
+            _ready(pg)
+            pg.wait_for_timeout(300)
+            log = pg.evaluate("() => window.__drop")
+            drop = [e for e in log if e["phase"] == "drop"]
+            assert len(drop) > 5, log[:5]  # (else the test would prove nothing: the move down was seen)
+            bare = sum(1 for e in drop if not e["drawn"])
+            assert bare <= max(2, len(drop) // 5), (bare, len(drop))  # the first frames while its model is fetched, never the whole move
         finally:
             br.close()

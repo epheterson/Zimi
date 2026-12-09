@@ -135,41 +135,47 @@ ctx.t = k => ({ download: 'Download' })[k] || k;
 ctx.tH = k => ({ map_source_elsewhere: 'Elsewhere', map_offer_here: 'Get a map of here', map_offer_world: 'Worldwide', map_offer_all: 'All maps in the catalog' })[k] || k;
 ctx.fmtBytes = b => Math.round(b / 1e9) + ' GB';
 vm.runInContext([
-  extract(/var _MAP_OFFERS_HERE = [^\n]*\n/, '_MAP_OFFERS_HERE'), extract(/var _MAP_OFFERS_WORLD = [^\n]*\n/, '_MAP_OFFERS_WORLD'),
-  extract(/function _mapOfferInstalled\(it\) \{[\s\S]*?\n\}/, '_mapOfferInstalled'),
-  extract(/function _mapOfferGroups\(items, pos\) \{[\s\S]*?\n\}/, '_mapOfferGroups'),
+  extract(/function _mapPickPoint\(pos\) \{[\s\S]*?\n\}/, '_mapPickPoint'),
+  extract(/function _mapPickKey\(pt\) \{[^\n]*\n/, '_mapPickKey'),
+  extract(/function _mapOfferGroups\(answer\) \{[\s\S]*?\n\}/, '_mapOfferGroups'),
   extract(/var _MP_DOWN_SVG = [^\n]*\n/, '_MP_DOWN_SVG'),
   extract(/function _mapOfferRow\(it\) \{[\s\S]*?\n\}/, '_mapOfferRow'),
   extract(/function _mapOfferRowsHtml\(groups\) \{[\s\S]*?\n\}/, '_mapOfferRowsHtml'),
 ].join('\n'), ctx);
-const catalog = [
-  { name: 'maps_en_united-states', title: 'United States', size_bytes: 22e9, bounds: [-171.8, 18.9, -66.9, 71.4], download_url: 'https://download.kiwix.org/zim/maps/us.zim' },
-  { name: 'maps_en_north-america', title: 'North America', size_bytes: 40e9, bounds: [-170, 5, -50, 84], download_url: 'https://download.kiwix.org/zim/maps/na.zim' },
-  { name: 'maps_en_canada', title: 'Canada', size_bytes: 9e9, bounds: [-141, 41.7, -52.6, 83.1], download_url: 'https://download.kiwix.org/zim/maps/ca.zim' },
-  { name: 'maps_en_all', title: 'World', size_bytes: 77e9, bounds: [-180, -90, 180, 90], world: true, download_url: 'https://download.kiwix.org/zim/maps/all.zim' },
-  { name: 'osm-hawaii', title: 'Hawaii', size_bytes: 0.25e9, bounds: [-178.5, 18.5, -154.5, 28.5], source: 'streetzim', download_url: 'https://archive.org/download/streetzim-hawaii/osm-hawaii-2026-09-08.zim' },
-  { name: 'osm-pacific-islands', title: 'Pacific Islands', size_bytes: 3e9, bounds: [130, -30, -130, 25], source: 'streetzim', download_url: 'https://archive.org/download/streetzim-pacific-islands/x.zim' },
-  { name: 'maps_en_samoa', title: 'Samoa', size_bytes: 0.13e9, bounds: [-172.8, -14.1, -171.4, -13.4], installed: true, download_url: 'https://download.kiwix.org/zim/maps/ws.zim' },
-  { name: 'wikipedia_en_all', title: 'Wikipedia' },
-];
-const groups = ctx._mapOfferGroups(catalog, honolulu);
-ok('the maps of here, smallest first, not the installed one (osm-hawaii is in zimsCache)', groups.here.map(m => m.name).join(',') === 'osm-pacific-islands,maps_en_united-states,maps_en_north-america', groups.here.map(m => m.name).join(','));
+// What GET /map-for answers for Honolulu (zimi/mapchoice.py's order: the smallest region first, then the planet).
+const answer = {
+  installed: [{ name: 'maps_en_islands' }, { name: 'maps_en_hawaii' }],
+  offers: [
+    { name: 'osm-pacific-islands', title: 'Pacific Islands', size_bytes: 3e9, source: 'streetzim', download_url: 'https://archive.org/download/streetzim-pacific-islands/x.zim' },
+    { name: 'maps_en_united-states', title: 'United States', size_bytes: 22e9, source: 'kiwix', download_url: 'https://download.kiwix.org/zim/maps/us.zim' },
+    { name: 'maps_en_north-america', title: 'North America', size_bytes: 40e9, source: 'kiwix', download_url: 'https://download.kiwix.org/zim/maps/na.zim' },
+  ],
+  world: [{ name: 'maps_en_all', title: 'World', size_bytes: 77e9, source: 'kiwix', download_url: 'https://download.kiwix.org/zim/maps/all.zim' }],
+};
+ctx.window = ctx;
+ctx.ZimiMapHere = { canDownload: () => true };
+const groups = ctx._mapOfferGroups(answer);
+ok('the offers are the server\'s, in its order, with no ordering of the picker\'s own', groups.here.map(m => m.name).join(',') === 'osm-pacific-islands,maps_en_united-states,maps_en_north-america', groups.here.map(m => m.name).join(','));
 ok('the planet under its own heading', groups.world.map(m => m.name).join(',') === 'maps_en_all');
-ok('an installed catalog map is not offered', !groups.here.concat(groups.world).some(m => m.name === 'maps_en_samoa'));
-ok('no position: nothing of here, still the planet and the way to all', ctx._mapOfferGroups(catalog, null).here.length === 0 && ctx._mapOfferGroups(catalog, null).world.length === 1);
+ok('no answer yet: nothing offered', ctx._mapOfferGroups(null).here.length === 0 && ctx._mapOfferGroups(null).world.length === 0);
+ctx.ZimiMapHere = { canDownload: () => false };
+ok('someone who may not download is offered nothing', ctx._mapOfferGroups(answer).here.length === 0 && ctx._mapOfferGroups(answer).world.length === 0);
+ctx.ZimiMapHere = { canDownload: () => true };
+ok('a wide view asks about its centre', JSON.stringify(ctx._mapPickPoint({ w: -160, s: 20, e: -150, n: 30 })) === JSON.stringify({ lat: 25, lng: -155 }) && ctx._mapPickPoint(null) === null && ctx._mapPickKey({ lat: 21.30694, lng: -157.8583 }) === '21.31,-157.86');
 const offerParts = ctx._mapOfferRowsHtml(groups); const offers = offerParts.middle + offerParts.end;
 ok('a row says whose map on the line and how big on the right, with the arrow', /Pacific Islands<span class="mp-tag">StreetZim<\/span><\/span><span class="mp-meta">3 GB <svg/.test(offers) && /United States<span class="mp-tag">Kiwix<\/span><\/span><span class="mp-meta">22 GB <svg/.test(offers) && !/Download/.test(offers), offers.slice(0, 200));
 ok('the rows carry the download URL', /data-role="offer" data-url="https:\/\/archive\.org\/download\/streetzim-pacific-islands\/x\.zim"/.test(offers));
 ok('one heading, the planet last in the same list, then the punch-out', /mp-head" role="separator">Get a map of here<\/div>[\s\S]*Pacific Islands[\s\S]*North America[\s\S]*World<span class="mp-tag">Kiwix/.test(offers) && !/Worldwide/.test(offers) && /data-role="all-maps"><span class="mp-name">All maps in the catalog/.test(offers));
-const whole = ctx._mapSourceRowsHtml(ctx._installedMaps(), 'osm-hawaii', honolulu, offerParts);
+const whole = ctx._mapSourceRowsHtml(ctx._installedMaps(), 'osm-hawaii', honolulu, Object.assign({ order: answer.installed.map(m => m.name) }, offerParts));
 const wholeOrder = Array.from(whole.matchAll(/data-zim="([^"]+)"|data-role="([^"]+)"|mp-head" role="separator">([^<]+)/g)).map(m => m[1] || m[2] || m[3]);
-ok('a map of this ground, installed or not, comes before a map of elsewhere; the way to all maps last',
-  wholeOrder.join(',') === 'osm-hawaii,maps_en_hawaii,maps_en_islands,Get a map of here,offer,offer,offer,offer,samoa,locate,all-maps', wholeOrder.join(','));
+ok('the installed maps of here follow the server\'s order (the maps it did not place after them); a map of elsewhere and the way to all maps last',
+  wholeOrder.join(',') === 'maps_en_islands,maps_en_hawaii,osm-hawaii,Get a map of here,offer,offer,offer,offer,samoa,locate,all-maps', wholeOrder.join(','));
+ok('the same place: the picker\'s first map and first offer are the server\'s first', wholeOrder[0] === answer.installed[0].name && /data-role="offer" data-url="https:\/\/archive\.org\/download\/streetzim-pacific-islands/.test(whole));
 ok('the way to where you are asks the device only when tapped', /function _mapWhereIAm\(\)[\s\S]*navigator\.geolocation\.getCurrentPosition/.test(src) && !/getCurrentPosition[\s\S]*function _mapWhereIAm/.test(src.slice(0, src.indexOf('function _mapWhereIAm'))));
 ok('off the open map, it says so instead of jumping to the edge', /_mapCovers\(z, \{lat: lat, lng: lng\}\) === false\) \{ _showToast\(t\('map_location_off_map'\)\)/.test(src));
 ok('the picker judges here by the view on screen', /var pos = _currentMapView\(\) \|\| \(here \? parseMapHash/.test(src));
-ok('the dropdown loads both catalogs once and re-renders when they arrive', /var got = await _fetchCatalogItems\(\);[\s\S]*_kiwixOffers = placed\(got\.items\);/.test(src) && /manageFetch\('\/manage\/catalog-streetzim'\)/.test(fn('_mapOfferItems')) && /_mapOfferItems\(\)\.then\(function\(\) \{\r?\n\s*if \(dd\.classList\.contains\('visible'\)\) _renderMapSourceDropdown\(dd\);/.test(src));
-ok('only maps the server could place are kept, from a fresh fetch', /return _kiwixOffers\.concat\(_streetzimOffers\)/.test(src) && /extras = _mapOfferRowsHtml\(_mapOfferGroups\(_mapOfferAll\(\), pos\)\)/.test(src));
+ok('the dropdown asks /map-for through mapflow once per spot and re-renders when it answers', /_mapHere\(\)\.then\(function\(h\) \{ return h \? h\.lookup\(pt\.lat, pt\.lng\) : null; \}\)/.test(fn('_mapPickAsk')) && /_mapPickAsk\(pt\)\.then\(function\(\) \{\r?\n\s*if \(dd\.classList\.contains\('visible'\)\) _renderMapSourceDropdown\(dd\);/.test(src));
+ok('the picker no longer reads the catalogs or orders maps itself', !/_fetchCatalogItems\(\);[\s\S]{0,200}_kiwixOffers/.test(src) && !/catalog-streetzim'\)\)\.json\(\);\n\s*_streetzimOffers/.test(src) && !/_MAP_OFFERS_HERE|_mapOfferItems|_kiwixOffers/.test(src));
 ok('an offer row starts the download through the ordinary path and says where to watch it', /await downloadZim\(url, null\);[\s\S]*_showToast\(tH\('map_offer_started', \{map: title\}\)\)/.test(fn('_mapOfferDownload')));
 ok('the punch-out opens the catalog on the Maps category', /await _openCategory\('maps'\)/.test(fn('_openMapsCatalog')) && /if \(!\(await enterManage\(null\)\)\) return;\r?\n\s*switchManageTab\('browse'\);\r?\n\s*drillCategory\(key\);/.test(fn('_openCategory')));
 function fn(name) { return extract(new RegExp('(?:async )?function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\r?\\n\\}'), name); }

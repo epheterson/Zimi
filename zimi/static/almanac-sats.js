@@ -39,6 +39,7 @@ var AS_LEO_GONE_DAYS = AE_SATS_REF.leoGoneDays;       // a low-orbit satellite i
 var AS_ALPHA_FLOOR = 0.12;
 var AS_RESAMPLE_MS = 1000;                            // a fresh sample of every satellite this often (display time)
 var AS_EXTRAP_MAX_S = 30;                             // the shader's carry past a sample never exceeds this
+var AS_JUMP_MS = 3600 * 1000;                         // the shown instant this far from the last sample is a jump: the swarm waits for its own sample
 var AS_FAST_RATE = 600;                               // a clock running faster than this (x real time) hides the dots
 var AS_ALPHA_REFRESH_MS = 5000;
 // Coming down to the Earth, the swarm thins and dims so the ground shows through it ("when zooming towards earth the onslaught of
@@ -54,7 +55,7 @@ function _asKept(i, k) { return k >= 1 || (i * AS_HASH % AS_HASH_MOD) / AS_HASH_
 var AS_GEO_RE = 6.6107, AS_GEO_RING_POINTS = 180, AS_GEO_RING_COLOR = 0xb8c4d6, AS_GEO_RING_ALPHA = 0.16;   // the geostationary radius (42,164 km) in Earth radii
 var AS_ORBIT_POINTS = 144, AS_ORBIT_COLOR = 0xffd27a, AS_ORBIT_ALPHA = 0.55, AS_ORBIT_REFRESH_MS = 10 * 60 * 1000;
 var AS_TAP_RADIUS_PX = 22;
-var AS_EARTH_RE_KM = 6371;                            // AE_EARTH_RADIUS_KM, which the worker is given
+var AS_EARTH_RE_KM = AE_EARTH_RADIUS_KM;              // the scene's unit (WGS84 equatorial radius), which the worker is given
 
 // ── The passes ──
 var AS_PASS_HOURS = 30, AS_PASS_STEP_S = 60, AS_PASS_REFINE_S = 10, AS_PASS_MIN_EL = AE_SATS_REF.passMinEl, AS_PASS_SUN_ALT = AE_SATS_REF.passSunAlt;
@@ -159,7 +160,7 @@ function _asEpochMs(d, i) { return AS_EPOCH_ORIGIN_MS + d.epoch[i] * MS_PER_DAY;
 // page loads) and no path that differs between Zimi and a ZIM. It knows nothing of this file.
 function _asWorkerMain() {
   'use strict';
-  var lib = null, N = 0, recs = null, epochMs = null, radius = 6371, EPOCH0 = 0;
+  var lib = null, N = 0, recs = null, epochMs = null, radius = 0, EPOCH0 = 0;   // radius comes with init (AS_EARTH_RE_KM)
   var D2R = Math.PI / 180, MS_DAY = 86400000;
   var A_WGS = 6378.137, F_WGS = 1 / 298.257223563, E2 = F_WGS * (2 - F_WGS);
   var SUN_MAG = 0, ALBEDO = 0;
@@ -389,6 +390,7 @@ function _asSatLoad() {
     if (!d) throw new Error('catalogue');
     d = _asCapData(d);
     _as.data = d;
+    if (res[1].refreshing) _asRefetchLater(gen);
     return _asStartWorker(d);
   }).then(function (r) {
     if (r === 'stale' || stale()) return 'stale';   // the release already took the worker and the data
@@ -404,6 +406,53 @@ function _asSatLoad() {
     if (r === 'stale') return;
     _asSync();
     if (typeof _ae !== 'undefined' && _ae) { _ae.dirty = true; _aeKick(); }
+  });
+}
+// The server said it is fetching fresher elements behind its answer: ask once more when that fetch has had time to land
+// (AE_SATS_REFETCH_MS, as the view's own satellites do) and swap what comes back into the open view.
+function _asRefetchLater(gen) {
+  setTimeout(function () {
+    if (gen !== _asGen || _as.state !== 'ready') return;
+    _aeFetch(AS_URL).then(_aeJson).then(function (payload) {
+      if (gen === _asGen && _as.data && payload.fetched !== _as.data.fetched) return _asSwapCatalogue(payload, gen);
+    }).catch(function () {});   // the catalogue already drawn stays
+  }, AE_SATS_REFETCH_MS);
+}
+// A fresher catalogue into the open view: a new worker for the new columns, then the old cloud, orbit line and passes go and the
+// frame makes the new ones. The chosen satellite is kept by its NORAD number (an index means nothing in the next catalogue).
+function _asSwapCatalogue(payload, gen) {
+  var d = _asDecode(payload);
+  if (!d) return Promise.resolve(false);
+  d = _asCapData(d);
+  var old = _as.data, norad = _as.sel >= 0 ? old.norad[_as.sel] : -1;
+  if (_as.worker) _as.worker.terminate();
+  _as.worker = null;
+  Object.keys(_asCalls).forEach(function (k) { _asCalls[k].reject(new Error('worker')); delete _asCalls[k]; });   // what the old worker was asked is asked again
+  return _asStartWorker(d).then(function () {
+    if (gen !== _asGen) return false;   // released while the worker started: the release took the worker
+    [_as.cloud, _as.selLine, _as.geoRing].forEach(function (o) {
+      if (!o) return;
+      if (o.parent) o.parent.remove(o);
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+    _asGlGone();
+    _as.data = d;
+    _as.sel = -1;
+    for (var i = 0; norad >= 0 && i < d.n; i++) if (d.norad[i] === norad) { _as.sel = i; break; }
+    _as.ok = null; _as.sampleMs = 0; _as.posting = false; _as.alphaAt = -Infinity; _as.passes = null; _as.passPlace = null; _as.passFailAt = -Infinity;
+    _asBuildBar();
+    _asNeedPasses();
+    _asSync();
+    if (typeof _ae !== 'undefined' && _ae) { _ae.dirty = true; _aeKick(); }
+    return true;
+  }, function (err) {
+    // The new catalogue's worker never started: the catalogue already drawn keeps a worker of its own, or the cloud
+    // would freeze on a worker with no elements until the layer was opened again.
+    if (gen !== _asGen) throw err;
+    if (_as.worker) _as.worker.terminate();
+    _as.worker = null;
+    return _asStartWorker(old).then(function () { throw err; });
   });
 }
 // The button's look and the strip's visibility follow the state.
@@ -547,6 +596,13 @@ function _asSatFrame(ms, sc) {
   if ((_ae.selected || _ae.place || _ae.lm) && _as.sel >= 0) _asSelect(-1);   // the view's own cards win
   _asSyncBar();
   if (!cloud.visible) return;
+  // After a jump (a Moment, a launch pad decades ago, a typed date) the last sample is another instant's swarm, with that
+  // instant's satellites and ages: nothing is drawn until the shown instant's own sample is in.
+  if (_as.sampleMs && Math.abs(ms - _as.sampleMs) > AS_JUMP_MS) {
+    cloud.visible = false;
+    if (!_as.posting) _asSample(ms);
+    return;
+  }
   cloud.rotation.z = _aeEqEq(sc);
   var dt = _as.sampleMs ? _aeClamp((ms - _as.sampleMs) / 1000, -AS_EXTRAP_MAX_S, AS_EXTRAP_MAX_S) : 0;
   cloud.material.uniforms.dt.value = dt;
@@ -572,17 +628,33 @@ function _asSample(ms) {
 // Fade by the age of each satellite's elements: how old they were when the data was read, and then how far the instant
 // shown is from the present. The present is always drawn as fresh as the data is (the snapshot that ships is the newest
 // there is offline, and the layer says when it may be out of date); moving the date away from it is what ages the
-// elements. One SGP4 could not answer for does not draw.
+// elements. One SGP4 could not answer for does not draw, nor one not yet launched at the instant shown.
+// At a Moment (almanac-moments.js) today's catalogue is not what flew then: a satellite counts only when it had been launched by
+// that instant and its elements were made near it (the catalogue's own are days old, so a Moment far from now keeps none of them).
+function _asLaunched(i, ms) { return AS_LAUNCH_ORIGIN_MS + _as.data.launch[i] * MS_PER_DAY <= ms; }
+function _asAtMoment(i, ms) {
+  return _asLaunched(i, ms) && Math.abs(_asEpochMs(_as.data, i) - ms) <= AS_AGE_FRESH_DAYS * MS_PER_DAY;
+}
+function _asMomentOn() { return typeof _momActive === 'function' && !!_momActive(); }
+function _asGoneDays(i) { return _as.data.orbit[i] === 0 ? AS_LEO_GONE_DAYS : AS_AGE_GONE_DAYS; }   // drag and manoeuvres age a low orbit's elements sooner
+// The age of every satellite's elements at ms, as above: ageOf(i) in days.
+function _asAges(ms) {
+  var d = _as.data, shift = Math.abs(ms - Date.now()) / MS_PER_DAY, read = (Date.parse(d.fetched) - AS_EPOCH_ORIGIN_MS) / MS_PER_DAY;
+  return function (i) { return (isNaN(read) ? 0 : Math.max(0, read - d.epoch[i])) + shift; };
+}
+// Whether satellite i is drawn at ms (its elements' age from _asAges): launched by then and its elements not past their age
+// (at a Moment, made near it).
+function _asFlying(i, ms, age, moment) {
+  return age < _asGoneDays(i) && (moment ? _asAtMoment(i, ms) : _asLaunched(i, ms));
+}
 function _asAlphas(ms) {
-  var near = _asNearK();
+  var near = _asNearK(), moment = _asMomentOn();
   if (ms - _as.alphaAt < AS_ALPHA_REFRESH_MS && ms >= _as.alphaAt && near === _as.nearK) return;
   _as.nearK = near;
-  var d = _as.data, al = _as.cloud.geometry.attributes.aAlpha.array, ok = _as.ok, n = d.n;
-  var t = (ms - AS_EPOCH_ORIGIN_MS) / MS_PER_DAY, shift = Math.abs(t - (Date.now() - AS_EPOCH_ORIGIN_MS) / MS_PER_DAY);
-  var read = (Date.parse(d.fetched) - AS_EPOCH_ORIGIN_MS) / MS_PER_DAY;
+  var d = _as.data, al = _as.cloud.geometry.attributes.aAlpha.array, ok = _as.ok, n = d.n, ageOf = _asAges(ms);
   for (var i = 0; i < n; i++) {
-    var age = (isNaN(read) ? 0 : Math.max(0, read - d.epoch[i])) + shift, gone = d.orbit[i] === 0 ? AS_LEO_GONE_DAYS : AS_AGE_GONE_DAYS;   // drag and manoeuvres age a low orbit's elements sooner
-    al[i] = !ok[i] || age >= gone || (!_asKept(i, near) && i !== _as.sel) ? 0
+    var age = ageOf(i), gone = _asGoneDays(i);
+    al[i] = !ok[i] || !_asFlying(i, ms, age, moment) || (!_asKept(i, near) && i !== _as.sel) ? 0
       : (age <= AS_AGE_FRESH_DAYS ? 1 : Math.max(AS_ALPHA_FLOOR, 1 - (age - AS_AGE_FRESH_DAYS) / (gone - AS_AGE_FRESH_DAYS))) * (i === _as.sel ? 1 : near);
   }
   _as.cloud.geometry.attributes.aAlpha.needsUpdate = true;
@@ -923,6 +995,8 @@ var AS_SKY_TAIL_BRIGHT = { mag: 0, steps: 6, stepS: 3, fade: 0.8 };   // the bri
 var AS_SKY_RGB = { iss: [1, 0.95, 0.85] };
 function _asStandSkyObjects(answer, tMs) {
   var d = _as.data, live = _asSkyAt(answer, tMs), launches = {};
+  var moment = _asMomentOn(), ageOf = _asAges(tMs);
+  live = live.filter(function (e) { return _asFlying(e.i, tMs, ageOf(e.i), moment); });
   live.forEach(function (e) {
     if (AS_GROUPS[d.group[e.i]] === 'starlink' && d.launch[e.i] >= 0) (launches[d.launch[e.i]] = launches[d.launch[e.i]] || []).push(e);
   });
@@ -1048,17 +1122,13 @@ function _asShutBar() {
 // ── Overhead now, and in the live sky ──
 // The GPS satellites above the horizon of the person's place, from the elements the view already holds.
 function _asLook(posKm, ms, place) {
-  var th = _asGmst(ms) + place.lon * Math.PI / 180, lat = place.lat * Math.PI / 180;
+  var th = _aeGmst(ms) + place.lon * Math.PI / 180, lat = place.lat * Math.PI / 180;
   var sl = Math.sin(lat), cl = Math.cos(lat), st = Math.sin(th), ct = Math.cos(th);
-  var A = 6378.137, f = 1 / 298.257223563, e2 = f * (2 - f), n0 = A / Math.sqrt(1 - e2 * sl * sl);
+  var e2 = AE_EARTH_E2, n0 = AE_EARTH_RADIUS_KM / Math.sqrt(1 - e2 * sl * sl);   // (WGS84)
   var ox = n0 * cl * ct, oy = n0 * cl * st, oz = n0 * (1 - e2) * sl;
   var rx = posKm.x - ox, ry = posKm.y - oy, rz = posKm.z - oz, range = Math.hypot(rx, ry, rz);
   var up = rx * cl * ct + ry * cl * st + rz * sl, east = -rx * st + ry * ct, north = -rx * sl * ct - ry * sl * st + rz * cl;
   return { el: Math.asin(up / range) * 180 / Math.PI, az: (Math.atan2(east, north) * 180 / Math.PI + 360) % 360, range: range };
-}
-function _asGmst(ms) {
-  var n = ms / MS_PER_DAY + 2440587.5 - 2451545.0;
-  return (((18.697374558 + 24.06570982441908 * n) % 24 + 24) % 24) * 15 * Math.PI / 180;
 }
 function _asGpsNow(ms, place) {
   place = place || _asPlace();
@@ -1066,7 +1136,7 @@ function _asGpsNow(ms, place) {
   if (!place || !_ae || !_ae.sats) return [];
   var out = [];
   _ae.sats.list.forEach(function (s) {
-    if (s.iss) return;
+    if (s.iss || _aeSatStanding((ms - s.epochMs) / MS_PER_DAY, false) === 'none') return;   // as the globe draws them: not at a date their elements are far from (at a Moment, only made near it)
     var st = _aeSatAt(s, ms, 0);
     if (!st) return;
     var lk = _asLook(st.posKm, ms, place);

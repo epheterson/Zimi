@@ -200,15 +200,14 @@ def test_the_3d_views_files_wait_until_they_are_needed(opened):
         "three-r186.min.js",
         "space-tracks-v1.json",
         "almanac-earth.js",
-        "almanac-ephem.js",
-        "almanac-vsop87.js",
+        "almanac-3dmath.js",
     ):
         assert name not in early, (name, early)
 
 
 def test_the_first_paint_asks_for_no_planet_coefficients(opened):
     """The live sky draws the planets on the first paint from the orrery's own elements (almanac-orrery.js
-    _planetHelio3DKeplerFallback); VSOP87D's coefficients (almanac-vsop87.js) come with the ephemeris once the page is
+    _planetHelio3DKeplerFallback); VSOP87D's coefficients (almanac-3dmath.js) come with the ephemeris once the page is
     quiet, so nothing the first paint or the seconds after it ask for is a VSOP file, and the page drew without one."""
     at = opened["reveal"]["at"]
     early = [u for t, u in opened["reqs"] if t < at + SETTLE_WINDOW_MS]

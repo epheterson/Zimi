@@ -18,7 +18,7 @@ import threading
 
 import pytest
 
-from test_games_persist_browser import GAMES, VIEW, browser  # noqa: E402,F401
+from tests.kit_games_persist_browser import GAMES, VIEW, browser  # noqa: E402,F401
 
 ZIMI = os.path.join(os.path.dirname(GAMES), "..")
 STATIC = os.path.join(ZIMI, "static")
@@ -201,7 +201,8 @@ def test_the_footer_follows_red_ink_on_a_zim_page(browser, served):
     foot = page.wait_for_selector(".ar-shelf > .footer")
     page.evaluate("document.documentElement.classList.add('night-red')")
     colours = foot.evaluate("e => [getComputedStyle(e).color, ...[...e.querySelectorAll('a:not(.zimi-brand)')].map(a => getComputedStyle(a).color)]")
-    assert set(colours) == {"rgb(255, 32, 16)"}, colours
+    # the footer's own words are Red's text2 and its links Red's amber, as on Home (the kit gives a ZIM page those names)
+    assert set(colours) == {"rgb(240, 26, 10)", "rgb(255, 32, 16)"}, colours
 
 
 def test_the_shell_inlines_the_footer_for_home():
@@ -224,7 +225,7 @@ CENTRE_JS = """sel => {
   const prev = f.previousElementSibling ? f.previousElementSibling.getBoundingClientRect().bottom : null;
   return { textCentre: (text.left + text.right) / 2, boxCentre: (box.left + box.right) / 2, columnCentre: (innerLeft + innerRight) / 2,
            marginTop: parseFloat(cs.marginTop), gapAbove: prev === null ? null : box.top - prev, align: cs.textAlign,
-           hit: [...f.querySelectorAll('a')].map(a => parseFloat(getComputedStyle(a, '::after').height)) };
+           hit: [...f.querySelectorAll('a')].map(a => parseFloat(getComputedStyle(a, '::before').height)) };
 }"""
 
 

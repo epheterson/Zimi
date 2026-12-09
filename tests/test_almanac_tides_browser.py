@@ -37,7 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 SF = {"lat": 37.8063, "lon": -122.4659, "name": "San Francisco"}
 PENSACOLA = {"lat": 30.4044, "lon": -87.2112, "name": "Pensacola"}
 POLL_MS = 100

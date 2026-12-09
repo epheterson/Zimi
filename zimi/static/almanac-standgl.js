@@ -11,12 +11,45 @@ var AE_ST_PI = '3.14159265';
 // The snow line over the equator and how it falls with latitude, the trees stopping a fixed way below it. 5000 m × cos(latitude)^1.5 gives 2,900 m at 46 N
 // (the Alps' climatic snow line is 2,700 to 3,100 m) and 1,770 m at 60 N; the earlier power of 2.2 put it at 2,250 m, and the Alps in June were one white sheet.
 var AE_ST_SNOW_LINE_M = AE_GROUND_REF.snowLineM, AE_ST_SNOW_LINE_POW = AE_GROUND_REF.snowLinePow, AE_ST_TREE_BELOW_M = AE_GROUND_REF.treeBelowM;
-var AE_ST_COVER_WOBBLE_M = 160, AE_ST_SLOPE_GAIN = 1.6;   // how far the lines wander, and the DEM's slopes made steeper (its cells smooth them)
+var AE_ST_COVER_WOBBLE_M = 160;   // how far the lines wander
+var AE_ST_ROCK_SLOPE = AE_GROUND_REF.rockSlope;   // bare rock begins and is whole at these slopes (the sine of the ground's lean, the generated hills in it): 40 degrees, the steepest that soil and forest hold, and 58, a rock wall
+var AE_ST_ROCK_EDGE = [[7, 0.1], [1.1, 0.07], [0.17, 0.04]];   // the edge of bare rock wanders by this much of a slope at each of these scales (m): it followed the mesh's cells, as boxes
+var AE_ST_ROCK_CRACKS = [0.5, 5, 3, 0.45];   // joints in bare rock: the first spacing (m), the step between spacings, how many, how dark
+var AE_ST_GRIT = [0.012, 0.045, 0.2, 0.14];   // soil at the feet: grains and clods (m), how much paler a grain and how much darker the gap between clods
+var AE_ST_ROCK_ALB = [0.17, 0.155, 0.14], AE_ST_ROCK_OWN = 0.7;   // bare rock: grey under green country, and this much the place's own colour where the map is dry (a red desert's cliffs are red)
 var AE_ST_GLARE = [0.3, 0.04];   // the glare round the Sun: its peak (a share of the Sun's light) and the angle (radians) where it has halved twice
-var AE_ST_FAR_HAZE = 0.55;   // the Earth's terrain 20 km and more away keeps this share of the air's in-scatter: a range 50 km off is a blue-grey shape against the sky, not erased by it
+// The air's own light in front of the Earth's ground, as a share of what the sky's march gives. Through clear air: `along` for a view along the ground
+// (the low air's dust and damp over what clean air gives: fields and woods a few kilometres off are paler and bluer than the ones at the feet), `down` for
+// one that looks down steeper than `steep` (the sine of its dip): clear air's blue veil over dark land seen from above is left out, as a haze filter leaves it out (whole,
+// it would wash the land teal from a few kilometres up). `sea`: open water at any dip (dark by itself, its blue from above is this light). `thick`: the share of
+// the land the air hides from which all that gives way to the sky's own, and where it is that (a range 50 km off melts into the sky it stands against).
+var AE_ST_AIR_VEIL = AE_GROUND_REF.airVeil;
+// That share for the ground (sea: GLSL, 1 on open water) and the trees, rocks and grass on it (GLSL, where `d` is the ray from the eye and `Tt` what the
+// air lets through). on: 1 on the Earth.
+function _aeStHazeShare(on, sea) {
+  var v = AE_ST_AIR_VEIL, clear = 'mix(' + v.along.toFixed(2) + ', ' + v.down.toFixed(2) + ', smoothstep(0.0, ' + v.steep.toFixed(2) + ', max(-d.z, 0.0)))';
+  if (sea) clear = 'mix(' + clear + ', ' + v.sea.toFixed(2) + ', ' + sea + ')';
+  return 'mix(1.0, mix(' + clear + ', 1.0, smoothstep(' + v.thick[0].toFixed(2) + ', ' + v.thick[1].toFixed(2) + ', 1.0 - dot(Tt, vec3(1.0 / 3.0)))), ' + on + ')';
+}
 var AE_ST_DISC_K_PER_E = 40;   // the exposure a lit disc is held under, over its sunlight: a mean lunar albedo (0.12) comes out about three quarters bright
 var AE_ST_SUN_DISC_GAIN = 6e4;     // the Sun's disc against the sky's glow: stays a distinct disc where thick dust dims and blues it (Mars at sunset)
 var AE_ST_FINE_SLOPE = 0.045;   // the ground's fine relief: its height over its own wavelength (about 3 degrees), at every scale
+var AE_ST_FINE_OCTAVES = 7;   // 5 cm to 44 m at the feet
+var AE_ST_STEP_SEES = 1.2;   // a step of d cells along value noise sees 1 / sqrt(1 + this d^2) of the slope at its start (measured: 0.91 at half a cell, 0.72 at one, 0.39 at two)
+var AE_ST_AIR_NEAR_KM = AE_GROUND_REF.airNearKm;   // the air between the eye and ground nearer than this is taken in one step (its light there is under a hundredth of the ground's own)
+var AE_ST_GEN_PIXELS = AE_GROUND_REF.genPixels;   // an octave of the generated hills is whole while a pixel is under the first share of its wavelength (40 pixels a hill) and gone by the second (10): finer, they were crumpled foil, not spurs and gullies
+var AE_ST_GEN_CREST = AE_GROUND_REF.genCrest;   // a ridge's crest is rounded over this much of the noise either side of it (the mesh, which samples the same ridge, rounds it too): a knife edge between a lit and a dark pixel read as a hole
+var AE_ST_BOUNCE = AE_GROUND_REF.bounce;   // the land's own light on a slope: sunlit ground gives back this share (the mean albedo of land without snow), and a slope sees as much of it as it leans (none on the level, half its sky at a wall)
+var AE_ST_CAVITY = AE_GROUND_REF.cavity;   // a hollow of the generated hills keeps this much less of the sky's light and of the Sun's at its deepest, on ground of this relief and more (a share of the body's amplitude); gentler ground has shallower hollows
+var AE_ST_BREAKUP = [30, 4, 4, 0.22];   // the land's patches between the map's texels and the grain at the feet: the first scale (m), the step between scales, how many, each one's share of the tone
+// What grows where, a pixel at a time, from the land's own colour: ground darker than its surroundings and green is wood, paler and not green is field or
+// bare soil. lod: the mip of the colour that stands for the surroundings (16 texels a side); edge: how far the patches' edges wander with the land's own
+// patches (a share of the tone), so none is a texel's blur; wood: the canopy a tone's difference adds or takes (twice the difference); field: the tone's
+// difference from which pale ground that is not green begins to keep its own colour in a grass cell, where it keeps the most, and how much that is.
+var AE_ST_BIOME = AE_GROUND_REF.biome;
+var AE_ST_PIC_MIN_TEXELS = 2;   // a picture of the ground is never read finer than this many of its source's texels: magnified, they were squares at the feet
+var AE_ST_SHADE_FAR_M = 1200;   // a tree's shade is gone into the haze by here
+var AE_ST_VEG_WRAP = 0.45;   // how far past the terminator the Sun still lights a tree's crown or a blade of grass (0: a solid's own shading)
 var AE_ST_FILL = 0.12;   // a slope turned from the Sun keeps this share of the flat ground's light (backscatter off the regolith round it)
 var AE_ST_BACKSCATTER = 0.07, AE_ST_SURGE = 0.9, AE_ST_SURGE_WIDTH = 0.14;   // the share of the Sun a regolith shadow keeps; the opposition surge round the antisolar point (Apollo's heiligenschein)
 var AE_ST_ROCK_FADE_M = [8, 45];  // stones thin out with distance into plain ground (a pixel of them at range is noise, not stone)
@@ -41,6 +74,12 @@ var AE_ST_ATMO = {
   venus: { diffuse: { sky: [0.86, 0.55, 0.26], frac: 0.04, direct: 0.05, vis: AE_STAND_HAZE_VIS_KM.venus } },
   titan: { diffuse: { sky: [0.78, 0.42, 0.12], frac: 0.1, direct: 0.04, vis: AE_STAND_HAZE_VIS_KM.titan, ghost: 0.04 } }
 };
+// The liquid a body's sea is: how much its surface is ruffled (the size of the slope its normal is stirred by) and the colour of what lies under it (the lit
+// deep colour; Earth's blue, Titan's near black), and how much of the sky's light the surface gives back (Titan's haze is dim at its horizon; set by eye). Titan's seas are as smooth as Cassini's radar found them: flat to within a few millimetres.
+var AE_ST_SHORE_SAND = [0.62, 0.57, 0.45];   // a beach, as the map's own pictures show one (display values, as the map's are)
+var AE_ST_WATER = { earth: { wave: 0.035, refl: 0.65, deep: [0.02, 0.06, 0.09] }, titan: { wave: 0.002, refl: 0.3, deep: [0.004, 0.003, 0.002] } };
+var AE_ST_DIFF_HORIZON = 0.7 + 0.3 * (function (t) { return t * t * (3 - 2 * t); })(1 / 6);   // the share of a hazy sky's colour at its horizon (the sky shader's 0.7 + 0.3 * smoothstep(-0.1, 0.5, 0)): what far ground and a far sea fade to
+var AE_ST_SEA_GRAZE = [0.003, 0.1];   // the sine of the eye's angle to a liquid: below the first it shows the sky's colour fully, above the second only itself (set by eye)
 var AE_ST_NIGHT_FLOOR = AE_GROUND_REF.nightFloor;     // the faintest light the eye is set to (relative to the Sun at the Earth being 1)
 var AE_ST_GROUND_ALBEDO_REF = 0.3;  // the ground the exposure is set by
 var AE_ST_EXPOSURE_TARGET = AE_GROUND_REF.exposureTarget;    // 1 - exp(-L k) of the reference ground: about 0.65 on screen
@@ -79,18 +118,21 @@ var AE_ST_GLSL_ATMO = [
   '}'
 ].join('\n');
 // The light a ray collects along ray o + t d (t from 0 to tmax) and what is left of what was behind it.
-function _aeStInscatterGlsl(name, steps) {
+// nearKm (the ground's and what stands on it): a path shorter than this is one step from its middle, lit by the Sun as it is at the path's far end (`sunEnd`, which
+// the caller has already): over a few hundred metres the air is one air, and most of a view from the ground is that near.
+function _aeStInscatterGlsl(name, steps, nearKm) {
   return [
-    'vec3 ' + name + '(vec3 o, vec3 d, float tmax, out vec3 T) {',
+    'vec3 ' + name + '(vec3 o, vec3 d, float tmax, ' + (nearKm ? 'vec3 sunEnd, ' : '') + 'out vec3 T) {',
     '  T = vec3(1.0); vec3 col = vec3(0.0);',
     '  float cosS = dot(d, uSunDir), phR = 3.0 / (16.0 * PI) * (1.0 + cosS * cosS);',
     '  vec3 g = uMieG, phM = (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * cosS, vec3(1.5)));',
     '  float tp = 0.0;',
-    '  for (int i = 0; i < ' + steps + '; i++) {',
-    '    float f = float(i + 1) / ' + steps + '.0, t = tmax * f * f, dt = t - tp;',
-    '    vec3 p = o + d * (tp + gJit * dt); float h = max(heightKm(p), 0.0);',
+    nearKm ? '  bool near = tmax < ' + nearKm.toFixed(2) + '; int n = near ? 1 : ' + steps + ';' : '  const int n = ' + steps + ';',
+    '  for (int i = 0; i < n; i++) {',
+    '    float f = float(i + 1) / float(n), t = tmax * f * f, dt = t - tp;',
+    '    vec3 p = o + d * (tp + ' + (nearKm ? '(near ? 0.5 : gJit)' : 'gJit') + ' * dt); float h = max(heightKm(p), 0.0);',
     '    vec3 sR = uRay * exp(-h / uHR), sM = uMieExt * uMieAlb * exp(-h / uHM), ext = sigmaExt(h), stepT = exp(-ext * dt);',
-    '    vec3 sun = sunTrans(p) * uSunE;',
+    nearKm ? '    vec3 sun = near ? sunEnd : sunTrans(p) * uSunE;' : '    vec3 sun = sunTrans(p) * uSunE;',
     '    vec3 S = sun * (sR * phR + sM * phM) + sun * (sR + sM) * uMs * 0.0796;',
     '    col += T * S * (vec3(1.0) - stepT) / max(ext, vec3(1e-9)) * ' + AE_ST_SCATTER_GAIN.toFixed(2) + ' * uGainS;',
     '    T *= stepT; tp = t;',
@@ -106,6 +148,23 @@ var AE_ST_GLSL_NOISE = [
   '  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);',
   '  return mix(mix(mix(hash31(i), hash31(i + vec3(1,0,0)), f.x), mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),',
   '             mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x), mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y), f.z) * 2.0 - 1.0;',
+  '}',
+  // The same noise on two lattices turned against each other and against the ground's axes: one lattice's cells show as soft squares wherever the noise is a colour
+  // (at the feet, a camouflage pattern).
+  // The same noise with its slope: xyz is the gradient (per unit of p), w the value.
+  // (corners8: a cell's eight corner values, 0..1, and the place in it: the smooth mix of them as -1..1 in w, its slope per cell in xyz)
+  'vec4 corners8(float a, float b, float c, float d, float e, float f1, float g, float h, vec3 f) {',
+  '  vec3 u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f);',
+  '  float k1 = b - a, k2 = c - a, k3 = e - a, k4 = a - b - c + d, k5 = a - c - e + g, k6 = a - b - e + f1, k7 = b - a + c - d + e - f1 - g + h;',
+  '  return vec4(2.0 * du * vec3(k1 + k4 * u.y + k6 * u.z + k7 * u.y * u.z, k2 + k5 * u.z + k4 * u.x + k7 * u.z * u.x, k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y),',
+  '              2.0 * (a + k1 * u.x + k2 * u.y + k3 * u.z + k4 * u.x * u.y + k5 * u.y * u.z + k6 * u.z * u.x + k7 * u.x * u.y * u.z) - 1.0);',
+  '}',
+  'vec4 vnoised(vec3 p) {',
+  '  vec3 i = floor(p);',
+  '  return corners8(hash31(i), hash31(i + vec3(1,0,0)), hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), fract(p));',
+  '}',
+  'float rnoise(vec3 p) {',
+  '  return 0.7071 * (vnoise(vec3(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y, p.z)) + vnoise(vec3(0.36 * p.x + 0.48 * p.y - 0.8 * p.z, 0.6 * p.y - 0.8 * p.x, 0.48 * p.x + 0.64 * p.y + 0.6 * p.z) + 19.7));',
   '}'
 ].join('\n');
 
@@ -153,17 +212,31 @@ var AE_ST_SKY_FRAG = [
 ].join('\n');
 
 // ── Stars ──
+var AE_ST_STAR_MIN_DEV_R = 0.65, AE_ST_STAR_BLOOM_MAG = 0.5, AE_ST_STAR_HALO_R = 5;   // almanac-sky.js SKY_STAR_MIN_DEV_R, SKY_STAR_BLOOM_MAG, SKY_STAR_GLOW_X
+// The stars are drawn the way the card's sky draws them (almanac-skygl.js SG_VS_STARS): a hard-edged disc of the card's radius for the
+// magnitude (_skyStarLook), no smaller than SKY_STAR_MIN_DEV_R device pixels, the card's visibility (hidden at the limit, a faint point just
+// inside it) and its extinction (the air mass beyond the zenith's own); the brightest bloom. The same catalogue, the same limit.
 var AE_ST_STARS_VERT = [
-  'attribute float aMag; attribute vec3 aColor;',
+  'attribute float aMag, aRad; attribute vec3 aColor;',
   'uniform mat3 uRot; uniform float uLim, uExtinct, uDpr, uStarScale;',
-  'varying vec3 vCol; varying float vA;',
+  'varying vec3 vCol; varying float vA, vRad, vSize, vBloom;',
   'void main() {',
   '  vec3 l = uRot * position; float s = max(l.z, 0.0), X = 1.0 / (s + 0.025 * exp(-11.0 * s));',
-  '  float m = aMag + uExtinct * X, d = uLim - m, f = clamp(d / 0.6, 0.0, 1.0);',
+  '  float m = aMag + uExtinct * (X - 1.0), d = uLim - m, f = clamp(d / 0.6, 0.0, 1.0);',
   '  float vis = d <= 0.0 ? 0.0 : f * f * (3.0 - 2.0 * f) * min(1.0, 0.12 * pow(10.0, 0.2 * d));',
-  '  vCol = aColor; vA = vis;',
-  '  gl_PointSize = max(1.0, (1.1 + 0.35 * clamp(d, 0.0, 6.0)) * uDpr * uStarScale);',
+  '  float rDev = max(' + AE_ST_STAR_MIN_DEV_R.toFixed(2) + ', aRad * uDpr * uStarScale);',
+  '  vBloom = aMag < ' + AE_ST_STAR_BLOOM_MAG.toFixed(1) + ' ? 1.0 : 0.0;',
+  '  vCol = aColor; vA = vis; vRad = rDev; vSize = 2.0 * (vBloom > 0.5 ? rDev * ' + AE_ST_STAR_HALO_R.toFixed(1) + ' + 1.5 : rDev + 1.0);',
+  '  gl_PointSize = vSize;',
   '  gl_Position = vis <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * vec4(mat3(viewMatrix) * l * 10.0, 1.0);',   // a star too faint to show is clipped, not drawn and discarded
+  '}'
+].join('\n');
+var AE_ST_STARS_DISC_FRAG = [
+  'precision highp float; varying vec3 vCol; varying float vA, vRad, vSize, vBloom;',
+  'void main() {',
+  '  float d = length(gl_PointCoord - 0.5) * vSize;',
+  '  float core = 1.0 - smoothstep(vRad - 0.5, vRad + 0.5, d), halo = vBloom * 0.35 * exp(-pow(d / (2.4 * vRad), 2.0));',
+  '  float a = vA * (core + halo); if (a < 0.003) discard; gl_FragColor = vec4(vCol, min(a, 1.0));',
   '}'
 ].join('\n');
 // Objects other modules put in the sky (satellites, trains, rockets, plumes: _aeStandSkySource in almanac-stand.js): the stars' own
@@ -212,7 +285,7 @@ function _aeStTreeFrag(albLines, uniforms) {
   return [
   'precision highp float;',
   AE_ST_GLSL_ATMO, AE_ST_GLSL_TONE,
-  _aeStInscatterGlsl('inscatterGround', AE_ST_STEPS_GROUND),
+  _aeStInscatterGlsl('inscatterGround', AE_ST_STEPS_GROUND, AE_ST_AIR_NEAR_KM),
   'uniform vec3 uCam, uAmbient; uniform float uKg;' + uniforms,
   'varying vec3 vP, vN, vTree;',
   'void main() {',
@@ -220,19 +293,40 @@ function _aeStTreeFrag(albLines, uniforms) {
   '  float dist = length(vP - uCam); vec3 V = (uCam - vP) / dist, N = normalize(vN);',
   albLines,
   '  vec3 sT = sunTrans(vP * 0.001) * uSunE;',
-  '  vec3 L = alb * (sT * max(dot(N, uSunDir), 0.0) / PI + uAmbient * (0.55 + 0.45 * N.z));',
+  // A crown or a tuft is not a solid: the Sun reaches round and through it, so its light is wrapped (AE_ST_VEG_WRAP of the turn past the terminator) and never a hard black side.
+  '  float wrap = max((dot(N, uSunDir) + ' + AE_ST_VEG_WRAP.toFixed(2) + ') / (1.0 + ' + AE_ST_VEG_WRAP.toFixed(2) + '), 0.0);',
+  '  vec3 L = alb * (sT * wrap * smoothstep(-0.03, 0.02, uSunDir.z) / PI + uAmbient * (0.6 + 0.4 * N.z));',
   '  if (uAtmo > 0.5) {',
   '    vec3 o = uCam * 0.001, d = -V, Tt, ins; float t0, t1;',
-  '    if (airSpan(o, d, t0, t1)) { t1 = min(t1, dist * 0.001); if (t1 > t0) { ins = inscatterGround(o + d * t0, d, t1 - t0, Tt); L = L * Tt + ins; } }',
+  '    if (airSpan(o, d, t0, t1)) { t1 = min(t1, dist * 0.001); if (t1 > t0) { ins = inscatterGround(o + d * t0, d, t1 - t0, sT, Tt); L = L * Tt + ins * ' + _aeStHazeShare('1.0') + '; } }',
   '  }',
   '  gl_FragColor = vec4(tone(L, uKg), 1.0);',
   '}'
   ].join('\n');
 }
 var AE_ST_TREE_FRAG = _aeStTreeFrag([
-  '  vec3 alb = vTree.z > 3.5 ? vec3(0.2, 0.19, 0.1) : vTree.z < 0.5 ? vec3(0.026, 0.05, 0.03) : vTree.z < 1.5 ? vec3(0.03, 0.05, 0.026) : vTree.z < 2.5 ? vec3(0.05, 0.09, 0.035) : vec3(0.04, 0.028, 0.02);',
+  '  vec3 alb = vTree.z > 3.5 ? vec3(0.2, 0.19, 0.1) : vTree.z < 0.5 ? vec3(0.04, 0.07, 0.04) : vTree.z < 1.5 ? vec3(0.05, 0.085, 0.04) : vTree.z < 2.5 ? vec3(0.07, 0.12, 0.045) : vec3(0.07, 0.05, 0.035);',
   '  alb *= (0.8 + 0.4 * vTree.y) * (0.6 + 0.4 * min(vTree.x, 1.0));'   // each tree its own shade, darker below, paler at the tips
 ].join('\n'), '');
+// A tree's shade on the ground (almanac-stand.js `shade`): the crown as a run of discs up the trunk, thrown along the ground away from the Sun, soft at its
+// edge; and a little dark under the crown whatever the Sun does. aNrm.xy: the place from the trunk (m); aTree: height, crown radius, kind.
+var AE_ST_SHADE_MIN_SIN = 0.5;   // a shadow is drawn no longer than a Sun at this sine of altitude throws it (30 degrees): its patch of ground ends there
+var AE_ST_SHADE_DARK = [0.5, 0.22];   // how much of the ground's light a crown's shadow takes, and the dark under the crown itself
+var AE_ST_SHADE_FRAG = [
+  'precision highp float;',
+  'uniform vec3 uCam, uSunDir;',
+  'varying vec3 vP, vN, vTree;',
+  'void main() {',
+  '  float h = vTree.x, R = vTree.y, k = vTree.z, sz = max(uSunDir.z, 0.0);',
+  '  vec2 run = -uSunDir.xy / max(sz, ' + AE_ST_SHADE_MIN_SIN.toFixed(2) + ');',   // metres of shadow to a metre of height
+  '  vec2 span = k > 3.5 ? vec2(0.0, 0.5) : k < 0.5 ? vec2(0.14, 1.0) : k > 1.5 ? vec2(0.8, 0.95) : vec2(0.45, 0.85);',
+  '  vec2 a = run * h * span.x, ab = run * h * (span.y - span.x); float t = clamp(dot(vN.xy - a, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0);',
+  '  float rad = R * (k < 0.5 ? 1.0 - 0.85 * t : 1.0), d = length(vN.xy - a - ab * t) / max(rad, 0.05);',
+  '  float sun = (1.0 - smoothstep(0.5, 1.15, d)) * smoothstep(0.02, 0.15, sz), under = 1.0 - smoothstep(0.0, 0.8 * R, length(vN.xy));',
+  '  float dist = length(vP - uCam), far = 1.0 - smoothstep(0.5, 1.0, dist / ' + AE_ST_SHADE_FAR_M.toFixed(1) + ');',
+  '  gl_FragColor = vec4(0.0, 0.0, 0.0, max(sun * ' + AE_ST_SHADE_DARK[0].toFixed(2) + ', under * ' + AE_ST_SHADE_DARK[1].toFixed(2) + ') * far);',
+  '}'
+].join('\n');
 // Grass: blades in tufts, the ground's own colour (uGrassAlb) darker at the root and paler dry at the tip, swaying a little (uSway: 0 under reduced motion).
 var AE_ST_GRASS_VERT = [
   'attribute vec3 aNrm, aTree; uniform float uTime, uSway;',
@@ -244,7 +338,7 @@ var AE_ST_GRASS_VERT = [
   '}'
 ].join('\n');
 var AE_ST_GRASS_FRAG = _aeStTreeFrag([
-  '  vec3 alb = uGrassAlb * (0.85 + 0.5 * vTree.y) * (0.75 + 0.45 * min(vTree.x, 1.0)); alb = mix(alb, alb * vec3(1.6, 1.45, 0.8), smoothstep(0.4, 1.0, vTree.x) * (0.5 + 0.5 * vTree.y));'
+  '  vec3 alb = uGrassAlb * (0.6 + 0.35 * vTree.y) * (0.5 + 0.5 * min(vTree.x, 1.0)); alb = mix(alb, alb * vec3(1.12, 1.08, 0.85), smoothstep(0.5, 1.0, vTree.x) * vTree.y);'
 ].join('\n'), ' uniform vec3 uGrassAlb;');
 var AE_ST_STARS_FRAG = [
   'precision highp float; varying vec3 vCol; varying float vA;',
@@ -415,39 +509,85 @@ var AE_ST_BLIT_FRAG = [
   '}'
 ].join('\n');
 var AE_ST_GROUND_VERT = [
-  'attribute vec3 aDir; attribute vec3 aNrm; attribute float aH; attribute float aSea; attribute float aShade;',
-  'varying vec3 vP, vN, vDir; varying float vH, vSea, vShade;',
+  'attribute vec3 aDir; attribute vec3 aNrm; attribute float aH; attribute float aSea; attribute float aShade; attribute float aRel;',
+  'varying vec3 vP, vN, vDir; varying float vH, vSea, vShade, vRel;',
   'void main() {',
-  '  vP = position; vN = aNrm; vDir = aDir; vH = aH; vSea = aSea; vShade = aShade;',
+  '  vP = position; vN = aNrm; vDir = aDir; vH = aH; vSea = aSea; vShade = aShade; vRel = aRel;',
   '  gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);',
   '}'
 ].join('\n');
 var AE_ST_GROUND_FRAG = [
-  'precision highp float;',
+  'precision highp float; precision highp int;',
   AE_ST_GLSL_ATMO, AE_ST_GLSL_TONE, AE_ST_GLSL_NOISE,
-  _aeStInscatterGlsl('inscatterGround', AE_ST_STEPS_GROUND),
+  _aeStInscatterGlsl('inscatterGround', AE_ST_STEPS_GROUND, AE_ST_AIR_NEAR_KM),
   'uniform vec3 uCam; uniform float uKg, uPixAng, uTime;',
   'uniform sampler2D uMap; uniform float uMapped, uGrey, uMapW; uniform vec2 uPlaceUv; uniform vec3 uBase, uGain;',
-  'uniform vec3 uAmbient, uSkyHor, uSkyZen, uE2, uDir2;',
+  'uniform vec3 uAmbient, uSkyHor, uSkyZen, uE2, uDir2; uniform float uWave, uRefl, uSkyK; uniform vec3 uDeep;',
   'uniform vec3 uMatch;',
-  'uniform sampler2D uHdFar, uHdNear; uniform vec4 uHdFarWin, uHdNearWin; uniform float uHd;',   // Almanac HD's tiles round the place, as two local pictures (almanac-standhost.js _aeRigHd): each window is its middle (uv) and its half-size
+  'uniform sampler2D uHdFar, uHdNear; uniform vec4 uHdFarWin, uHdNearWin; uniform float uHd; uniform vec2 uHdTexel;',   // Almanac HD's tiles round the place, as two local pictures (almanac-standhost.js _aeGroundPictures): each window is its middle (uv) and its half-size
   // A local picture's colour at a place of the map, and how much of it counts there (it fades out over the last tenth of its window).
+  'float hdCov = 0.0;',
+  // A map read no finer than AE_ST_PIC_MIN_TEXELS of its own texels (`texel`: one of them in uv; 0: as fine as asked): the reading's footprint is widened to that.
+  'void wide(inout vec2 dx, inout vec2 dy, vec2 texel) {',
+  '  if (texel.x <= 0.0) return;',
+  '  float f = max(length(dx / texel), length(dy / texel));',
+  '  if (f < ' + AE_ST_PIC_MIN_TEXELS.toFixed(1) + ') { float k = ' + AE_ST_PIC_MIN_TEXELS.toFixed(1) + ' / max(f, 1e-6); dx *= k; dy *= k; }',
+  '}',
+  'vec3 hdQ(vec4 win, vec2 uv) { vec2 q = uv - win.xy; q.x -= floor(q.x + 0.5); q /= win.zw; return vec3(q, 1.0 - smoothstep(0.9, 1.0, max(abs(q.x), abs(q.y)))); }',
   'vec4 hdAt(sampler2D pic, vec4 win, vec2 uv, vec2 dx, vec2 dy) {',
-  '  vec2 q = uv - win.xy; q.x -= floor(q.x + 0.5); q /= win.zw;',
-  '  float w = 1.0 - smoothstep(0.9, 1.0, max(abs(q.x), abs(q.y)));',
-  '  return w > 0.0 ? vec4(textureGrad(pic, q * 0.5 + 0.5, dx / (2.0 * win.zw), dy / (2.0 * win.zw)).rgb, w) : vec4(0.0);',
+  '  vec3 qw = hdQ(win, uv); vec2 q = qw.xy; float w = qw.z;',
+  '  if (w <= 0.0) return vec4(0.0);',
+  '  wide(dx, dy, uHdTexel);',
+  '  vec4 t = textureGrad(pic, q * 0.5 + 0.5, dx / (2.0 * win.zw), dy / (2.0 * win.zw));',
+  '  hdCov = t.a * w;',   // the installed map's roads: how much of this picture's colour is theirs
+  '  return vec4(t.rgb, w);',
   '}',   // what the finished colour is multiplied by: a flown ground comes in at the globe's own colour of the place (almanac-standhost.js _aeRigMatch)
-  'uniform float uGrass, uTundra, uCanopy; uniform float uLommel, uRough, uRock, uDetail, uCover, uDiffuse, uVis, uDirect; uniform vec3 uDiffSky;',
-  'varying vec3 vP, vN, vDir; varying float vH, vSea, vShade;',
+  'uniform float uGrass, uTundra, uCanopy, uShore; uniform float uLommel, uRough, uRock, uDetail, uCover, uDiffuse, uVis, uDirect; uniform vec3 uDiffSky;',
+  'varying vec3 vP, vN, vDir; varying float vH, vSea, vShade, vRel;',
+  'uniform int uGenN; uniform ivec3 uGenCell[' + AE_GEN_OCTAVES_MAX + ']; uniform vec4 uGenOct[' + AE_GEN_OCTAVES_MAX + ']; uniform float uGenAmp[' + AE_GEN_OCTAVES_MAX + ']; uniform float uGenRidge; uniform mat3 uGenRot;',
+  // The generated hills (almanac-terrain.js _aeFbmHeight) between what the mesh holds and what a pixel shows. The mesh holds the wavelengths from half its
+  // distance up (_aeTerrainLodKm), so from three kilometres every hill under a kilometre and a half would be missing from the light: a mountainside would be one smooth
+  // sheet. This is the same function's own slope, octave by octave (the uniforms are _aeGenOctaves'), so what the light shows from far is the hill the
+  // mesh grows on the way down. genHash is _aeHash3, bit for bit.
+  // q: the pixel's offset from the place on the unit sphere, in the lattice's axes (km); ex, ey: a pixel's step each way, the same; reachKm: the wavelength
+  // the mesh holds here; footKm: a pixel's size on the ground (the mean of its two steps: seen at a grazing angle it is long, and holds many small hills). Returns the rise (metres at relief 1) over each step, and where the pixel stands among the octaves it
+  // drew: -1 in their hollows, 1 on their crests.
+  'float genHash(ivec3 c, int seed) {',
+  '  uint h = uint(c.x) * 374761393u + uint(c.y) * 668265263u + uint(c.z) * 1103515245u + uint(seed) * 1274126177u;',
+  '  h = (h ^ (h >> 13)) * 1274126177u; h = (h ^ (h >> 16)) * 2246822519u;',
+  '  return float(h ^ (h >> 13)) / 4294967296.0;',
+  '}',
+  'vec3 genStep(vec3 q, vec3 ex, vec3 ey, float reachKm, float footKm) {',
+  '  vec2 rise = vec2(0.0), span = vec2(dot(ex, ex), dot(ey, ey)) * ' + AE_ST_STEP_SEES.toFixed(1) + '; float stood = 0.0, all = 0.0;',
+  '  for (int k = 0; k < ' + AE_GEN_OCTAVES_MAX + '; k++) {',
+  '    if (k >= uGenN) break;',
+  '    float lam = uGenOct[k].w, w = 1.0 - smoothstep(' + AE_ST_GEN_PIXELS[0].toFixed(3) + ', ' + AE_ST_GEN_PIXELS[1].toFixed(3) + ', footKm / lam);',
+  '    if (lam >= reachKm) continue;',
+  '    if (w <= 0.0) break;',
+  '    vec3 x = uGenOct[k].xyz + q / lam, fl = floor(x); ivec3 c = uGenCell[k] + ivec3(fl); int sd = 11 + k;',
+  '    vec4 n = corners8(genHash(c, sd), genHash(c + ivec3(1,0,0), sd), genHash(c + ivec3(0,1,0), sd), genHash(c + ivec3(1,1,0), sd), genHash(c + ivec3(0,0,1), sd), genHash(c + ivec3(1,0,1), sd), genHash(c + ivec3(0,1,1), sd), genHash(c + ivec3(1,1,1), sd), x - fl);',
+  '    vec3 g = n.xyz * ((1.0 - uGenRidge) - 2.0 * uGenRidge * clamp(n.w / ' + AE_ST_GEN_CREST.toFixed(2) + ', -1.0, 1.0)); float a = uGenAmp[k] * w;',
+  '    rise += a / lam * vec2(dot(g, ex), dot(g, ey)) * inversesqrt(vec2(1.0) + span / (lam * lam));',
+  '    stood += a * (n.w * (1.0 - uGenRidge) + uGenRidge * (1.0 - 2.0 * abs(n.w))); all += a;',
+  '  }',
+  '  return vec3(rise, all > 0.0 ? stood / all : 0.0);',
+  '}',
   // Rock, fractal bumps and mottling at the scales a pixel can show, all fixed to the ground (the camera never moves on it). Each octave is two
   // lattices at different angles (turned again from one octave to the next): one lattice's cells, flat at their corners, showed as squares under a grazing Sun.
-  'float fine(vec3 p, float foot) {',
-  '  float h = 0.0;',
-  '  for (int i = 0; i < 7; i++) {',
+  // What comes back is the relief's rise over one pixel's step along the ground each way (dpx, dpy), from each octave's own slope: the screen derivative
+  // is the same for a 2 x 2 block of pixels and showed as squares under a grazing Sun, and stepping the height itself cost the whole sum three times a pixel.
+  // A step longer than an octave's cell sees less of its slope (AE_ST_STEP_SEES), as the stepped height did: far ground seen at a grazing angle stays calm.
+  'vec2 fineStep(vec3 p, float foot, vec3 dpx, vec3 dpy) {',
+  '  vec2 rise = vec2(0.0), span = vec2(dot(dpx, dpx), dot(dpy, dpy)) * ' + AE_ST_STEP_SEES.toFixed(1) + ';',
+  '  for (int i = 0; i < ' + AE_ST_FINE_OCTAVES + '; i++) {',
   '    float s = 0.05 * pow(3.1, float(i)), w = 1.0 - smoothstep(0.08, 0.35, 2.2 * foot / s);',
-  '    if (w > 0.0) { float a = 0.83 * float(i), ca = cos(a), sa = sin(a), cb = 0.7071 * (ca - sa), sb = 0.7071 * (sa + ca); vec3 q = vec3(ca * p.x - sa * p.y, sa * p.x + ca * p.y, p.z) / s + float(i) * 7.3, r = vec3(cb * p.x - sb * p.y, sb * p.x + cb * p.y, p.z + 3.1 * s) / s + float(i) * 3.7; h += 0.7071 * (vnoise(q) + vnoise(r)) * ' + AE_ST_FINE_SLOPE.toFixed(3) + ' * s * w; }',
+  '    if (w <= 0.0) continue;',
+  '    float a = 0.83 * float(i), ca = cos(a), sa = sin(a), cb = 0.7071 * (ca - sa), sb = 0.7071 * (sa + ca);',
+  '    vec3 gq = vnoised(vec3(ca * p.x - sa * p.y, sa * p.x + ca * p.y, p.z) / s + float(i) * 7.3).xyz, gr = vnoised(vec3(cb * p.x - sb * p.y, sb * p.x + cb * p.y, p.z + 3.1 * s) / s + float(i) * 3.7).xyz;',
+  '    vec3 g = 0.7071 * vec3(ca * gq.x + sa * gq.y + cb * gr.x + sb * gr.y, ca * gq.y - sa * gq.x + cb * gr.y - sb * gr.x, gq.z + gr.z);',
+  '    rise += vec2(dot(g, dpx), dot(g, dpy)) * inversesqrt(vec2(1.0) + span / (s * s)) * w;',
   '  }',
-  '  return h * uRough;',
+  '  return rise * ' + AE_ST_FINE_SLOPE.toFixed(3) + ' * uRough;',
   '}',
   // Stones in three sizes, each an irregular lump of its own shape that is darker or paler than the ground: returns the height
   // (metres) and the brightness they change the ground by. Every stone near the point adds to it (the nearest alone cut a
@@ -480,32 +620,59 @@ var AE_ST_GROUND_FRAG = [
   '  vec2 uv = vec2(atan(vDir.y, vDir.x) / (2.0 * PI) + 0.5, asin(clamp(vDir.z, -1.0, 1.0)) / PI + 0.5);',
   '  vec3 map = uBase;',
   AE_ST_GLSL_SEAM_GRAD,
-  '  if (uMapped > 0.5) { map = textureGrad(uMap, uv, dx, dy).rgb; if (uGrey > 0.5) map = vec3(map.r); }',
+  // The ground's lean as a pixel sees it: the mesh's, tipped by the generated hills the mesh does not hold here (a height's rise hx, hy over a pixel's step
+  // each way tips the normal to |det| N - sign(det) (hx r1 + hy r2)). Bare rock, snow and the light all read this one slope.
+  '  vec3 dpx = dFdx(vP), dpy = dFdy(vP), r1 = cross(dpy, N), r2 = cross(N, dpx), gen = vec3(0.0); float det = dot(dpx, r1), facing = smoothstep(0.03, 0.3, dot(N, V));',
+  '  if (uGenN > 0 && vSea < 0.5 && vRel > 0.0) {',
+  '    float wz = vP.z * 0.001 + uRc, t = dot(vP.xy, vP.xy) * 1e-6 / (wz * wz), rt = sqrt(1.0 + t), sc = 0.001 / (wz * rt);',   // (the pixel's direction from the body's centre less the place's own, with nothing subtracted that nearly cancels)
+  '    vec3 ex = uGenRot * ((dpx - upF * dot(dpx, upF)) * sc), ey = uGenRot * ((dpy - upF * dot(dpy, upF)) * sc);',
+  '    gen = genStep(uGenRot * vec3(vP.xy * sc, -t / (rt * (1.0 + rt))), ex, ey, length(vP.xy) * ' + AE_TERRAIN_LOD_KM_PER_M + ', sqrt(length(ex) * length(ey)));',
+  '    gen.xy *= vRel * facing;',
+  '    vec3 Ng = abs(det) * N - sign(det) * (gen.x * r1 + gen.y * r2); if (dot(Ng, Ng) > 0.0) N = normalize(Ng);',
+  '  }',
+  '  float steep = sqrt(max(0.0, 1.0 - pow(dot(N, upF), 2.0)));',
+  '  if (uMapped > 0.5) { vec2 mx = dx, my = dy; if (uDetail > 0.5) wide(mx, my, 1.0 / vec2(textureSize(uMap, 0))); map = textureGrad(uMap, uv, mx, my).rgb; if (uGrey > 0.5) map = vec3(map.r); }',
+  '  if (uMapped > 0.5 && uMapW < 1.0) { vec3 avg = textureLod(uMap, uPlaceUv, ' + AE_ST_MAP_AVG_LOD.toFixed(1) + ').rgb; if (uGrey > 0.5) avg = vec3(avg.r); map = mix(avg, map, uMapW); }',   // (the body's one map gives way to its local mean first; the pictures of HD tiles and roads are finer than that map and lie over what is left, so standing on them they stay)
   '  if (uHd > 0.5) { vec4 far = hdAt(uHdFar, uHdFarWin, uv, dx, dy), near = hdAt(uHdNear, uHdNearWin, uv, dx, dy); map = mix(mix(map, far.rgb, far.a), near.rgb, near.a); }',
-  '  if (uMapped > 0.5 && uMapW < 1.0) { vec3 avg = textureLod(uMap, uPlaceUv, ' + AE_ST_MAP_AVG_LOD.toFixed(1) + ').rgb; if (uGrey > 0.5) avg = vec3(avg.r); map = mix(avg, map, uMapW); }',
-  '  vec3 alb = pow(map, vec3(' + AE_ST_GAMMA + ')) * uGain;',
+  // Land beside the sea whose picture is the sea's (the picture's shoreline and the land mask's are not the same line): sand there, not a black shore.
+  '  if (uShore > 0.5 && vSea < 0.5) map = mix(map, vec3(' + AE_ST_SHORE_SAND.join(', ') + '), smoothstep(0.0, 0.03, map.b - max(map.r, map.g)) * (1.0 - smoothstep(0.2, 0.4, dot(map, vec3(0.3333)))));',
+  '  vec3 alb = pow(map, vec3(' + AE_ST_GAMMA + ')) * uGain, LUM = vec3(0.3, 0.59, 0.11);',
+  '  float lum0 = dot(alb, LUM);',
   '  float mott = 0.0, wm = 1.0;',
-  '  for (int i = 0; i < 4; i++) { float s = 0.4 * pow(4.0, float(i)); wm = 1.0 - smoothstep(0.1, 0.4, 3.0 * foot / s); if (wm > 0.0) mott += vnoise(vP / s + 31.0 * float(i)) * 0.18 * wm; }',
+  '  for (int i = 0; i < 4; i++) { float s = 0.4 * pow(4.0, float(i)); wm = 1.0 - smoothstep(0.1, 0.4, 3.0 * foot / s); if (wm > 0.0) mott += rnoise(vP / s + 31.0 * float(i)) * 0.18 * wm; }',
   '  alb *= (1.0 + mott);',
   // Living ground (the Earth's): grain at the scales a pixel shows, from blades to tufts to patches, its hue following the land's own class
   // (grass leans green, dry ground and sand lighter, rock and snow keep their tone).
   '  vec2 rr = vec2(0.0, 1.0), tt = vec2(1.0, 0.0);',   // the grain's axes are the ground's own (north, east), like every other layer: turning the view turns all of it as one (the view's heading used to set them, so the grain swam against the mottle)
+  '  float green = map.g - max(map.r, map.b), darker = 0.0;',   // how green the land's colour is here, and how much darker than its surroundings
   '  if (uDetail > 0.5 && vSea < 0.5) {',
-  '    float gr = 0.0, grass = smoothstep(0.0, 0.07, map.g - max(map.r, map.b));',
-  '    for (int i = 0; i < 3; i++) { float s = 0.2 * pow(5.0, float(i)), wg = 1.0 - smoothstep(0.3, 1.0, 2.5 * foot / s); if (wg > 0.0) gr += vnoise(vP / s + 17.0 * float(i)) * wg * 0.5; }',
+  '    float gr = 0.0, grass = smoothstep(0.0, 0.07, green);',
+  '    for (int i = 0; i < 3; i++) { float s = 0.2 * pow(5.0, float(i)), wg = 1.0 - smoothstep(0.3, 1.0, 2.5 * foot / s); if (wg > 0.0) gr += rnoise(vP / s + 17.0 * float(i)) * wg * 0.5; }',
   '    alb *= clamp(1.0 + gr * 0.55, 0.7, 1.3);',
+  // The land's patches: fields, clearings, bands of rock, at every scale from a house to a valley. The map's own texels are hundreds of metres wide, and from a few
+  // hundred metres up there was nothing between them and the grain at the feet: the ground was one wash of the map's colour.
+  '    float brk = 0.0;',
+  '    for (int i = 0; i < ' + AE_ST_BREAKUP[2] + '; i++) { float s = ' + AE_ST_BREAKUP[0].toFixed(1) + ' * pow(' + AE_ST_BREAKUP[1].toFixed(1) + ', float(i)), wk = 1.0 - smoothstep(0.1, 0.4, 3.0 * foot / s); if (wk > 0.0) brk += rnoise(vP / s + 53.0 * float(i)) * wk; }',
+  '    vec3 nbr = uMapped > 0.5 ? textureLod(uMap, uv, ' + AE_ST_BIOME.lod.toFixed(1) + ').rgb : map;',
+  '    if (uHd > 0.5) { vec3 qw = hdQ(uHdFarWin, uv); if (qw.z > 0.0) nbr = mix(nbr, textureLod(uHdFar, qw.xy * 0.5 + 0.5, ' + AE_ST_BIOME.lod.toFixed(1) + ').rgb, qw.z); }',
+  '    float around = dot(nbr, vec3(0.3333)); darker = clamp((around - dot(map, vec3(0.3333))) / max(around, 0.02) + brk * ' + AE_ST_BIOME.edge.toFixed(2) + ', -1.0, 1.0);',
+  '    alb *= 1.0 + brk * ' + AE_ST_BREAKUP[3].toFixed(2) + ';',
+  '    alb = mix(alb, alb * vec3(1.12, 1.0, 0.82), clamp(brk * 0.5, 0.0, 1.0) * grass);',
   '    alb.g *= 1.0 + 0.3 * gr * grass; alb.r *= 1.0 - 0.18 * gr * grass;',
   // Underfoot: blades and tussocks as fine noise stretched along the line of sight (as grass is seen across a field), sharp at the
   // feet and gone where a pixel would hold several of them, so it softens with distance as the Moon's stones do.
   '    float across = dot(vP.xy, tt), along = dot(vP.xy, rr), bl = 0.0;',
-  '    for (int i = 0; i < 4; i++) { float s = 0.03 * pow(3.0, float(i)), wb = 1.0 - smoothstep(0.5, 2.0, 2.5 * foot / s); if (wb > 0.0) bl += (vnoise(vec3(across / s, along / (s * (i < 2 ? 1.5 : 1.1)), 41.0 + float(i) * 5.0)) ) * wb * (0.9 - 0.15 * float(i)); }',
-  '    float tuft = smoothstep(0.1, 0.6, vnoise(vP / 0.42 + 9.0)) * (1.0 - smoothstep(0.5, 2.0, 2.5 * foot / 0.42));',
-  '    alb *= clamp(1.0 + bl * 0.5 - tuft * 0.12 * grass, 0.6, 1.25);',
+  '    for (int i = 0; i < 4; i++) { float s = 0.03 * pow(3.0, float(i)), wb = 1.0 - smoothstep(0.5, 2.0, 2.5 * foot / s); if (wb > 0.0) bl += rnoise(vec3(across / s, along / (s * (i < 2 ? 1.5 : 1.1)), 41.0 + float(i) * 5.0)) * wb * (0.9 - 0.15 * float(i)); }',
+  '    float tuft = grass * (1.0 - smoothstep(0.5, 2.0, 2.5 * foot / 0.42)); if (tuft > 0.0) tuft *= smoothstep(0.1, 0.6, vnoise(vP / 0.42 + 9.0));',
+  '    alb *= clamp(1.0 + bl * 0.35 - tuft * 0.12, 0.6, 1.25);',
+  // Soil: grains and the dark gaps between clods, with hard edges. Every layer above is smooth noise, and smooth noise alone at the feet is a blur.
+  '    float wgr = 1.0 - smoothstep(0.3, 1.2, 2.5 * foot / ' + AE_ST_GRIT[0].toFixed(3) + '), wcl = 1.0 - smoothstep(0.3, 1.2, 2.5 * foot / ' + AE_ST_GRIT[1].toFixed(3) + ');',
+  '    if (wcl > 0.0) { float g1 = rnoise(vP / ' + AE_ST_GRIT[0].toFixed(3) + ' + 23.0), g2 = rnoise(vP / ' + AE_ST_GRIT[1].toFixed(3) + ' + 29.0); alb *= 1.0 + wgr * ' + AE_ST_GRIT[2].toFixed(2) + ' * (smoothstep(0.12, 0.2, g1) - smoothstep(0.12, 0.2, -g1)) - wcl * ' + AE_ST_GRIT[3].toFixed(2) + ' * smoothstep(0.2, 0.3, g2); }',
   '  }',
   // Grass cells (the land-cover grid's): a dry season's Blue Marble is tan, but the ground is still grass: its brightness kept, its hue pulled green where the map is not.
   '  if (uDetail > 0.5 && vSea < 0.5 && uGrass > 0.0) {',
   '    float lg = min(dot(alb, vec3(0.3, 0.59, 0.11)), 0.2), dull = 1.0 - smoothstep(0.0, 0.06, alb.g - max(alb.r, alb.b));',
-  '    alb = mix(alb, vec3(0.72, 1.0, 0.42) * lg * 0.7, uGrass * (0.55 + 0.4 * dull));',
+  '    alb = mix(alb, vec3(0.72, 1.0, 0.42) * lg * 0.7, uGrass * (0.55 + 0.4 * dull) * (1.0 - ' + AE_ST_BIOME.field[2].toFixed(2) + ' * smoothstep(' + AE_ST_BIOME.field[0].toFixed(2) + ', ' + AE_ST_BIOME.field[1].toFixed(2) + ', -darker) * (1.0 - smoothstep(0.0, 0.04, green))));',
   '  }',
   // Tundra: low, dull, no green: the map's brightness kept in a brown-olive.
   '  if (uDetail > 0.5 && vSea < 0.5 && uTundra > 0.0) {',
@@ -516,58 +683,76 @@ var AE_ST_GROUND_FRAG = [
   // trees, the Blue Marble's own tint elsewhere; the lines wander with a slow noise so no height is a ruled edge.
   '  if (uCover > 0.5 && vSea < 0.5) {',
   '    float lat = asin(clamp(vDir.z, -1.0, 1.0)), sl = ' + AE_ST_SNOW_LINE_M.toFixed(1) + ' * pow(max(cos(lat), 0.0), ' + AE_ST_SNOW_LINE_POW.toFixed(2) + ');',
-  '    float wob = vnoise(vP * 0.0007 + 3.7) * ' + AE_ST_COVER_WOBBLE_M.toFixed(1) + ', hh = vH + wob;',
-  '    float slope = clamp(sqrt(max(0.0, 1.0 - pow(dot(normalize(vN), upF), 2.0))) * ' + AE_ST_SLOPE_GAIN.toFixed(2) + ', 0.0, 1.0);',
+  '    float hh = vH; if (hh > sl - ' + (Math.max(AE_ST_TREE_BELOW_M, 120) + AE_ST_COVER_WOBBLE_M).toFixed(1) + ') hh += vnoise(vP * 0.0007 + 3.7) * ' + AE_ST_COVER_WOBBLE_M.toFixed(1) + ';',   // (the wander is asked for only where it could reach a line)
+  '    float slope = steep;',
+  '    if (slope > ' + (AE_ST_ROCK_SLOPE[0] - AE_ST_ROCK_EDGE.reduce(function (sum, e) { return sum + e[1]; }, 0)).toFixed(2) + ') {',   // (only where the wander could reach bare rock)
+  AE_ST_ROCK_EDGE.map(function (e, i) { return '    { float we = 1.0 - smoothstep(0.1, 0.4, 3.0 * foot / ' + e[0].toFixed(2) + '); if (we > 0.0) slope += rnoise(vP / ' + e[0].toFixed(2) + ' + ' + (61 * i).toFixed(1) + ') * ' + e[1].toFixed(2) + ' * we; }'; }).join('\n'),
+  '    }',
   '    float snow = smoothstep(sl - 120.0, sl + 120.0, hh) * (1.0 - smoothstep(0.55, 0.9, slope));',
-  '    float rock = max(smoothstep(0.35, 0.65, slope), smoothstep(sl - ' + AE_ST_TREE_BELOW_M.toFixed(1) + ', sl, hh)) * (1.0 - snow);',
-  '    alb = mix(alb, vec3(0.17, 0.155, 0.14), rock * 0.85);',
+  '    float rock = max(smoothstep(' + AE_ST_ROCK_SLOPE[0].toFixed(2) + ', ' + AE_ST_ROCK_SLOPE[1].toFixed(2) + ', slope), smoothstep(sl - ' + AE_ST_TREE_BELOW_M.toFixed(1) + ', sl, hh)) * (1.0 - snow);',
+  '    float dryMap = 1.0 - smoothstep(0.0, 0.05, green);',
+  // Bare rock keeps the grain the ground has there (a flat grey laid over it was a fogged patch), and has joints: dark lines at three spacings.
+  '    float crk = 0.0;',
+  '    if (rock > 0.0) for (int i = 0; i < ' + AE_ST_ROCK_CRACKS[2] + '; i++) { float s = ' + AE_ST_ROCK_CRACKS[0].toFixed(2) + ' * pow(' + AE_ST_ROCK_CRACKS[1].toFixed(1) + ', float(i)), wc = 1.0 - smoothstep(0.1, 0.4, 3.0 * foot / s); if (wc > 0.0) { float v = abs(rnoise(vP / s + 71.0 * float(i))); crk = max(crk, (1.0 - smoothstep(0.0, 0.07, v)) * wc); alb *= 1.0 + 0.2 * rock * wc * (v - 0.25); } }',
+  '    vec3 bare = mix(vec3(' + AE_ST_ROCK_ALB.join(', ') + ') * clamp(dot(alb, LUM) / max(lum0, 1e-4), 0.5, 1.6), alb * 0.8, ' + AE_ST_ROCK_OWN.toFixed(2) + ' * dryMap);',
+  '    alb = mix(alb, bare * (1.0 - ' + AE_ST_ROCK_CRACKS[3].toFixed(2) + ' * crk), rock * 0.85);',
   '    // Scree where rock lies: pebbles in a hash lattice; sand ripples where the tint is pale and not green; snow that sparkles.',
-  '    float sw = 1.0 - smoothstep(0.1, 0.4, 2.5 * foot / 0.07), pebble = hash31(floor(vP / 0.07)) * sw;',
-  '    alb *= 1.0 + rock * (pebble - 0.5) * 0.9;',
-  '    float dry = smoothstep(0.35, 0.6, (map.r + map.g) * 0.5) * (1.0 - smoothstep(0.0, 0.05, map.g - max(map.r, map.b))) * (1.0 - rock) * (1.0 - snow);',
-  '    float rip = sin(dot(vP.xy, tt) / 0.11 + vnoise(vP / 1.3) * 5.0) * (1.0 - smoothstep(0.1, 0.4, 2.5 * foot / 0.11));',
-  '    alb *= 1.0 + dry * rip * 0.12;',
+  // (stones of two sizes as smooth noise: a lattice of hashed cells drew the scree as squares at the feet)
+  // Each is asked for only where it shows: its ground is there and a pixel is small enough to hold it.
+  '    float sw = rock * (1.0 - smoothstep(0.1, 0.4, 2.5 * foot / 0.07));',
+  '    if (sw > 0.0) alb *= 1.0 + sw * (0.6 * rnoise(vP / 0.045 + 3.0) + 0.5 * rnoise(vP / 0.17 + 7.0)) * 0.6;',
+  '    float dry = smoothstep(0.35, 0.6, (map.r + map.g) * 0.5) * (1.0 - smoothstep(0.0, 0.05, green)) * (1.0 - rock) * (1.0 - snow) * (1.0 - smoothstep(0.1, 0.4, 2.5 * foot / 0.11));',
+  '    if (dry > 0.0) alb *= 1.0 + dry * sin(dot(vP.xy, tt) / 0.11 + vnoise(vP / 1.3) * 5.0) * 0.12;',
   '    alb = mix(alb, vec3(0.78, 0.8, 0.84), snow);',
-  '    float sp = step(0.9985, hash31(floor(vP / 0.03))) * (1.0 - smoothstep(0.1, 0.5, 2.5 * foot / 0.03));',
-  '    alb += vec3(sp * snow * 1.6);',
+  '    float sp = snow * (1.0 - smoothstep(0.1, 0.5, 2.5 * foot / 0.03));',
+  '    if (sp > 0.0) alb += vec3(sp * step(0.9985, hash31(floor(vP / 0.03))) * 1.6);',
   '  }',
-  // Far off, woods and tree lines as a darker green in patches, the horizon's own texture (uCanopy: how wooded the class is).
-  '  if (uCanopy > 0.0 && vSea < 0.5 && uDetail > 0.5) {',
+  // Far off, woods and tree lines as a darker green in patches, the horizon's own texture (uCanopy: how wooded the class is; can: how wooded this pixel).
+  '  float can = clamp(uCanopy + ' + AE_ST_BIOME.wood.toFixed(1) + ' * (darker > 0.0 ? darker * smoothstep(0.0, 0.04, green) : darker), 0.0, 1.0);',
+  '  if (can > 0.0 && vSea < 0.5 && uDetail > 0.5 && dist > 150.0 && dist < 40000.0) {',
   '    float dd = smoothstep(150.0, 500.0, dist) * (1.0 - smoothstep(12000.0, 40000.0, dist)), c1 = vnoise(vP / 70.0 + 5.0), c2 = vnoise(vP / 480.0 + 9.0), c3 = abs(vnoise(vP / 900.0 + 21.0));',
-  '    float tree = smoothstep(0.0, 0.45, c1 * 0.55 + c2 * 0.5 + (uCanopy - 0.5) * 0.9 - (uCanopy < 0.5 ? c3 * 0.0 : 0.0)) * (uCanopy < 0.5 ? smoothstep(0.1, 0.0, c3 - 0.05) + 0.25 * smoothstep(0.2, 0.7, c2) : 1.0);',
-  '    alb = mix(alb, vec3(0.03, 0.06, 0.026) * (0.7 + 0.6 * dot(alb, vec3(0.33))), clamp(dd * tree * min(1.0, uCanopy * 1.3 + 0.35), 0.0, 0.8));',
+  '    float tree = smoothstep(0.0, 0.45, c1 * 0.55 + c2 * 0.5 + (can - 0.5) * 0.9) * mix(smoothstep(0.1, 0.0, c3 - 0.05) + 0.25 * smoothstep(0.2, 0.7, c2), 1.0, smoothstep(0.4, 0.6, can));',
+  '    alb = mix(alb, vec3(0.03, 0.06, 0.026) * (0.7 + 0.6 * dot(alb, vec3(0.33))), clamp(dd * tree * min(1.0, can * 1.3 + 0.35), 0.0, 0.8));',
   '  }',
-  '  vec2 rk = (vSea > 0.5 || dist > ' + AE_ST_ROCK_FADE_M[1].toFixed(1) + ') ? vec2(0.0) : rocks(vP, foot) * (1.0 - smoothstep(' + AE_ST_ROCK_FADE_M[0].toFixed(1) + ', ' + AE_ST_ROCK_FADE_M[1].toFixed(1) + ', dist)); float hf = vSea > 0.5 ? 0.0 : fine(vP, foot), hb = hf + rk.x; alb *= clamp(1.0 + 0.5 * rk.y, 0.5, 1.35);',
-  // The fine relief's slope is taken by stepping one pixel along the ground, not by the screen derivative: that one is the same for a
-  // 2 x 2 block of pixels, and under a grazing Sun it showed as squares. The stones' own relief keeps the screen derivative.
-  '  vec3 dpx = dFdx(vP), dpy = dFdy(vP); float hx = dFdx(rk.x), hy = dFdy(rk.x);',
-  '  if (vSea < 0.5 && uRough > 0.0) { hx += fine(vP + dpx, foot) - hf; hy += fine(vP + dpy, foot) - hf; }',
-  '  vec3 r1 = cross(dpy, N), r2 = cross(N, dpx); float det = dot(dpx, r1);',
-  '  vec3 gr = sign(det) * (hx * r1 + hy * r2) * smoothstep(0.03, 0.3, dot(N, V)), Nb = abs(det) * N + gr; if (dot(Nb, Nb) > 0.0) N = normalize(Nb);',
-  '  vec3 L;',
-  '  vec3 pk = vP * 0.001;',
+  // The map's roads over all of that: they are the map's own colour, not the ground's class (a grass cell would turn them green and dim).
+  '  if (hdCov > 0.0) alb = mix(alb, pow(map, vec3(' + AE_ST_GAMMA + ')) * uGain, hdCov);',
+  '  vec2 rk = (vSea > 0.5 || dist > ' + AE_ST_ROCK_FADE_M[1].toFixed(1) + ') ? vec2(0.0) : rocks(vP, foot) * (1.0 - smoothstep(' + AE_ST_ROCK_FADE_M[0].toFixed(1) + ', ' + AE_ST_ROCK_FADE_M[1].toFixed(1) + ', dist)); alb *= clamp(1.0 + 0.5 * rk.y, 0.5, 1.35);',
+  // The stones' relief is their height's screen derivative; the fine relief's is its own slope over a pixel's step (fineStep).
+  '  float hx = dFdx(rk.x), hy = dFdy(rk.x);',
+  '  if (vSea < 0.5 && uRough > 0.0) { vec2 fs = fineStep(vP, foot, dpx, dpy); hx += fs.x; hy += fs.y; }',
+  '  r1 = cross(dpy, N); r2 = cross(N, dpx); det = dot(dpx, r1);',
+  '  vec3 Nb = abs(det) * N - sign(det) * (hx * r1 + hy * r2) * facing; if (dot(Nb, Nb) > 0.0) N = normalize(Nb);',
+  '  float hollow = clamp(-gen.z, 0.0, 1.0) * clamp(vRel / ' + AE_ST_CAVITY[2].toFixed(2) + ', 0.0, 1.0);',
+  '  vec3 L; float toSky = 0.0;',
+  '  vec3 sun0 = sunTrans(vP * 0.001) * uSunE;',
   '  if (vSea > 0.5) {',
-  '    vec3 Nw = normalize(N + 0.035 * vec3(vnoise(vec3(vP.xy * 0.9, uTime * 0.7)), vnoise(vec3(vP.xy * 0.9 + 17.0, uTime * 0.6)), 0.0));',
+  '    vec3 Nw = normalize(N + uWave * vec3(vnoise(vec3(vP.xy * 0.9, uTime * 0.7)), vnoise(vec3(vP.xy * 0.9 + 17.0, uTime * 0.6)), 0.0));',
   '    vec3 R = reflect(-V, Nw); float F = 0.02 + 0.98 * pow(1.0 - max(dot(V, Nw), 0.0), 5.0);',
   '    vec3 sky = mix(uSkyHor, uSkyZen, pow(clamp(R.z, 0.0, 1.0), 0.5));',
-  '    vec3 sT = sunTrans(pk) * uSunE * vShade;',
-  '    vec3 deep = vec3(0.02, 0.06, 0.09) * (sT * max(dot(upF, uSunDir), 0.0) / PI * 0.4 + uAmbient);',
-  '    L = mix(deep, sky, F) + sT * pow(max(dot(R, uSunDir), 0.0), 1400.0) * 10.0;',
+  '    vec3 sT = sun0 * vShade;',
+  '    vec3 deep = uDeep * (sT * max(dot(upF, uSunDir), 0.0) / PI * 0.4 + uAmbient);',
+  '    L = mix(deep, sky * uRefl, F) + sT * pow(max(dot(R, uSunDir), 0.0), 1400.0) * 10.0;',
+  // A liquid seen at a grazing angle gives back the horizon: Titan's sea gives way to the sky's own colour a few hundred metres out, with no dark band against the haze.
+  '    toSky = uDiffuse > 0.5 ? 1.0 - smoothstep(' + AE_ST_SEA_GRAZE[0].toFixed(4) + ', ' + AE_ST_SEA_GRAZE[1].toFixed(4) + ', dot(V, upF)) : 0.0;',
   '  } else {',
   '    float vis = uLommel > 0.5 ? max(vShade, ' + AE_ST_BACKSCATTER.toFixed(2) + ') : vShade;',   // a shadow on regolith is lit by the ground around it
-  '    vec3 sT = sunTrans(pk) * uSunE * vis * smoothstep(-0.03, 0.02, dot(upF, uSunDir));',   // a Sun under the horizon lights no slope, however it leans
+  '    vec3 sT = sun0 * vis * smoothstep(-0.03, 0.02, dot(upF, uSunDir));',   // a Sun under the horizon lights no slope, however it leans
   '    float ndl = dot(N, uSunDir), mu0 = max(ndl, 0.0), mu = max(dot(N, V), 0.03);',
   '    float lam = uLommel > 0.5 ? 2.0 * mu0 / (mu0 + mu) : mu0;',
   '    float surge = uLommel > 0.5 ? 1.0 + ' + AE_ST_SURGE.toFixed(2) + ' * exp(-acos(clamp(dot(uSunDir, V), -1.0, 1.0)) / ' + AE_ST_SURGE_WIDTH.toFixed(2) + ') : 1.0;',
   '    float fill = uLommel > 0.5 ? ' + AE_ST_FILL.toFixed(2) + ' * max(dot(upF, uSunDir), 0.0) * (1.0 - mu0) : 0.0;',
-  '    L = alb * (sT * (lam + fill) * surge / PI + uAmbient * (0.55 + 0.45 * dot(N, upF)) + uE2 * max(dot(N, uDir2), 0.0) / PI);',
+  '    float lean = uDetail * ' + AE_ST_BOUNCE.toFixed(2) + ' * max(dot(upF, uSunDir), 0.0) * 0.5 * (1.0 - dot(N, upF));',
+  '    L = alb * (sun0 * lean / PI + sT * (lam + fill) * surge / PI * (1.0 - ' + AE_ST_CAVITY[1].toFixed(2) + ' * hollow) + uAmbient * (0.55 + 0.45 * dot(N, upF)) * (1.0 - ' + AE_ST_CAVITY[0].toFixed(2) + ' * hollow) + uE2 * max(dot(N, uDir2), 0.0) / PI);',
   '  }',
   '  if (uDiffuse > 0.5) { float T = exp(-dist * 0.001 / uVis); L = L * T + uDiffSky * (1.0 - T); }',
   '  else if (uAtmo > 0.5) {',
   '    vec3 o = uCam * 0.001, d = -V, Tt, ins; float t0, t1;',
-  '    if (airSpan(o, d, t0, t1)) { t1 = min(t1, dist * 0.001); if (t1 > t0) { ins = inscatterGround(o + d * t0, d, t1 - t0, Tt); ins *= mix(1.0, ' + AE_ST_FAR_HAZE.toFixed(2) + ', smoothstep(5000.0, 20000.0, dist) * uDetail); L = L * Tt + ins; } }',
+  '    if (airSpan(o, d, t0, t1)) { t1 = min(t1, dist * 0.001); if (t1 > t0) { ins = inscatterGround(o + d * t0, d, t1 - t0, sun0, Tt); L = L * Tt + ins * ' + _aeStHazeShare('uDetail', 'step(0.5, vSea)') + '; } }',
   '  }',
-  '  gl_FragColor = vec4(tone(L, uKg) * uMatch, 1.0);',
+  // (a far liquid shows the sky as the sky is drawn, in the sky's own exposure: the ground's is another, and a sea set to it showed a step at the horizon)
+  '  vec3 col = tone(L, uKg) * uMatch;',
+  '  if (toSky > 0.0) col = mix(col, tone(uDiffSky * ' + AE_ST_DIFF_HORIZON.toFixed(4) + ', uSkyK), toSky);',
+  '  gl_FragColor = vec4(col, 1.0);',
   '}'
 ].join('\n');
 

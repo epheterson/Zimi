@@ -341,7 +341,7 @@ var _lookStopgapSky = {
   setView: function (host, az, alt) {
     var s = typeof _skyState !== 'undefined' ? _skyState : null, wrap = host._wrap;
     if (!s || !wrap) return;
-    var cv = s.canvas, cssH = cv.clientHeight, yh = cssH * SKY_HORIZON_Y;
+    var cv = s.canvas, cssH = cv.clientHeight, yh = _skyYh({ H: cssH, pitch: s.pitch, lens: s.lens });
     var yc = yh - alt * (yh - cssH * SKY_ZENITH_Y) / 90;
     cv.style.transform = 'translateY(' + Math.round(wrap.clientHeight / 2 - yc) + 'px)';
     s.center = az; s.baseDirty = true;
@@ -416,10 +416,10 @@ function _lookOpen(opts) {
   _lookEl('look-ask').textContent = _lookT('look_enable');
   _lookEl('look-place').textContent = _lookPlaceLabel(place);
   document.body.classList.add('look-open');
-  var startAz = _osDefaultHeading(place.lat);
+  var startAz = _osDefaultHeading(place.lat), startAlt = _osDefaultPitch(LOOK_START_ALT_DEG);
   var S = _look = {
     root: root, skyHost: _lookEl('look-sky'), place: place, mode: 'idle', fov: LOOK_FOV_DEFAULT_DEG,
-    target: { az: startAz, alt: LOOK_START_ALT_DEG, roll: 0 }, view: { az: startAz, alt: LOOK_START_ALT_DEG, roll: 0 },
+    target: { az: startAz, alt: startAlt, roll: 0 }, view: { az: startAz, alt: startAlt, roll: 0 },
     trim: { az: 0, alt: 0 }, raf: 0, last: 0, drawn: null, sensing: null, resizeTimer: 0, noteKind: '', noteTimer: 0
   };
   S.skyMounted = !!_lookSkyView().mount(S.skyHost, place);

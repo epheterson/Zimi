@@ -20,7 +20,7 @@ function _jdToJulianCentury(JD) { return (JD - JD_J2000) / JULIAN_CENTURY; }
 // The sky's way in to pointing the phone at it (almanac-look.js, loaded on its first tap).
 var ALM_GEAR_SVG = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
 // A phone tilted up, with a star over it: hold your phone up to the sky. The gear's weight and size.
-var ALM_STAND_SVG = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5.5" r="2.3"/><path d="M12 8.5v6M8.5 11.5l3.5-1 3.5 1M12 14.5l-2.5 5.5M12 14.5l2.5 5.5"/></svg>';   // Stand here (almanac-onesky.js _osStandHere)
+var ALM_STAND_SVG ='<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5.5" r="2.3"/><path d="M12 8.5v6M8.5 11.5l3.5-1 3.5 1M12 14.5l-2.5 5.5M12 14.5l2.5 5.5"/></svg>';   // Stand here (almanac-onesky.js _osStandHere)
 // The rim glyph (approved): the edge of a world across the diagonal and a dot, both amber: on the ground side going in, on the space side going out.
 // The 3D view's rim button and the sky sheet's "Open in 3D" row draw this one.
 var ALM_RIM_ARC = 'M6 20A14 14 0 0 1 20 6';
@@ -159,7 +159,21 @@ function _showerName(s) {
   if (!s) return '';
   return _tLookup('alm_shower_' + s.key, s.key.replace(/_/g, ' '));
 }
-var _CONST_KEYS = {'Pisces':'pisces','Aries':'aries','Taurus':'taurus','Gemini':'gemini','Cancer':'cancer','Leo':'leo','Virgo':'virgo','Libra':'libra','Scorpius':'scorpius','Sagittarius':'sagittarius','Capricornus':'capricornus','Aquarius':'aquarius','Bo\u00f6tes':'bootes','Lyra':'lyra','Perseus':'perseus','Draco':'draco','Orion':'orion','Ursa Minor':'ursa_minor'};
+var _CONST_KEYS = {'Pisces':'pisces','Aries':'aries','Taurus':'taurus','Gemini':'gemini','Cancer':'cancer','Leo':'leo','Virgo':'virgo','Libra':'libra','Scorpius':'scorpius','Ophiuchus':'ophiuchus','Sagittarius':'sagittarius','Capricornus':'capricornus','Aquarius':'aquarius','Bo\u00f6tes':'bootes','Lyra':'lyra','Perseus':'perseus','Draco':'draco','Orion':'orion','Ursa Minor':'ursa_minor'};
+// The Sun's ecliptic longitude (degrees) where it enters each constellation
+// on the IAU boundaries, ascending. Pisces spans 0 degrees.
+var SUN_CONSTELLATION_STARTS = [
+  ['Aries', 28.7], ['Taurus', 53.4], ['Gemini', 90.4], ['Cancer', 118.1],
+  ['Leo', 138.2], ['Virgo', 174.2], ['Libra', 217.8], ['Scorpius', 241.1],
+  ['Ophiuchus', 247.7], ['Sagittarius', 266.3], ['Capricornus', 300.0],
+  ['Aquarius', 327.9], ['Pisces', 351.6]
+];
+function _sunConstellation(sunLon) {
+  var rows = SUN_CONSTELLATION_STARTS;
+  for (var i = rows.length - 1; i >= 0; i--) if (sunLon >= rows[i][1]) return rows[i][0];
+  return rows[rows.length - 1][0];
+}
+
 function _tc(name) { var k = _CONST_KEYS[name]; return k ? _tLookup('alm_const_' + k, name) : name; }
 
 // Deep-link wrappers \u2014 turn a localized label into a tappable encyclopedia
@@ -316,6 +330,58 @@ function _almFirstOpenCancel() {
   if (document.body) document.body.classList.remove('alm-moon-wait');
 }
 
+// ── The Almanac's files, fetched when first needed ──
+// Every later file of the Almanac comes through here, at the address this page's build gave it (_almAsset). A file that does
+// not come is asked for once more a moment later (a server restarting under the page answers again within a second). One
+// that still does not come is either refused (the server is a newer build than this page: the page reloads into it, since
+// what was asked for can never come) or out of reach, and then the page says so instead of doing nothing.
+var ALM_SCRIPT_RETRY_MS = 800;             // long enough for a restart, short enough that a tap still feels answered
+var ALM_PART_FAILED_GAP_MS = 30000;        // one notice for a burst of files that failed together
+var _almPartFailedAt = -Infinity;
+function _almScriptTag(src) {
+  return new Promise(function (resolve) {
+    var el = document.createElement('script');
+    el.src = src;
+    el.onload = function () { resolve(true); };
+    el.onerror = function () { el.remove(); resolve(false); };
+    document.head.appendChild(el);
+  });
+}
+function _almLater(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+function _almPartFailed() {
+  var say = function () {
+    var now = performance.now();
+    if (now - _almPartFailedAt < ALM_PART_FAILED_GAP_MS || typeof _showToast !== 'function') return;
+    _almPartFailedAt = now;
+    _showToast(t('alm_part_failed'));
+  };
+  if (typeof _buildBrokenReload !== 'function') { say(); return; }
+  _buildBrokenReload().then(function (reloading) { if (!reloading) say(); });
+}
+// One file: true once it ran, false when it could not be had (and the next ask tries again).
+function _almScript(src) {
+  return _almScriptTag(src).then(function (ok) {
+    return ok || _almLater(ALM_SCRIPT_RETRY_MS).then(function () { return _almScriptTag(src); });
+  }).then(function (ok) { if (!ok) _almPartFailed(); return ok; });
+}
+// Several files that run in order, as one scope: resolves once all ran, rejects when one could not be had. All are fetched
+// at once (preloaded), but each runs only after the one before it ran: a file that fails is asked for again before anything
+// after it runs, and when it still does not come nothing after it runs at all (a later file run without the names an
+// earlier one declares breaks half way, and leaves its own names declared as if it had worked).
+function _almScriptsInOrder(srcs) {
+  srcs.forEach(_almPreload);
+  return srcs.reduce(function (before, src) {
+    return before.then(function () { return _almScript(src).then(function (ok) { if (!ok) throw new Error(src); }); });
+  }, Promise.resolve());
+}
+// A file asked for ahead of its turn to run (its script tag then takes the answer instead of asking again).
+function _almPreload(src) {
+  var l = document.createElement('link');
+  l.rel = 'preload'; l.as = 'script'; l.href = src;
+  l.onerror = function () { l.remove(); };   // (kept once in: the tag that runs it takes the preloaded answer)
+  document.head.appendChild(l);
+}
+
 // ── The 3D view's files ──
 // The ephemeris and the Earth view are not on the page's way in: they load once the page is shown and the person has
 // been quiet a while, or at the first thing that needs them (a touch on the Moon, a lift, the way in from the sky or the
@@ -324,22 +390,14 @@ var _almEarthLoading = null;
 function _almLoadEarth() {
   if (typeof window.openAlmanacEarth === 'function') return Promise.resolve();
   if (_almEarthLoading) return _almEarthLoading;
-  var srcs = typeof _ALM_EARTH_SRCS !== 'undefined' ? _ALM_EARTH_SRCS : [];
-  _almEarthLoading = new Promise(function (resolve, reject) {
-    srcs.forEach(function (src, i) {
-      var el = document.createElement('script');
-      el.src = src;
-      el.async = false;   // in order, as one scope
-      el.onerror = function () { _almEarthLoading = null; reject(new Error(src)); };
-      if (i === srcs.length - 1) el.onload = resolve;
-      document.head.appendChild(el);
-    });
-  });
-  _almEarthLoading.then(function () {   // the sky's ISS waits on these files' satellite elements (_skyPollSatsTick)
+  var loading = _almEarthLoading = _almScriptsInOrder(typeof _ALM_EARTH_SRCS !== 'undefined' ? _ALM_EARTH_SRCS : []);
+  loading.then(function () {   // the sky's ISS waits on these files' satellite elements (_skyPollSatsTick)
     if (typeof _skyState !== 'undefined' && _skyState && !_skyTimers.sats) _skyPollSats(0);
-  }, function () {});
-  return _almEarthLoading;
+  }, function () { if (_almEarthLoading === loading) _almEarthLoading = null; });
+  return loading;
 }
+// The same asked ahead of any need: nothing waits on it, so nothing hears whether it came.
+function _almWarmEarth() { _almLoadEarth().catch(function () {}); }
 // A device that asks to save data, or has little memory or few cores, does not fetch the 3D view's files ahead of the
 // tap: they come at the first thing that needs them.
 var ALM_LOW_MEMORY_GB = 2;
@@ -353,7 +411,7 @@ function _almEarthLater() {
   if (_almLowPower()) return;
   _almWhenShown(function () {
     setTimeout(function () {
-      if (_almanacOpen) whenQuiet(function () { if (_almanacOpen) _almLoadEarth(); }, { key: 'alm-earth', priority: QUIET_PRI_PREPARE, maxWaitMs: ALM_PANELS_SETTLE_MS * 4 });
+      if (_almanacOpen) whenQuiet(function () { if (_almanacOpen) _almWarmEarth(); }, { key: 'alm-earth', priority: QUIET_PRI_PREPARE, maxWaitMs: ALM_PANELS_SETTLE_MS * 4 });
     }, ALM_EARTH_IDLE_MS);
   });
 }
@@ -468,6 +526,7 @@ function closeAlmanac() {
   if (!_almanacOpen) return;
   _almReturnScroll = null; // an explicit close cancels any pending return
   _almanacTeardown();
+  if (typeof _momReset === 'function') _momReset(false);
   _almFocus = null;   // the next open is at real time, now
   _almSelectedJDN = _almTodayJDN;
   // Remove #almanac hash without adding history entry
@@ -842,8 +901,7 @@ function _almClockParts(focus) {
   var deviceTz = _almDeviceTz();
   // A chosen place whose zone is not the device's: its time, and its name.
   var placeTz = loc.stored && locTz && locTz !== deviceTz ? locTz : null;
-  var over = typeof _almClockZone === 'function' ? _almClockZone() : null;   // the 3D view's Stand here: the time where one stands
-  var displayTz = (over && over.tz) || placeTz || deviceTz || locTz;
+  var displayTz = placeTz || deviceTz || locTz;
   var lang = (typeof _currentLang !== 'undefined') ? _currentLang : 'en';
   // Cached formatters (_tzFmt), not toLocale*String: this runs on every travel
   // frame, and each toLocale* call builds a fresh Intl.DateTimeFormat.
@@ -852,7 +910,7 @@ function _almClockParts(focus) {
     date: _tzFmt(displayTz, _almEraOpts(focus, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })).format(focus),
     time: _tzFmt(displayTz, { hour: 'numeric', minute: '2-digit' }).format(focus),
     tz: _formatTimezone(lang, displayTz, focus),
-    place: over && over.tz ? '' : placeTz ? (loc.name || '').split(',')[0].trim() : ''
+    place: placeTz ? (loc.name || '').split(',')[0].trim() : ''
   };
 }
 
@@ -971,7 +1029,9 @@ function _almRepaintFocus() {
   _almClockSync();
 }
 
+function _momExit() { if (typeof _momReset === 'function') _momReset(true); }   // the pill is only there once the file is
 function _almBackToToday() {
+  if (typeof _momReset === 'function') _momReset(false);   // back to now is back to the person's own place too
   // Real time at now: the loop stops, the pins go, and every panel lands on the present. Reachable mid-run.
   _almRunToStop();
   _almClockHaltRaf();
@@ -1247,15 +1307,16 @@ function _almSpdHtml(ticks) {
 // One clock. `v` is where it stands: 'head' (the page's header, two lines), 'pin' (the strip pinned to the top) or 'foot'
 // (the 3D view's, its time in a pill beside the date), the last two on one line. Slots only: _almClockPaint writes them,
 // and again at every tick.
-function _almClockHtml(v) {
+function _almClockHtml(v, labels) {
   var head = v === 'head';
   var now = '<button type="button" class="alm-ck-now" hidden title="' + _almEsc(t('alm_back_to_now')) + '" aria-label="' + _almEsc(t('alm_back_to_now')) + '">' + _almEsc(t('alm_now')) + '</button>';
   var time = '<span class="alm-ck-t"' + (head ? ' id="almanac-head-time"' : '') + '></span><span class="alm-ck-z"></span>';
-  return '<div class="alm-clock" data-v="' + v + '">' +
+  // A Moment (almanac-moments.js) puts its pill in the slot above the clock. Moments are chosen in the 3D view's Go to sheet.
+  return '<div class="alm-clock" data-v="' + v + '"><div class="alm-ck-moment" hidden></div>' +
     (head ? '<div class="alm-ck-d" id="almanac-head-date"></div>' : '') +
     '<div class="alm-ck-l">' + (head ? '' : '<span class="alm-ck-d"></span>') + (v === 'foot' ? '<span class="alm-ck-pill">' + time + '</span>' : time) +
     '<span class="alm-ck-r" dir="ltr"></span>' + now + '</div>' +
-    '<div class="alm-ck-note" role="status"></div>' + _almSpdHtml(v === 'pin') + '</div>';
+    '<div class="alm-ck-note" role="status"></div>' + _almSpdHtml(v === 'pin' && !labels) + '</div>';
 }
 
 // Each field Intl names is a part the person can tap; the words and punctuation between stay as the language writes them.
@@ -1287,8 +1348,13 @@ function _almChipRateHtml(rate) {
   if (rate === 0) return '<svg class="alm-ck-ar" width="11" height="11" viewBox="0 0 12 12" fill="currentColor" role="img" aria-label="' + _almEsc(t('alm_chip_paused')) + '"><rect x="2" y="1.5" width="3" height="9" rx="1"/><rect x="7" y="1.5" width="3" height="9" rx="1"/></svg>';
   return ALM_CK_ARROW + (rate > 0 ? '<path d="M3 1.5v9l7-4.5z"/>' : '<path d="M9 1.5v9L2 6z"/>') + '</svg>' + _almEsc(_almRateText(Math.abs(rate)));
 }
+// A wide screen has the room to say it all: the chip's first step there is the whole date, and the time stays beside it at any rate.
+var ALM_CK_WIDE_PX = 700, ALM_CK_WIDE_MQ = '(min-width:' + ALM_CK_WIDE_PX + 'px) and (min-height:461px)';
+var ALM_CK_WIDE_FIT = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' };
+function _almChipWide() { return typeof matchMedia === 'function' && matchMedia(ALM_CK_WIDE_MQ).matches; }
+function _almChipFits() { return _almChipWide() ? [ALM_CK_WIDE_FIT].concat(ALM_CK_CHIP_FITS) : ALM_CK_CHIP_FITS; }
 function _almChipDateHtml(tzId, focus, step, noWeekday) {
-  var o = ALM_CK_CHIP_FITS[step];
+  var o = _almChipFits()[step];
   if (!o) return '';
   o = Object.assign({}, o);
   if (noWeekday) delete o.weekday;
@@ -1309,16 +1375,17 @@ function _almChipOneLine(root) {
 // window, the state, the rate, the length of the date or the time); every other tick writes the step it already has.
 function _almChipFit(root, st, set, tzId, focus, hot, fast, noWd) {
   var step = st.step || 0, html = _almChipDateHtml(tzId, focus, step, noWd);
-  var key = [window.innerWidth, hot, fast, noWd, st.r, (st.t || '').length, html.length].join('|');
+  var zone = !!(root.closest && root.closest('.ae-tz-other'));   // the 3D view names the chip's zone while standing in another (almanac-stand.js)
+  var key = [window.innerWidth, hot, fast, noWd, st.r, (st.t || '').length, html.length, zone].join('|');
   if (st.fitKey === key) { set('.alm-ck-d', html, 'd'); return; }
-  var last = ALM_CK_CHIP_FITS.length - (hot ? 2 : 1);   // away from now the date always shows
+  var last = _almChipFits().length - (hot ? 2 : 1);   // away from now the date always shows
   for (step = 0; step <= last; step++) {
     html = _almChipDateHtml(tzId, focus, step, noWd);
     set('.alm-ck-d', html, 'd');
     if (step === last || _almChipOneLine(root)) break;
   }
   st.step = step;
-  st.fitKey = [window.innerWidth, hot, fast, noWd, st.r, (st.t || '').length, html.length].join('|');
+  st.fitKey = [window.innerWidth, hot, fast, noWd, st.r, (st.t || '').length, html.length, zone].join('|');
 }
 
 function _almIsChip(root) {
@@ -1361,6 +1428,7 @@ function _almClockPaint(focus) {
     }
     var nowBtn = root.querySelector('.alm-ck-now');
     if (nowBtn && nowBtn.hidden === hot) nowBtn.hidden = !hot;
+    if (typeof _momPaintRoot === 'function') _momPaintRoot(root);   // the Moment pill, while one is set (almanac-moments.js)
     root.classList.toggle('alm-ck-hot', hot);
     root.classList.toggle('alm-ck-chip', chip);
     root.classList.toggle('alm-ck-live', chip && !hot);
@@ -1509,9 +1577,9 @@ function _almClockNudge(next) {
   _almNudgeTimer = setTimeout(function () { _almScrubSettle(_almFocusInstant()); }, ALM_NUDGE_SETTLE_MS);
 }
 // A moment chosen (typed, picked on the calendar, or a stop in a game or the 3D view): the page lands on it.
-function _almClockGoTo(date) {
+function _almClockGoTo(date, keep) {   // keep: a jump that stays where it lands even within a minute of now (a Moment picked: Back to Today would drop it)
   if (typeof _orreryClockTouched === 'function') _orreryClockTouched();
-  _almScrubSettle(date);
+  _almScrubSettle(date, keep);
 }
 
 // -- Typing a part in place ------------------------------------------------------------
@@ -1704,7 +1772,7 @@ function _almClockEdit(root, part) {
     era.addEventListener('click', function () {
       input.value = /^[-\u2212]/.test(input.value) ? input.value.replace(/^[-\u2212]/, '') : '\u2212' + input.value;
       input.dispatchEvent(new Event('input'));
-      input.focus();
+      input.focus({ preventScroll: true });
     });
     input.after(era);
     _almEd.era = era;
@@ -1717,7 +1785,9 @@ function _almClockEdit(root, part) {
     if (v !== input.value) input.value = v;
   });
   input.addEventListener('blur', function () { if (_almEd && _almEd.input === input) _almEdCommit(); });
-  input.focus();
+  // The clock is fixed over the page (and over the 3D view): a plain focus
+  // scrolled the Almanac page under it, which on a phone threw the page about.
+  input.focus({ preventScroll: true });
   input.select();
 }
 
@@ -1800,6 +1870,7 @@ function _almClockClick(e) {
   // would move what the finger is on).
   if (!root) { if (_almClockOpen && !_almEd && !_almClockAway() && _almRate === 1) _almClockOpenUp(false); return; }
   if ((b = tgt.closest('.alm-ck-now'))) { if (typeof _orreryClockReset === 'function') _orreryClockReset(); _almBackToToday(); return; }
+  if (tgt.closest('.alm-ck-moment-x')) { _momExit(); return; }
   if ((b = tgt.closest('.alm-spd-play'))) { _almClockTogglePause(); return; }
   if ((b = tgt.closest('.alm-spd-mark'))) { _almClockSetRate(_almStripClamp(ALM_RATE_STOPS[+b.getAttribute('data-stop')])); return; }
   if ((b = tgt.closest('.alm-ck-pop button'))) {
@@ -2120,13 +2191,13 @@ function _almSyncSelectedToFocus() {
 
 // Settle the almanac on `target`: snap back to live if within a minute of now at real time, otherwise recompute every
 // panel once for the new instant. Called when motion stops, a moment is typed or picked, and a rate changes pace.
-function _almScrubSettle(target) {
+function _almScrubSettle(target, keep) {
   // Release the height pins before the exact repaint below so the landed layout is the true one, and reset the DOM-tier
   // throttle so the next gesture's first frame updates the text immediately.
   _almTravelUnfreeze();
   _almTravelThrottleAt = {};
   _almCanvasPace.last = 0; _almCanvasPace.drew = false; _almCanvasPace.seen = 0;   // the next throw measures its own frames
-  if (_almRate === 1 && _almIsLiveNow(target)) {
+  if (!keep && _almRate === 1 && _almIsLiveNow(target)) {
     _almBackToToday();
   } else {
     _almFocus = _almClampInstant(target);
@@ -2223,7 +2294,10 @@ function _almPinAtRest() {
   var c = document.querySelector('#alm-pin .alm-clock');
   return !c || c.classList.contains('alm-ck-rest');
 }
-function _almSecBarLine() { return ALM_SECBAR_LINE - (_almPinAtRest() ? ALM_PIN_CLOCK_H - ALM_PIN_CLOCK_REST_H : 0); }
+// A Moment's pill (almanac-moments.js) is a line of its own above the date in the strip: the strip grows by it, so the slider stays inside.
+var ALM_PIN_MOMENT_H = 36;                   // px; the pill's 32 and its 4 of margin (.alm-ck-moment)
+function _almPinMomentOn() { return typeof _mom !== 'undefined' && !!_mom.active; }
+function _almSecBarLine() { return ALM_SECBAR_LINE - (_almPinAtRest() ? ALM_PIN_CLOCK_H - ALM_PIN_CLOCK_REST_H : 0) + (_almPinMomentOn() ? ALM_PIN_MOMENT_H : 0); }
 // A section is named once it fills most of the page below the bar, not when its top reaches the bar ("move the
 // selector pill when the section is nearly all in view ... weird seeing none of the previous section but labeled still"): it is
 // the current one once it begins in the upper part of that room, this fraction of it down from the bar.
@@ -2265,8 +2339,8 @@ function _almSecBarHostHtml() {
 }
 // The strip's markup, one piece for every place it stands (the page, the 3D view): the pinned clock, then a line under it.
 // `cls`, `attrs` and `clockAttrs` are the host's and the clock box's own (an id, hidden); `line` is the second line's html.
-function _almPinHtml(cls, attrs, clockAttrs, line) {
-  return '<div class="alm-pin' + cls + '"' + attrs + '><div class="alm-pin-clock"' + clockAttrs + '>' + _almClockHtml('pin') + '</div>' + line + '</div>';
+function _almPinHtml(cls, attrs, clockAttrs, line, labels) {   // labels: the slider's units named under it, as the page's own slider has them (the 3D view's, which has room)
+  return '<div class="alm-pin' + cls + '"' + attrs + '><div class="alm-pin-clock"' + clockAttrs + '>' + _almClockHtml('pin', labels) + '</div>' + line + '</div>';
 }
 function _almSecBarScroller() { return document.getElementById('almanac-content'); }
 function _almSecBarTeardown() {
@@ -2377,6 +2451,7 @@ function _almPinPaint() {
   var on = p > 0 || bar;
   if (pin.hidden === on) pin.hidden = !on;
   pin.classList.toggle('alm-pin-rest', _almPinAtRest());
+  pin.classList.toggle('alm-pin-moment', _almPinMomentOn());
   pin.classList.toggle('alm-pin-arriving', !bar && p < 1);
   pin.style.setProperty('--alm-pin-p', p.toFixed(3));
   clock.style.opacity = p > 0 && p < 1 ? (1 - p).toFixed(3) : '';
@@ -2647,7 +2722,7 @@ function _almRefReady(fn) {
   if (ready()) return fn();
   if (_almRefLoading) return;
   _almRefLoading = true;
-  _almLoadEarth();
+  _almWarmEarth();
   var failed = false;
   if (!window.AlmanacRef) {
     (typeof _ALMANAC_REF_ASSETS !== 'undefined' ? _ALMANAC_REF_ASSETS : []).forEach(function (src) {
@@ -2660,6 +2735,7 @@ function _almRefReady(fn) {
   }
   var waited = 0;
   (function poll() {
+    if (typeof AE_MINOR_JS !== 'undefined') _aeLoadJs(AE_MINOR_JS);   // the far moons and dwarfs, for the Bodies pages (almanac-minor.js)
     if (ready()) { _almRefLoading = false; fn(); return; }
     waited += _ALM_REF_POLL_MS;
     if (failed || waited > _ALM_REF_LOAD_TIMEOUT_MS) { _almRefLoading = false; _showToast(t('almanac_unavailable_offline')); return; }
@@ -3020,7 +3096,7 @@ function _renderAlmanacContent() {
       // The orrery opens spinning as scenery so planets visibly orbit on load (still, where motion is reduced)
       _orreryLastFrame = performance.now();
       _orreryAnimate();
-      if (!_almLowPower()) _almLoadEarth();   // the orrery's way into the 3D view (its glow, the Earth's tap) needs the view's file: drawn now, wanted soon
+      if (!_almLowPower()) _almWarmEarth();   // the orrery's way into the 3D view (its glow, the Earth's tap) needs the view's file: drawn now, wanted soon
     },
     function () { _startTzClock(); _cacheAlmanacHighlights(now, m); },
     function () { _almPlaceWatch(); _almSecBarInit(); _almRedrawRestore(anchor); _almPanelsReady = true; }
@@ -3340,7 +3416,7 @@ var ALM_LIFT_WAIT_MS = 100, ALM_LIFT_WAIT_TRIES = 100;
 function _almMoonLift() {
   var lift = function () { window.openAlmanacEarth({ target: 'moon', fromHero: true }); };
   if (typeof window.openAlmanacEarth === 'function') { lift(); return; }
-  _almLoadEarth();
+  _almWarmEarth();
   var tries = 0, timer = setInterval(function () {
     if (typeof window.openAlmanacEarth === 'function') { clearInterval(timer); if (_almanacOpen) lift(); }
     else if (++tries >= ALM_LIFT_WAIT_TRIES || !_almanacOpen) clearInterval(timer);
@@ -3558,14 +3634,21 @@ function _orrDeepRadius(au) {
   return 0.47 * Math.log(1 + au / 0.3) / Math.log(1 + 200 / 0.3);
 }
 
+// Kepler's equation M = E - e sin E (radians), the one solver for planets, moons, dwarfs and comets. Newton's method from E = pi,
+// mirrored so M is in (0, pi]: the function is convex there, so every step comes down on the root from the right and never
+// overshoots, however close e is to 1 (a start at E = M stalls or diverges above e ~ 0.7). Returns E in [0, 2 pi).
 function _solveKepler(M, e) {
-  var E = M;
-  for (var i = 0; i < 10; i++) {
-    var dE = (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
-    E -= dE;
-    if (Math.abs(dE) < 1e-8) break;
+  var tau = 2 * Math.PI, KEPLER_MAX_STEPS = 60, KEPLER_TOLERANCE = 1e-13;   // (in here: the tests lift this function out by name)
+  M = ((M % tau) + tau) % tau;
+  var mirror = M > Math.PI;
+  if (mirror) M = tau - M;
+  var E = Math.PI;
+  for (var i = 0; i < KEPLER_MAX_STEPS; i++) {
+    var d = (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+    E -= d;
+    if (Math.abs(d) < KEPLER_TOLERANCE) break;
   }
-  return E;
+  return mirror ? tau - E : E;
 }
 
 
@@ -3859,18 +3942,10 @@ function _renderAstroPanel(now) {
   var T = _jdToJulianCentury(JD);
   var sunLon = (280.46646 + 36000.76983 * T + 0.0003032 * T * T) % 360;
   if (sunLon < 0) sunLon += 360;
-  var zodiac = [
-    { name: 'Pisces', start: 351.6 }, { name: 'Aries', start: 28.7 },
-    { name: 'Taurus', start: 53.4 }, { name: 'Gemini', start: 90.4 },
-    { name: 'Cancer', start: 118.1 }, { name: 'Leo', start: 138.2 },
-    { name: 'Virgo', start: 174.2 }, { name: 'Libra', start: 217.8 },
-    { name: 'Scorpius', start: 241.1 }, { name: 'Sagittarius', start: 266.6 },
-    { name: 'Capricornus', start: 300.0 }, { name: 'Aquarius', start: 327.9 }
-  ];
-  var constellation = _lc(zodiac[zodiac.length - 1].name);
-  for (var zi = zodiac.length - 1; zi >= 0; zi--) {
-    if (sunLon >= zodiac[zi].start) { constellation = _lc(zodiac[zi].name); break; }
-  }
+  // The constellation the Sun is in (IAU boundaries along the ecliptic), so
+  // Ophiuchus too. Ascending by start: a longitude before Aries' start is
+  // still in Pisces, the last row, which is the fallback.
+  var constellation = _lc(_sunConstellation(sunLon));
 
   // Compute eclipses algorithmically — works for any date, forever
   var nextEclipses = _computeEclipses(now, 3);
@@ -6682,7 +6757,10 @@ function _renderAnalemma(now) {
   ctx.textAlign = 'start';
 
   // Today's Sun.
-  var td = pts[Math.min(_dayOfYear(now), 366) - 1];
+  // At the moment's own fraction of the day (noon of day d is d, as in the figure's points), so it glides through a time
+  // travel and does not step from one day's point to the next.
+  var tB = _solarB(Math.min(_dayOfYearFraction(now), 366));
+  var td = { eot: _eqOfTime(tB), decl: _solarDeclination(tB) * 180 / Math.PI };
   var tx = fx(td.decl), ty = fy(td.eot);
   var grad = ctx.createRadialGradient(tx, ty, 0, tx, ty, 9);
   grad.addColorStop(0, amber);

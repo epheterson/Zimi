@@ -148,7 +148,17 @@ def read_parts(glb):
 
 
 def image_bytes(j, blob, index):
-    bv = j["bufferViews"][j["images"][index]["bufferView"]]
+    """An image's bytes, embedded in the .glb (a bufferView) or a data: URI; None for a file the model only names (a path on its
+    author's disk), which is not there to fetch."""
+    img = j["images"][index]
+    if "bufferView" not in img:
+        uri = img.get("uri", "")
+        if uri.startswith("data:") and ";base64," in uri:
+            import base64
+
+            return base64.b64decode(uri.split(";base64,", 1)[1])
+        return None
+    bv = j["bufferViews"][img["bufferView"]]
     o = bv.get("byteOffset", 0)
     return blob[o : o + bv["byteLength"]]
 

@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_almanac_phone_defects_browser import (
+from tests.kit_almanac_phone_defects_browser import (
     PLACE,
     VIEW,
     browser,
@@ -224,7 +224,13 @@ def test_the_first_frame_is_the_page_before_the_scripts_are_read_and_nothing_mov
         pg.wait_for_function(SHOWN, timeout=SHOWN_MS * 20, polling=100)
         pg.wait_for_timeout(500)
         final = pg.evaluate(BOXES)
-        assert final == first, "the head and the sky stand where the first frame had them: first %s final %s" % (first, final)
+        # The layout boxes (the first seven) match exactly. The two text runs are measured as ranges: the first frame sets each
+        # as one run, the real clock as separate tappable parts, and the shaper rounds a run's left edge and width by a
+        # fraction of a pixel differently at a part's boundary (it depends on the machine's fonts). One pixel is not a move.
+        boxes = len(first) - 2
+        assert final[:boxes] == first[:boxes] and all(
+            abs(a - b) <= 1 for fa, fb in zip(first[boxes:], final[boxes:]) for a, b in zip(fa, fb)
+        ), "the head and the sky stand where the first frame had them: first %s final %s" % (first, final)
     finally:
         ctx.close()
 

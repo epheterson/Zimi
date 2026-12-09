@@ -7,6 +7,8 @@ by the state and by one screenshot a test).
 Run: pytest tests/test_almanac_sites_browser.py -v
 """
 
+from tests.kit_almanac_sites_browser import GL_ARGS, ROOT, STAND_MS, _site, _visit, page, served  # noqa: E402,F401
+
 import json
 import math
 import os
@@ -16,83 +18,22 @@ import threading
 
 import pytest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Local gate: visits, flights between bodies, drives and launches at the landing sites.
+pytestmark = pytest.mark.local_gate
+
 sys.path.insert(0, ROOT)
 
 from browser_slots import WEBGL_ARGS
-GL_ARGS = WEBGL_ARGS
-PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
-READY_MS = 300_000
-STAND_MS = 240_000
 SHOTS = os.environ.get(
     "ZIMI_SITE_SHOTS", ""
 )  # a folder to keep the screenshots in (else they are not saved)
 DEG_TOL = 2e-3  # about 60 m on the Moon: the flags and parked rovers stand tens of metres from the lander
 MIN_M_PER_DEG = 29000  # a degree of the Moon, the smallest body a site is on (Mars: 59,000): the offsets of parts, in degrees
-SITE_JSON = os.path.join(ROOT, "zimi", "static", "earth", "sites-v1.json")
 LM_JSON = os.path.join(ROOT, "zimi", "static", "earth", "landmarks-v1.json")
 
 
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    import zimi.renderer as renderer
-
-    if not renderer.browser_available():
-        pytest.skip("playwright + chromium are not usable here")
-    from http.server import ThreadingHTTPServer
-
-    import zimi.server as srv
-    from zimi.http import ZimHandler
-
-    tmp = tmp_path_factory.mktemp("sites")
-    (tmp / "zims").mkdir()
-    (tmp / "data").mkdir()
-    old = (srv.ZIM_DIR, srv.ZIMI_DATA_DIR)
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = str(tmp / "zims"), str(tmp / "data")
-    srv.load_cache(force=True)
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % httpd.server_address[1]
-    httpd.shutdown()
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = old
 
 
-@pytest.fixture(scope="module")
-def page(served):
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as pw:
-        br = pw.chromium.launch(args=GL_ARGS)
-        ctx = br.new_context(
-            viewport={"width": 390, "height": 844},
-            device_scale_factor=1,
-            has_touch=True,
-            is_mobile=True,
-            service_workers="block",
-        )
-        ctx.add_init_script(
-            "try { localStorage.setItem('zimi_almanac_place', %r); sessionStorage.setItem('zimi_almanac_location', %r); } catch (e) {}"
-            % (PLACE, PLACE)
-        )
-        pg = ctx.new_page()
-        errors = []
-        pg.on("pageerror", lambda e: errors.append(str(e)))
-        pg.goto(served + "/#almanac", wait_until="load")
-        pg.wait_for_function(
-            "() => typeof openAlmanacEarth === 'function' && typeof _aeLoadThree === 'function'",
-            timeout=240_000,
-        )
-        pg.evaluate("(t) => openAlmanacEarth({ target: t })", "moon")
-        pg.wait_for_function(
-            "() => typeof _aeReady === 'function' && _aeReady() && _aeIsOpen",
-            timeout=READY_MS,
-            polling=200,
-        )
-        pg.evaluate("() => _aeLmLoad()")
-        pg.wait_for_function("() => !!_aeLm", timeout=60_000)
-        pg.errors = errors
-        yield pg
-        br.close()
 
 
 def _shot(pg, name):
@@ -101,29 +42,6 @@ def _shot(pg, name):
         pg.screenshot(path=os.path.join(SHOTS, name + ".png"))
 
 
-def _visit(pg, body, name, drive=False, at=None):
-    """Leave any site, go to the body (at the instant `at`, else now), press the card's button for `name` and wait until it
-    stands on the ground."""
-    pg.evaluate("() => { if (typeof _aeSiteLeave === 'function') _aeSiteLeave(true); }")
-    pg.evaluate("(ms) => { if (ms === null) _aeNow(); else _aeGoTo(ms); }", at)
-    pg.evaluate("(b) => _aePreset(b)", body)
-    pg.wait_for_function("() => !_ae.fly", timeout=300_000, polling=250)   # a flight is real seconds at a few frames a second on software GL
-    pg.evaluate(
-        "([b, n]) => _aeLmOpen(b, _aeLm[b].filter(r => r[0] === n)[0])", [body, name]
-    )
-    pg.wait_for_function(
-        "() => !!document.getElementById('as-visit')", timeout=120_000, polling=250
-    )
-    pg.evaluate(
-        "(id) => document.getElementById(id).click()",
-        "as-drive" if drive else "as-visit",
-    )
-    pg.wait_for_function(
-        "() => { var s = _aeSiteState(); return s && s.phase === 'stand' && s.ready; }",
-        timeout=STAND_MS,
-        polling=500,
-    )
-    return pg.evaluate("() => _aeSiteState()")
 
 
 def _landmark(body, name):
@@ -131,9 +49,6 @@ def _landmark(body, name):
         return [r for r in json.load(fh)[body] if r[0] == name][0]
 
 
-def _site(name):
-    with open(SITE_JSON, encoding="utf-8") as fh:
-        return [s for s in json.load(fh)["sites"] if s["name"] == name][0]
 
 
 def _close(a, b):
@@ -223,7 +138,10 @@ def test_the_ground_is_lit_by_the_suns_real_direction(page):
 
 
 def test_a_site_in_the_dark_opens_at_its_landing(page):
-    # A dark time at Apollo 12's site (the Sun under the horizon there), as the page itself reckons it.
+    # A dark time at Apollo 12's site (the Sun under the horizon there), as the page itself reckons it. The reckoning is in
+    # the sites' own file, loaded on first use: run alone (or first on its worker) nothing has loaded it yet.
+    page.evaluate("() => _aeSitesLoad()")
+    page.wait_for_function("() => typeof _aeLmSunAt === 'function'", timeout=60_000, polling=250)
     dark = page.evaluate(
         """() => { var row = _aeLm.moon.filter(r => r[0] === 'Apollo 12')[0], t0 = Date.UTC(2026, 0, 1);
           for (var h = 0; h < 24 * 30; h += 6) if (_aeLmSunAt(row, t0 + h * 3600000) < -0.3) return t0 + h * 3600000;
@@ -500,15 +418,15 @@ def test_a_visit_opens_on_the_whole_scene_and_the_view_can_walk_pan_and_come_bac
     assert page.evaluate("() => { var b = document.querySelectorAll('#as-strip .as-item')[2]; b.click(); return _ae.site.tapped === _asPartNameKey(b._part.model) && b._part === _ae.site.tappedPart; }"), "a tap on the strip goes to the part"
     page.wait_for_timeout(300)
     assert page.evaluate("() => !document.getElementById('as-whole').hidden"), "away from the arrival view the Whole site button is there ('missing that now?')"
-    page.evaluate("() => _asWholeSite(_ae.site)")
-    page.wait_for_function("() => !_ae.site.distTo", timeout=10_000, polling=100)   # (the view eases back to the whole site: a tap is judged on the picture as it stands)
+    page.evaluate("() => { _ae.site.distTo = 400; _ae.site.camera.el = 1.3; _aeKick(); }")
+    page.wait_for_function("() => !_ae.site.distTo", timeout=90_000, polling=100)   # (the view eases back to the whole site: a tap is judged on the picture as it stands; the ease takes at most 50 ms a frame, about twenty frames)
     page.wait_for_timeout(300)
     home = page.evaluate("() => ({ xy: _ae.site.home.xy, d: _ae.site.home.dist })")
     assert page.evaluate("() => _ae.site.camera.el") > 0.4, "from a three-quarter height"
     lrrr = _screen_of(page, "lrrr-11")
     got = page.evaluate("([x, y]) => { _asTapPart(_ae.site, x, y + 40); return _ae.site.tapped; }", [lrrr["x"], lrrr["y"]])
     assert got is not None, "a tap 40 px off a part is still for it"
-    page.evaluate("() => _asWholeSite(_ae.site)")
+    page.evaluate("() => { _ae.site.distTo = 400; _ae.site.camera.el = 1.3; _aeKick(); }")
     walked = page.evaluate(
         "() => { var st = _ae.site, g = _asGroundPick(st, _ae.w * 0.8, _ae.h * 0.75); _asTapPart(st, _ae.w * 0.8, _ae.h * 0.75); return { g: g, f: st.focusXY, t: st.tapped, goto: !!(st.eye && st.eye.goto), eye: _aeHostEyeOn(st) }; }"
     )
@@ -525,16 +443,19 @@ def test_a_visit_opens_on_the_whole_scene_and_the_view_can_walk_pan_and_come_bac
 
 
 def test_the_apollo_17_rover_is_marked_and_the_liftoff_runs(page):
-    """The rover is 140 m off: it wears a marker to tap. Watching the liftoff lifts the ascent stage on its own engine's figures and
+    """The rover is 140 m off: it is in the strip to tap, and what is a speck from high over the site wears a marker. Watching the liftoff lifts the ascent stage on its own engine's figures and
     ends with the stage gone and the clock after the liftoff."""
     site = _site("Apollo 17")
     _visit(page, "moon", "Apollo 17", at=site["ms"] + 3 * 3600 * 1000)
+    page.evaluate("() => { _ae.site.distTo = 400; _ae.site.camera.el = 1.3; _aeKick(); }")
     page.wait_for_timeout(2500)
     dots = page.evaluate(
         "() => Array.from(document.querySelectorAll('#as-dots i')).filter(i => i.style.display !== 'none' && i._part).map(i => String(i._part.model))"
     )
     where = page.evaluate("() => { var st = _ae.site, p = st.siteParts.map(sp => sp.body || sp).filter(q => /lrv/.test(q.model))[0]; return p && { vis: p.holder.visible, s: _asPartScreen(st, p), size: p.size, w: _ae.w, h: _ae.h }; }")
-    assert any(m.startswith("lrv") for m in dots), "the rover has a marker (%s; %s)" % (dots, where)
+    strip = page.evaluate("() => Array.from(document.querySelectorAll('#as-strip .as-item')).map(i => String((i._part || {}).model))")
+    assert dots, "a speck in the picture wears a marker (%s)" % where
+    assert any(m.startswith("lrv") for m in strip), "the rover, in the picture or off it, is in the strip to tap (%s)" % strip
     row = page.evaluate("() => { var r = _asAscentFlight(1.62); return [r[100], r[300], r[700]]; }")
     assert 8 < row[0][2] < 120 and row[1][2] > row[0][2] and row[2][1] > row[1][1] > 0, "vertical rise, then forward: %s" % row
     page.evaluate("() => _asAscentStart(_ae.site)")
@@ -554,7 +475,7 @@ def test_cone_crater_is_on_the_horizon_from_the_apollo_14_lander(page):
     page.wait_for_timeout(2000)
     cone = [r for r in site["relief"] if r["n"] == "Cone Crater"][0]
     items = page.evaluate("() => Array.from(document.querySelectorAll('#as-strip .as-item')).map(b => b.textContent)")
-    assert any(t.startswith("Cone") and "km" in t for t in items), items
+    assert any(t.startswith("Cone") and ("km" in t or "mi" in t) for t in items)   # (in the person's own units), items
     page.evaluate("([x, y]) => { var st = _ae.site, p0 = st.pose; _asLookToward(st, x, y); window.__pose0 = p0; }", [cone["x"], cone["y"]])
     page.wait_for_function("() => _ae.site.pose !== window.__pose0", timeout=120_000, polling=250)   # a frame after the turn
     sc = page.evaluate(
@@ -697,14 +618,29 @@ def test_space_from_a_visit_is_one_move_out_to_the_whole_body_with_the_site_in_t
     page.wait_for_function("() => !_ae.fly", timeout=300_000, polling=250)
     page.evaluate("() => { _ae.dist *= 0.7; _ae.dirty = true; _aeKick(); }")   # a zoom of the person's own before going in
     _visit(page, "moon", "Apollo 15")
+    # The move is a function of the clock, not of the frame count: a frame that comes late (seconds on a loaded runner with software GL) lands further
+    # along it, and one that comes after its end lands on the end. So that "no frame jumps" is about the move and not about the runner, the page's
+    # clock is the frame's for the length of the move (the performance clock the move runs on and the date clock the Moon moves on): one 60th of a
+    # second a frame, however long the frame took. The frames' own timestamps too: the page's clock steps the date by them (_almClockFrame), and by
+    # the real ones it ran a second a frame on a slow runner, sixty times the frames' clock, so the hand-over came over two minutes of the Moon later.
+    page.evaluate(
+        """() => { var RealDate = Date, t = performance.now(), d = RealDate.now(), t0 = t, at = function () { return d + (t - t0); }, raf = window.requestAnimationFrame;
+          window.__realNow = performance.now; window.__realDate = RealDate; window.__realRaf = raf;
+          performance.now = function () { return t; };
+          window.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(at()); } static now() { return at(); } };
+          window.requestAnimationFrame = function (cb) { return raf.call(window, function () { cb(t); }); };
+          (function tick() { t += 1000 / 60; if (performance.now !== window.__realNow) raf.call(window, tick); })(); }"""
+    )
     page.evaluate(REC)
     page.evaluate("() => _aeRimPress('ae-rim')")
-    page.wait_for_function("() => !_ae.site", timeout=120_000, polling=100)
-    page.wait_for_timeout(600)
-    page.evaluate("() => { window.__xs = true; }")
+    page.wait_for_function("() => !_ae.site", timeout=300_000, polling=100)
+    page.evaluate("() => { window.__rest = performance.now(); }")
+    page.wait_for_function("() => performance.now() - window.__rest >= 600", timeout=120_000, polling=100)   # (600 ms of the frames' clock, still at rest)
+    page.evaluate("() => { window.__xs = true; performance.now = window.__realNow; window.Date = window.__realDate; window.requestAnimationFrame = window.__realRaf; }")
     f = page.evaluate("() => window.__x")
     h = [x[1] for x in f]
-    assert all(b >= a - 1e-9 for a, b in zip(h, h[1:])), "the height over the Moon only rises on the way out, and nothing moves after"
+    # (the last frame of the move and the rest it settles on agree to a tenth of a millimetre per metre of height: below that the Moon's own motion shows, not a move)
+    assert all(b >= a - 1e-4 for a, b in zip(h, h[1:])), ("the height over the Moon only rises on the way out, and nothing moves after", [(i, round(a, 5), round(b, 5)) for i, (a, b) in enumerate(zip(h, h[1:])) if b < a - 1e-4], len(h))
     assert not any(x[2] for x in f), "no flight of its own after the move"
     k = next(i for i, x in enumerate(f) if not x[0])
     step = math.hypot(*[p - q for p, q in zip(f[k - 1][3], f[k][3])]) / max(1e-9, f[k - 1][1] - 0.2727)
@@ -780,10 +716,10 @@ def test_the_launch_button_clears_the_strip_and_the_strips_names_fit(page):
     assert got["gap"] >= 0, got
     assert got["tower"] and "tower" in got["tower"].lower(), got
     assert got["tower"] and all(n for n in got["lines"]), got
-    # The strip is pictures; the chosen thing's whole name is on the line over it, inside the screen, and above the launch button.
+    # The strip is pictures; the chosen thing's whole name is the info corner's last line, inside the screen, above the strip and clear of the launch button.
     full = page.evaluate(
         """() => { var it = Array.from(document.querySelectorAll('#as-strip .as-item')).filter(i => /tower/i.test(i.getAttribute('aria-label')))[0];
-          it.click(); var n = document.getElementById('as-name'), r = n.getBoundingClientRect(), b = document.getElementById('as-launch').getBoundingClientRect(), s = document.getElementById('as-strip').getBoundingClientRect();
+          it.click(); var n = Array.from(document.getElementById('ah-info').children).filter(c => c.textContent).pop(), r = n.getBoundingClientRect(), b = document.getElementById('as-launch').getBoundingClientRect(), s = document.getElementById('as-strip').getBoundingClientRect();
           return { label: it.getAttribute('aria-label'), said: n.textContent, shown: getComputedStyle(n).display !== 'none', inside: r.left >= 0 && r.right <= innerWidth,
             above: r.bottom <= s.top + 1, clear: r.top >= b.bottom - 1 || r.right < b.left || r.left > b.right, nameBox: Math.round(it.querySelector('b').getBoundingClientRect().width) }; }"""
     )

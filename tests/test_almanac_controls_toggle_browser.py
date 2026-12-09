@@ -17,8 +17,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from test_almanac_go_sheet_browser import PORTRAIT, _open  # noqa: E402
-from test_almanac_places_browser import GL_ARGS, library  # noqa: E402,F401
+from tests.kit_almanac_go_sheet_browser import PORTRAIT, _open  # noqa: E402
+from tests.kit_almanac_places_browser import GL_ARGS, library  # noqa: E402,F401
 
 EMPTY = (14, 500)  # left of the globe on a phone: nothing there
 GLOBE = (195, 330)

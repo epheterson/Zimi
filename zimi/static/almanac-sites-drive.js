@@ -117,11 +117,6 @@ function _asGoTo(st, t) {
 // trip last about a minute (day and night go by, the lamps come on at night), said on the chip with a progress fill. Any input
 // takes the wheel back where the vehicle has got to; on arrival the drive begins again at the place, with its hardware standing.
 var AS_TRIP_TARGET_S = 60, AS_TRIP_RATES = [10, 60, 300, 3600, 21600, 86400, 604800], AS_TRIP_LOCAL_MAX_M = 15000, AS_TRIP_RESUME_MIN_M = 200, AS_ARRIVE_M = 20;
-function _asGreatCircle(la1, lo1, la2, lo2, R) {
-  var k = Math.PI / 180, p1 = la1 * k, p2 = la2 * k, dl = (lo2 - lo1) * k;
-  var a = Math.sin((p2 - p1) / 2) * Math.sin((p2 - p1) / 2) + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
-  return { d: 2 * R * Math.asin(Math.min(1, Math.sqrt(a))), bearing: Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)) };
-}
 // The place `d` metres from (lat, lon) along `bearing` (radians clockwise from north).
 function _asAlongCircle(lat, lon, bearing, d, R) {
   var k = Math.PI / 180, p1 = lat * k, l1 = lon * k, g = d / R;
@@ -132,7 +127,7 @@ function _asAlongCircle(lat, lon, bearing, d, R) {
 function _asTripStart(st, t) {
   var b = _asBody(st.body);
   if (!b) return { ok: false, reason: 'target' };
-  var here = _asLatLon(st, b, _aeXyz(st.rover)), gc = _asGreatCircle(here.lat, here.lon, t.lat, t.lon, st.radiusM);
+  var here = _asLatLon(st, b, _aeXyz(st.rover)), gc = _aeGreatCircle(here.lat, here.lon, t.lat, t.lon, st.radiusM);
   if (gc.d < AS_AUTO_REACH_M) return { ok: false, reason: 'target' };
   st.auto = { x: st.rover.x, y: st.rover.y, go: true, name: t.name || '', trip: { lat: t.lat, lon: t.lon, from: here, total: gc.d, left: gc.d, bearing: gc.bearing, mult: 1 } };
   if (st.autoMark) st.autoMark.visible = false;
@@ -211,7 +206,7 @@ function _asAutoMarkBuild(st) {
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-hw, 0, 0, hw, 0, 0, hw, 0, H, -hw, 0, H, 0, -hw, 0, 0, hw, 0, 0, hw, H, 0, -hw, H]), 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1]), 2));
   geo.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]), 1));
-  var mat = new THREE.ShaderMaterial({ vertexShader: AS_LAMP_VERT, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: AE_THREE_ADDITIVE_BLENDING,
+  var mat = new THREE.ShaderMaterial({ vertexShader: AS_LAMP_VERT, transparent: true, depthWrite: false, side: AE_THREE_DOUBLE_SIDE, blending: AE_THREE_ADDITIVE_BLENDING,
     fragmentShader: 'varying vec2 vUv; void main() { float a = (1.0 - vUv.y) * (1.0 - abs(vUv.x - 0.5) * 2.0) * 0.8; gl_FragColor = vec4(vec3(1.0, 0.7, 0.2) * a, 1.0); }' });
   st.autoMark = new THREE.Mesh(geo, mat); st.autoMark.frustumCulled = false;
   st.group.add(st.autoMark);
@@ -398,6 +393,10 @@ function _asRoverStep(st, dt) {
   _asBump(st, r, dt);
   var gnd = _asWheelsGround(st, r.hubs, r.x, r.y, r.hdg), ease = 1 - Math.exp(-10 * dt), g = st.info.g;   // (k stays the motion's scale: the wheels, the odometer and the reported speed use it)
   r.pitch += (_aeClamp(gnd.pitch, -AS_TILT_MAX, AS_TILT_MAX) - r.pitch) * ease; r.roll += (_aeClamp(gnd.roll, -AS_TILT_MAX, AS_TILT_MAX) - r.roll) * ease;
+  if (!r.airborne) {   // the body's tilt is brought to the ground's when the suspension alone cannot span the difference (a long step, a steep face)
+    var span = _asRideSpan(r.pitch, r.roll, r.hubs, gnd.hs, AS_WHEEL_TRAVEL_R * r.rm.radius);
+    if (span[0] > span[1]) { r.pitch = _aeClamp(gnd.pitch, -AS_TILT_MAX, AS_TILT_MAX); r.roll = _aeClamp(gnd.roll, -AS_TILT_MAX, AS_TILT_MAX); }
+  }
   // Space (or a tap on it): a wheelie, the nose comes up and the vehicle lurches forward a little, then settles.
   var now = performance.now();
   if (st.input.wheelie && !(r.wheelie && now - r.wheelie < AS_WHEELIE_MS)) r.wheelie = now;
@@ -414,7 +413,10 @@ function _asRoverStep(st, dt) {
       if (hit > AS_BOUNCE_MIN_MS) { _asDustBurst(st, 14, Math.min(1.5, hit * 0.3)); r.vz = hit * AS_BOUNCE_KEEP; }   // it bounces, lower each time
       else { r.vz = 0; r.airborne = false; }
     }
-  } else r.z += (gnd.mean - r.z) * (1 - Math.exp(-14 * dt));
+  } else {
+    r.z += (gnd.mean - r.z) * (1 - Math.exp(-14 * dt));
+    if (!wo) r.z = _asRideZ(r.z, r.pitch, r.roll, r.hubs, gnd.hs, AS_WHEEL_TRAVEL_R * r.rm.radius);   // the suspension's stops: never behind the ground by more than a wheel's travel
+  }
   r.spin += r.v * dt * k / r.rm.radius;
   r.mean = gnd.mean; r.wheelGround = gnd.hs;
   _asRoverPlace(st, r, r.x, r.y, r.hdg, r.z + AS_WHEELIE_LIFT_M * wo, r.pitch + AS_WHEELIE_PITCH * wo, r.roll, r.spin, gnd, r.airborne || wo > 0.15);   // (the wheels hang from the body at the top of a wheelie)
@@ -428,13 +430,14 @@ function _asRoverStep(st, dt) {
   if (st.auto) { if (st.auto.trip && st.auto.go) _asTripStep(st, dt); if (st.auto) _asAutoShow(st); }
 }
 // The speed, a number and its unit, in the time chip (the vehicle's own; the rate it is run at beside it).
+var AS_SPEED_REST = 0.005;   // under this a vehicle reads as standing: "0 mph", no decimals
 function _asSpeedShow(st) {
   var now = performance.now();
   if (now - (st.speedAt || 0) < AS_SPEED_SHOW_MS) return;
   st.speedAt = now;
   // The vehicle's own (true) speed, and the time it is run at when that is not 1: "0.15 km/h · ×100".
   var mi = _aeImperial(), k = _asTimeScale(st, !!(st.input.sx || st.input.sy || st.input.keys.f || st.input.keys.b)), v = Math.abs(st.rover.v) * (mi ? AS_MPH_PER_MS : AS_KMH_PER_MS);
-  _aeHudRead(_orrNum(v, mi ? 'mile-per-hour' : 'kilometer-per-hour', v < 10 ? 2 : 0) + (k > 1 ? ' \u00b7 \u00d7' + _orrNum(k, null, 0) : ''));
+  _aeHudRead(_orrNum(v, mi ? 'mile-per-hour' : 'kilometer-per-hour', v < AS_SPEED_REST ? 0 : v < 10 ? 2 : 0) + (k > 1 ? ' \u00b7 \u00d7' + _orrNum(k, null, 0) : ''));
 }
 // Tread marks: under each side's wheels a ribbon of points one every AS_TREAD_STEP_M (the path the wheels really took, curves included), each side a
 // ring of AS_TREAD_RING points whose oldest are forgotten. A tyre's mark is a slight darkening with chevron lugs across it, broken up like pressed dust,
@@ -534,4 +537,93 @@ function _aeSiteAdvance(seconds) {
   if (!st || !st.rover) return;
   for (var t = 0; t < seconds && _ae.site === st; t += 1 / 60) _asRoverStep(st, 1 / 60);   // (a visit replaced along the way is not stepped on)
   _aeRedraw();
+}
+
+// ── Directions: the way and the distance to a landmark or another landing on this body ──
+// Picked from the body's own landmark rows (almanac-earth.js _aeLm), worked out from where the vehicle or the walker stands with the
+// great circle (_aeGreatCircle), shown as an arrow turned from the way the vehicle or the head faces. Nothing is fetched.
+var AS_DIR_LANDINGS = 80, AS_DIR_FEATURES = 8, AS_DIR_SHOWN = 8, AS_DIR_HERE_M = 30;   // (the list opens on the nearest AS_DIR_SHOWN; "More places" shows the rest)
+// Where this visit's person is and which way they face (radians clockwise from north), or null off the ground.
+function _asDirHere(st) {
+  var b = _asBody(st.body), foot = !st.drive && st.eye && st.eye.on, p = foot ? { x: st.eye.x, y: st.eye.y, z: 0 } : st.rover;
+  if (!b || !p || !st.fr) return null;
+  var ll = _asLatLon(st, b, _aeXyz(p));
+  return { lat: ll.lat, lon: ll.lon, hdg: foot ? st.eye.yaw : -st.rover.hdg };
+}
+// The places to point at, nearest first, landings and other named places together: what can be reached on foot comes before a landing a continent away.
+function _asDirRows(st, here) {
+  var rows = (typeof _aeLm !== 'undefined' && _aeLm && _aeLm[st.body]) || [], land = [], other = [];
+  rows.forEach(function (r) {
+    if (!Array.isArray(r) || !isFinite(r[1]) || !isFinite(r[2]) || !r[0]) return;
+    var gc = _aeGreatCircle(here.lat, here.lon, r[1], r[2], st.radiusM);
+    if (gc.d < AS_DIR_HERE_M) return;
+    (r[3] === 'landing' || r[3] === 'launch' ? land : other).push({ name: r[0], lat: r[1], lon: r[2], d: gc.d });
+  });
+  var near = function (a, b) { return a.d - b.d; };
+  return land.sort(near).slice(0, AS_DIR_LANDINGS).concat(other.sort(near).slice(0, AS_DIR_FEATURES)).sort(near);
+}
+function _asDirBuild() {
+  var hud = _aeById('as-hud');
+  if (!hud || _aeById('as-dirpill')) return;
+  var pill = _asPill('as-dirpill', function () { if (_ae.site) _asDirOpen(_ae.site); }), list = document.createElement('div');
+  list.id = 'as-dirlist'; list.className = 'as-dirlist'; list.setAttribute('role', 'menu'); list.hidden = true;
+  list.setAttribute('aria-label', _aeT('alm_dir'));
+  hud.appendChild(list);
+  document.addEventListener('pointerdown', function (e) { if (!list.hidden && !list.contains(e.target) && !pill.contains(e.target) && !(e.target.closest && e.target.closest('#as-dirbtn,[data-as-go="dir"]'))) list.hidden = true; }, true);
+  document.addEventListener('keydown', function (e) { if (!list.hidden && e.key === 'Escape') { e.stopImmediatePropagation(); list.hidden = true; } }, true);
+}
+// The list stands over its own button: its end edge on the button's, its foot a step above it, as tall as the room up to the top band allows.
+var AS_DIR_GAP_PX = 8, AS_DIR_EDGE_PX = 12;
+function _asDirPlace(list) {
+  var btn = _aeById('as-dirbtn'), b = btn && btn.getBoundingClientRect(), hud = list.parentNode.getBoundingClientRect();
+  if (!b || !b.width) { list.removeAttribute('style'); return; }   // (opened from somewhere else: the stylesheet's place, under the buttons' row)
+  list.removeAttribute('style');
+  var top = list.offsetTop - AS_DIR_BELOW_PX, cap = parseFloat(getComputedStyle(list).maxHeight), w = list.offsetWidth, rtl = getComputedStyle(list).direction === 'rtl';
+  list.style.cssText = 'transform:none;inset-inline-start:auto;top:auto;left:' + _aeClamp((rtl ? b.left : b.right - w) - hud.left, AS_DIR_EDGE_PX, hud.width - w - AS_DIR_EDGE_PX) + 'px;bottom:' + (hud.bottom - b.top + AS_DIR_GAP_PX) + 'px;max-height:' + Math.min(cap, b.top - hud.top - top - AS_DIR_GAP_PX) + 'px';
+}
+function _asDirOpen(st) {
+  _asDirBuild();
+  var list = _aeById('as-dirlist'), here = _asDirHere(st);
+  if (!list) return;
+  if (!list.hidden) { list.hidden = true; return; }
+  var rows = here ? _asDirRows(st, here) : [], all = false;
+  var item = function (i, name, text) { return '<button type="button" role="menuitem" data-dir="' + i + '"><span>' + _almEsc(name) + '</span><span class="as-dirdist">' + _almEsc(text) + '</span></button>'; };
+  var paint = function () {
+    var shown = all ? rows : rows.slice(0, AS_DIR_SHOWN);
+    list.innerHTML = (st.dir ? '<button type="button" role="menuitem" data-dir="-1"><span>' + _almEsc(_aeT('alm_dir_stop')) + '</span></button>' : '') +
+      (rows.length ? shown.map(function (r, i) { return item(i, r.name, _aeStHeightText(r.d)); }).join('') : '<div class="as-dirnone">' + _almEsc(_aeT('alm_dir_none')) + '</div>') +
+      (shown.length < rows.length ? '<button type="button" role="menuitem" id="as-dirmore"><span>' + _almEsc(_aeT('alm_dir_more')) + '</span></button>' : '');
+  };
+  paint();
+  list.onclick = function (e) {
+    if (e.target.closest && e.target.closest('#as-dirmore')) { all = true; paint(); var f = list.querySelector('button[data-dir]'); if (f) f.focus(); return; }
+    var b = e.target.closest && e.target.closest('button[data-dir]');
+    if (!b) return;
+    var n = +b.getAttribute('data-dir');
+    list.hidden = true;
+    if (n < 0) { _asDirSet(st, null); return; }
+    _asDirSet(st, rows[n]);
+  };
+  list.hidden = false;
+  _asDirPlace(list);
+  _asMenuFocus(list, list.querySelector('button'));
+}
+function _asDirSet(st, t) {
+  st.dir = t ? { name: t.name, lat: t.lat, lon: t.lon } : null;
+  st.dirAt = 0;
+  _asDirTick(st);
+  _aeRedraw();
+}
+// The arrow and the distance, every so often (a few times a second: the text changes slowly).
+function _asDirTick(st) {
+  var pill = _aeById('as-dirpill');
+  if (!pill) return;
+  if (!st.dir) { pill.hidden = true; return; }
+  var now = performance.now();
+  if (st.dirAt && now - st.dirAt < AS_PILL_TICK_MS) return;
+  st.dirAt = now;
+  var here = _asDirHere(st);
+  if (!here) { pill.hidden = true; return; }
+  var gc = _aeGreatCircle(here.lat, here.lon, st.dir.lat, st.dir.lon, st.radiusM), rel = _asPillPaint(pill, gc.bearing - here.hdg, st.dir.name, gc.d);
+  st.dirNow = { bearing: gc.bearing, d: gc.d, rel: rel };
 }

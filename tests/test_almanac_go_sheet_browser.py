@@ -14,16 +14,17 @@ layout change is named at HIT_WAITING).
 Run: pytest tests/test_almanac_go_sheet_browser.py -v
 """
 
+from tests.kit_almanac_go_sheet_browser import HERE, LANDSCAPE, PORTRAIT, _open  # noqa: E402,F401
+
 import os
 import sys
 
 import pytest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from test_almanac_places_browser import (  # noqa: E402,F401  (library is a fixture)
+from tests.kit_almanac_places_browser import (  # noqa: E402,F401  (library is a fixture)
     GL_ARGS,
     PLACE,
     READY_MS,
@@ -34,23 +35,9 @@ from test_almanac_places_browser import (  # noqa: E402,F401  (library is a fixt
 
 from hit_area import undersized  # noqa: E402
 
-PORTRAIT = {"width": 390, "height": 844}
-LANDSCAPE = {"width": 844, "height": 390}
 KEYBOARD_PX = {"portrait": 344, "landscape": 170}
 EDGE_PX = 2  # layout rounding
 
-# A visualViewport that follows the window until __kb(px) says a keyboard covers that much of its foot.
-KEYBOARD_STAND_IN = """
-(function () {
-  var t = new EventTarget(), covered = 0, o = { offsetTop: 0, offsetLeft: 0, pageTop: 0, pageLeft: 0, scale: 1 };
-  var f = { addEventListener: t.addEventListener.bind(t), removeEventListener: t.removeEventListener.bind(t), dispatchEvent: t.dispatchEvent.bind(t) };
-  Object.keys(o).forEach(function (k) { Object.defineProperty(f, k, { get: function () { return o[k]; } }); });
-  Object.defineProperty(f, 'width', { get: function () { return innerWidth; } });
-  Object.defineProperty(f, 'height', { get: function () { return innerHeight - covered; } });
-  Object.defineProperty(window, 'visualViewport', { value: f, configurable: true });
-  window.__kb = function (px) { covered = px; t.dispatchEvent(new Event('resize')); };
-})();
-"""
 # Two installed maps: one of Asia, one of Europe and North America (the fixture map's ground), the Asian one last used.
 TWO_MAPS = """() => {
   window._installedMaps = () => [
@@ -62,39 +49,6 @@ TWO_MAPS = """() => {
 }"""
 
 
-def _open(browser, base, view, scheme="light", maps=True, requests=None, lang=None):
-    ctx = browser.new_context(
-        viewport=view,
-        device_scale_factor=2,
-        has_touch=True,
-        is_mobile=True,
-        service_workers="block",
-        color_scheme=scheme,
-    )
-    ctx.add_init_script(KEYBOARD_STAND_IN)
-    if requests is not None:
-        ctx.on("request", lambda r: requests.append(r.url))
-    if lang:
-        ctx.add_init_script('try { localStorage.setItem("zimi_ui_lang", %r); } catch (e) {}' % lang)
-    ctx.add_init_script(
-        "try { localStorage.setItem('zimi_almanac_place', %r); sessionStorage.setItem('zimi_almanac_location', %r); } catch (e) {}"
-        % (PLACE, PLACE)
-    )
-    pg = ctx.new_page()
-    errors = []
-    pg.on("pageerror", lambda e: errors.append(str(e)))
-    pg.goto(base + "/#almanac", wait_until="load")
-    pg.wait_for_function(
-        "() => typeof openAlmanacEarth === 'function' && typeof _aeLoadThree === 'function'",
-        timeout=120_000,
-    )
-    pg.evaluate("openAlmanacEarth({ target: 'earth' })")
-    pg.wait_for_function(
-        "() => typeof _aeReady === 'function' && _aeReady() && _aeIsOpen && !_ae.fly",
-        timeout=READY_MS,
-        polling=200,
-    )
-    return ctx, pg, errors
 
 
 def _boxes(pg):
@@ -205,9 +159,9 @@ def test_in_short_landscape_the_go_to_sheet_shows_five_list_rows_or_two_grid_row
             head = pg.evaluate(
                 "document.querySelector('#ae-go .ae-go-head').getBoundingClientRect().height"
             )
-            assert head <= 64, head
+            assert head <= 96, head   # (two lines: the field and the tabs, then the pills)
             pg.click("[data-ae-gomode=list]")
-            pg.click("[data-ae-pill=landings]")
+            pg.click("[data-ae-pill=moons]")
             geometry = pg.evaluate(
                 """() => ['#ae-go', '.ae-go-head', '.ae-go-body', '#ae-go-groups .ae-go-row'].map(function (q) {
                     var r = document.querySelector(q).getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; })"""
@@ -255,8 +209,8 @@ def test_go_to_search_filters_bodies_by_either_name_and_enter_goes(library):
 
 @pytest.mark.parametrize("view", [PORTRAIT, LANDSCAPE])
 def test_each_pill_brings_its_section_and_lights_and_every_row_is_44px(library, view):
-    """The pills are the one list's sections, as on the Almanac's page: a tap brings that section's heading up under them and
-    lights the pill (Sent is a list of its own); every row is a finger tall."""
+    """The pills are the tab's sections, as on the Almanac's page: a tap brings that section's heading up under them and
+    lights the pill; every row is a finger tall."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
@@ -265,33 +219,24 @@ def test_each_pill_brings_its_section_and_lights_and_every_row_is_44px(library, 
             ctx, pg, errors = _open(br, library, view)
             _sheet_ready(pg)
             pg.wait_for_function("() => !!_aeLm", timeout=60_000)
-            for mode in ("grid", "list"):
-                pg.click("[data-ae-gomode=%s]" % mode)
-                for pill, head in (
-                    ("all", None),
-                    ("planets", "alm_go_planets"),
-                    ("moons", "alm_go_moons"),
-                    ("small", "alm_go_dwarfs"),
-                    ("sent", None),
-                    ("landings", "alm_go_landings"),
-                ):
-                    pg.click("[data-ae-pill=%s]" % pill)
-                    if pill == "sent":
-                        pg.wait_for_selector(".ae-sent-row", state="attached", timeout=60_000)
-                    got = pg.evaluate(
-                        """(head) => { var body = document.querySelector('.ae-go-body'), b = body.getBoundingClientRect(), h = head && document.querySelector('#ae-go-groups h4[data-g="' + head + '"]');
-                        return {
-                        rows: document.querySelectorAll('#ae-go-groups [data-ae-go]').length,
-                        short: Array.from(document.querySelectorAll('#ae-go-groups .ae-go-row')).filter(b => b.getBoundingClientRect().height < 44).length,
-                        top: body.scrollTop, head: h ? Math.round(h.getBoundingClientRect().top - b.top) : null, room: Math.round(b.height),
-                        on: Array.from(document.querySelectorAll('[data-ae-pill].active')).map(p => p.dataset.aePill) }; }""",
-                        head,
-                    )
-                    assert got["on"] == [pill] and got["short"] == 0 and got["rows"], (mode, pill, got)
-                    if pill in ("all", "sent"):
-                        assert got["top"] == 0, (mode, pill, got)
-                    else:
-                        assert got["head"] is not None and 0 <= got["head"] < got["room"] - 44, (mode, pill, got)   # its heading in view, under the pills
+            for tab in ("masses", "missions"):
+                for mode in ("grid", "list"):
+                    pg.click("[data-ae-gomode=%s]" % mode)
+                    pg.click("[data-ae-tab=%s]" % tab)
+                    pg.wait_for_selector("#ae-go-groups h4[data-pill]", state="attached", timeout=60_000)
+                    for pill in pg.evaluate("() => Array.from(document.querySelectorAll('[data-ae-pill]')).map(b => b.dataset.aePill)"):
+                        pg.click("[data-ae-pill=%s]" % pill)
+                        got = pg.evaluate(
+                            """(pill) => { var body = document.querySelector('.ae-go-body'), b = body.getBoundingClientRect(), h = document.querySelector('#ae-go-groups h4[data-pill="' + pill + '"]');
+                            return {
+                            rows: document.querySelectorAll('#ae-go-groups [data-ae-go], #ae-go-groups [data-ae-choose]').length,
+                            short: Array.from(document.querySelectorAll('#ae-go-groups .ae-go-row')).filter(b => b.getBoundingClientRect().height < 44).length,
+                            head: Math.round(h.getBoundingClientRect().top - b.top), room: Math.round(b.height), end: body.scrollTop + body.clientHeight >= body.scrollHeight - 1,
+                            on: Array.from(document.querySelectorAll('[data-ae-pill].active')).map(p => p.dataset.aePill) }; }""",
+                            pill,
+                        )
+                        assert got["on"] == [pill] and got["short"] == 0 and got["rows"], (tab, mode, pill, got)
+                        assert got["head"] >= 0 and (got["end"] or got["head"] < got["room"] - 44), (tab, mode, pill, got)   # its heading in view, under the pills
             assert not errors, errors
             ctx.close()
         finally:
@@ -355,7 +300,7 @@ def test_the_view_toggle_is_remembered_on_the_device(library):
             br.close()
 
 
-def test_the_discs_are_asked_for_when_the_view_draws_them_and_never_on_a_low_level(
+def test_the_discs_are_asked_for_when_the_view_draws_them_and_a_low_level_asks_for_no_more(
     library,
 ):
     from playwright.sync_api import sync_playwright
@@ -379,9 +324,12 @@ def test_the_discs_are_asked_for_when_the_view_draws_them_and_never_on_a_low_lev
             _sheet_ready(pg)
             pg.wait_for_timeout(1500)
             assert len([u for u in low if "go-discs" in u]) == asked, "a low level asked for the sprite again"
-            assert pg.evaluate(
+            assert not pg.evaluate(
                 "document.getElementById('ae-go-groups').classList.contains('ae-go-flat')"
             )
+            assert pg.evaluate(
+                "[...document.querySelectorAll('#ae-go-groups .ae-go-disc')].some(d => getComputedStyle(d).backgroundImage.indexOf('go-discs') > -1)"
+            ), "a low level still draws the worlds from the sprite"
             ctx.close()
         finally:
             br.close()
@@ -475,10 +423,12 @@ def test_the_3d_views_controls_give_a_finger_44px(library):
 
 
 def _sent_ready(pg):
+    """The Missions tab as a list (a row each, with its words)."""
+    pg.evaluate("localStorage.setItem('zimi_go_view', 'list')")
     pg.click("#ae-find")
     pg.wait_for_selector("#ae-go", state="visible")
-    pg.click("[data-ae-pill=sent]")
-    pg.wait_for_selector(".ae-sent-row", state="attached", timeout=60_000)
+    pg.click("[data-ae-tab=missions]")
+    pg.wait_for_selector(".ae-sent-row, .ae-sent-tile", state="attached", timeout=60_000)
 
 
 def test_every_craft_the_sheet_shows_wears_its_model_render_not_a_drawn_icon(library):
@@ -490,18 +440,15 @@ def test_every_craft_the_sheet_shows_wears_its_model_render_not_a_drawn_icon(lib
         br = pw.chromium.launch(args=GL_ARGS)
         try:
             ctx, pg, errors = _open(br, library, PORTRAIT)
-            _sheet_ready(pg)
+            _sent_ready(pg)
             pg.wait_for_function("() => !!_aeSent && !!_aeSent.pics", timeout=60_000)
             pg.evaluate("() => _aeGoRender()")
             got = pg.evaluate(
-                """() => ['iss', 'ms:voyager1', 'ms:apollo11', 'voyager1', 'juno', 'parker'].map(k => {
-                  var row = document.querySelector('#ae-go-groups [data-ae-go="' + k + '"]'), o = _aeGoCraftObj(k), has = o && _aeSent.pics[o.model] !== undefined;
-                  return [k, !!row, !!has, !row ? null : !!row.querySelector('.ae-go-thumb .ae-sent-img'), !row ? null : !!row.querySelector('.ae-go-thumb .ae-go-glyph')]; })"""
+                """() => Array.from(document.querySelectorAll('#ae-go-groups .ae-sent-row')).map(row => [row.dataset.aeGo, !!row.querySelector('.ae-sent-img'), !!row.querySelector('.ae-go-glyph')])"""
             )
-            for k, shown, has, img, glyph in got:
-                if shown and has and k != "ms:apollo11":   # (the Apollo missions wear the rocket mark: the landing site beside has the lander's render)
-                    assert img and not glyph, (k, "a craft with a render shows it, not an icon", got)
-            assert any(g[1] and g[3] for g in got), ("at least one craft row shows a render", got)
+            assert len(got) > 40, got
+            for k, img, glyph in got:
+                assert img and not glyph, (k, "a craft with a render shows it, not an icon")
             assert not errors, errors
             ctx.close()
         finally:
@@ -510,7 +457,7 @@ def test_every_craft_the_sheet_shows_wears_its_model_render_not_a_drawn_icon(lib
 
 def test_a_failed_sent_script_is_asked_for_once_not_by_every_render(library):
     """The sheet's craft rows ask for the Sent script from a render; when it fails the rows keep their glyphs and the script is not
-    asked for again by the render that failure causes."""
+    asked for again by the render that failure causes (the loader's own one retry aside)."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
@@ -521,18 +468,20 @@ def test_a_failed_sent_script_is_asked_for_once_not_by_every_render(library):
             ctx.route("**/almanac-sent.js*", lambda route: route.abort())
             pg.click("#ae-find")
             pg.wait_for_selector("#ae-go", state="visible")
+            pg.click("[data-ae-tab=missions]")   # (the script is the Missions tab's: asked for when it is first shown)
             pg.wait_for_timeout(3000)
             asked = [u for u in seen if "almanac-sent.js" in u]
-            assert len(asked) == 1, asked
+            # The loader asks twice for a file that did not come (one retry after a short wait, for a server that is restarting); what
+            # must not happen is a third, from the render the failure causes.
+            assert len(asked) == 2, asked
             ctx.close()
         finally:
             br.close()
 
 
-def test_the_sent_pill_loads_when_first_opened_and_every_row_is_a_44px_target(library):
-    """Everything sent away from Earth is one pill: its index and script are fetched when the pill is first shown, never with the
-    view or the sheet. Landing sites, probes, the ISS, what ended and what was lost are rows with a picture, a name, a year and
-    where it is now."""
+def test_the_missions_tab_loads_when_first_opened_and_every_row_is_a_44px_target(library):
+    """Everything sent away from Earth is the Missions tab: its index and script are fetched when the tab is first shown, never with the
+    view or the sheet. Landers, probes, the ISS and what ended are rows with a picture, a name, a year and where it is now."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
@@ -543,29 +492,25 @@ def test_the_sent_pill_loads_when_first_opened_and_every_row_is_a_44px_target(li
             _sheet_ready(pg)
             pg.wait_for_timeout(500)
             # (the sheet's craft rows need their model renders, so the index is asked for with it; never with the view alone)
-            pg.click("[data-ae-pill=sent]")
-            pg.wait_for_selector(".ae-sent-row", state="attached", timeout=60_000)
-            assert [u for u in seen if "almanac-sent.js" in u], "the pill's script was not asked for"
-            assert [u for u in seen if "sent-v1.json" in u], "the pill's index was not asked for"
+            pg.click("[data-ae-tab=missions]")
+            pg.wait_for_selector(".ae-sent-row, .ae-sent-tile", state="attached", timeout=60_000)
+            assert [u for u in seen if "almanac-sent.js" in u], "the tab's script was not asked for"
+            assert [u for u in seen if "sent-v1.json" in u], "the tab's index was not asked for"
             pg.wait_for_timeout(800)
-            assert [u for u in seen if "sent-thumbs" in u], "the pill's renders were not asked for"
+            assert [u for u in seen if "sent-thumbs" in u], "the tab's renders were not asked for"
             assert pg.evaluate("document.querySelectorAll('.ae-sent-img').length") >= 40
-            for mode in ("grid", "list"):  # the Sent pill is a list whichever the sheet is set to; the toggle is not shown there
-                pg.evaluate("localStorage.setItem('zimi_go_view', '%s')" % mode)
-                pg.click("[data-ae-pill=planets]")
-                pg.click("[data-ae-pill=sent]")
-                pg.wait_for_selector(".ae-sent-row", state="attached")
-                got = pg.evaluate(
-                    """() => ({
-                      rows: document.querySelectorAll('#ae-go-groups .ae-sent-row').length,
-                      short: Array.from(document.querySelectorAll('#ae-go-groups .ae-go-row')).filter(b => b.getBoundingClientRect().height < 44).length,
-                      pic: Math.round(document.querySelector('.ae-sent-row .ae-sent-img').getBoundingClientRect().width),
-                      row: Math.round(document.querySelector('.ae-sent-row').getBoundingClientRect().height),
-                      seg: (function () { var s = document.querySelector('#ae-go .ae-go-seg'); return s ? getComputedStyle(s).display : 'none'; })(),
-                      cols: document.querySelector('#ae-go-groups').className,
-                      first: document.querySelector('.ae-sent-row').innerText })"""
-                )
-                assert got["rows"] >= 70 and got["short"] == 0 and got["pic"] == 64 and got["row"] == 76 and got["seg"] == "none" and "ae-go-grid" not in got["cols"], (mode, got)
+            pg.click("[data-ae-gomode=list]")
+            pg.wait_for_selector(".ae-sent-row", state="attached")
+            got = pg.evaluate(
+                """() => ({
+                  rows: document.querySelectorAll('#ae-go-groups .ae-sent-row').length,
+                  short: Array.from(document.querySelectorAll('#ae-go-groups .ae-go-row')).filter(b => b.getBoundingClientRect().height < 44).length,
+                  pic: Math.round(document.querySelector('.ae-sent-row .ae-sent-img').getBoundingClientRect().width),
+                  row: Math.round(document.querySelector('.ae-sent-row').getBoundingClientRect().height),
+                  cols: document.querySelector('#ae-go-groups').className,
+                  first: document.querySelector('.ae-sent-row').innerText })"""
+            )
+            assert got["rows"] >= 70 and got["short"] == 0 and got["pic"] == 64 and got["row"] == 76 and "ae-go-grid" not in got["cols"], got
             words = pg.evaluate(
                 "Array.from(document.querySelectorAll('.ae-sent-row')).map(b => b.innerText).join('|')"
             )
@@ -579,6 +524,7 @@ def test_the_sent_pill_loads_when_first_opened_and_every_row_is_a_44px_target(li
             br.close()
 
 
+@pytest.mark.local_gate  # a row picked while driving, flying or standing
 def test_a_standing_row_lands_at_its_site_and_a_lost_row_draws_no_marker(library):
     from playwright.sync_api import sync_playwright
 
@@ -640,6 +586,7 @@ def test_the_search_disc_opens_go_to_from_the_bottom_with_its_own_field(library)
             br.close()
 
 
+@pytest.mark.local_gate  # a row picked while driving, flying or standing
 def test_a_row_is_a_destination_for_a_vehicle_already_driving_on_that_body(library):
     from playwright.sync_api import sync_playwright
 
@@ -687,35 +634,41 @@ def test_the_sent_list_is_sectioned_by_where_it_is_counted_and_searched_by_name_
             _sent_ready(pg)
             pg.wait_for_function("() => !!_aeLm && !!_aeTracks", timeout=60_000)
             heads = pg.evaluate("Array.from(document.querySelectorAll('.ae-sent-h')).map(h => h.querySelector(':scope > span:not(.ae-go-thumb)').innerText.trim().toLowerCase())")
-            want = ["on the moon", "on mars", "on venus", "on titan", "orbiting earth", "orbiting the moon", "orbiting mars", "orbiting jupiter", "out in the solar system", "leaving the sun", "ended", "lost"]
-            assert [h for h in heads if h in want] == [h for h in want if h in heads] and "ended" in heads and "lost" not in heads, heads
+            want = ["earth", "moon", "mercury", "venus", "mars", "ceres", "jupiter", "titan", "out in the solar system", "leaving the sun", "ended"]   # a section per world, from the Sun outward; what no longer works is one Ended
+            assert [h for h in heads if h in want] == [h for h in want if h in heads] and heads[-1] == "ended" and "lost" not in heads and "retired" not in heads, heads
             listed = pg.evaluate("_aeSentListedObjects().length")
             assert 60 < listed < len(objs), (listed, len(objs))   # only what has its model and a place to go to today
-            assert pg.inner_text(".ae-sent-count") == "%d things sent from Earth" % listed
             counts = pg.evaluate("Array.from(document.querySelectorAll('.ae-sent-h b')).map(b => +b.textContent)")
             assert sum(counts) == listed, counts
-            assert pg.evaluate("getComputedStyle(document.querySelector('.ae-sent-h')).position") == "sticky"
             assert pg.evaluate("Math.round(document.querySelector('.ae-sent-h').getBoundingClientRect().height)") == 34
-            # Typed inside the pill: every word must meet the name, the year or the world.
+            # Typed: every word must meet the name, the year or the world.
             pg.fill("#ae-go-q", "mars 1975")
-            pg.wait_for_selector("#ae-go-groups [data-ae-go]")
+            # The list is redrawn from the words typed: wait for the filtered list (Viking among them), not for the first row there is.
+            pg.wait_for_function(
+                "() => { const k = Array.from(document.querySelectorAll('#ae-go-groups [data-ae-go]')).map(b => b.dataset.aeGo); return k.includes('sent:viking-1'); }",
+                timeout=30_000,
+            )
             got = pg.evaluate("Array.from(document.querySelectorAll('#ae-go-groups [data-ae-go]')).map(b => b.dataset.aeGo)")
-            assert "sent:viking-1" in got and "sent:viking-2" in got and all(k.startswith("sent:") for k in got), got
+            assert "sent:viking-1" in got and "sent:viking-2" in got, got
             assert "sent:mars2" not in got and "sent:mars3" not in got, "a craft with no place to go to today is not found"
             assert "sent:mro" not in got
             pg.fill("#ae-go-q", "apollo moon")
+            pg.wait_for_function(
+                "() => { const k = Array.from(document.querySelectorAll('#ae-go-groups [data-ae-go]')).map(b => b.dataset.aeGo); return k.includes('sent:apollo-11') && !k.includes('sent:viking-1'); }",
+                timeout=30_000,
+            )
             got = pg.evaluate("Array.from(document.querySelectorAll('#ae-go-groups [data-ae-go]')).map(b => b.dataset.aeGo)")
             assert "sent:apollo-11" in got and "sent:voyager1" not in got, got
             pg.fill("#ae-go-q", "")
             # An orbiter still working goes to its world and says its place in the orbit is not shown; every row has a model now, so none says its shape is generic.
-            pg.evaluate("_aeGoPick('sent:mro')")
+            pg.evaluate("_aeGoPick('sent:mex')")
             pg.wait_for_function("() => !!_ae.sent && _ae.preset === 'mars'", timeout=30_000)
             card = pg.inner_text("#ae-card")
             assert "Orbiting Mars" in card and "Place in orbit not shown" in card and "Shape is generic" not in card, card
             pg.click("#ae-find")
             pg.wait_for_selector(".ae-sent-row", state="attached")
-            pg.click("[data-ae-go='sent:vega-1']")
-            pg.wait_for_function("() => _ae.lm && _ae.lm.row[0] === 'Vega 1'", timeout=30_000)
+            pg.click("[data-ae-go='sent:venera-13']")   # a lander with a model of its own (one drawn only as its kind is left out of the list)
+            pg.wait_for_function("() => _ae.lm && _ae.lm.row[0] === 'Venera 13'", timeout=30_000)
             assert "Shape is generic" not in pg.inner_text("#ae-card")
             assert not errors, errors
             ctx.close()
@@ -802,12 +755,12 @@ def test_the_sent_sheet_follows_the_red_tokens(library):
             pg.wait_for_function("() => !!_aeLm && !!_aeTracks", timeout=60_000)
             pg.wait_for_selector(".ae-sent-img", state="attached")
             pg.add_style_tag(content="*{transition:none!important}")   # (the pill's colours ease in: measure them settled)
-            pg.wait_for_function("() => document.querySelector('[data-ae-pill=sent]').classList.contains('active')", timeout=30_000)
+            pg.wait_for_function("() => !!document.querySelector('[data-ae-pill].active')", timeout=30_000)
             pg.wait_for_timeout(300)
             got = pg.evaluate(
                 """() => {
                   var c = function (q, p) { var e = document.querySelector(q); return e ? getComputedStyle(e)[p] : null; };   // no row has a silhouette now: every one has a picture
-                  return { pill: c('[data-ae-pill=sent]', 'color'), pillBg: c('[data-ae-pill=sent]', 'backgroundColor'), text: c('.ae-go', 'color'),
+                  return { pill: c('[data-ae-pill].active', 'color'), pillBg: c('[data-ae-pill].active', 'backgroundColor'), text: c('.ae-go', 'color'),
                     sil: c('.ae-sent-sil', 'color'), pic: c('.ae-sent-img', 'filter'), small: c('.ae-sent-text small', 'color'), text2: getComputedStyle(document.documentElement).getPropertyValue('--text2') };
                 }"""
             )
@@ -819,6 +772,7 @@ def test_the_sent_sheet_follows_the_red_tokens(library):
             br.close()
 
 
+@pytest.mark.local_gate  # a row picked while driving, flying or standing
 def test_a_row_is_a_destination_for_the_ship_while_it_flies(library):
     from playwright.sync_api import sync_playwright
 
@@ -850,6 +804,7 @@ def test_a_row_is_a_destination_for_the_ship_while_it_flies(library):
             br.close()
 
 
+@pytest.mark.local_gate  # a row picked while driving, flying or standing
 @pytest.mark.parametrize("key,mode", [("planets", "system"), ("spin", "sbs")])
 def test_the_whole_views_picked_while_flying_leave_the_ship_and_open(library, key, mode):
     # The sheet's Solar system and Side by side tiles did nothing in the UFO: the ship swallowed the pick.
@@ -885,6 +840,7 @@ def test_every_orbiting_and_tracked_row_has_a_finite_place_in_the_view_today_and
                   _aeSent.objects.forEach(function (o) {
                     var w = o.where, key = w.track || (w.iss ? 'iss' : w.body);
                     if (['orbiting', 'tracked', 'leaving'].indexOf(o.state) < 0) return;
+                    if (_aeCtypeOnly(o)) return;   // drawn only as its kind: left out of the list and the scene, so it has no place in the view
                     when.forEach(function (ms, i) {
                       var tr = w.track && _aeTracks.tracks[w.track], jd = ms / MS_PER_DAY + JD_UNIX_EPOCH;
                       if (tr && (jd < tr.jd0 || jd > tr.jd1)) { if (i === 0) bad.push(o.id + ' no table today'); return; }   // past its table: shown as unknown, never guessed
@@ -993,7 +949,7 @@ SHEET_JS = """(sel) => { const e = document.querySelector(sel), s = getComputedS
   e.querySelectorAll('*').forEach(n => { if (n.closest('.pill, .ae-btn, .ae-card-x, .ae-go-x, .alm-dismiss-x')) return; if ([...n.childNodes].some(c => c.nodeType === 3 && c.textContent.trim())) sizes.add(parseFloat(getComputedStyle(n).fontSize)); });
   return { bg: s.backgroundColor, radius: s.borderTopLeftRadius, shadow: s.boxShadow !== 'none', sizes: [...sizes] }; }"""
 CLOSE_JS = """(sel) => { const b = document.querySelector(sel), r = b.getBoundingClientRect(), p = b.parentElement.getBoundingClientRect(); return [r.width, r.height, r.top - p.top, p.right - r.right]; }"""
-SCALE_PX = {11, 13, 15, 17, 20}  # tokens.css: caption, small, body, title, sheet
+SCALE_PX = {11, 12, 13, 15, 17, 20}  # tokens.css: caption (12; 11 where a size is still written out), small, body, title, sheet
 
 
 def test_the_go_sheet_the_cards_and_the_settings_are_one_sheet(library):
@@ -1026,7 +982,7 @@ def test_the_go_sheet_the_cards_and_the_settings_are_one_sheet(library):
             br.close()
 
 
-def test_a_pill_lists_each_name_plain_and_only_a_same_named_pair_says_which(library):
+def test_a_section_lists_each_name_plain_and_only_a_found_row_says_which_tab(library):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
@@ -1035,9 +991,13 @@ def test_a_pill_lists_each_name_plain_and_only_a_same_named_pair_says_which(libr
             ctx, pg, errors = _open(br, library, PORTRAIT)
             _sheet_ready(pg)
             pg.wait_for_function("() => !!_aeLm", timeout=60_000)
-            pg.click("[data-ae-pill=landings]")
-            names = pg.evaluate("() => Array.from(document.querySelectorAll('#ae-go-groups h4[data-g=alm_go_landings] + .ae-go-list .ae-go-row span:not(.ae-go-thumb)')).map(e => e.textContent)")
-            assert names and not any("·" in n for n in names), names
+            pg.click("[data-ae-pill=moons]")
+            names = pg.evaluate("() => Array.from(document.querySelectorAll('#ae-go-groups h4[data-g=alm_go_moons] + .ae-go-list .ae-go-row span:not(.ae-go-thumb)')).map(e => e.textContent)")
+            assert names and not any("·" in n for n in names) and not pg.evaluate("() => !!document.querySelector('#ae-go-groups .ae-go-tag')"), names
+            pg.fill("#ae-go-q", "apollo 11")   # the mission, its landing site and its craft: three rows of one name, each saying where it is
+            pg.wait_for_function("() => document.querySelectorAll('#ae-go-groups .ae-go-tag').length >= 2", timeout=30_000)
+            tags = pg.evaluate("() => Array.from(document.querySelectorAll('#ae-go-groups .ae-go-tag')).map(e => e.textContent)")
+            assert len(set(tags)) >= 2, tags
             assert not errors, errors
             ctx.close()
         finally:

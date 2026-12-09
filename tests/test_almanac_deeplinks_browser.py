@@ -16,6 +16,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
 from browser_slots import WEBGL_ARGS
+
+# Local gate: each mode reached by a drive, a flight or a visit before its address is read.
+pytestmark = pytest.mark.local_gate
 GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
 READY_MS = 300_000
 STAND_MS = 480_000
@@ -152,6 +155,11 @@ def test_a_drive_comes_back_in_the_drivers_seat_where_the_rover_was(browser, ser
         )
         assert want["seat"] is True
         h = _hash_has(pg, ["m=drive", "v=moon", "t="])
+        # The address is written on a timer: on a busy runner the one read after a fixed wait could still be the one from before the seat.
+        # The clock is paused and the rover still, so the page's own address for now is fixed: wait for it to be the one written.
+        pg.wait_for_function("() => location.hash === _almLinkHash()", timeout=WRITE_WAIT_TIMEOUT_MS, polling=200)
+        h = pg.evaluate("() => location.hash")
+        assert h.split("k=")[1].split("&")[0].split(",")[5] == "1", "the seat is in the address: " + h   # (lat,lon,x,y,hdg,seat,dist)
         assert "c=" not in h, "the globe's camera is not part of a drive: " + h
     finally:
         ctx.close()

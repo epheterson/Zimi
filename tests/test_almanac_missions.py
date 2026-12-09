@@ -189,3 +189,20 @@ def test_a_shots_moments_lie_inside_its_phase(missions):
             assert all(p["t"] - 1e-6 <= x["t0"] < x["t1"] <= end + 1e-6 for x in mo), (mid, p["en"])
             assert all(a["t1"] <= b["t0"] for a, b in zip(mo, mo[1:])), (mid, p["en"])
     assert found >= 4
+
+
+def test_a_ground_shot_stands_on_the_vehicle_it_names_for_the_whole_phase(missions):
+    """A site shot (a camera standing on the ground) is anchored where its vehicle's path ends. When that vehicle's path ends
+    inside the phase, the player falls back to another vehicle and the camera jumps to that one's end (Columbia's, at the
+    Earth): the vehicle a ground shot names must exist for the whole phase."""
+    found = 0
+    for mid, m in missions.items():
+        win = {v["id"]: (v["legs"][0]["s"][0][0], v["legs"][-1]["s"][-1][0]) for v in m["vehicles"]}
+        ends = [p["t"] for p in m["phases"][1:]] + [m["end"]]
+        for p, end in zip(m["phases"], ends):
+            if not (p.get("cam") or {}).get("site"):
+                continue
+            found += 1
+            a, b = win[p["follow"]]
+            assert a - 1e-6 <= p["t"] and end <= b + 1e-6, (mid, p["t"], p["follow"], (a, b), end)
+    assert found >= 2

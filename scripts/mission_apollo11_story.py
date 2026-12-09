@@ -135,6 +135,8 @@ def phases():
             {"d": 50, "az": 70, "el": 14, "look": [0, 12, 0]},
             ref="moon",
         ),
+        # after the undocking the stack is two craft: the camera stays with the command module
+        ph(E["undock"], "lunar_orbit", "Lunar orbit", 0.8, 900, "columbia", {"d": 50, "az": 70, "el": 14, "look": [0, 5, 0]}, ref="moon"),
         ph(
             E["pdi"] - 60,
             "descent",
@@ -157,6 +159,10 @@ def phases():
             ref="moon",
             far=False,
         ),
+        # the last fifty seconds from the ground, a camera that stands still while the lander comes down to its feet, and
+        # twenty more on it standing there (Eagle's path ends at touchdown: the lander on the surface is its own vehicle)
+        ph(E["landing"] - 50, "descent", "Powered descent", 0.71, 1.5, "eagle", {"d": 150, "az": 110, "el": 3, "look": [0, 0, 9], "site": True}, ref="moon", far=False),
+        ph(E["landing"], "descent", "Powered descent", 0.29, 1.5, "eagle_surface", {"d": 150, "az": 110, "el": 3, "look": [0, 0, 9], "site": True}, ref="moon", far=False),
         ph(
             E["landing"] + 20,
             "surface",
@@ -168,7 +174,9 @@ def phases():
             ref="moon",
             far=False,
         ),
-        ph(E["liftoff_moon"] - 20, "ascent", "Ascent", 0.9, 1, "eagle_asc", {"d": 30, "az": 70, "el": 12, "look": [0, 0, 1]}, ref="moon", far=False),
+        # the twenty seconds before lift-off the camera stays on the lander on the ground (the ascent stage has no vehicle of its own until it goes)
+        ph(E["liftoff_moon"] - 20, "ascent", "Ascent", 0.9, 1, "eagle_surface", {"d": 30, "az": 70, "el": 12, "look": [0, 0, 1]}, ref="moon", far=False),
+        ph(E["liftoff_moon"], "ascent", "Ascent", 0.9, 1, "eagle_asc", {"d": 30, "az": 70, "el": 12, "look": [0, 0, 1]}, ref="moon", far=False),
         ph(X["insertion_moon"] + 30, "rendezvous", "Rendezvous", 0.9, 150, "eagle_asc", {"d": 60, "az": 80, "el": 14, "look": [0, 0, 0]}, ref="moon"),
         ph(X["dock2"] + 600, "lunar_orbit", "Lunar orbit", 0.7, 900, "columbia", {"d": 50, "az": 70, "el": 14, "look": [0, 5, 0]}, ref="moon"),
         ph(E["tei"] - 400, "tei", "Trans-Earth injection", 0.8, 3, "columbia", {"d": 55, "az": 80, "el": 10, "look": [0, 0, 0]}, ref="moon", far=False),

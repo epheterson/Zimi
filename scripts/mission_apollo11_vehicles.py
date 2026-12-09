@@ -290,7 +290,7 @@ def lunar_and_return(fl, out, V):
     up = thrust_up(rows_m)
     km = np.hstack([t_d[:, None], y_d[:, 0:3] / 1000.0, y_d[:, 3:6] / 1000.0, up])
     leg_eci = eci(lm_rows, 0.03, ref="moon", max_gap=120.0)
-    leg_desc = {"frame": "mcmf", "ref": "moon", "s": pack(thin(km[:, 0:7], 0.003, 20.0), 4, 6), "sd": 150}
+    leg_desc = {"frame": "mcmf", "ref": "moon", "att": "level", "s": pack(thin(km[:, 0:7], 0.003, 20.0), 4, 6), "sd": 150}
     leg_desc["s"] = _with_up(km, leg_desc["s"])
     res.append({"id": "eagle", "on": E["undock"], "off": E["landing"], "legs": [leg_eci, leg_desc],
                 "parts": [part("site-lm"), dict(part("site-lm-ascent"), at=[0.0, 0.0, B.LM_ASC_Z])],

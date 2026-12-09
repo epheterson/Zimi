@@ -12,7 +12,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
+from tests.kit_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
 
 TAP = """(dist) => {
   _ae.fly = null; _ae.hand = null; _ae.preset = null; _ae.target = 'earth'; _ae.dist = dist;

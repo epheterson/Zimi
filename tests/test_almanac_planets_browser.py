@@ -7,6 +7,8 @@ and Solar System Scope credited, and a moon of Jupiter at its true distance from
 Run: pytest tests/test_almanac_planets_browser.py -v
 """
 
+from tests.kit_almanac_planets_browser import ROOT, served  # noqa: E402,F401
+
 import math
 import os
 import sys
@@ -14,12 +16,11 @@ import threading
 
 import pytest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
 READY_MS = 240_000
 WHEN_MS = 1793750400000  # 2026-11-04T00:00:00Z
@@ -31,28 +32,6 @@ HORIZONS = {
 }
 
 
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    import zimi.renderer as renderer
-
-    if not renderer.browser_available():
-        pytest.skip("playwright + chromium are not usable here")
-    from http.server import ThreadingHTTPServer
-
-    import zimi.server as srv
-    from zimi.http import ZimHandler
-
-    tmp = tmp_path_factory.mktemp("pl")
-    (tmp / "zims").mkdir()
-    (tmp / "data").mkdir()
-    old = (srv.ZIM_DIR, srv.ZIMI_DATA_DIR)
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = str(tmp / "zims"), str(tmp / "data")
-    srv.load_cache(force=True)
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % httpd.server_address[1]
-    httpd.shutdown()
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = old
 
 
 def _sep(a, b):
@@ -62,6 +41,7 @@ def _sep(a, b):
     return math.degrees(math.acos(max(-1.0, min(1.0, c))))
 
 
+@pytest.mark.local_gate  # a flight, or the date running
 def test_the_planets_where_the_sky_has_them_and_a_flight_to_saturn(served):
     from playwright.sync_api import sync_playwright
 
@@ -135,12 +115,12 @@ def test_the_planets_where_the_sky_has_them_and_a_flight_to_saturn(served):
                 polling=200,
             )
             assert pg.evaluate("_ae.target") == "sun"
-            assert (
-                pg.evaluate(
-                    "Object.keys(_ae.gl.planets).filter(k => _ae.gl.planets[k].orbit && _ae.gl.planets[k].orbit.visible).length"
-                )
-                == 7
-            )
+            # Every planet's orbit (an unchosen one thin, still there); a dwarf planet's only once it is the one chosen.
+            shown = pg.evaluate(
+                "Object.keys(_ae.gl.planets).filter(k => _ae.gl.planets[k].orbit && _ae.gl.planets[k].orbit.visible && !(_ae.gl.planets[k].b && _ae.gl.planets[k].b.comet)).sort()"
+            )   # (the comets' faint paths are drawn too while their switch is on: almanac-small's own test)
+            assert shown == ["jupiter", "mars", "mercury", "neptune", "saturn", "uranus", "venus"], shown
+            assert pg.evaluate("_ae.gl.earthOrbit.orbit.visible")   # the Earth's own line is kept apart from the others
             # The belt lies between Mars and Jupiter round the Sun: every asteroid's distance from the Sun as drawn
             # within the two planets' (a few of the 18,000 stray inside Mars's: the Hungarias).
             belt = pg.evaluate(
@@ -172,7 +152,7 @@ def test_the_planets_where_the_sky_has_them_and_a_flight_to_saturn(served):
                 """() => _ae.marksDrawn.map(d => { var e = document.getElementById(d.el), b = e && e.querySelector('b');
                 var named = b && getComputedStyle(b).display !== 'none' && d.body === d.lead, nb = named ? b.getBoundingClientRect() : null;
                 var v = _ae.el.getBoundingClientRect();   // the marks' own frame: the view's
-                return { body: d.body, lead: d.lead, box: [d.x - d.r, d.y - d.r, d.x + d.r, d.y + d.r], name: nb ? [nb.left - v.left, nb.top - v.top, nb.right - v.left, nb.bottom - v.top] : null }; })"""
+                return { body: d.body, lead: d.lead, probe: _aeIsProbe(d.body), box: [d.x - d.r, d.y - d.r, d.x + d.r, d.y + d.r], name: nb ? [nb.left - v.left, nb.top - v.top, nb.right - v.left, nb.bottom - v.top] : null }; })"""
             )
             assert pg.evaluate(
                 "Array.from(document.querySelectorAll('#ae-labels .ae-ring')).every(r => getComputedStyle(r).display === 'none')"
@@ -204,10 +184,14 @@ def test_the_planets_where_the_sky_has_them_and_a_flight_to_saturn(served):
             ), radius
             assert "Not to scale" not in pg.evaluate("() => _aeCapNow()")   # the planets page says nothing about its scale: the discs show it
             # Bodies on top of each other are one crowd: a single name with its count, every disc still drawn.
+            # (A probe's dot is exempt against the Sun's disc: Parker's orbit lies inside 0.7 AU, so on this page its dot sits on or at the
+            # edge of the Sun's disc at some dates, and where it stands is the truth the dot shows.)
             for m in marks:
                 for o in marks:
                     if (
                         o is not m
+                        and not (m["probe"] and o["body"] == "sun")
+                        and not (o["probe"] and m["body"] == "sun")
                         and o["lead"] != m["lead"]
                         and m["body"] == m["lead"]
                         and o["body"] == o["lead"]
@@ -231,7 +215,7 @@ def test_the_planets_where_the_sky_has_them_and_a_flight_to_saturn(served):
             # (state: what could hold the foot up when a slow runner finds it high, as one CI run did: the view scrolled, the foot
             # lifted over a keyboard, the view short.)
             assert not low, "foot top %s, rows %s, under it %s, state %s" % (round(foot), under, low, state)
-            # The planets only are named out here: no probe, moon or dwarf planet name, no crowd counts.
+            # The planets are named out here: no probe, moon or dwarf planet name, no crowd counts
             planets = {
                 "mercury",
                 "venus",
@@ -242,7 +226,9 @@ def test_the_planets_where_the_sky_has_them_and_a_flight_to_saturn(served):
                 "uranus",
                 "neptune",
             }
-            assert named <= planets, named
+            # (and the comets, named while their switch is on: almanac-small's own test)
+            comets = set(pg.evaluate("Object.keys(_ae.gl.planets).filter(k => _ae.gl.planets[k].b && _ae.gl.planets[k].b.comet)"))
+            assert named <= planets | comets, named
             assert not pg.evaluate(
                 "Array.from(document.querySelectorAll('#ae-labels .ae-bm b')).some(b => / \\+\\d/.test(b.textContent))"
             )
@@ -345,15 +331,15 @@ def test_go_to_the_minimap_and_the_orrery_s_way_in(served):
             assert row == _strip("jupiter", ["io", "europa", "ganymede", "callisto"]), row
             pg.click("#ae-find")
             pg.wait_for_function(
-                "() => !document.getElementById('ae-go').hidden && document.querySelectorAll('#ae-go [data-ae-go=\"voyager1\"]').length === 1 && document.querySelectorAll('#ae-go [data-ae-go^=\"lm:\"]').length > 20",
+                "() => !document.getElementById('ae-go').hidden && document.querySelectorAll('#ae-go [data-ae-go=\"saturn\"]').length === 1",
                 timeout=60_000,
             )
             groups = pg.evaluate(
                 "Array.from(document.querySelectorAll('#ae-go-groups > h4[data-g]:not(.ae-sent-h)')).length"
             )
             assert (
-                groups == 8
-            ), pg.evaluate("Array.from(document.querySelectorAll('#ae-go-groups > h4[data-g]:not(.ae-sent-h)')).map(h => h.textContent)")  # Earth and Moon, Planets, Missions, Stand at the pad, Moons, Dwarf planets, Spacecraft, Landings
+                groups == 5
+            ), pg.evaluate("Array.from(document.querySelectorAll('#ae-go-groups > h4[data-g]:not(.ae-sent-h)')).map(h => h.textContent)")  # Masses: Earth and Moon, Planets, Moons, Dwarf planets, Comets
             assert pg.evaluate(
                 "Array.from(document.querySelectorAll('#ae-go-groups > .ae-go-list .ae-go-row')).every(r => !!r.querySelector('.ae-go-thumb'))"
             )
@@ -468,6 +454,7 @@ def test_a_probe_in_orbit_is_one_ellipse_and_a_short_trail(served):
             br.close()
 
 
+@pytest.mark.local_gate  # a flight, or the date running
 def test_the_pull_back_to_the_planets_is_two_seconds_and_smooth(served):
     """Out to the whole system takes 1.5 to 2.5 s from anywhere (the Earth, Jupiter, Neptune), the camera's distance on a
     log scale and its turn with no snap (section 8b's bounds), and the asteroid belt is placed over several frames, not
@@ -550,7 +537,8 @@ def test_the_iss_close_up(served):
             )
             assert not far["drawn"], far
             pg.evaluate("_aeShowGo(true)")
-            pg.click("#ae-go [data-ae-go='iss']")
+            pg.click("#ae-go [data-ae-tab=missions]")   # the station is a craft: Missions' row
+            pg.click("#ae-go [data-ae-go='sent:iss']")
             pg.wait_for_function(
                 "() => { _ae.dirty = true; _aeKick(); return !_ae.fly && _ae.target === 'iss' && !!_ae.gl.iss && _ae.gl.iss.root.visible; }",
                 timeout=60_000,
@@ -586,6 +574,8 @@ def test_the_iss_close_up(served):
             br.close()
 
 
+@pytest.mark.local_gate  # a flight, or the date running
+@pytest.mark.satellites  # the station is drawn only while its shipped elements are fresh: a clock near today
 @pytest.mark.parametrize("hour", range(0, 24, 2))
 def test_the_iss_flight_rings_and_a_tap_on_it(served, hour):
     """A flight to the ISS is the fly-between too: a circle on the Earth it leaves and on the station; never a name of
@@ -723,6 +713,7 @@ def test_the_row_is_one_line(served, width, lang):
             br.close()
 
 
+@pytest.mark.local_gate  # a flight, or the date running
 @pytest.mark.parametrize("start", ["earth", "jupiter"])
 def test_every_destination_flies(served, start):
     """Every place in Go to (and the row) takes the camera there: from the Earth and from Jupiter, none is a dead tap
@@ -794,6 +785,8 @@ def test_every_destination_flies(served, start):
             br.close()
 
 
+@pytest.mark.local_gate  # a flight, or the date running
+@pytest.mark.satellites  # the station is a destination, drawn only while its shipped elements are fresh
 def test_every_destination_arrives_with_its_card(served):
     """Every place Go to flies to arrives clean, with its sheet behind the i: its name, its line, and its rows.
     Saturn used to arrive with nothing."""
@@ -835,10 +828,20 @@ def test_every_destination_arrives_with_its_card(served):
                         )
                     except Exception:
                         pass
-                card = pg.evaluate(
+                opened = pg.evaluate(
                     """() => { var b = document.getElementById('ae-info-btn'), shown = !b.hidden && document.getElementById('ae-card').hidden;
                     if (shown) _aeOpenInfo(_ae.arrived);
-                    var c = document.getElementById('ae-info'), out = { shown: shown, name: (c.querySelector('h2') || {}).textContent || '', lines: c.querySelectorAll('.ae-info-row').length };
+                    return shown; }"""
+                )
+                if opened:   # (the sheet's rows are a file fetched with the first one opened)
+                    try:
+                        pg.wait_for_function("() => document.querySelector('#ae-info h2')", timeout=10_000, polling=100)
+                    except Exception:
+                        pass
+                card = pg.evaluate(
+                    """() => { var shown = %s;
+                    var c = document.getElementById('ae-info'), out""" % ("true" if opened else "false")
+                    + """ = { shown: shown, name: (c.querySelector('h2') || {}).textContent || '', lines: c.querySelectorAll('.ae-info-row').length };
                     _aeCloseInfo(false); return out; }"""
                 )
                 want = 2
@@ -850,11 +853,11 @@ def test_every_destination_arrives_with_its_card(served):
                     bare.append((k, card))
             assert not bare, bare
             shade = pg.evaluate(
-                """() => ({ behind: _aeInShadow([-2, 0, 0], [5, 0, 0]), beside: _aeInShadow([0, 2, 0], [5, 0, 0]), front: _aeInShadow([2, 0, 0], [5, 0, 0]) })"""
+                """() => ({ behind: _aeInShadow([-2, 0, 0], [1, 0, 0], 1), beside: _aeInShadow([0, 2, 0], [1, 0, 0], 1), front: _aeInShadow([2, 0, 0], [1, 0, 0], 1) })"""
             )
             assert shade == {"behind": True, "beside": False, "front": False}, shade
             iss = pg.evaluate(
-                """() => { return { dark: _aeInShadow(_ae.issPos, _ae.scene.sun),
+                """() => { return { dark: _aeInShadow(_ae.issPos, _aeNorm(_ae.scene.sun), 1),
                 says: !!_aeArrival('iss', _aeDisplayMs()).note }; }"""
             )
             assert iss["dark"] == iss["says"], iss
@@ -919,7 +922,7 @@ def test_the_row_follows_where_the_view_is(served):
             _row_settles(pg, row, _strip("earth", ["moon"]))  # the planet before the moon
             assert pg.get_attribute("#ae-views [data-ae-view=moon]", "aria-current") == "true"
             go("jupiter")
-            _row_settles(pg, row, _strip("jupiter", ["io", "europa", "ganymede", "callisto"]))
+            _row_settles(pg, row, _strip("jupiter", ["amalthea", "io", "europa", "ganymede", "callisto"]))
             assert pg.evaluate("_aeRowNameNow()") == "Jupiter"
             line = pg.evaluate(
                 """() => { var bs = Array.from(document.querySelectorAll('#ae-views .ae-disc')).filter(b => b.offsetParent).map(b => b.getBoundingClientRect());
@@ -929,7 +932,7 @@ def test_the_row_follows_where_the_view_is(served):
             lit = pg.evaluate("() => { var b = document.querySelector('#ae-views [data-ae-view=jupiter]'), s = document.getElementById('ae-views'), r = b.getBoundingClientRect(), q = s.getBoundingClientRect(); return r.left >= q.left - 1 && r.right <= q.right + 1; }")
             assert lit, "the lit world is kept in view"
             go("io")
-            _row_settles(pg, row, _strip("jupiter", ["io", "europa", "ganymede", "callisto"]))
+            _row_settles(pg, row, _strip("jupiter", ["amalthea", "io", "europa", "ganymede", "callisto"]))
             go("saturn")
             _row_settles(pg, row, _strip("saturn", [m for m in pg.evaluate("() => AE_PLANETS.filter(m => m.parent === 'saturn').sort((a, b) => a.orbit[0] - b.orbit[0]).map(m => m.key)")]))  # nearest first (6c972e9e)
             go("sun")
@@ -1080,6 +1083,8 @@ def test_a_tap_on_the_craft_in_view_opens_its_card(served):
             br.close()
 
 
+@pytest.mark.local_gate  # a flight, or the date running
+@pytest.mark.satellites  # the station is drawn only while its shipped elements are fresh: a clock near today
 def test_the_iss_stays_in_view_at_an_hour_a_second(served):
     """At an hour a second a fortnight passes in minutes: the station keeps its (approximate) dot and can still be
     flown to and followed, instead of going out once its elements age past the dot's days.
@@ -1182,6 +1187,7 @@ def test_no_far_body_is_named_on_the_moon_close_up(served):
             br.close()
 
 
+@pytest.mark.local_gate  # a flight, or the date running
 def test_a_flight_to_a_planet_is_the_fly_between(served):
     """1.15.2's shot for every flight: over the shoulder, a circle on the body it leaves and on the one it goes to, and
     the line of sight and up turning with no snap (the bounds of test_almanac_earth_view.cjs's section 8b).
@@ -1342,6 +1348,7 @@ def test_every_probe_model_is_small_and_knows_where_it_points():
         assert abs(sum(a * b for a, b in zip(aim, across))) < 1e-3, model
 
 
+@pytest.mark.local_gate  # a flight, or the date running
 @pytest.mark.parametrize("key", list(CRAFT))
 def test_a_flight_to_a_probe_ends_on_its_model(served, key):
     """Go to a probe and the flight ends on NASA's model of it, a few of its spans off, its dot gone: Voyager, Pioneer,
@@ -1481,9 +1488,13 @@ def test_the_moon_s_landings_on_the_first_tap(served):
             pg.wait_for_timeout(600)
             assert pg.evaluate(labels) == []
             pg.evaluate("() => _aeShowGo(true, 'alm_go_landings')")
+            pg.wait_for_function(  # (the sheet is the lazy file's: built once that file has come)
+                "() => !!document.querySelector('#ae-go [data-ae-go^=\"sent:\"]')", timeout=30_000, polling=100
+            )
+            pg.wait_for_timeout(1500)   # the tables arrive above the Moon's section: the heading stays where it was put
             seen = pg.evaluate(
-                """() => { var s = document.getElementById('ae-go'), r = s.querySelector('[data-ae-go^="lm:"]');
-                if (!r || s.querySelector('[data-ae-pill="landings"]').getAttribute('aria-pressed') !== 'true') return null;
+                """() => { var s = document.getElementById('ae-go'), r = s.querySelector('#ae-go-groups h4[data-pill="moon"] + * [data-ae-go^="sent:"], #ae-go-groups h4[data-pill="moon"] + [data-ae-go^="sent:"]');
+                if (!r || s.querySelector('[data-ae-pill="moon"]').getAttribute('aria-pressed') !== 'true') return null;
                 var a = s.getBoundingClientRect(), b = r.getBoundingClientRect(); return b.top >= a.top - 1 && b.bottom <= a.bottom + 1; }"""
             )
             assert seen is True, seen
@@ -1595,7 +1606,7 @@ def test_in_the_planets_view_a_tap_on_jupiter_is_jupiter(served):
     "when", ["now", "2026-11-04", "2027-03-15", "2030-07-01", "2034-12-24"]
 )
 def test_all_eight_planets_are_named_in_the_planets_view(served, when):
-    """At Planets scale the eight planets, and only they, are named, whatever the date (today Mercury and Venus are
+    """At Planets scale the eight planets are named (besides them only the comets, while their switch is on), whatever the date (today Mercury and Venus are
     close): no two names overlap, none is across a planet's disc or the Sun, and each name's nearest dot is its own,
     or it stands on a short leader line back to its own dot, which no other body lies on.
     """
@@ -1663,7 +1674,9 @@ def test_all_eight_planets_are_named_in_the_planets_view(served, when):
                   if (a[0] < c[2] && c[0] < a[2] && a[1] < c[3] && c[1] < a[3]) meet.push([boxes[i][0], boxes[j][0]]);
                 }
                 return { named: named, bad: bad, meet: meet }; }""")
-            assert set(got["named"]) == eight, got
+            # The comets are named too while their switch is on (on by default); nothing else is, and every planet is.
+            comets = set(pg.evaluate("Object.keys(_ae.gl.planets).filter(k => _ae.gl.planets[k].b && _ae.gl.planets[k].b.comet)"))
+            assert eight <= set(got["named"]) and set(got["named"]) - eight <= comets, got
             assert got["bad"] == [] and got["meet"] == [], got
             assert not errors, errors
             ctx.close()
@@ -1962,6 +1975,7 @@ def test_the_minimap_is_96_px_bottom_left_above_the_row_and_a_tap_opens_the_sola
             br.close()
 
 
+@pytest.mark.local_gate  # a flight, or the date running
 def test_planets_stay_on_their_orbits_and_the_belt_round_the_sun_as_the_date_runs(
     served,
 ):
@@ -2012,6 +2026,7 @@ def test_planets_stay_on_their_orbits_and_the_belt_round_the_sun_as_the_date_run
             br.close()
 
 
+@pytest.mark.local_gate  # a flight, or the date running
 def test_a_probe_s_path_ends_on_the_probe_as_the_date_runs(served):
     """A path kept from an earlier date left the probe behind as the date ran (the Sun moves a degree a day under it, and a
     planet under Juno's): every frame a path is shown it ends on the probe.
@@ -2060,6 +2075,7 @@ def test_a_probe_s_path_ends_on_the_probe_as_the_date_runs(served):
             br.close()
 
 
+@pytest.mark.local_gate  # a flight, or the date running
 def test_every_body_turns_at_its_own_period_in_real_time(served):
     """a Mars moon looked to spin crazy fast at 1x. Over ten seconds of real time every planet and moon turns its own rate: the rotation tables' for a planet, its
     orbit's for a moon locked to its planet (Phobos once in 7.65 hours), within 1%."""
@@ -2096,6 +2112,8 @@ def test_every_body_turns_at_its_own_period_in_real_time(served):
             br.close()
 
 
+@pytest.mark.local_gate  # a flight, or the date running
+@pytest.mark.satellites
 def test_a_flight_between_worlds_crosses_no_cage_of_satellite_orbits_or_stray_lines(served):
     """Z (d): the Earth to Moon flight went through a zoomed-out web of satellite orbits with a stray straight line (an orbit seen edge-on). While a flight is on, no orbit line, ring or satellite dot
     is drawn; they fade back at rest."""
@@ -2218,5 +2236,47 @@ def test_earths_orbit_has_no_corners_beside_the_moon(served):
             )
             assert got["near"] < 30, got   # the line runs by the Earth (Earth radii), not a chord's sagitta away
             assert got["turn"] < 0.2, got  # no corners where the Moon is
+        finally:
+            br.close()
+
+
+def test_small_body_never_hides_a_planet_in_a_tilted_planets_view(served):
+    """Turning the Planets view at a low tilt, a comet standing within a few pixels of Jupiter never counts as covering it:
+    Jupiter's dot and name stay (a comet's target radius is the size a flight frames, not the size of its nucleus).
+    """
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        br = pw.chromium.launch(args=GL_ARGS)
+        try:
+            ctx = _ctx(br)
+            pg = ctx.new_page()
+            errors = []
+            pg.on("pageerror", lambda e: errors.append(str(e)))
+            _open(pg, served)
+            pg.evaluate(
+                "window._almReduceMotion = function () { return true; }; _ae.fly = null; _aePreset('planets');"
+            )
+            pg.wait_for_function(
+                "() => { _ae.dirty = true; _aeKick(); return !_ae.fly && (_ae.marksDrawn || []).length > 5 && AE_MARKED.some(m => m.body === 'tempel1'); }",
+                timeout=60_000,
+                polling=100,
+            )
+            got = pg.evaluate(
+                """() => {
+                var near = 0, covered = [];
+                for (var i = 0; i < 36; i++) {
+                  _ae.az = i * Math.PI / 18; _ae.el_ = 20 * Math.PI / 180; _aePlaceCamera(); _ae.gl.renderer.render(_ae.gl.scene, _ae.gl.camera);
+                  var p = _aeBodyPos('jupiter', _ae.scene), j = _aeProject(p), c = _aeProject(_aeBodyPos('tempel1', _ae.scene));
+                  if (!j || !c || Math.hypot(j.x - c.x, j.y - c.y) > 12) continue;
+                  near++;
+                  if (_aeBehindAny('jupiter', p, true)) covered.push(i);
+                }
+                return { near: near, covered: covered }; }"""
+            )
+            assert got["near"] > 0, got
+            assert got["covered"] == [], got
+            assert not errors, errors
+            ctx.close()
         finally:
             br.close()

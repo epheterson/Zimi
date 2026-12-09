@@ -1,12 +1,7 @@
-"""The 3D view's search sheet is three plain parts, each one outcome, and no name in it is ever cut.
+"""The 3D view's search sheet is three plain tabs, each one outcome, and no name in it is ever cut.
 
-"This view still cuts off the name of things and some objects have models out there, sites to
-see and launches to watch, and the list kinda links it together weirdly, it's hard to know what will happen when I tap. The main
-list should be objects to fly to and see. Then landing sites. Then launches."
-
-The list is: things to fly to (bodies, spacecraft, what was sent), places to stand (landing sites, pads, the landers on their
-worlds), launches to watch (a mission opens at its liftoff). A part's rows carry one cue (the walker on a place to stand, the
-rocket on a launch). A name wraps to as many lines as it needs, in the grid, the list, Sent and the search answers.
+Masses are bodies to fly to, Missions the craft sent to them, Moments the missions to ride, the launches and the eclipses. A tap does the one
+thing its tab promises. A name wraps to as many lines as it needs, in the grid, the list, Missions and the search answers.
 
 Run: pytest tests/test_almanac_sheet_regroup_browser.py -v
 """
@@ -20,8 +15,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from test_almanac_places_browser import GL_ARGS, library  # noqa: E402,F401
-from test_almanac_go_sheet_browser import LANDSCAPE, PORTRAIT, _open  # noqa: E402
+from tests.kit_almanac_places_browser import GL_ARGS, library  # noqa: E402,F401
+from tests.kit_almanac_go_sheet_browser import LANDSCAPE, PORTRAIT, _open  # noqa: E402
 
 DESKTOP = {"width": 1280, "height": 900}
 
@@ -60,43 +55,32 @@ def _sheet(pw, base, view, mode, scheme="light"):
     pg.evaluate("v => localStorage.setItem('zimi_go_view', v)", mode)
     pg.click("#ae-find")
     pg.wait_for_selector("#ae-go", state="visible")
-    pg.wait_for_function("() => !!_aeLm && !!_aeSent && !!_aeTracks", timeout=60_000)
+    pg.wait_for_function("() => !!_aeLm && !!_aeTracks", timeout=60_000)
     pg.wait_for_timeout(800)
     pg.evaluate("_aeGoRender()")
     return br, pg, errors
 
 
 @pytest.mark.parametrize("mode", ["grid", "list"])
-def test_the_list_is_things_to_fly_to_then_places_to_stand_then_launches(library, mode):
+def test_each_tab_is_one_kind_of_thing(library, mode):
+    """Masses are bodies to fly to, Missions are the craft sent to them (one tile or row each), Moments are the missions to ride, the launches and the eclipses."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
         br, pg, errors = _sheet(pw, library, PORTRAIT, mode)
         try:
-            seq = pg.evaluate(SEQUENCE)
-            parts = [s[1] for s in seq if s[0] == "h" and "ae-go-sec" in s[2]]
-            assert parts == ["Fly to", "Landing sites", "Launches"], parts
-            at = {p: i for i, p in enumerate(s[1] for s in seq if s[0] == "h" and "ae-go-sec" in s[2])}
-            part = None
-            kinds = {"Fly to": set(), "Landing sites": set(), "Launches": set()}
-            for s in seq:
-                if s[0] == "h" and "ae-go-sec" in s[2]:
-                    part = s[1]
-                elif s[0] == "k" and part:
-                    kinds[part].add(s[1].split(":")[0] if ":" in s[1] else "body")
-            # Bodies and spacecraft are flown to; landing sites, pads and (grid) landers are stood at; a mission is a launch.
-            assert kinds["Fly to"] <= {"body", "sent"}, kinds
-            assert {"lm", "pad"} <= kinds["Landing sites"] and kinds["Landing sites"] <= {"lm", "pad", "sent"}, kinds
-            assert kinds["Launches"] == {"ms"}, kinds
-            # The three sections hold the keys the old groups held, none dropped.
-            keys = [s[1] for s in seq if s[0] == "k"]
-            assert keys.index("earth") < keys.index("lm:moon:0") < keys.index("pad:apollo11") < keys.index("ms:apollo11")
-            # One cue per part: the walker on every place to stand, the rocket on every launch, nothing on a thing to fly to.
-            for s in seq:
-                if s[0] != "k":
-                    continue
-                want = "launch" if s[1].startswith("ms:") else "walk" if s[1].startswith(("lm:", "pad:")) else ""
-                assert s[2] == want, s
+            kinds = {}
+            for tab in ("masses", "missions", "moments"):
+                pg.click("[data-ae-tab=%s]" % tab)
+                if tab == "moments":
+                    pg.wait_for_selector("#ae-go-groups .alm-mom-row[data-launch]", timeout=60_000)
+                if tab == "missions":
+                    pg.wait_for_selector("#ae-go-groups .ae-sent-row, #ae-go-groups .ae-sent-tile", timeout=60_000)
+                seq = pg.evaluate(SEQUENCE)
+                kinds[tab] = {s[1].split(":")[0] if ":" in s[1] else "body" for s in seq if s[0] == "k"}
+            assert kinds["masses"] == {"body"}, kinds
+            assert kinds["missions"] == {"sent"}, kinds
+            assert kinds["moments"] == {"ms", "pad"}, kinds   # (the launches and eclipses are rows of the Moments file's own, with their own buttons)
             assert not errors, errors
         finally:
             br.close()
@@ -114,10 +98,10 @@ OVERLAPS = """() => {
   });
   Array.from(document.querySelectorAll('#ae-go .ae-go-row span:not(.ae-go-thumb):not(.ae-go-mark)')).forEach(function (n) {
     if (n.closest('.ae-go-thumb') || n.children.length) return;
-    var words = n.textContent.trim().split(/\\s+/), probe = document.createElement('span');
+    var words = n.textContent.trim().split(/\\s+|(?<=[\\/\\u2013-])/).filter(Boolean), probe = document.createElement('span');
     probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:' + getComputedStyle(n).font;
     document.body.appendChild(probe);
-    // (a word wider than its box may only break where it hyphenates, never mid-letter)
+    // (a piece wider than its box may only break where it hyphenates, never mid-letter; a slash or dash is where a name may wrap, so 67P/Churyumov-Gerasimenko is judged by its pieces)
     words.forEach(function (w) { probe.textContent = w; if (probe.getBoundingClientRect().width > n.clientWidth + 1 && getComputedStyle(n).hyphens !== 'auto') bad.push('broken word: ' + w); });
     probe.remove();
   });
@@ -147,11 +131,11 @@ def test_no_name_in_the_sheet_is_cut(library, name, view, mode):
         br, pg, errors = _sheet(pw, library, view, mode)
         try:
             assert pg.evaluate(CUT_NAMES) == []
-            pg.evaluate("_aeGoJump('sent')")   # the Sent list, rows with their words under the name
+            pg.click("[data-ae-tab=missions]")   # the craft, rows with their words under the name
+            pg.wait_for_selector(".ae-sent-row, .ae-sent-tile", timeout=60_000)
             pg.wait_for_timeout(300)
             assert pg.evaluate(CUT_NAMES) == []
-            pg.evaluate("_aeGoJump('all')")
-            pg.fill("#ae-go-q", "o")   # the search answers, one list of every part
+            pg.fill("#ae-go-q", "o")   # the search answers, one list of every tab
             pg.wait_for_timeout(500)
             assert pg.evaluate(CUT_NAMES) == []
             assert not errors, errors
@@ -175,14 +159,19 @@ def test_a_tap_does_the_one_thing_its_part_promises(library):
         try:
             pg.evaluate(SPY)
             taps = [
-                ("mercury", ["_aePreset", ["mercury"]]),   # a thing to fly to: the camera goes there
-                ("lm:moon:0", ["_aeGoVisit", ["moon:Apollo 11"]]),   # a place to stand: its site, its card
-                ("ms:apollo11", ["_aeMissionStart", ["apollo11"]]),   # a launch: that mission, from its start
+                ("", "mercury", ["_aePreset", ["mercury"]]),   # a thing to fly to: the camera goes there
+                ("apollo 11", "lm:moon:", ["_aeGoVisit", ["moon:Apollo 11"]]),   # a place to stand (found by search): its site, its card
+                ("", "ms:apollo11", ["_aeMissionStart", ["apollo11"]], "moments"),   # a mission to ride lives in the Moments tab (a search lists it as a pad row): that mission, from its start
             ]
-            for key, want in taps:
+            for typed, key, want, *tab in taps:
                 pg.evaluate("() => { window.__called.length = 0; _aeShowGo(true); _aeGoRender(); }")
-                pg.evaluate("k => document.querySelector('#ae-go-groups [data-ae-go=\"' + k + '\"]').scrollIntoView()", key)
-                pg.click('#ae-go-groups [data-ae-go="%s"]' % key)
+                pg.fill("#ae-go-q", typed)
+                if tab:
+                    pg.click("[data-ae-tab=%s]" % tab[0])
+                sel = '#ae-go-groups [data-ae-go^="%s"]' % key
+                pg.wait_for_selector(sel, timeout=30_000)
+                pg.evaluate("s => document.querySelector(s).scrollIntoView()", sel)
+                pg.click(sel)
                 assert pg.evaluate("window.__called") == [want], (key, pg.evaluate("window.__called"))
         finally:
             br.close()

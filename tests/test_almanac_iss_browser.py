@@ -6,6 +6,8 @@ loop is driven on a virtual 60 fps clock with the renderer stubbed to a counter,
 Run: pytest tests/test_almanac_iss_browser.py -v
 """
 
+from tests.kit_almanac_iss_browser import ROOT, _browser, _open, served  # noqa: E402,F401
+
 import math
 import os
 import sys
@@ -13,13 +15,12 @@ import threading
 
 import pytest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from browser_slots import WEBGL_ARGS
-GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
-READY_MS = 240_000
+
+# Local gate: the Earth moving under the station and flights to and from it.
+pytestmark = [pytest.mark.local_gate, pytest.mark.satellites]
 FRAMES = 120  # two virtual seconds at 60 fps
 # The old loop drew the station's view four times a second (7 of 120 frames); smooth is a draw nearly every frame.
 MIN_DRAWN_SHARE = 0.9
@@ -52,71 +53,10 @@ DRIVE = """([mode]) => {
 }""" % FRAMES
 
 
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    import zimi.renderer as renderer
-
-    if not renderer.browser_available():
-        pytest.skip("playwright + chromium are not usable here")
-    from http.server import ThreadingHTTPServer
-
-    import zimi.server as srv
-    from zimi.http import ZimHandler
-
-    tmp = tmp_path_factory.mktemp("issview")
-    (tmp / "zims").mkdir()
-    (tmp / "data").mkdir()
-    old = (srv.ZIM_DIR, srv.ZIMI_DATA_DIR)
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = str(tmp / "zims"), str(tmp / "data")
-    srv.load_cache(force=True)
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % httpd.server_address[1]
-    httpd.shutdown()
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = old
 
 
-def _open(br, served, target, orbits=None):
-    ctx = br.new_context(
-        viewport={"width": 390, "height": 844},
-        device_scale_factor=1,
-        has_touch=True,
-        is_mobile=True,
-        service_workers="block",
-    )
-    ctx.add_init_script(
-        "try { localStorage.setItem('zimi_almanac_place', %r); sessionStorage.setItem('zimi_almanac_location', %r);"
-        " %s } catch (e) {}"
-        % (
-            PLACE,
-            PLACE,
-            "localStorage.setItem('zimi_ae_orbits', %r);" % orbits if orbits else "",
-        )
-    )
-    pg = ctx.new_page()
-    errors = []
-    pg.on("pageerror", lambda e: errors.append(str(e)))
-    pg.goto(served + "/#almanac", wait_until="load")
-    pg.wait_for_function(
-        "() => typeof openAlmanacEarth === 'function' && typeof _aeLoadThree === 'function'",
-        timeout=120_000,
-    )
-    pg.evaluate("(t) => openAlmanacEarth({ target: t })", target)
-    pg.wait_for_function(
-        "() => typeof _aeReady === 'function' && _aeReady() && _aeIsOpen",
-        timeout=READY_MS,
-        polling=200,
-    )
-    pg.wait_for_function(
-        "() => { _ae.dirty = true; _aeKick(); return !_ae.fly; }",
-        timeout=60_000,
-        polling=200,
-    )
-    return ctx, pg, errors
 
 
-def _browser(pw):
-    return pw.chromium.launch(args=GL_ARGS)
 
 
 def _steps(rows):
@@ -354,6 +294,45 @@ RIDE = """([rate, frames]) => {
   return out;
 }"""
 RIDE_SMOOTH = 0.35  # the most a frame may change the log of the camera's distance (a pull-out takes about a second)
+
+
+# The station's screen distance (px) from its drawn ring: the ring's vertices are held relative to the station and the line stands at it.
+RING_PX = """function () {
+  var g = _ae.gl.issRing.geometry, a = g.attributes.position.array, n = g.drawRange.count, L = _ae.gl.issRing.position, q = [], s = _aeProject(_ae.issPos);
+  if (!s || n < 3 || !_ae.gl.issRing.visible) return null;
+  for (var i = 0; i < n; i++) q.push(_aeProject([a[i * 3] + L.x, a[i * 3 + 1] + L.y, a[i * 3 + 2] + L.z]));
+  var best = Infinity;
+  for (var i = 0; i < n; i++) {
+    var u = q[i], v = q[(i + 1) % n]; if (!u || !v) continue;
+    var dx = v.x - u.x, dy = v.y - u.y, l2 = dx * dx + dy * dy, t = l2 ? Math.max(0, Math.min(1, ((s.x - u.x) * dx + (s.y - u.y) * dy) / l2)) : 0;
+    best = Math.min(best, Math.hypot(u.x + t * dx - s.x, u.y + t * dy - s.y));
+  }
+  return best;
+}"""
+RIDE_ON_RING = RIDE.replace(
+    "ring: _ae.gl.issRing.visible", "px: (" + RING_PX + ")(), ring: _ae.gl.issRing.visible"
+)
+ON_RING_PX = 0.75  # the ring is a line a pixel or two wide: the station is on it
+
+
+@pytest.mark.parametrize("rate", [1, 60, 3600, 86400])
+def test_the_station_stays_on_its_ring_on_screen_at_every_clock_speed(served, rate):
+    """Measured on the screen, frame by frame through a ride: the station is within a pixel of its drawn ring at a normal
+    clock and at the fast ones, where the camera rides it close and where the view pulls out to the whole orbit."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        br = _browser(pw)
+        try:
+            ctx, pg, errors = _open(br, served, "iss", orbits="always")
+            frames = pg.evaluate(RIDE_ON_RING, [rate, 150])
+            seen = [f["px"] for f in frames if f["px"] is not None]
+            assert len(seen) > 100, (rate, len(seen))
+            assert max(seen) < ON_RING_PX, (rate, max(seen))
+            assert not errors, errors
+            ctx.close()
+        finally:
+            br.close()
 
 
 def test_following_the_station_faster_than_it_can_be_followed_pulls_out_to_its_orbit(

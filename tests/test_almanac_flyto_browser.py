@@ -19,7 +19,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+
+# Local gate: a flight to a spacecraft.
+pytestmark = pytest.mark.local_gate
 PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
 READY_MS = 240_000
 LATE_MS = 2500
@@ -38,7 +41,8 @@ RECORD = """(k) => {
     var f = _ae.fly, S = _ae.gl, I = k === 'iss' ? S.iss : (S.crafts && S.crafts[k]);
     var p = k === 'iss' ? _ae.issPos : _aeProbePos[k], s = p ? _aeProject(p) : null, bm = document.getElementById('ae-bm-' + k);
     var show = I && I.root.visible ? (I.show != null ? I.show : 1) : 0;
-    window.__rec.push({ fly: !!f, wait: !!(f && f.waitModel), x: s && s.x, y: s && s.y, show: show, mark: !!bm && !bm.hidden });
+    var faded = !!f && f.arrive != null && 1 - _smoothstep(AE_RING_FADE_FROM, 1, f.arrive) <= 0;
+    window.__rec.push({ fly: !!f, wait: !!(f && f.waitModel), x: s && s.x, y: s && s.y, show: show, mark: !!bm && !bm.hidden, faded: faded });
   };
   _aePreset(k);
 }"""
@@ -163,13 +167,15 @@ def _check(frames, end, key):
     assert seen, flying
     for f in flying[seen[0] :]:
         assert _on_screen(f), ("the target left the screen", f)
-        assert f["mark"] or f["show"] > 0, ("neither the dot nor the model", f)
+        # (the flight's last instant, where the ring has finished fading out by design, is the arrival itself, not a frame of the way)
+        assert f["mark"] or f["show"] > 0 or f["faded"], ("neither the dot nor the model", f)
     # The model is there at the end: all of it drawn, the dot gone, in the middle, its span a few times off.
     assert end["target"] == key and end["shown"], end
     assert abs(end["x"] - 0.5) < 0.2 and abs(end["y"] - 0.5) < 0.2, end
     assert 2 <= end["spans"] <= 6, end
 
 
+@pytest.mark.satellites  # the station is drawn only while its shipped elements are fresh: a clock near today
 def test_flights_to_voyager_and_the_station_wait_for_a_late_model_and_end_on_it(served):
     from playwright.sync_api import sync_playwright
 

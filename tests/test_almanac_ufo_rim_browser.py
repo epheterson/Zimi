@@ -8,8 +8,12 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_debug3d_browser import _open  # noqa: E402
-from test_almanac_fly_browser import READY_MS, served  # noqa: E402,F401
+from tests.kit_almanac_debug3d_browser import _open  # noqa: E402
+from tests.kit_almanac_fly_browser import DIVE_MS, READY_MS, pin_the_hour, served  # noqa: E402,F401
+import pytest
+
+# Local gate: the UFO moved down to a world and back up.
+pytestmark = pytest.mark.local_gate
 
 PUT = """([key, radii]) => { const sh = _ae.ship, b = _afBody(_afBodies(_ae.scene), key), d = [0, 1, 2].map(i => sh.pos[i] - b.pos[i]), l = Math.hypot(...d);
   sh.hold = null; sh.auto = null; sh.dive = null; sh.rise = null; sh.pos = [0, 1, 2].map(i => b.pos[i] + d[i] / l * b.r * (1 + radii)); }"""
@@ -97,7 +101,7 @@ def test_shots_for_a_viewer(served):
 
     out = os.environ.get("UFO_SHOTS")
     if not out:
-        pytest.skip("UFO_SHOTS not set")
+        pytest.skip("opt-in: frames for a viewer, written only when UFO_SHOTS names a folder")
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
@@ -138,13 +142,14 @@ def test_the_surface_button_turns_the_ufo_on_and_says_nothing(served):
                 timeout=READY_MS,
                 polling=500,
             )
+            pin_the_hour(pg)
             assert not pg.evaluate("() => !!_ae.ship"), "no UFO yet"
             st = pg.evaluate(
                 "() => { const s = _aeRimState(); return s && { label: s.label, kind: s.kind }; }"
             )
             assert st and st["label"] == pg.evaluate("_aeT('alm_fly_down')"), st
             pg.evaluate("() => _aeRimState().run()")
-            pg.wait_for_function("() => !!_ae.ship && !!_ae.ship.dive", timeout=READY_MS, polling=500)
+            pg.wait_for_function("() => !!_ae.ship && !!_ae.ship.dive", timeout=DIVE_MS, polling=500)
             pg.evaluate("() => _afAdvance(60)")
             said = pg.evaluate(
                 "() => { const h = document.getElementById('ae-hint'); return h && !h.hidden ? h.textContent : ''; }"

@@ -16,10 +16,11 @@
 
 var AF_SPAN_PER_ALT = 0.03;           // the craft's drawn width, as a share of its height over the nearest surface
 var AF_SPAN_MIN_RE = AE_FLY_REF.craftM / (AE_EARTH_RADIUS_KM * 1000);   // Earth radii (about 12 m): never smaller than this
-var AF_CHASE_BACK = 16.5, AF_CHASE_UP = 2;   // craft widths: how far behind and above the camera stands (the craft is about a fifth of the picture's width)
+var AF_CHASE_BACK = 16.5, AF_CHASE_UP = 0.6;   // craft widths: how far behind and above the camera stands (the craft is about a fifth of the picture's width); the higher it stands the lower the craft sits in the picture, down toward the levers and the readout
 var AF_HORIZON_UP = 0.5, AF_HORIZON_FROM = 0.5, AF_HORIZON_TO = 2;   // the horizon stands this share of the way to the top of the picture; the pitch is the horizon's below this height (body radii), the world's centre's above
 var AF_RELEASE_KEEP = 0.7;           // while the held picture turns to the framing the craft stays within this share of the picture's half-width of its middle
 var AF_FRAME_SHIFT = 0.55;            // the craft may stand this share of the way to the picture's edge, so the world it flies over shows below or behind it
+var AF_FRAME_PAD_PX = 24;             // ...but never nearer than this to a lever, nor lower than the levers' tops (the readout and the row of worlds are below them)
 var AF_CAM_SPRING_S = 6;              // the camera's up closes this share of the gap a second (exponential)
 var AF_TAU_S = AE_FLY_REF.tauS;        // full throttle: the craft is this long from the nearest surface (its speed is its height over that, in this time)
 var AF_SKIM_RE = AE_FLY_REF.skimKm / AE_EARTH_RADIUS_KM;   // the lowest it goes over a surface (Earth radii); the Sun is kept at AF_SUN_WALL body radii
@@ -41,6 +42,8 @@ var AF_TILT_DEG_PX = 0.3, AF_PITCH_KEY_DEG_S = 60, AF_ROLL_KEY_DEG_S = 70;   // 
 var AF_ENTRY_LEVEL_SIN = 0.08, AF_ENTRY_ROLL_DEG = 6;   // a view that is further from level than this at entry is kept as it is (Level puts it right); a level one stays level
 var AF_LEVEL_RATE = 4;                // the craft eases level at this rate a second (level: the horizon of the nearest world, the sky's north far out)
 var AF_LEVER_H = 190, AF_LEVER_W = 48, AF_LEVER_FOOT_PX = 110;   // a lever's height and width (px), and how far its foot stands over the picture's (over the row of worlds)
+var AF_LANDSCAPE_CARD_X_PX = AH_EDGE_PX + AE_HIT_PX + AH_INFO_GAP_PX + AF_LEVER_W + AH_INFO_GAP_PX;   // landscape: the info card's start, past the worlds' column and the throttle that stands beside it
+var AF_LEVER_SLOT_PX = 12 + AF_LEVER_W + 10;  // the room a lever takes at the screen's edge: its gap, its width, and a gap beside it (the name and the card keep clear of it)
 var AF_DETENT = AE_FLY_REF.detent, AF_THROTTLE_STOP_MS = 220;   // the throttle within this share of its travel of the middle is at stop; let go, it springs back to stop in this long
 var AF_START_ITER = 12;               // the craft's place from the camera's is worked out by this many rounds (its distance follows its own height)
 var AF_RELEASE_MS = 600, AF_LIFT_MS = 1500;              // when a hand first takes the craft, the picture turns from the way it was to the chase framing in this long; lifting off, from the eye beside the craft to that framing in the second
@@ -58,8 +61,13 @@ var AF_RISE_RADII = 1, AF_LOW_FLOORS = 2;   // the rim's way up climbs to this m
 var AF_FLARE_FROM = AE_FLY_REF.flareFrom, AF_FLARE_LEVEL = AE_FLY_REF.flareLevel, AF_FLARE_DEG_S = AE_FLY_REF.flareDegS;   // coming in on the lever the nose lifts to the horizon: from this height (body radii) it may point less and less down, level by the second; at most this fast
 // A flight game's keys: W S forward and back, A D turn, the arrows the same (Up and Down pitch when Tilt is on), Space rises, Ctrl or C sinks, Q and E roll,
 // L levels, Esc leaves. The mouse drags to look.
-var AF_KEYS = { w: 'f', s: 'b', a: 'l', d: 'r', arrowleft: 'l', arrowright: 'r', arrowup: 'au', arrowdown: 'ad', ' ': 'up', control: 'dn', c: 'dn', q: 'rl', e: 'rr' };
+var AF_KEYS = { w: 'f', s: 'b', a: 'l', d: 'r', arrowleft: 'l', arrowright: 'r', arrowup: 'au', arrowdown: 'ad', ' ': 'up', control: 'dn', c: 'dn', q: 'rl', e: 'rr', r: 'pu', f: 'pd' };
+// The keys sheet (? shows it, ? or Esc or a click puts it away): each row is its keys and what they do. Space is drawn as its key's mark.
+var AF_KEY_ROWS = [['W S', '\u2191 \u2193', 'alm_fly_key_fly'], ['A D', '\u2190 \u2192', 'alm_fly_key_turn'], ['R F', '', 'alm_fly_key_nose'], ['\u2423 C', '', 'alm_fly_key_rise'],
+  ['Q E', '', 'alm_fly_key_roll'], ['L', '', 'alm_fly_key_level'], ['Esc', '', 'alm_fly_key_out']];
+var AF_KEYS_ID = 'af-keys', AF_KEYS_HELP = '?';
 var _afKeys = {}, _afOnKey = null, _afFocusOff = null;
+var AF_MAX_KEYS = { f: 1, b: 1, l: 1, r: 1 }, AF_MAX_PACE = 4;   // the keys that go at the fastest when double-tapped and held, and how many times the height's pace that is
 
 // ── The bodies ──
 // Every body drawn: the Earth at the middle, the Moon, the Sun as shown, each planet and big moon.
@@ -86,7 +94,7 @@ function _afAt(b, pos) { var rel = _aeSub(pos, b.pos), d = _aeLen(rel); return {
 // The craft's world: the one the autopilot goes to or has brought it to, or a way down is to (from Jupiter's stop a moon may be nearer, and down went to
 // that moon: stuck on Io's floor, the dive never reached the cloud tops), else _afOver's.
 function _afOverShip(sh, bodies) {
-  var key = sh.auto || sh.dive || sh.arrived, goal = key && _afBody(bodies, key);
+  var key = sh.auto || sh.dive || sh.arrived || (sh.lyaw && sh.round), goal = key && _afBody(bodies, key);   // (flying across the picture it was let into, round the world that picture was on: sh.round)
   return goal ? _afAt(goal, sh.pos) : _afOver(bodies, sh.pos, sh.near ? sh.near.body.key : sh.hold && sh.hold.key);   // (a craft just let into the view is over the view's own world, as _afOver says, even where a moon is the nearer surface)
 }
 // How far a body's surface stands from its centre, along the way to a place (`rel`, `d` its length): its radius, and for the Earth the flattened globe the
@@ -157,9 +165,7 @@ function _afStart() {
   var cam = _ae.gl.camera, e = cam.matrixWorld.elements, bodies = _afBodies(_ae.scene);
   var pos = _aeXyz(cam.position), look = _aeNorm([-e[8], -e[9], -e[10]]), upv = [e[4], e[5], e[6]];
   var camUp = _aeNorm(_aeSub(upv, _aeScale(look, _aeDot(upv, look))));
-  // Getting in moves nothing: the picture stays exactly as it was (the camera's place, its way of looking, its field) with the saucer in it,
-  // in front of the view; only a hand on the controls sets anything going (sh.hold, until then). The craft stands where the chase camera,
-  // which keeps its distance by the craft's own height, is the camera that was.
+  // The craft stands in front of the view, where the chase camera (which keeps its distance by the craft's own height) is the camera that was.
   var craft = pos, span = _afSpan(_afNearest(bodies, pos).alt);
   for (var i = 0; i < AF_START_ITER; i++) {
     craft = _aeAdd(pos, _aeSub(_aeScale(look, span * AF_CHASE_BACK), _aeScale(camUp, span * AF_CHASE_UP)));
@@ -167,10 +173,54 @@ function _afStart() {
   }
   var key = _ae.target, at = _aeBodyPos(key) || [0, 0, 0], nearAt = _afOver(bodies, pos, key), ref0 = nearAt.d < nearAt.body.r * AF_UP_NEAR ? _aeNorm(_aeSub(pos, nearAt.body.pos)) : [0, 0, 1];
   var offLevel = Math.abs(_aeDot(look, ref0)) > AF_ENTRY_LEVEL_SIN || _aeDot(camUp, ref0) < Math.cos(_aeRad(AF_ENTRY_ROLL_DEG));
-  var sh = _ae.ship = _afNewShip(craft, look, camUp);
+  // The craft's top is the picture's up: upright in the picture and seen from just behind and a little over its top (the chase camera's own height), a
+  // saucer side on, never a disc seen from over its dome or under its belly, whichever world, height or turn of the picture it starts from. Its nose lies
+  // level over the world it is at (_afEntryNose), so forward never flies into it; the camera keeps the picture's own way of looking beside the nose
+  // (sh.lyaw), so getting in moves nothing, and only a hand on the controls sets anything going (sh.hold, until then).
+  var nose = _afEntryNose(bodies, craft, key, look, camUp);
+  var sh = _ae.ship = _afNewShip(craft, nose.view, nose.up);
+  sh.lyaw = nose.lyaw; sh.round = nose.round;
   sh.ref = ref0; sh.free = offLevel; sh.span = span;
   sh.hold = { key: key, at: at, off: _aeSub(pos, at), look: look, up: camUp, fov: cam.fov, nearRe: cam.near };
   _afBegin();
+}
+var AF_NOSE_DEGENERATE = 1e-3;
+// Which way a craft let into the view points: { view, up, lyaw, round (the world it goes round, when it points across the picture) }. Near the world it is at (within AF_UP_NEAR radii), or looking into it from anywhere, the
+// nose lies along that world's horizon (square to the way down) so forward flies level. A picture already level over it (as _afStart's offLevel asks) keeps
+// the craft level: its belly to the world, the nose the picture's own way laid flat. Any other picture (every body's own view looks at the world's middle)
+// keeps the craft's top the picture's up, and the only nose both square to that top and level is across the picture: it points the picture's way to
+// the right or left, whichever is nearer the way the picture looks. lyaw turns the camera's look back from the nose to the picture's own way (_afLookFrame).
+// Far from every world, looking past them, it points the picture's way.
+var AF_NOSE_HIT_SLACK = 1.1;   // a way that passes within this share of the world's radius counts as running into it
+function _afEntryNose(bodies, pos, key, look, up) {
+  var n = _afOver(bodies, pos, key), rel = _aeSub(pos, n.body.pos), d = Math.max(_aeLen(rel), n.body.r), away = _aeScale(rel, 1 / d);
+  var into = -_aeDot(look, away) > Math.sqrt(1 - Math.min(1, Math.pow(AF_NOSE_HIT_SLACK * n.body.r / d, 2)));
+  if (!into && d > n.body.r * AF_UP_NEAR) return { view: look, up: up, lyaw: 0 };
+  if (Math.abs(_aeDot(look, away)) <= AF_ENTRY_LEVEL_SIN && _aeDot(up, away) >= Math.cos(_aeRad(AF_ENTRY_ROLL_DEG))) {
+    var flat = _aeSub(look, _aeScale(away, _aeDot(look, away)));
+    if (_aeLen(flat) > AF_NOSE_DEGENERATE) return { view: _aeNorm(flat), up: away, lyaw: 0 };
+  }
+  var nose = _aeCross(up, away);
+  if (_aeLen(nose) < AF_NOSE_DEGENERATE) return { view: look, up: up, lyaw: 0 };   // (the top already the way up: the picture's own way is level)
+  nose = _aeNorm(nose);
+  var ahead = _aeDot(nose, look);
+  if (ahead < -AF_NOSE_DEGENERATE || (ahead <= AF_NOSE_DEGENERATE && _aeDot(nose, _aeCross(look, up)) < 0)) nose = _aeScale(nose, -1);
+  return { view: nose, up: up, lyaw: Math.atan2(_aeDot(_aeCross(up, nose), look), _aeDot(nose, look)), round: n.body.key };
+}
+// The camera's look turned aside from the nose (sh.lyaw, sh.lpitch) becomes the nose: the craft turns to face where the picture looks and the picture stays as
+// it is. A flight asked for (a body to go to, a way down) steers by the nose, with the camera behind it.
+function _afFaceLook(sh) {
+  if (!sh.lyaw && !sh.lpitch) return;
+  var f = _afLookFrame(sh);
+  sh.view = f.dir; sh.up = f.up; sh.lyaw = sh.lpitch = 0;
+}
+// R and F with the nose across the picture: the nose tips up from the world under it (a < 0 down to it) about the level way square to it, and the camera keeps
+// the picture it had (the look turned aside is set again from the craft's new nose). Pitching about the craft's own wings would roll the picture instead.
+function _afTipNose(sh, a) {
+  var f = _afLookFrame(sh), b = sh.near && sh.near.body, away = b ? _aeNorm(_aeSub(sh.pos, b.pos)) : sh.ref, axis = _aeCross(sh.view, away);
+  if (_aeLen(axis) < AF_NOSE_DEGENERATE) return;   // (a nose already straight up or down: no way to tip it further)
+  _afTurnAtt(sh, _aeNorm(axis), a);
+  sh.lyaw = Math.atan2(_aeDot(_aeCross(sh.up, sh.view), f.dir), _aeDot(sh.view, f.dir));
 }
 // A craft is being flown from now: its keys and thumbs, its controls on the view.
 function _afBegin() {
@@ -214,10 +264,39 @@ function _afOrbitFromCraft(sh) {
   if (!AE_TARGETS[key]) return;
   _ae.target = key;
   _ae.pan = null;
+  _ae.twist = 0;
+  if (_afOrbitAsPicture(sh.pose, near.body, key)) return;
   var off = _aeSub(sh.pos, near.body.pos);
   _ae.dist = _aeClampDist(_aeLen(off));
   var azel = _aeAzElOf(off);
   _ae.az = azel.az; _ae.el_ = azel.el;
+}
+// Getting out changes the seat, not the place: the orbit camera stands where the chase camera stood and looks the same way, at the point of its line of
+// sight nearest the world's middle (the view's slide, _ae.pan, kept whole at any distance), turned about that line as the picture was (_ae.twist). So the
+// world stays where it was in the picture when the held view is let go. False when that cannot be had (the world behind the camera): the camera looks at its middle.
+function _afOrbitAsPicture(q, body, key) {
+  if (!q) return false;
+  var s = _aeDot(_aeSub(body.pos, q.pos), q.look);
+  if (!(s > 0)) return false;
+  _ae.dist = _aeClampDist(s);
+  var azel = _aeAzElOf(_aeScale(q.look, -1)), v = _aeSub(_aeAdd(q.pos, _aeScale(q.look, _ae.dist)), body.pos);
+  _ae.az = azel.az; _ae.el_ = azel.el;
+  _ae.pan = _aeWholePan(key, v);
+  // The roll the view's own up would need (_aeViewUp's north and east about the line of sight), less the roll the view gives this world itself.
+  var d = q.look, n = _aeSub([0, 0, 1], _aeScale(d, d[2]));
+  if (_aeLen(n) > 1e-9) { n = _aeNorm(n); var e = _aeCross(n, d); _ae.twist = _aeDeg(Math.atan2(_aeDot(q.up, e), _aeDot(q.up, n))) - (_ae.scene ? _aeRollDeg(key, _ae.scene.ms) : 0); }
+  return true;
+}
+// A whole slide is held in the view's own frame (the line of sight, east, up), not the world's, so a turn carries it with the camera: a drag turns the
+// picture about the world's middle, which stays where it was in the picture (held in the world's frame, a drag pivoted about the point looked at, off
+// the world). Its v reads in the world's frame, as any slide's does.
+function _aeViewFrame() {
+  var ca = Math.cos(_ae.az), sa = Math.sin(_ae.az), ce = Math.cos(_ae.el_), se = Math.sin(_ae.el_);
+  return [[ce * ca, ce * sa, se], [-sa, ca, 0], [-se * ca, -se * sa, ce]];
+}
+function _aeWholePan(t, v) {
+  var l = _aeViewFrame().map(function (a) { return _aeDot(a, v); });
+  return { t: t, whole: true, get v() { var f = _aeViewFrame(); return [0, 1, 2].map(function (i) { return f[0][i] * l[0] + f[1][i] * l[1] + f[2][i] * l[2]; }); } };
 }
 // The way out: the orbit camera is where the craft was, and the picture eases from the chase view to it (position, look, up, field) so
 // leaving is not a cut. Called from the view's camera while _ae.shipExit stands.
@@ -282,7 +361,7 @@ function _aeShipStep(sc, fixedDt) {
   _afLevelStep(sh, dt);
   var near = _afOverShip(sh, bodies);
   sh.near = near;
-  sh.span = _afSpan(_afNearest(bodies, sh.pos).alt);
+  sh.span = _afSpan(sh.ringAlt != null ? Math.min(sh.ringAlt, _afNearest(bodies, sh.pos).alt) : _afNearest(bodies, sh.pos).alt);   // (near Saturn's ring plane the craft and its camera are the size of the height over it)
   if (typeof _aeRigGroundStep === 'function') _aeRigGroundStep(sh, now);   // the ground under the craft, when it is low over one (almanac-standhost.js)
   else if (near.alt < near.body.r * AF_FLARE_FROM && _aeStandable(near.body.key)) _aeStandReady().catch(function () {});   // its scripts, before they are needed
   _afCamera(sh, bodies, dt);
@@ -316,10 +395,15 @@ function _afInput(sh, dt) {
   sh.twist = 0;
   if (sh.tilt) { pitch = ay * _aeRad(AF_PITCH_KEY_DEG_S) + dy * AF_TILT_DEG_PX / AF_LOOK_DRAG_DEG_PX; roll -= ax * _aeRad(AF_ROLL_KEY_DEG_S) - dx * AF_TILT_DEG_PX / AF_LOOK_DRAG_DEG_PX; }
   else { yawLook = ax * _aeRad(AF_LOOK_KEY_DEG_S) + dx; pitchLook = ay * _aeRad(AF_LOOK_KEY_DEG_S) + dy; }
-  sh.ask = { f: _aeClamp(f, -1, 1), t: _aeClamp(turn, -1, 1), u: _aeClamp(u, -1, 1) };
+  var tip = ((k.pu ? 1 : 0) - (k.pd ? 1 : 0)) * _aeRad(AF_PITCH_KEY_DEG_S) * dt;   // R and F tip the nose up and down, and it stays where it is left (as the mouse leaves it)
+  var tipAside = !!(tip && sh.lyaw);   // (a nose across the picture tips toward or away from the world under it, the picture kept: _afTipNose)
+  if (tipAside) _afTipNose(sh, tip);
+  else pitchLook += tip;
+  if (u < 0 && sh.lyaw) _afFaceLook(sh);   // (the lever down is a way down: it steers by the nose, the camera behind it, as the surface button's does)
+  var want = { f: _aeClamp(f, -1, 1), t: _aeClamp(turn, -1, 1), u: _aeClamp(u, -1, 1) };
   _afKeysShow(sh, keyF, (k.up ? 1 : 0) - (k.dn ? 1 : 0));
   // A hand on a control: a key, either lever held (both spring back to stop, so a lever off its middle has a thumb on it).
-  var looked = yawLook || pitchLook, steered = pitch || roll, asked = keyF || turn || u || sh.throttle || sh.hand;
+  var looked = yawLook || pitchLook || tipAside, steered = pitch || roll, asked = keyF || turn || u || sh.throttle || sh.hand;
   sh.hand = false;
   if (looked || steered || asked) sh.assist = false;   // a hand on the controls ends the view's own turning to a world
   if (sh.hold && (looked || steered || asked)) _afRelease(sh);
@@ -328,18 +412,57 @@ function _afInput(sh, dt) {
   if (sh.tipped && !steered && !looked) { sh.tippedIdle = (sh.tippedIdle || 0) + dt; if (sh.tippedIdle > AF_AUTOLEVEL_S) { sh.tipped = false; sh.tippedIdle = 0; sh.leveling = true; sh.rollOnly = true; sh.free = false; sh.blind = 0; } } else sh.tippedIdle = 0;
   if (looked) sh.lookAt = now;
   if (!sh.hold) {
-    // The right thumb (or the mouse) points the nose: it turns and tips as the finger drags and stays where it is left (no spring back, nothing levels it).
-    if (yawLook) _afYaw(sh, yawLook);
-    if (pitchLook) _afPitchNose(sh, pitchLook);
+    // The right thumb (or the mouse) points the nose: it turns and tips as the finger drags and stays where it is left (no spring back, nothing levels it),
+    // as far as the world stays in the picture (_afLookOut).
+    if (yawLook) _afLookTry(sh, true, yawLook);
+    if (pitchLook) _afLookTry(sh, false, pitchLook);
     if (turn) _afYaw(sh, -_aeClamp(turn, -1, 1) * _aeRad(AF_TURN_DEG_S) * dt);   // A and D turn, like a car (the nose follows)
     if (pitch) { _afPitchNose(sh, pitch); sh.free = true; sh.tipped = true; }
     if (roll) { _afRollNose(sh, roll); sh.free = true; sh.tipped = true; }
   }
-  if (asked && sh.auto) sh.auto = null;   // any hand on the controls takes the craft back
-  if (asked) sh.dive = sh.rise = null;   // (so does it end a way down or up)
-  else if (sh.dive && !sh.auto) { sh.ask.u = -1; if (sh.arrived) _afLeaveArrival(sh); }   // the autopilot's way down: the lever pushed all the way, as a thumb would
-  else if (sh.rise && !sh.auto) sh.ask.u = 1;   // the way up: the same lever pushed the other way, until _afMove sees the craft clear of the world
+  if (asked && sh.auto) sh.auto = sh.diveAfter = null;   // any hand on the controls takes the craft back (and cancels the way down it was bringing it to)
+  if (asked) {   // (a hand ends a way down or up, except a hand that only pushes down: that is the way down by hand, and it stays to the world the craft was sent to, not a moon that stands nearer at the hour)
+    sh.dive = !f && !turn && u < 0 ? sh.dive || sh.arrived || null : null;
+    sh.rise = null;
+  }
+  else if (sh.dive && !sh.auto) { want.u = -1; if (sh.arrived) _afLeaveArrival(sh); }   // the autopilot's way down: the lever pushed all the way, as a thumb would
+  else if (sh.rise && !sh.auto) want.u = 1;   // the way up: the same lever pushed the other way, until _afMove sees the craft clear of the world
   if (asked && sh.arrived) _afLeaveArrival(sh);
+  _afFlipWatch(sh, want, now);
+  _afAskEase(sh, want, dt);
+}
+// What the levers ask is eased into what the craft is asked to do, never taken as it comes: two hands working the levers at once, or a thumb that jumps, swing
+// the ask back and forth faster than the craft should follow, and the picture wiggled with it. A lever's ask follows with a short time constant (a hand
+// coming off a lever is exact: a lever at rest is stop, and the craft stops dead with it), and a way down or up starts the same way, so it is one smooth motion.
+var AF_ASK_EASE_S = 0.14, AF_ASK_SNAP = 0.01;
+function _afAskEase(sh, want, dt) {
+  var ask = sh.ask || (sh.ask = { f: 0, t: 0, u: 0 });
+  ask.t = want.t;
+  ['f', 'u'].forEach(function (k) {
+    if (want[k] === 0) { ask[k] = 0; return; }
+    ask[k] += (want[k] - ask[k]) * (_aeReduceMotion() ? 1 : 1 - Math.exp(-dt / AF_ASK_EASE_S));
+    if (Math.abs(want[k] - ask[k]) < AF_ASK_SNAP) ask[k] = want[k];
+  });
+}
+// A trick with no control of its own: the two levers thrown against each other (throttle ahead and lift down, then throttle back and lift up) quickly,
+// again and again, and the saucer rolls once about its nose and settles.
+var AF_FLIP_THROW = 0.5, AF_FLIP_SWINGS = 3, AF_FLIP_WINDOW_MS = 1400, AF_FLIP_MS = 1100;
+// The barrel roll begins: one full turn about the nose, dir 1 or -1.
+function _afStartFlip(sh, dir, now) { sh.flip = { t0: now, done: 0, dir: dir }; }
+function _afFlipWatch(sh, want, now) {
+  var side = want.f > AF_FLIP_THROW && want.u < -AF_FLIP_THROW ? 1 : want.f < -AF_FLIP_THROW && want.u > AF_FLIP_THROW ? -1 : 0, w = sh.flipSwing || (sh.flipSwing = { side: 0, at: [] });
+  if (side && side !== w.side) {
+    if (w.side) w.at.push(now);   // (the first throw is no swing: it is the one the others swing from)
+    w.side = side;
+    w.at = w.at.filter(function (t) { return now - t <= AF_FLIP_WINDOW_MS; });
+    if (w.at.length >= AF_FLIP_SWINGS && !sh.flip) { _afStartFlip(sh, side, now); w.at = []; }
+  }
+  var fl = sh.flip;
+  if (!fl) return;
+  var p = _aeReduceMotion() ? 1 : _aeSmoother((now - fl.t0) / AF_FLIP_MS), turn = (p - fl.done) * 2 * Math.PI * fl.dir;
+  fl.done = p;
+  if (!sh.hold) { _afRollNose(sh, turn); sh.free = true; }
+  if (p >= 1) { sh.flip = null; sh.tipped = false; sh.leveling = true; sh.rollOnly = true; sh.blind = 0; }
 }
 // The craft goes with the world it is over: that world's own move since the last step (the Moon covers a kilometre a second), and, low over it, its
 // turn too (the Earth's ground passes at up to 465 m/s under a craft that only hangs in space). The turn comes in with the flare's heights: none above
@@ -418,8 +541,12 @@ function _afTurnToward(sh, want, rate, dt) {
 // to go down into sun it took me out of the low surface stick and flew me to space going forward"). Only the up lever (u > 0) leaves. The Sun is where it showed: its floor stands
 // 0.3 radii (33 Earth radii) over the photosphere and the pace is the height, so a straight tangent that a down lever of a third did not outweigh grew its own speed and was gone.
 var AF_HUG_PITCH = Math.sin(_aeRad(AE_FLY_REF.hugPitchDeg)), AF_HUG_EPS = AE_FLY_REF.hugEps;
+// A craft let into a picture that looked at the world flies across that picture (its nose along the horizon, the camera's look on the world: sh.lyaw), and
+// forward takes it round the world at the height it was let in at, the world kept in the picture beside it, as at the floor. High up the height's pace
+// would spin the world past in a few seconds: going round, the world turns under the craft no faster than AF_ROUND_DEG_S.
+var AF_ROUND_DEG_S = 30;
 function _afHugging(sh, near, ask, over, away) {
-  return over === null && !sh.hold && !sh.dive && !sh.landing && ask.u <= 0 && ask.f !== 0 && near.alt <= _afFloor(near.body) * (1 + AF_HUG_EPS) && Math.abs(_aeDot(sh.view, away)) <= AF_HUG_PITCH;   // (a nose still down at the world is flying in: it holds at the floor and comes up to level first, only then does it go round)
+  return over === null && !sh.hold && !sh.dive && !sh.landing && ask.u <= 0 && ask.f !== 0 && (!!sh.lyaw || near.alt <= _afFloor(near.body) * (1 + AF_HUG_EPS)) && Math.abs(_aeDot(sh.view, away)) <= AF_HUG_PITCH;   // (a nose still down at the world is flying in: it holds at the floor and comes up to level first, only then does it go round)
 }
 function _afHugVel(sh, away, ask, scale) {   // along the heading, round the world: the nose's own way, level with the ground it hugs
   var t = _aeSub(sh.view, _aeScale(away, _aeDot(sh.view, away)));
@@ -428,13 +555,26 @@ function _afHugVel(sh, away, ask, scale) {   // along the heading, round the wor
 }
 // The craft moves at once and stops dead: no inertia, no banking. Forward is where the view looks, up is away from the nearest
 // ground. Nothing passes below its lowest height over a surface.
+// Saturn's rings (almanac-rings.js, fetched when the craft first comes within AF_RINGS_REACH_KM of the planet): the pace over their plane, the particles the craft passes
+// through, the flat sheet fading near it. Sets sh.ringPace, the share of the usual speed (1 away from them).
+var AF_RINGS_JS = _almAsset('/static/almanac-rings.js'), AF_RINGS_REACH_KM = 200000;
+// A velocity held to the ring plane's limit (Earth radii a second) when `on`, its direction kept.
+function _afRingCap(vel, limit, on) { var v = _aeLen(vel); return on && v > limit ? _aeScale(vel, limit / v) : vel; }
+function _afRings(sh, usualReS) {
+  var p = _ae.gl && _ae.gl.planets && _ae.gl.planets.saturn;
+  sh.ringPace = 1; sh.ringAlt = null;
+  if (!p || !p.ring || !p.pos || !p.mesh.visible) return;
+  if (_aeLen(_aeSub(sh.pos, p.pos)) * AE_EARTH_RADIUS_KM > AF_RINGS_REACH_KM) { if (sh.rings && typeof _aeRingsLeave === 'function') _aeRingsLeave(sh, p); return; }
+  if (typeof _aeRingsStep === 'function') _aeRingsStep(sh, p, usualReS, AF_TAU_S);
+  else _aeLoadJsOnce(AF_RINGS_JS, _aeRedraw);
+}
 function _afMove(sh, bodies, dt) {
   var near = _afOverShip(sh, bodies), ask = sh.ask, over = typeof _aeRigLift === 'function' ? _aeRigLift(sh, near.body) : null;
   // The pace follows the height over the nearest surface; over a ground that is drawn, the height over that ground itself (its hills and hollows, not the smooth globe).
   var scale = over === null ? _afSpeed(_afNearest(bodies, sh.pos).alt) : _afSpeed(-over / AF_M_PER_RE, true), away = _aeNorm(_aeSub(sh.pos, near.body.pos));
   if (sh.auto) {
     var goal = _afBody(bodies, sh.auto);
-    if (!goal) sh.auto = null;
+    if (!goal) sh.auto = sh.diveAfter = null;
     else {
       var to = _afWay(bodies, sh.pos, goal);
       _afTurnToward(sh, to, _aeRad(AF_TURN_AUTO_DEG_S), dt);
@@ -445,10 +585,13 @@ function _afMove(sh, bodies, dt) {
     }
   }
   var orbit = !sh.auto && _afHugging(sh, near, ask, over, away), r0 = _aeLen(_aeSub(sh.pos, near.body.pos));
+  _afRings(sh, scale);
   if (!sh.auto) {
-    if (ask.u) _afFlare(sh, near, away, dt, ask.u > 0);
-    sh.vel = orbit ? _afHugVel(sh, away, ask, scale) : _aeScale(_aeAdd(_aeScale(sh.view, ask.f), _aeScale(away, ask.u)), scale);   // forward is where the nose points, at any height   // up and down are away from and toward the nearest world, whatever the craft's tilt
+    if (ask.u && !_afDiving(sh)) _afFlare(sh, near, away, dt, ask.u > 0);   // (the surface button's way down pitches by the picture instead: _afDivePitch)
+    var pace = (_aeMaxOn() ? scale * AF_MAX_PACE : scale) * sh.ringPace;   // (a movement key double-tapped and held; over Saturn's rings, the pace the plane's height allows)
+    sh.vel = orbit ? _afHugVel(sh, away, ask, Math.min(pace, r0 * _aeRad(AF_ROUND_DEG_S))) : _aeScale(_aeAdd(_aeScale(sh.view, ask.f), _aeScale(away, ask.u)), pace);   // forward is where the nose points, at any height   // up and down are away from and toward the nearest world, whatever the craft's tilt
   }
+  sh.vel = _afRingCap(sh.vel, scale * sh.ringPace, sh.ringPace < 1);   // over the ring plane its limit holds for every speed: the fastest keys' and the autopilot's too
   var before = sh.pos;
   sh.pos = _aeAdd(sh.pos, _aeScale(sh.vel, dt));
   if (orbit) {   // (round it, not away from it: the same height, and the nose and the dome go round with it, the horizon stays as it was)
@@ -531,6 +674,11 @@ function _aeShipWake(sc) {
 // Stopped where the autopilot was sent: the craft holds still and the body's card opens.
 function _afArrive(sh, b) {
   sh.auto = null;
+  if (sh.diveAfter === b.key) {   // the surface button's one tap: the way down goes on from the stop, with no card and no second press
+    sh.diveAfter = null;
+    sh.dive = b.key;
+    return;
+  }
   sh.vel = [0, 0, 0];
   sh.arrived = b.key;
   if (AE_TARGETS[b.key]) { _ae.target = b.key; _aeArrive(b.key); }
@@ -569,6 +717,7 @@ function _afLand(sh) {
 var AF_STEP_BACK_M = 22;   // the eye stands this far behind the craft's rim (the whole craft in its picture)
 function _afSetDown(sh) {
   _aeRigNextDrop(sh.gnd);   // (a finer ground on its way is not waited for: this one is stood on)
+  _afFaceLook(sh);   // (the eye steps out behind where the picture looked)
   var g = sh.gnd, st = g.st, fr = g.fr, p = _aeRigLocal(fr, sh.pos), v = _aeRigDir(fr, sh.view), heading = Math.atan2(v[0], v[1]);
   var back = sh.span / 2 * AF_M_PER_RE + AF_STEP_BACK_M, from = _aeRigCamNow(st);
   _afOrbitFromCraft(sh);   // the view the ground is left for, by the way out that is not the craft: over this place
@@ -658,21 +807,29 @@ function _afHasWorld(sh, bodies, pos, pick, dir) {
 }
 // The camera looks a little past the craft toward the world it flies over (the one it goes to, else the nearest): the craft stands in the
 // upper part of the picture and the world fills what is below or behind it. Answers the point looked at, or null.
+// How far toward the picture's edge the craft may stand (a share of the half-width, and of the half-height going down) without its drawn body reaching a lever or
+// dropping to the levers' tops: more on a wide picture, less on a phone's. Up is the plain AF_FRAME_SHIFT.
+function _afFrameRoom() {
+  var w = _ae.w, h = Math.max(_ae.h, 1), tanH = Math.tan(_aeRad(AE_FOV_DEG) / 2), halfPx = 0.5 / AF_CHASE_BACK / tanH * (h / 2), basePx = AF_CHASE_UP / AF_CHASE_BACK / tanH * (h / 2);   // (the camera's height already puts the craft basePx below the middle)
+  var side = (w / 2 - AF_LEVER_SLOT_PX - halfPx) / (w / 2), down = (h - AF_LEVER_FOOT_PX - AF_LEVER_H - AF_FRAME_PAD_PX - halfPx - h / 2 - basePx) / (h / 2);
+  return { x: _aeClamp(side, 0, AF_FRAME_SHIFT), down: _aeClamp(down, 0, AF_FRAME_SHIFT), tanH: tanH, tanW: tanH * w / h };
+}
 function _afFrame(sh, pos, near, dt) {
   var subj = sh.auto ? _afBody(_afBodies(_ae.scene), sh.auto) : near.body;
   if (!subj) return null;
   var toCraft = _aeNorm(_aeSub(sh.pos, pos)), toSubj = _aeNorm(_aeSub(subj.pos, pos)), right = _aeNorm(_aeCross(toCraft, sh.camUp)), up = _aeNorm(_aeCross(right, toCraft));
   var half = _aeRad(AE_FOV_DEG) / 2, halfW = Math.atan(Math.tan(half) * (_ae.w / Math.max(_ae.h, 1)));
   var fwd = _aeDot(toSubj, toCraft), ax = Math.atan2(_aeDot(toSubj, right), fwd), ay = Math.atan2(_aeDot(toSubj, up), fwd);
-  var tx = _aeClamp(ax, -AF_FRAME_SHIFT * halfW, AF_FRAME_SHIFT * halfW), ty = _aeClamp(ay, -AF_FRAME_SHIFT * half, AF_FRAME_SHIFT * half);
+  var room = _afFrameRoom(), maxX = Math.atan(room.x * room.tanW), maxDown = Math.atan(room.down * room.tanH);
+  var tx = _aeClamp(ax, -maxX, maxX), ty = _aeClamp(ay, -AF_FRAME_SHIFT * half, maxDown);   // (looking up puts the craft lower)
   if (fwd < -0.3) tx = ty = 0;   // behind the camera: nothing to show that way
   // Low over a surface the horizon is what to show: the view is pitched so it stands a share of the way up the picture, whatever the height.
   if (subj === near.body) {
     var w = 1 - _smoothstep(AF_HORIZON_FROM, AF_HORIZON_TO, near.alt / subj.r), rel = _aeSub(pos, subj.pos), dc = Math.max(_aeLen(rel), subj.r), away = _aeScale(rel, 1 / dc);
-    var dip = Math.acos(_aeClamp(subj.r / dc, -1, 1)), want = _aeClamp(-(dip + AF_HORIZON_UP * half) - Math.asin(_aeClamp(_aeDot(toCraft, away), -1, 1)), -AF_FRAME_SHIFT * half, AF_FRAME_SHIFT * half);
+    var dip = Math.acos(_aeClamp(subj.r / dc, -1, 1)), want = _aeClamp(-(dip + AF_HORIZON_UP * half) - Math.asin(_aeClamp(_aeDot(toCraft, away), -1, 1)), -AF_FRAME_SHIFT * half, maxDown);
     ty += (want - ty) * w;
   }
-  var k = 1 - Math.exp(-dt * AF_CAM_SPRING_S);
+  var k = sh.frameX === undefined ? 1 : 1 - Math.exp(-dt * AF_CAM_SPRING_S);   // (the first frame is already the framing: nothing eases into it)
   sh.frameX = (sh.frameX || 0) + (tx - (sh.frameX || 0)) * k;
   sh.frameY = (sh.frameY || 0) + (ty - (sh.frameY || 0)) * k;
   var dir = _afRot(_afRot(toCraft, up, -sh.frameX), right, sh.frameY);
@@ -686,6 +843,7 @@ function _afCamera(sh, bodies, dt) {
     sh.shown = _afShown(sh, sh.near.body);
     return;
   }
+  if (_afDiving(sh)) _afDivePitch(sh, sh.near.body);
   var k = 1 - Math.exp(-dt * AF_CAM_SPRING_S), s = sh.span, still = _aeReduceMotion(), near = sh.near, pos, look;
   // Up is away from the ground when the craft is near one, the sky's north far out; it eases, so a turn over a world is smooth.
   var upWant = near.d < near.body.r * AF_UP_NEAR ? _aeNorm(_aeSub(sh.pos, near.body.pos)) : [0, 0, 1];
@@ -719,7 +877,84 @@ function _afCamera(sh, bodies, dt) {
       P.tp = _aeAdd(P.pos, _aeScale(lk, _aeLen(_aeSub(look, pos))));
     }
   }
-  sh.shown = _afShown(sh, sh.auto ? _afBody(bodies, sh.auto) : near.body);
+  var keep = _afKeepWho(sh, bodies, sh.pose).world;
+  if (keep && sh.keepKey !== keep.key) { if (sh.keepKey) sh.keepSwap = { from: sh.keepKey, ms: 0 }; sh.keepKey = keep.key; }   // a new world to keep: the camera swings to it, not in one frame
+  var sw = sh.keepSwap, e = sw && !_aeReduceMotion() ? _aeSmoother((sw.ms += dt * 1000) / AF_BODY_SWITCH_MS) : 1, was = e < 1 && _afBody(bodies, sw.from);   // (the flight's own time: a run ahead swings too)
+  if (e >= 1) sh.keepSwap = null;
+  if (keep) _afKeepBody(sh, keep, false, e);
+  if (was) _afKeepBody(sh, was, false, 1);   // (the one it swings from stays in the picture until the swing is done)
+  _afKeepBody(sh, near.body, true, 1);   // (and the one under the craft never fills the picture)
+  sh.shown = _afShown(sh, sh.auto ? _afBody(bodies, sh.auto) || near.body : near.body);
+}
+// Never a picture without a world: within AF_UP_NEAR radii of the world the craft flies near (or flying to one) that world stays in the picture; out between
+// them, any world whose limb is in the picture will do, and only with none is the biggest brought back in. Low over a world its horizon and a strip of sky never
+// leave the picture either (a camera that looked straight down at an ocean at night showed one flat colour). The camera turns about the craft to keep it so,
+// and the craft stays where it was in the picture.
+var AF_BODY_KEEP = 0.8, AF_BODY_KEEP_ITER = 3, AF_BODY_SWITCH_MS = 1200;   // a world's limb stays within this share of the way from the middle to the edge
+var AF_LIMB_KEEP = AF_HORIZON_UP;   // ...and a world under the camera leaves sky above its horizon: the horizon no further up than the framing's own (_afFrame)
+function _afKeepWho(sh, bodies, P) {
+  var near = sh.near.body, goal = sh.auto && _afBody(bodies, sh.auto);
+  if (goal) return { world: goal };
+  if (sh.near.d < near.r * AF_UP_NEAR) return { world: near };
+  for (var i = 0; i < bodies.length; i++) if (_afLimbTurn(P, bodies[i], false).ang <= 0) return { world: null };   // (one in the picture already, a speck included)
+  return { world: _afBiggest(bodies, P.pos) };
+}
+// How far, and about what axis, a camera pose must turn to have a world's limb within AF_BODY_KEEP of the way to the picture's edge on the world's side, and
+// within AF_LIMB_KEEP of it on the far side when the world covers the middle: { ang, axis }, ang more than nothing toward the world (it is out of the
+// picture), less than nothing away from it (it fills too much of it; with `limbOnly` only this side is asked). A camera inside the world's round figure: nothing.
+function _afLimbTurn(P, b, limbOnly) {
+  var rel = _aeSub(b.pos, P.pos), d = _aeLen(rel);
+  if (!(d > b.r)) return { ang: 0 };
+  var to = _aeScale(rel, 1 / d), L = P.look, right = _aeNorm(_aeCross(L, P.up)), up = _aeCross(right, L);
+  var x = _aeDot(to, right), y = _aeDot(to, up), r = Math.hypot(x, y), cx = r > AF_NOSE_DEGENERATE ? x / r : 0, cy = r > AF_NOSE_DEGENERATE ? y / r : -1;   // (straight at its middle: its edge is taken below)
+  var tanV = _aeTanHalf(P.fov), edge = Math.atan(Math.min(cx ? tanV * (_ae.w / Math.max(_ae.h, 1)) / Math.abs(cx) : Infinity, cy ? tanV / Math.abs(cy) : Infinity));
+  var gap = Math.acos(_aeClamp(_aeDot(L, to), -1, 1)) - Math.asin(Math.min(1, b.r / d));   // the limb's angle from the middle, toward the world (less than nothing: the middle is on the world)
+  return { ang: gap - _aeClamp(gap, -AF_LIMB_KEEP * edge, limbOnly ? Infinity : AF_BODY_KEEP * edge), axis: _aeNorm(_aeCross(L, _aeAdd(_aeScale(right, cx), _aeScale(up, cy)))) };
+}
+// On the way down (the surface button's descent) the world grows until it would fill the picture, and the camera turned about the craft to keep its limb in
+// place (_afKeepBody): it rose over the craft and then dropped under it as the flare came, the saucer seen from the top. Here the craft itself pitches by
+// that turn, before the camera is placed behind it, so the chase camera follows the saucer down upright and side on, the world's limb where the camera
+// would have held it, and near the ground its horizon in the picture (the far side's keep): that is the flare of this way down.
+// The pitch is always about the craft's wings, and its sense is by the world, not by the picture: a world too big brings the dome up toward the sky, one
+// leaving the picture tips the nose back down to it (by the picture's own side a world just above the middle pitched it over onto its back).
+function _afDivePitch(sh, b) {
+  if (!b) return;
+  var away = _aeNorm(_aeSub(sh.pos, b.pos)), right = _aeNorm(_aeCross(sh.view, sh.up));
+  var up = _aeDot(_afRot(sh.up, right, 0.01), away) >= _aeDot(_afRot(sh.up, right, -0.01), away) ? 1 : -1;   // the sense of a pitch that turns the dome to the sky
+  for (var i = 0; i < AF_BODY_KEEP_ITER; i++) {
+    var f = _afLookFrame(sh), s = sh.span, P = { pos: _aeAdd(_aeSub(sh.pos, _aeScale(f.dir, s * AF_CHASE_BACK)), _aeScale(f.up, s * AF_CHASE_UP)), look: f.dir, up: f.up, fov: AE_FOV_DEG };
+    var t = _afLimbTurn(P, b, false);
+    if (!(Math.abs(t.ang) > 1e-6)) return;
+    _afPitchNose(sh, (t.ang < 0 ? up : -up) * Math.abs(t.ang));
+  }
+}
+function _afDiving(sh) { return !!(sh.dive && !sh.auto && !sh.lookDown); }
+function _afKeepBody(sh, b, limbOnly, ease) {
+  var P = sh.pose, K = sh.pos;
+  for (var i = 0; i < AF_BODY_KEEP_ITER; i++) {
+    var t = _afLimbTurn(P, b, limbOnly), ang = t.ang * ease;
+    if (Math.abs(ang) < 1e-6) return;
+    var far = _aeLen(_aeSub(P.tp, P.pos));
+    P.pos = _aeAdd(K, _afRot(_aeSub(P.pos, K), t.axis, ang));
+    P.look = _aeNorm(_afRot(P.look, t.axis, ang)); P.up = _aeNorm(_afRot(P.up, t.axis, ang)); P.tp = _aeAdd(P.pos, _aeScale(P.look, far));
+  }
+}
+// A hand's look stops where the world it keeps would leave the picture, or fill it: past there the camera could only follow by turning away from the nose, and
+// the throttle would then fly the craft across or at the picture. The look is taken back when it takes the chase camera (where the nose puts it) from a
+// picture with the world in it to one without. (A nose already past the edge, flown or turned there by the keys, looks freely: the camera holds the world.)
+var AF_LOOK_OUT_EPS = 1e-6;
+function _afLookTry(sh, yaw, a) {
+  var was = [sh.view, sh.up], bodies = sh.near && _afBodies(_ae.scene), inside = bodies && _afLookOut(sh, bodies) <= AF_LOOK_OUT_EPS;
+  var f = _afLookFrame(sh);   // (pitched about the picture's own right, which is not the craft's when its nose lies across the picture)
+  _afTurnAtt(sh, yaw ? sh.up : _aeNorm(_aeCross(f.dir, f.up)), a);
+  if (!inside || _afLookOut(sh, bodies) <= AF_LOOK_OUT_EPS) return;
+  sh.view = was[0]; sh.up = was[1];
+}
+function _afLookOut(sh, bodies) {
+  var f = _afLookFrame(sh), s = sh.span, pos = _aeAdd(_aeSub(sh.pos, _aeScale(f.dir, s * AF_CHASE_BACK)), _aeScale(f.up, s * AF_CHASE_UP)), P = { pos: pos, look: f.dir, up: f.up, fov: AE_FOV_DEG }, out = 0;
+  var keep = _afKeepWho(sh, bodies, P);
+  if (keep.world) out += Math.max(0, _afLimbTurn(P, keep.world, false).ang);
+  return out - Math.min(0, _afLimbTurn(P, sh.near.body, true).ang);
 }
 // With no world in the picture an arrow at its middle points the way to the biggest one (the craft is never turned to it: the nose stays where the hand left it).
 var AF_FIND_S = 0.4, AF_FIND_R_PX = 110;
@@ -862,6 +1097,7 @@ function _aeShipDraw() {
   var I = sh.craft, V = S.THREE.Vector3, still = _aeReduceMotion();
   if (I.root.parent !== S.scene) S.scene.add(I.root);   // (_afStop takes it out of the scene, and the next flight reuses the same craft: on, off, on drew nothing)
   I.root.visible = true;
+  _aeFarFor(_aeLen(sh.pos) + AE_FAR);   // the far plane goes out with the craft, so a craft flown past the solar system is never clipped away
   var r = sh.span / 2, now = performance.now() / 1000, near = sh.near, sun = _aeNorm(_aeSub(_aeSunShown(_ae.scene), sh.pos));
   var bob = still || _aeLen(sh.vel) > 0 ? 0 : sh.span * AF_UFO_BOB * Math.sin(2 * Math.PI * AF_UFO_BOB_HZ * now);
   I.root.position.set(sh.pos[0] + sh.up[0] * bob, sh.pos[1] + sh.up[1] * bob, sh.pos[2] + sh.up[2] * bob);
@@ -902,34 +1138,55 @@ function _afAdvance(seconds) {
   for (var t = 0; t < seconds && _ae.ship; t += AF_STEP_MAX_S) _aeShipStep(_ae.scene, AF_STEP_MAX_S);
 }
 
-// Down to a world's surface (a ground it lands on, else the cloud tops of a world with none): the autopilot goes to it, then the lever is held down for the
-// craft, until it sets down or a hand takes the controls ("the surface button should work on any planet and take the UFO down there").
+// Down to a world's surface (a ground it lands on, else the cloud tops of a world with none): from where the craft hovers in front of the world, the lever is
+// held down for it (one smooth descent, the camera following), until it sets down or a hand takes the controls. From farther out the autopilot brings it to
+// the stop in front of the world and the descent goes on from there in the same motion (diveAfter): one press, no second one.
 function _afDive(key) {
-  var sh = _ae.ship;
-  if (!sh || !_aeFlyGoTo(key).ok) return false;
+  var sh = _ae.ship, b = sh && _ae.scene ? _afBody(_afBodies(_ae.scene), key) : null;
+  if (!b) return false;
+  sh.diveFrom = { key: key, alt: _afAt(b, sh.pos).alt };   // where the way down starts, for the rim's dot
+  if (!sh.arrived && _aeLen(_aeSub(sh.pos, b.pos)) > _afStopAt(b) * (1 + AF_ARRIVE_EPS)) {   // from farther out: the autopilot brings it to the stop and the way down carries on from there (_afArrive)
+    var went = _aeFlyGoTo(key).ok;
+    if (went) sh.diveAfter = key;
+    return went;
+  }
+  _afRelease(sh);
+  _afFaceLook(sh);
+  sh.auto = null;
+  if (sh.arrived) _afLeaveArrival(sh);
   sh.dive = key;
+  _aeKick();
   return true;
 }
+// How far down a way down is, 0 (where it began) to 1 (at the stop), for the rim's dot: the share of the height over the world already given up. null when none is on.
+function _afRimProgress() {
+  var sh = _ae.ship, f = sh && sh.diveFrom, b = f && (sh.dive || sh.diveAfter) && _ae.scene ? _afBody(_afBodies(_ae.scene), f.key) : null;
+  if (!b) return null;
+  var floor = _afFloor(b), span = f.alt - floor;
+  return span > 0 ? Math.min(1, Math.max(0, 1 - (_afAt(b, sh.pos).alt - floor) / span)) : 1;
+}
 // ── Where to: a body chosen (a chip, a name, a tap) is where the ship goes ──
-// The one contract every vehicle keeps (the rover's _aeDriveGoTo): _aeFlyGoTo(target) sets the ship off and answers
-// { ok, distM, seconds } or { ok: false, reason }; any hand on the controls takes the ship back. A target is a body's key
-// or { body: key }. distM is the real distance, seconds how long the flight takes at the ship's own pace.
+// The contract of the rover's _aeDriveGoTo, bar its time: _aeFlyGoTo(target) sets the ship off and answers
+// { ok, distM } or { ok: false, reason }; any hand on the controls takes the ship back. A target is a body's key
+// or { body: key }. distM is the real distance. The flight's time is not told: the pace follows the height over every world on
+// the way, so no figure for it holds; the readout says how far is left instead (_afReadout).
 function _aeFlyGoTo(target) {
   var sh = _ae.ship, key = target && typeof target === 'object' ? target.body : target;
   if (!sh || !_ae.scene) return { ok: false, reason: 'not flying' };
   var bodies = _afBodies(_ae.scene), b = _afBody(bodies, key);
   if (!b) return { ok: false, reason: 'target' };
   _afRelease(sh);
+  _afFaceLook(sh);
   sh.free = true;   // the autopilot points the nose where it goes, and it stays so: Level puts the horizon back
   if (sh.arrived) _afLeaveArrival(sh);
   sh.auto = key;
+  sh.diveAfter = null;
   sh.from = sh.near ? sh.near.body.key : null;
   _afThrottleSet(sh, 0);   // the autopilot flies it: the throttle is at stop when it hands the craft back
   _ae.preset = key;
   _aeMarkViews();
   _aeKick();
-  var distM = _afRealKm(sh, bodies, b.pos) * 1000;
-  return { ok: true, distM: distM, seconds: _afEta(sh, bodies, b) };
+  return { ok: true, distM: _afRealKm(sh, bodies, b.pos) * 1000 };
 }
 // The real kilometres of a straight run from the ship to a point: the drawing's stretch changes along the way, so it is summed in steps.
 var AF_PATH_STEPS = 48;
@@ -941,25 +1198,12 @@ function _afRealKm(sh, bodies, to) {
   }
   return km;
 }
-// How long the autopilot takes: the pace (it follows the height over the nearest surface) run straight at the body, the bodies
-// where they stand now.
-var AF_ETA_STEP_S = 0.1, AF_ETA_MAX_S = 600;
-function _afEta(sh, bodies, goal) {
-  var pos = sh.pos, t = 0, stop = _afStopAt(goal);
-  while (t < AF_ETA_MAX_S) {
-    var left = _aeLen(_aeSub(goal.pos, pos)) - stop;
-    if (left <= goal.r * AF_ARRIVE_EPS) break;
-    pos = _aeAdd(pos, _aeScale(_afWay(bodies, pos, goal), Math.min(_afAutoSpeed(_afNearest(bodies, pos).alt, left, goal.r) * AF_ETA_STEP_S, left)));
-    t += AF_ETA_STEP_S;
-  }
-  return Math.max(1, Math.round(t));
-}
 // While flying the Planets chip opens the Go sheet (its rows are the planets' own pictures); any other body chosen is where the ship goes.
 // A world picked while flying is where the ship goes. The two whole views (the solar system, Side by side) are not places
 // to fly to: the ship is left and the view opens, as it would from anywhere else.
 function _afPreset(name) {
   if (name === 'planets' || name === AE_SPIN_KEY) { _afStop(true); return false; }
-  _aeFlyGoTo(name);
+  if (!_aeFlyGoTo(name).ok) { _afStop(true); return false; }   // not a world the autopilot can fly to (a spacecraft): the UFO is left and the view goes there
   return true;
 }
 
@@ -1089,19 +1333,21 @@ function _afBind(on) {
   }
   _afOnKey = function (e) {
     var sh = _ae.ship, key = (e.key || '').toLowerCase(), name = AF_KEYS[key];
-    if (e.type === 'keyup') { if (name) delete _afKeys[name]; return; }   // a key is let go whatever else is held (Ctrl is the way down)
+    if (e.type === 'keyup') { if (name) { delete _afKeys[name]; _aeMaxLetGo(e); } return; }   // a key is let go whatever else is held (Ctrl is the way down)
     if (!sh || !key || _aeTyping(e.target) ||(e.ctrlKey && key !== 'control') || e.metaKey || e.altKey) return;
-    if (key === 'escape') { if (_ae.info || _ae.setOpen) return; e.preventDefault(); e.stopPropagation(); if (!_afSheetsShut()) return; _afStop(); return; }   // the info and the settings take their own Esc (the view's); a sheet is put away first, then the flight
+    if (e.key === AF_KEYS_HELP) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) _afKeysSheet(); return; }
+    if (key === 'escape') { if (_ae.info || _ae.setOpen) return; e.preventDefault(); e.stopPropagation(); if (_afKeysSheet(false)) return; if (!_afSheetsShut()) return; _afStop(); return; }   // the info and the settings take their own Esc (the view's); a sheet is put away first, then the flight
     if (key === 'l') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) _afLevel(); return; }
     if (!name) return;   // the rest are the view's own
     e.preventDefault(); e.stopPropagation();
     _afHintDone();
     _afKeys[name] = true;
+    if (AF_MAX_KEYS[name]) _aeMaxNote(e);
     _aeKick();
   };
   window.addEventListener('keydown', _afOnKey, true);   // (the window's capture runs before any document-level handler: a sheet's own Esc included)
   window.addEventListener('keyup', _afOnKey, true);
-  _afFocusOff = _aeOnFocusLost(function () { _afKeys = {}; });
+  _afFocusOff = _aeOnFocusLost(function () { _afKeys = {}; _aeMaxClear(); });
 }
 // Put away the Go to or the worlds sheet if one is up: true when none was, so the flight can end.
 function _afSheetsShut() {
@@ -1126,7 +1372,7 @@ function _afLinkPlace(v) {
   sh.view = _aeNorm(fwd);
   var keep = _aeSub(sh.ref, _aeScale(sh.view, _aeDot(sh.ref, sh.view)));   // a link says where it faces
   sh.up = _aeLen(keep) > 1e-3 ? _aeNorm(keep) : _aeNorm(_aeCross(sh.view, [1, 0, 0]));
-  sh.free = true; sh.hold = null; sh.release = null;   // faces exactly as the address says; Level puts it level
+  sh.free = true; sh.hold = null; sh.release = null; sh.lyaw = sh.lpitch = 0;   // faces exactly as the address says; Level puts it level
   sh.vel = [0, 0, 0];
   sh.auto = sh.arrived = null;
   _ae.dirty = true;
@@ -1138,10 +1384,28 @@ function _afTap(sh, x, y) {
   if (b && sh.auto !== key && _aeLen(_aeSub(sh.pos, b.pos)) > _afStopAt(b) * (1 + AF_ARRIVE_EPS) && _aeFlyGoTo(key).ok) return;
   _aeTap(x, y);
 }
+// A barrel roll: two fingers cannot turn a full circle, so a quick flick of the twist (this many degrees inside this many milliseconds, the fingers about as far
+// apart as they began) rolls the craft once about its nose, the way the fingers turned. A slow twist is only a roll as far as it goes, and a pinch or spread
+// (the gap changing) is neither.
+var AF_FLICK_DEG = 55, AF_FLICK_MS = 350, AF_FLICK_GAP_RATIO = 1.33;
+var _afFlickLog = [];
+function _afTwistFlickReset() { _afFlickLog.length = 0; }
+function _afTwistFlick(sh, d, gap, now) {
+  var log = _afFlickLog, last = log.length ? log[log.length - 1] : null;
+  log.push({ t: now, a: (last ? last.a : 0) + d, g: gap });
+  while (log.length > 1 && now - log[0].t > AF_FLICK_MS) log.shift();
+  var first = log[0], swing = log[log.length - 1].a - first.a, ratio = gap / Math.max(1, first.g);
+  if (sh.flip || Math.abs(swing) < _aeRad(AF_FLICK_DEG) || ratio > AF_FLICK_GAP_RATIO || ratio < 1 / AF_FLICK_GAP_RATIO) return;
+  _afStartFlip(sh, swing > 0 ? 1 : -1, now);
+  sh.twist = 0;
+  _afTwistFlickReset();
+  _aeKick();
+}
 // One layer over the picture takes every touch that is not on a lever: a drag looks (it points the nose, and the nose stays), two fingers roll, and a touch
 // that does not move is a tap on the view (a world's name or disc, which the craft flies to).
 function _afBindLayer(layer) {
   var ptrs = {}, twistAt = null;
+  _afTwistFlickReset();
   var all = function () { return Object.keys(ptrs).map(function (i) { return ptrs[i]; }); };
   // Moves are kept in the page's own px, not the layer's: the page's header may slide away while a thumb is down.
   layer.addEventListener('pointerdown', function (e) {
@@ -1152,6 +1416,7 @@ function _afBindLayer(layer) {
     ptrs[e.pointerId] = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false };
     sh.lookDown = all().length;
     twistAt = null;
+    _afTwistFlickReset();
     _aeKick();
   });
   layer.addEventListener('pointermove', function (e) {
@@ -1162,7 +1427,11 @@ function _afBindLayer(layer) {
     p.x = e.clientX; p.y = e.clientY;
     if (lk.length >= 2) {   // two fingers: a twist rolls the craft (its sense: clockwise rolls right)
       var a = Math.atan2(lk[1].y - lk[0].y, lk[1].x - lk[0].x);
-      if (twistAt !== null) { var d = a - twistAt; d = Math.atan2(Math.sin(d), Math.cos(d)); sh.twist += d; }
+      if (twistAt !== null) {
+        var d = a - twistAt; d = Math.atan2(Math.sin(d), Math.cos(d));
+        if (!sh.flip) sh.twist += d;
+        _afTwistFlick(sh, d, Math.hypot(lk[1].x - lk[0].x, lk[1].y - lk[0].y), performance.now());
+      }
       twistAt = a;
     } else { sh.look.x += e.clientX - prevX; sh.look.y += e.clientY - prevY; twistAt = null; }   // the world follows the thumb: a drag to the right looks left
     _aeKick();
@@ -1172,6 +1441,7 @@ function _afBindLayer(layer) {
     if (!p) return;
     delete ptrs[e.pointerId];
     twistAt = null;
+    _afTwistFlickReset();
     if (sh) sh.lookDown = all().length;
     if (!p.moved && e.type === 'pointerup' && sh) {   // a world's tag under the tap is its (the tags take no pointer, so a drag from one looks: almanac-earth.js _aeSceneTapAt)
       var tag = typeof _aeSceneTapAt === 'function' ? _aeSceneTapAt(p.x0, p.y0) : null, r = layer.getBoundingClientRect();
@@ -1213,9 +1483,9 @@ function _afLeverAt(el, e) { var r = el.getBoundingClientRect(); return _aeClamp
 function _afLeverBind(el) {
   var id = null;
   var set = function (v) { var sh = _ae.ship; if (sh) sh.lever = v; _afLeverShow(el, v); el.classList.toggle('af-lever-held', id !== null); _aeKick(); };
-  el.onpointerdown = function (e) { _afHintDone(); e.stopPropagation(); e.preventDefault(); id = e.pointerId; el.setPointerCapture(id); set(_afLeverAt(el, e)); };
+  el.onpointerdown = function (e) { _afHintDone(); e.stopPropagation(); e.preventDefault(); if (id !== null) return; id = e.pointerId; el.setPointerCapture(id); set(_afLeverAt(el, e)); };   // (a lever has one finger: a second on it is ignored)
   el.onpointermove = function (e) { if (e.pointerId === id) set(_afLeverAt(el, e)); };
-  el.onpointerup = el.onpointercancel = el.onlostpointercapture = function () { id = null; set(0); };
+  el.onpointerup = el.onpointercancel = el.onlostpointercapture = function (e) { if (e.pointerId !== id) return; id = null; set(0); };
 }
 // The keys move the levers a person sees: W and S take the throttle to full ahead or back (what they ask for), Space and C the right
 // lever up or down, and both come back to where the thumbs hold them when the keys let go. Written only when a key changes.
@@ -1250,11 +1520,11 @@ function _afThrottleEase(sh, now) {
 function _afThrottleBind(el) {
   var id = null;
   var set = function (e) { var sh = _ae.ship; if (!sh) return; _afThrottleSet(sh, _afLeverAt(el, e)); sh.hand = true; _aeKick(); };
-  el.onpointerdown = function (e) { _afHintDone(); e.stopPropagation(); e.preventDefault(); id = e.pointerId; el.setPointerCapture(id); el.classList.add('af-lever-held'); set(e); };
+  el.onpointerdown = function (e) { _afHintDone(); e.stopPropagation(); e.preventDefault(); if (id !== null) return; id = e.pointerId; el.setPointerCapture(id); el.classList.add('af-lever-held'); set(e); };
   el.onpointermove = function (e) { if (e.pointerId === id) set(e); };
-  el.onpointerup = el.onlostpointercapture = el.onpointercancel = function () {
+  el.onpointerup = el.onlostpointercapture = el.onpointercancel = function (e) {
     var sh = _ae.ship;
-    if (id === null) return;
+    if (id === null || e.pointerId !== id) return;
     id = null;
     el.classList.remove('af-lever-held');
     if (sh && sh.throttle) { sh.stopEase = { from: sh.throttle, t0: performance.now() }; _aeKick(); }   // let go: back to stop
@@ -1264,6 +1534,22 @@ function _afThrottleBind(el) {
 function _afLevel() { var sh = _ae.ship; if (!sh) return; _afHintDone(); sh.leveling = true; sh.rollOnly = false; sh.free = false; sh.lookAt = performance.now(); sh.blind = 0; _afRelease(sh); _aeKick(); }
 // The first flight only: one short line that the first touch (or key) takes away, and never comes back.
 function _afHintShow() { _aeHintShow(_aeById('af-hint'), AF_HINT_KEY, 'alm_fly_hint'); }
+// The keys sheet: no argument turns it over, false puts it away (true when it was up). Its own element on the flight's controls, gone with them.
+function _afKeysSheet(on) {
+  var el = _aeById(AF_KEYS_ID), hud = _aeById('af-hud');
+  if (on === false || (on === undefined && el)) { if (el) el.remove(); return !!el; }
+  if (el || !hud) return false;
+  el = document.createElement('div');
+  el.id = AF_KEYS_ID; el.className = 'af-keys'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', _aeT('alm_fly_keys'));
+  el.innerHTML = '<b>' + _almEsc(_aeT('alm_fly_keys')) + '</b><dl>' + AF_KEY_ROWS.map(function (r) {
+    var keys = (r[0] + ' ' + r[1]).trim().split(/\s+/).map(function (k) { return '<kbd>' + _almEsc(k) + '</kbd>'; }).join('');
+    return '<dt>' + keys + '</dt><dd>' + _almEsc(_aeT(r[2])) + '</dd>';
+  }).join('') + '</dl>';
+  el.onclick = function () { _afKeysSheet(false); };
+  hud.appendChild(el);
+  _afHintDone();
+  return true;
+}
 function _afHintDone() { _aeHintDone(_aeById('af-hint'), AF_HINT_KEY); }
 function _afHud(on) {
   var hud = _aeById('af-hud');
@@ -1292,10 +1578,12 @@ function _afStyle() {
     '.af-layer{position:absolute;inset:0;pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none}',
     // The levers: a slot each side, over the row of worlds, a knob in each. Both spring back to the middle; the throttle's (left) middle is marked, and its knob is lit when it is off it.
     '.af-lever{position:absolute;bottom:calc(' + AF_LEVER_FOOT_PX + 'px + env(safe-area-inset-bottom));width:' + AF_LEVER_W + 'px;height:' + AF_LEVER_H + 'px;border-radius:' + AF_LEVER_W / 2 + 'px;background:rgba(255,255,255,.07);border:1.5px solid rgba(255,255,255,.3);pointer-events:auto;touch-action:none;z-index:1;display:flex;flex-direction:column;justify-content:space-between;align-items:center;color:var(--text2)}',
-    '#af-lever{inset-inline-end:12px}',
-    '#af-throttle{inset-inline-start:12px}',
+    '#af-lever{inset-inline-end:calc(12px + env(safe-area-inset-right))}',
+    '#af-throttle{inset-inline-start:calc(12px + env(safe-area-inset-left))}',
     // The info corner (name, distance, speed, light) stands clear of the throttle's slot, not over its foot (it covers the bottom of the slider).
-    '.ae-flying .ah-info{inset-inline-start:calc(' + (12 + AF_LEVER_W + 10) + 'px + env(safe-area-inset-left));max-width:calc(100% - ' + 2 * (12 + AF_LEVER_W + 10) + 'px)}',
+    '.ae-flying .ah-info{inset-inline-start:calc(' + AF_LEVER_SLOT_PX + 'px + env(safe-area-inset-left));max-width:calc(100% - ' + 2 * AF_LEVER_SLOT_PX + 'px - env(safe-area-inset-left) - env(safe-area-inset-right))}',
+    // Landscape: the throttle stands beside the column of worlds (see the HUD's rule for it), so the card starts past the throttle, and ends before the other lever.
+    '@media (orientation:landscape) and (max-height:460px){.ae-flying .ah-info{inset-inline-start:calc(' + AF_LANDSCAPE_CARD_X_PX + 'px + env(safe-area-inset-left));max-width:calc(100% - ' + (AF_LANDSCAPE_CARD_X_PX + AF_LEVER_SLOT_PX) + 'px - env(safe-area-inset-left) - env(safe-area-inset-right))}}',
     '#af-throttle::after{content:"";position:absolute;left:8px;right:8px;top:50%;height:2px;margin-top:-1px;border-radius:1px;background:rgba(255,255,255,.45)}',
     '.af-lever i{position:absolute;z-index:1;left:50%;top:50%;width:38px;height:38px;margin:-19px 0 0 -19px;border-radius:50%;background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.6);transition:transform .12s ease-out,background .12s}',
     '.af-lever.af-lever-on i{background:rgba(245,158,11,.9)}',
@@ -1314,6 +1602,12 @@ function _afStyle() {
     '.af-findbox{position:absolute;left:50%;top:44%;width:0;height:0}',
     '.af-find{position:absolute;left:-14px;top:-14px;width:28px;height:28px;background:rgba(245,158,11,.9);clip-path:polygon(50% 0,100% 100%,50% 75%,0 100%);filter:drop-shadow(0 0 4px rgba(0,0,0,.6));transition:transform .15s linear}',
     '.night-red .af-find{background:rgba(200,40,40,.9)}',
+    '.af-keys{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;min-width:220px;max-width:86%;padding:14px 18px;border-radius:var(--r-sheet,14px);background:var(--sheet-bg,#141416);border:1px solid var(--border);color:var(--text);font-size:13px;line-height:1.3;pointer-events:auto;cursor:pointer}',
+    '.af-keys b{display:block;margin-bottom:8px;font-weight:600}',
+    '.af-keys dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:0;align-items:center}',
+    '.af-keys dt{display:flex;gap:4px;justify-content:flex-end}.af-keys dd{margin:0;color:var(--text2)}',
+    '@media (orientation:landscape) and (max-height:460px){.af-keys{top:calc(var(--sat,0px) + ' + AE_BAND_BOTTOM_PX + 'px);transform:translateX(-50%);max-width:calc(100% - 200px)}.af-keys dl{grid-template-columns:auto 1fr auto 1fr}}',   // on its side the sheet hangs from under the top controls and its rows stand two by two, clear of the info line
+    '.af-keys kbd{min-width:22px;padding:2px 6px;border-radius:6px;border:1px solid var(--border);background:rgba(255,255,255,.06);font:inherit;font-size:12px;text-align:center}',
     '.af-hint{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--ae-rim-b,calc(12px + env(safe-area-inset-bottom))) + 150px);max-width:78%;text-align:center;font-size:13px;line-height:1.35;padding:8px 14px;border-radius:14px;background:rgba(0,0,0,.6);color:var(--text);text-shadow:0 1px 3px #000;pointer-events:none;z-index:1}',
   ].join('\n'));
 }

@@ -192,10 +192,8 @@ def test_a_rovers_wheels_stand_on_the_ground(sites):
 
 
 def test_the_stage_carries_the_files_and_the_server_versions_them():
-    with open(os.path.join(ROOT, "zimi", "almanacstage.py"), encoding="utf-8") as fh:
-        stage = fh.read()
-    with open(os.path.join(ROOT, "zimi", "http.py"), encoding="utf-8") as fh:
-        http = fh.read()
+    # One list (almanacfiles) feeds both the ZIM stage and the build hash.
+    from zimi import almanacfiles
     for f in (
         "almanac-sites.js",
         "almanac-sites-ground.js",
@@ -203,8 +201,7 @@ def test_the_stage_carries_the_files_and_the_server_versions_them():
         "almanac-sites-launch.js",
         "almanac-sites-trail.js",
     ):
-        assert '"%s"' % f in stage, f
-        assert '_static_hash("%s")' % f in http, f
+        assert f in almanacfiles.ALL, f
 
 
 def test_the_strings_the_code_reads_are_in_every_language():

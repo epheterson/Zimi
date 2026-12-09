@@ -176,7 +176,7 @@ def test_no_wrong_country_is_offered_near_a_border_or_across_the_sea():
     assert suva[0] == "maps_en_fiji"
     assert not {"maps_en_new-zealand", "osm-australia-nz"} & set(suva)
     assert _names(35.68, 139.69)[0] == "osm-japan"  # Tokyo keeps its own
-    assert _names(-36.85, 174.76)[0] == "maps_en_new-zealand"  # Auckland
+    assert _names(-36.85, 174.76)[0] in {"maps_en_new-zealand", "osm-new-zealand"}  # Auckland: a New Zealand map first
     assert _names(61.22, -149.9)[0] == "osm-alaska"  # Anchorage
 
 

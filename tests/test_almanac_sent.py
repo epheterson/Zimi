@@ -19,7 +19,7 @@ STATIC = os.path.join(ROOT, "zimi", "static")
 STATES = {"standing", "orbiting", "tracked", "leaving", "retired", "ended", "lost"}
 ENDINGS = {"burned", "crashed", "failed"}
 ENDED_BODIES = {"earth", "moon", "mercury", "venus", "mars", "jupiter", "saturn"}
-ORBIT_BODIES = {"earth", "moon", "mars"}
+ORBIT_BODIES = {"earth", "moon", "mars", "ceres"}
 SITE_BODIES = {"moon", "mars", "venus", "titan"}
 NOT_A_SENT_SITE = {"Cape Canaveral"}  # a launch pad: where things were sent from
 DATE = re.compile(r"^\d{4}-\d{2}(-\d{2})?$")
@@ -65,7 +65,8 @@ def test_index_shape_and_budget():
     ids = [o["id"] for o in d["objects"]]
     assert len(ids) == len(set(ids)), "an id is used twice"
     assert 60 <= len(ids) <= 400
-    assert os.path.getsize(os.path.join(EARTH, "sent-v1.json")) < 40_000
+    # 41 KB with the seven cruise-only probes (Rosetta to Hera) added to the index
+    assert os.path.getsize(os.path.join(EARTH, "sent-v1.json")) < 44_000
 
 
 def test_every_object_has_a_state_a_source_a_class_and_a_model_that_exists():
@@ -152,6 +153,8 @@ def test_tracked_rows_are_the_probes_the_tracks_file_carries():
         for o in d["objects"]
         if o["state"] == "ended" and o["id"] in _load("space-tracks-v1.json")["tracks"]
     }
+    # a craft that went round another world carries the table of its cruise to it, under its own id
+    rows |= {o["where"]["orbit"] for o in d["objects"] if o["where"].get("orbit") in _load("space-tracks-v1.json")["tracks"]}
     probes = {
         k
         for k in _load("space-tracks-v1.json")["tracks"]
@@ -237,6 +240,8 @@ def test_every_tracked_row_has_a_finite_position_today_and_where_its_table_runs_
         "jwst",
         "juno",
         "parker",
+        "bepicolombo",
+        "hera",
     }, ended_before_2030
 
 

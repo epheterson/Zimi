@@ -41,7 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 DPR = 2
 MAD_MAX = 3.5
 DATES = ["2026-10-14T03:00:00Z", "2026-10-03T12:00:00Z", "2026-09-25T12:00:00Z"]
@@ -413,6 +413,7 @@ def _touch_drag_turns(pg, cdp, x, y, steps, dx, dy):
     return x + steps * dx, y + steps * dy
 
 
+@pytest.mark.local_gate  # a finger turning the lifted Moon
 @pytest.mark.parametrize("pointer", ["touch", "mouse"])
 def test_one_finger_lifts_and_keeps_turning(browser, served, pointer):
     """A drag that starts on the hero Moon opens the 3D view and the same
@@ -476,7 +477,8 @@ def test_one_finger_lifts_and_keeps_turning(browser, served, pointer):
             " document.getElementById('ae-canvas').classList.contains('ae-dragging')"
         )
         # Each move turns the Moon once, not twice (the page no longer forwards).
-        want = pg.evaluate("_aeDragTurn(20, 0, _ae.roll, _aeDragK(), _ae.el_).daz")
+        # (the drag passes the calm rate as its cap; higher up the sky the same move asks for more azimuth than the cap allows)
+        want = pg.evaluate("_aeDragTurn(20, 0, _ae.roll, _aeDragK(), _ae.el_, AE_DRAG_RAD_PER_PX).daz")
         az2 = pg.evaluate("_ae.az")
         if pointer == "touch":
             _touch_drag_turns(pg, cdp, x, y, 5, 4, 0)

@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 from conftest_zim import build_fixture_zim  # noqa: E402
-from test_almanac_hd_sizes import lib, prefs  # noqa: E402,F401  (the fixtures: a real library folder, the saved prefs)
+from tests.kit_almanac_hd_sizes import lib, prefs  # noqa: E402,F401  (the fixtures: a real library folder, the saved prefs)
 
 from zimi import almanachd  # noqa: E402
 

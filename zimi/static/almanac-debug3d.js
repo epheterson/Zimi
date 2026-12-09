@@ -1,4 +1,36 @@
-// The 3D debug log's viewer (loaded only while the log is on: almanac-earth.js, `?debug3d=1`). A small pill over the Almanac opens the log, with Copy and Clear.
+// The 3D debug log's lines and its viewer (loaded whenever the log is on: almanac-earth.js, `?debug3d=1` or the server's debug log). A small pill over the Almanac opens the log, with Copy and Clear.
+// ── The log's lines: the view in one line, what changed since the last, and the whole log as text (almanac-earth.js keeps the
+// flag, the list and the gates; this file is loaded whenever the log is on) ──
+// What the log tells of the view now, in one line: whatever differs from the last line is logged with the function that was running.
+function _aeDbgSnap() {
+  var a = _ae, b = _aeById('ae-fly-btn'), sh = a.ship, cr = (sh && sh.craft) || (a.shipParked && a.shipParked.craft), mv = a.move, cam = a.gl && a.gl.camera, st = a.stand || a.standPending;
+  return [
+    'mode=' + _aeMode(), 'target=' + a.target, 'preset=' + a.preset,
+    'ship=' + (sh ? 1 : 0), 'parked=' + (a.shipParked ? 1 : 0), 'landed=' + (a.shipLanded ? 1 : 0),
+    'craft=' + (cr ? (cr.root.visible ? 'shown' : 'hidden') + (cr.root.parent ? '' : '/detached') : 'none'),
+    'ufoBtn=' + (b ? (b.hidden ? 'hidden' : 'shown') : 'none') + '/can' + (_aeHudCanNow(AH_UFO_BTN) ? 1 : 0) + '/able' + (_aeFlyAble() ? 1 : 0),
+    'stand=' + (st ? st.key + (st.mode ? ':' + st.mode : '') : '-'), 'site=' + (a.site ? a.site.body + ':' + a.site.phase + (a.site.drive ? ':drive' : '') + (a.site.outOf ? ':outOf' : '') + (a.site.calledUp ? ':calledUp' : '') + (a.site.atEye ? ':atEye' : '') + (a.site.rover ? (a.site.rover.airborne ? ':air' : ':grounded') : '') : '-'),
+    'rate=' + (typeof _almRate === 'number' ? _almRate : '-'),
+    'mission=' + (a.mission ? 1 : 0), 'hand=' + (a.hand ? 1 : 0), 'spin=' + (a.spin ? 1 : 0),
+    'move=' + (mv ? mv.vehicle + '@' + Math.round(mv.speedMS) + 'm/s' : '-'),
+    'cam=' + (cam ? [cam.position.x, cam.position.y, cam.position.z].map(function (v) { return v.toPrecision(3); }).join(',') : '-'),
+    'time=' + new Date(_aeDisplayMs()).toISOString().slice(0, 19)
+  ].join(' ');
+}
+function _adState(why) {
+  if (!_aeDbgOn || typeof _ae === 'undefined' || !_ae) return;
+  try {
+    var s = _aeDbgSnap(), cur = s.split(' '), prev = _aeDbgLast ? _aeDbgLast.split(' ') : [], quiet = function (f) { return f.indexOf('cam=') === 0 || f.indexOf('time=') === 0; };
+    var changed = cur.filter(function (f, i) { return f !== prev[i] && !quiet(f); });
+    if (prev.length && !changed.length) return;   // (only the camera and the clock moved: that is the frame's business, not a change)
+    var from = why === 'frame' ? '' : ' <' + String(new Error().stack || '').split('\n').slice(3, 6).map(function (l) { return l.trim().replace(/^at /, '').replace(/\(?https?:[^)]*\/([^/)]+)\)?/, '$1'); }).join(' < ');   // (what called: the log says why, not only what)
+    _aeDbg('state', (why || '') + from + ' | ' + (prev.length ? changed.join(' ') + ' ' + cur.filter(quiet).join(' ') : s));
+    _aeDbgLast = s;
+  } catch (e) { _aeDbg('error', String(e && e.message)); }
+}
+function _aeDbgText() {
+  return _aeDbgLog.map(function (e) { return new Date(e.t).toISOString().slice(11, 23) + ' ' + e.k + ' ' + e.n; }).join('\n') + (_aeDbgOn ? '\n' + _aeDbgSnap() : '');
+}
 var AD_PILL_Z = 100000;
 function _aeDbgPill() {
   if (document.getElementById('ae-dbg-pill')) return;

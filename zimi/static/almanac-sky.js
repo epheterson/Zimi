@@ -517,9 +517,9 @@ function _skyTone(alt) { var r = _skyRow(SKY_TONES, alt); return { zen: _skyMix(
 // the hour's own sky, the zenith fading to the horizon over a ground, as a CSS background behind the pixels.
 // Without it a canvas with nothing drawn shows the page through it, black in the dark theme, and the sky
 // flashed dark on opening (Eric, 2026-11-05: "flashes a couple times on initial load, going black").
-function _skyPreBackground(sunAlt) {
+function _skyPreBackground(sunAlt, pitch) {
   var t = _skyTone(sunAlt), hor = _skyRgb(t.hor), ground = _skyRgb(_skyMix(t.hor, [0, 0, 0], 0.55));
-  var y = Math.round(SKY_HORIZON_Y * 100);
+  var y = Math.round(_skyYh({ H: 1, pitch: pitch || 0, lens: null }) * 100);   // the horizon the canvas will draw
   return 'linear-gradient(to bottom,' + _skyRgb(t.zen) + ' 0%,' + hor + ' ' + y + '%,' + ground + ' ' + y + '%,' + ground + ' 100%)';
 }
 function _skyLimitingMag(alt) { return _sgLimitMag(_sgSkyLum(alt, -90, 0, 0)); }
@@ -545,7 +545,15 @@ var SKY_PANO_SPAN = [60, 360];            // and what the panorama takes of it w
 
 // Screen position (device px) of an altitude/azimuth, and whether it is in view.
 function _skyX(s, az) { return s.W / 2 + (((az - s.center) % 360 + 540) % 360 - 180) / s.span * s.W; }
-function _skyY(s, alt) { var yh = s.H * SKY_HORIZON_Y; return yh - alt * (yh - s.H * SKY_ZENITH_Y) / 90; }
+// Where the horizon stands (device px). A panorama that is asked to look up (a Moment's pitch, degrees in s.pitch) lowers it by
+// that many degrees of the altitude scale, so the drawn sky reaches higher; it never leaves the card. A lens carries its own pitch.
+var SKY_PANO_HORIZON_MAX_Y = 0.88;
+function _skyYh(s) {
+  var yh = s.H * SKY_HORIZON_Y;
+  if (!s.pitch || s.lens) return yh;
+  return Math.min(s.H * SKY_PANO_HORIZON_MAX_Y, yh + s.pitch * (yh - s.H * SKY_ZENITH_Y) / 90);
+}
+function _skyY(s, alt) { var yh = _skyYh(s); return yh - alt * (yh - s.H * SKY_ZENITH_Y) / 90; }
 function _skyInView(s, x, margin) { return x >= -margin && x <= s.W + margin; }
 
 function _skyEnu(az, alt) { var c = Math.cos(alt * DEG_TO_RAD); return [c * Math.sin(az * DEG_TO_RAD), c * Math.cos(az * DEG_TO_RAD), Math.sin(alt * DEG_TO_RAD)]; }
@@ -573,7 +581,7 @@ function _skyScreen(s, az, alt, margin) {
 }
 // The direction under a device px: the inverse of _skyScreen.
 function _skyDirAt(s, x, y) {
-  if (!s.lens) { return { az: ((s.center + (x / s.W - 0.5) * s.span) % 360 + 360) % 360, alt: (s.H * SKY_HORIZON_Y - y) * 90 / (s.H * (SKY_HORIZON_Y - SKY_ZENITH_Y)) }; }
+  if (!s.lens) { return { az: ((s.center + (x / s.W - 0.5) * s.span) % 360 + 360) % 360, alt: (_skyYh(s) - y) / _skyPxPerDegY(s) }; }
   var px = x - s.W / 2, py = s.H / 2 - y, pl = Math.sqrt(px * px + py * py), L = s.lens;
   var th = 2 * Math.atan(pl * L.k / 2), qx = pl ? px / pl : 0, qy = pl ? py / pl : 0, st = Math.sin(th), ct = Math.cos(th);
   var d = [0, 1, 2].map(function (i) { return L.fwd[i] * ct + (L.right[i] * qx + L.up[i] * qy) * st; });
@@ -584,7 +592,7 @@ function _skyPxPerDeg(s) { return s.lens ? DEG_TO_RAD / s.lens.k : s.W / s.span;
 // What the GPU sky is told about the view.
 function _skyGLView(s) {
   var L = s.lens;
-  return { mode: L ? 1 : 0, centerAz: s.center, spanDeg: s.span, horizonY: s.H * SKY_HORIZON_Y, zenithY: s.H * SKY_ZENITH_Y,
+  return { mode: L ? 1 : 0, centerAz: s.center, spanDeg: s.span, horizonY: _skyYh(s), zenithY: s.H * SKY_ZENITH_Y,
     fwd: L ? L.fwd : [0, 1, 0], right: L ? L.right : [1, 0, 0], up: L ? L.up : [0, 0, 1], lensK: L ? L.k : 1 };
 }
 
@@ -675,7 +683,7 @@ function _skyWatchNight() {
 
 // The sky's own light: the gradient, the glow on the Sun's side, the Milky Way.
 function _skyPaintSky(ctx, s) {
-  var e = s.eph, g = e.sunGeoAlt, W = s.W, H = s.H, yh = H * SKY_HORIZON_Y;
+  var e = s.eph, g = e.sunGeoAlt, W = s.W, H = s.H, yh = _skyYh(s);
   var tone = _skyTone(g), glare = _skyClamp(_sgMoonSkyLum(e.moon.altitude, s.moonData.phase.illumination) / SG_MOON_SKY_FULL, 0, 1);
   // A bright Moon lifts a dark sky toward blue.
   var night = 1 - _skyDaylight(g);
@@ -1429,12 +1437,12 @@ function _skyTableAt(table, x) {
   return table[table.length - 1][1];
 }
 function _skyLuma(c) { return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255; }
-function _skyPxPerDegY(s) { return (s.H * SKY_HORIZON_Y - s.H * SKY_ZENITH_Y) / 90; }
+function _skyPxPerDegY(s) { return (_skyYh(s) - s.H * SKY_ZENITH_Y) / 90; }
 
 // Keep the sky's strip above the horizon, mirrored, and the colours read from it.
 var SKY_LIGHT_POLL_MS = 32;          // how soon a read on its way is looked for again (about two frames)
 function _skyCaptureLight(s, src, gpu) {
-  var yh = Math.round(s.H * SKY_HORIZON_Y), band = s.H - yh, d = SKY_REFLECT_DOWN;
+  var yh = Math.round(_skyYh(s)), band = s.H - yh, d = SKY_REFLECT_DOWN;
   // A sky not laid out yet (hidden, or its canvas not sized) has nothing to copy: drawImage throws on a 0-wide canvas.
   if (!src || !src.width || !src.height || !(band > 0) || !(s.W > 0)) return;
   var cw = Math.max(1, Math.ceil(s.W / d)), ch = Math.max(1, Math.ceil(band / d));
@@ -1504,7 +1512,7 @@ function _skyLitColour(albedo, lit) { return [albedo[0] * lit[0], albedo[1] * li
 // does (nearly all of it at grazing sight, little at the foot), the swell, the
 // Sun's or the Moon's path, and the shore where the tide has it.
 function _skyPaintSea(ctx, s, frac) {
-  var W = s.W, H = s.H, yh = H * SKY_HORIZON_Y, dpr = s.dpr, e = s.eph;
+  var W = s.W, H = s.H, yh = _skyYh(s), dpr = s.dpr, e = s.eph;
   var lit = s.lit = _skyGroundLight(s), bright = _skyLuma(lit.map(function (v) { return v * 255; }));
   var hor = s.ground ? s.ground.hor : _skyTone(e.sunGeoAlt).hor;
   var shore = yh + (H - yh) * (1 - _skyLerp(SKY_SHORE[0], SKY_SHORE[1], 1 - frac));
@@ -1610,7 +1618,7 @@ function _skyPaintGlitter(ctx, s, yh, shore) {
 // some kilometres out (SKY_BOATS), the anchored one not at all.
 function _skyPaintBoats(ctx, s) {
   if (!_skyLifeOn()) return;
-  var yh = s.H * SKY_HORIZON_Y, dpr = s.dpr, hours = s.nowTime / 3600000, light = _skyDaylight(s.eph.sunGeoAlt), night = 1 - light;
+  var yh = _skyYh(s), dpr = s.dpr, hours = s.nowTime / 3600000, light = _skyDaylight(s.eph.sunGeoAlt), night = 1 - light;
   // The rules of the sea have the lights on from sunset; they show as the sky darkens.
   var lit = _skyClamp((SKY_BOAT_LIGHTS_ON_ALT - s.eph.sunGeoAlt) / SKY_BOAT_LIGHTS_FULL_DEG, 0, 1);
   for (var i = 0; i < SKY_BOATS.length; i++) {
@@ -1777,7 +1785,7 @@ function _skyPalmSprites(s, i) {
 // The palms over the frame, each turned by the breeze (two slow waves, out
 // of step from palm to palm, leaning with the wind); still when motion is reduced.
 function _skyPaintPalms(ctx, s, ts) {
-  var band = s.H * (1 - SKY_HORIZON_Y), t = ts / 1000, still = _skyReduceMotion();
+  var band = s.H - _skyYh(s), t = ts / 1000, still = _skyReduceMotion();
   for (var i = 0; i < SKY_PALMS.length; i++) {
     var p = SKY_PALMS[i], x = _skyX(s, p[0]);
     if (!_skyInView(s, x, p[1] * s.H)) continue;
@@ -1830,7 +1838,7 @@ function _skyWhaleFin(ctx) {
   ctx.fill();
 }
 function _skyPaintWhale(ctx, s, a, ts) {
-  var p = _skyActorAt(a, ts), x = _skyX(s, a.az), yh = s.H * SKY_HORIZON_Y, dpr = s.dpr;
+  var p = _skyActorAt(a, ts), x = _skyX(s, a.az), yh = _skyYh(s), dpr = s.dpr;
   if (!_skyInView(s, x, 30 * dpr) || !s.shoreY) return;
   var wy = yh + (s.shoreY - yh) * a.d, k = s.scale * dpr * (0.7 + 1.4 * a.d), light = _skyDaylight(s.eph.sunGeoAlt);
   var spray = 'rgba(240,246,250,';
@@ -1890,7 +1898,7 @@ function _skyPaintGround(ctx, s) {
   if (scene === 'beach') _skyPaintSea(ctx, s, s.sea ? s.sea.frac : SKY_CALM_FRAC);
   else if (scene !== 'plain' && typeof _skyPaintLand === 'function') _skyPaintLand(ctx, s, scene);
   else {
-    var yh = s.H * SKY_HORIZON_Y, lit = s.lit = _skyGroundLight(s);
+    var yh = _skyYh(s), lit = s.lit = _skyGroundLight(s);
     ctx.fillStyle = _skyRgb(_skyLitColour(SKY_PLAIN_GROUND, lit).map(function (v) { return v * 255; }));
     ctx.fillRect(0, yh, s.W, s.H - yh);
   }
@@ -1943,7 +1951,7 @@ function _skyAurora(s) {
 function _skyPaintAurora(ctx, s) {
   var au = s.aurora;
   if (!au || s.lens) return;
-  var dpr = s.dpr, yh = s.H * SKY_HORIZON_Y, step = 1.5;
+  var dpr = s.dpr, yh = _skyYh(s), step = 1.5;
   var drift = s.twinkle * 0.07, reach = 80 + au.alt * 1.4;   // overhead, it spans the sky
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
@@ -1983,19 +1991,40 @@ function _skyIss(s, ms) {
   var iss = null, list = _ae.sats.list;
   for (var i = 0; i < list.length; i++) if (list[i].iss) { iss = list[i]; break; }
   if (!iss || _aeSatStanding((ms - iss.epochMs) / MS_PER_DAY, true) !== 'exact') return null;
-  var st = _aeSatAt(iss, ms, 0), sc = _aeSceneAt(ms);
+  var look = _skySatLook(s, iss, ms, SKY_ISS_MIN_ALT);
+  if (!look) return null;
+  // In the Earth's shadow (a cylinder behind it, away from the Sun): unseen.
+  var sun = _aeNorm(look.sc.sun), along = _aeDot(look.sat, sun);
+  if (along < 0 && _aeLen(_aeSub(look.sat, _aeScale(sun, along))) < 1) return null;
+  return { alt: look.alt, az: look.az, km: look.km };
+}
+// Where a satellite of the 3D view's elements stands in this sky at ms: {alt, az, km, sat, sc} (sat and sc are the scene's
+// own vectors, for a caller that wants the shadow), or null below minAlt.
+function _skySatLook(s, sat, ms, minAlt) {
+  var st = _aeSatAt(sat, ms, 0), sc = _aeSceneAt(ms);
   if (!st) return null;
-  var sat = _aeTemeToScene(st.posKm, _aeEqEq(sc));
+  var pos = _aeTemeToScene(st.posKm, _aeEqEq(sc));
   var obs = _aeFixedToScene(_aeGeodeticToFixed(s.lat, s.lon), sc.gast);
-  var up = _aeNorm(obs), d = _aeSub(sat, obs), dist = _aeLen(d), dn = _aeScale(d, 1 / dist);
+  var up = _aeNorm(obs), d = _aeSub(pos, obs), dist = _aeLen(d), dn = _aeScale(d, 1 / dist);
   var alt = Math.asin(_aeDot(dn, up)) / DEG_TO_RAD;
-  if (alt < SKY_ISS_MIN_ALT) return null;
+  if (alt < minAlt) return null;
   var east = _aeNorm(_aeCross([0, 0, 1], up)), north = _aeCross(up, east);
   var az = (Math.atan2(_aeDot(dn, east), _aeDot(dn, north)) / DEG_TO_RAD + 360) % 360;
-  // In the Earth's shadow (a cylinder behind it, away from the Sun): unseen.
-  var sun = _aeNorm(sc.sun), along = _aeDot(sat, sun);
-  if (along < 0 && _aeLen(_aeSub(sat, _aeScale(sun, along))) < 1) return null;
-  return { alt: alt, az: az, km: (_aeLen(sat) - 1) * AE_EARTH_RADIUS_KM };
+  return { alt: alt, az: az, km: (_aeLen(pos) - 1) * AE_EARTH_RADIUS_KM, sat: pos, sc: sc };
+}
+// The GPS satellites above the horizon of this place, from the elements already held (the ones the ISS needed): a ring and a
+// short name each, in a dark enough sky. Left to the all-satellites layer (almanac-onesky.js) once it draws them.
+function _skyGpsOverhead(s, ms) {
+  if (typeof _ae === 'undefined' || !_ae || !_ae.sats || typeof _aeSceneAt !== 'function' || typeof _aeSatShortName !== 'function') return [];
+  if (typeof _asGpsOn === 'function' && _asGpsOn() && typeof _osHasSources === 'function' && _osHasSources()) return [];
+  var out = [], list = _ae.sats.list;
+  for (var i = 0; i < list.length; i++) {
+    var q = list[i];
+    if (q.iss || _aeSatStanding((ms - q.epochMs) / MS_PER_DAY, false) !== 'exact') continue;
+    var look = _skySatLook(s, q, ms, AE_SATS_REF.gpsMinEl);
+    if (look) out.push({ alt: look.alt, az: look.az, km: look.km, name: _aeSatShortName(q) });
+  }
+  return out;
 }
 
 // ── The moving things ──
@@ -2215,6 +2244,13 @@ function _skyPaintActors(ctx, s, ts) {
       _skyLight(ctx, x, y, _skyLerp(SKY_ISS_R[0], SKY_ISS_R[1], near) * s.dpr, [255, 246, 222], _skyLerp(SKY_ISS_A[0], SKY_ISS_A[1], near));
       s.bodies.push({ type: 'iss', x: x / s.dpr, y: y / s.dpr, r: 3, alt: iss.alt, az: iss.az, km: iss.km });
     }
+  }
+  if (s.eph.sunGeoAlt < SKY_CIVIL_ALT + 2) {
+    _skyGpsOverhead(s, _skyLive() ? Date.now() : s.nowTime).forEach(function (g) {
+      var gx = _skyX(s, g.az);
+      if (!_skyInView(s, gx, 4)) return;
+      s.bodies.push({ type: 'sat', name: g.name, x: gx / s.dpr, y: _skyY(s, g.alt) / s.dpr, r: 1, alt: g.alt, az: g.az, km: g.km });
+    });
   }
   if (typeof _aeSatsAllSky === 'function') _aeSatsAllSky(ctx, s);   // the all-satellites layer's passes and the GPS overhead (almanac-sats.js)
   if (typeof _osPaintObjects === 'function') _osPaintObjects(ctx, s);   // the satellites, trains and launches in the one registry (almanac-onesky.js)
@@ -2454,7 +2490,7 @@ var SKY_HOSTED_POINT_PX = 15;          // the points of the compass in the look-
 function _skyPaintHorizon(ctx, s, gpu) {
   var dpr = s.dpr, e = s.eph, light = _skyDaylight(e.sunGeoAlt);
   if (!gpu && !s.lens) {   // without the GPU the ground is a plain shade of the horizon's colour
-    var yh = s.H * SKY_HORIZON_Y, hor = _skyMix(_skyTone(e.sunGeoAlt).hor, [4, 5, 8], 0.72);
+    var yh = _skyYh(s), hor = _skyMix(_skyTone(e.sunGeoAlt).hor, [4, 5, 8], 0.72);
     var g = ctx.createLinearGradient(0, yh, 0, s.H);
     g.addColorStop(0, _skyRgb(hor)); g.addColorStop(1, _skyRgb(_skyMix(hor, [0, 0, 0], 0.5)));
     ctx.fillStyle = g;
@@ -2592,7 +2628,7 @@ function _skyPaint(ts) {
     // The moving things stay in the sky, never over the sea; a whale in the
     // sea; the palms in front of everything.
     ctx.save();
-    ctx.beginPath(); ctx.rect(0, 0, s.W, s.H * SKY_HORIZON_Y); ctx.clip();
+    ctx.beginPath(); ctx.rect(0, 0, s.W, _skyYh(s)); ctx.clip();
     _skyPaintActors(ctx, s, ts);
     ctx.restore();
     if (beach) {
@@ -2602,7 +2638,8 @@ function _skyPaint(ts) {
       }
       _skyPaintCompassFoot(ctx, s);
     }
-  }
+    _skyCardMark(ctx, s);   // over the palms: the body the person tapped
+  } else if (!s.hosted && typeof _osPaintObjects === 'function') _osPaintObjects(ctx, s);   // a lens (a Moment looking up at a train or a climb): the registry's objects still drawn and tappable, through the lens; the panorama's decor is not
   if (s.issUp && !_skyTimers.iss) _skyTimers.iss = setTimeout(_skyIssTick, SKY_ISS_MS);
   if (_skyRedOn()) _skyRedWash(ctx, s);
   _skyMaybeSettle();   // the first picture is on the canvas: the page may be shown
@@ -2620,10 +2657,17 @@ function _skyDriftPx(s, ms) {
 // ── The view ──
 // What the sky is pointed at, asked for by ZimiSky.setView (null: the panorama).
 var _skyViewReq = null, _skyAspectReq = null;
+// The pitch a panorama is lifted by before its canvas exists: a Moment's, when nothing else points the view and no lens takes it.
+function _skyPanoPitch() {
+  var pitch = _osDefaultPitch(null);
+  return !_skyViewReq && pitch > 0 && !(typeof _sgReady === 'function' && _sgReady()) ? pitch : 0;
+}
 function _skyApplyView(s) {
   if (s.hosted) return;   // the look-around view keeps its own lens
-  var r = _skyViewReq;
-  s.lens = null; s.span = SKY_SPAN_DEG; s.center = _osDefaultHeading(s.lat);
+  var r = _skyViewReq, pitch = _osDefaultPitch(null);
+  s.lens = null; s.span = SKY_SPAN_DEG; s.center = _osDefaultHeading(s.lat); s.pitch = !r && pitch > 0 ? pitch : 0;
+  // A Moment that looks up (a launch's climb, an eclipse's Sun) takes the lens, which has a height; the panorama has none.
+  if (!r && pitch !== null && _sgReady()) s.lens = _skyMakeLens({ az: s.center, alt: pitch, fov: AE_MOMENT_REF.lookFovDeg }, s.W);
   if (!r) return;
   if (_sgReady()) s.lens = _skyMakeLens({ az: r.az, alt: r.alt, fov: _skyClamp(r.fov, SKY_LENS_FOV[0], SKY_LENS_FOV[1]) }, s.W);
   else { s.center = r.az; s.span = _skyClamp(r.fov, SKY_PANO_SPAN[0], SKY_PANO_SPAN[1]); }
@@ -2683,6 +2727,8 @@ function _skyLabelRank(b) {
   if (b.type === 'sun') return -2;
   if (b.type === 'moon') return -1;
   if (b.type === 'planet') return 0 + (b.mag == null ? 0 : b.mag) / 10;
+  if (b.type === 'iss') return 0.6;
+  if (b.type === 'sat') return 1.5;
   if (b.type === 'star' && b.idx >= 0 && _STAR_NAMES[b.idx] && b.mag != null && b.mag <= SKY_LABEL_STAR_MAG) return 2 + b.mag / 10;
   return null;
 }
@@ -2693,7 +2739,7 @@ function _skyLabelObstacles(s, measure, pad) {
   var dpr = s.dpr, out = [], m = SKY_LABEL_OBSTACLE_PAD_PX * dpr, i;
   for (i = 0; i < s.bodies.length; i++) {
     var b = s.bodies[i];
-    if ((b.type !== 'planet' && b.type !== 'moon' && b.type !== 'sun' && b.type !== 'dso' && !(b.type === 'star' && b.idx >= 0)) || !isFinite(b.x) || !isFinite(b.y)) continue;
+    if ((b.type !== 'planet' && b.type !== 'moon' && b.type !== 'sun' && b.type !== 'dso' && b.type !== 'iss' && b.type !== 'sat' && !(b.type === 'star' && b.idx >= 0)) || !isFinite(b.x) || !isFinite(b.y)) continue;
     var r = (b.r || 3) * dpr + m;
     out.push({ x0: b.x * dpr - r, x1: b.x * dpr + r, y0: b.y * dpr - r, y1: b.y * dpr + r, of: b });
   }
@@ -2707,7 +2753,7 @@ function _skyLabelObstacles(s, measure, pad) {
   }
   return out;
 }
-// [{text, x, y, align, box}] for the bodies drawn, in device px; pure but for the names.
+// [{text, x, y, box}] for the bodies drawn, in device px; pure but for the names.
 function _skyLabelPlan(s, measure) {
   var dpr = s.dpr, pad = SKY_LABEL_PAD_PX * dpr, top = SKY_LABEL_TOP_PX * dpr, ph = SKY_LABEL_PX * dpr * 1.25;
   var cands = [], out = [], taken = _skyLabelObstacles(s, measure, pad), i;
@@ -2716,19 +2762,43 @@ function _skyLabelPlan(s, measure) {
     if (rk !== null) cands.push({ b: s.bodies[i], rank: rk });
   }
   cands.sort(function (a, b) { return a.rank - b.rank; });
+  var sides = document.documentElement.dir === 'rtl' ? [-1, 1] : [1, -1];
   for (i = 0; i < cands.length && out.length < SKY_LABEL_MAX; i++) {
     var b = cands[i].b, text = _skyBodyName(b), w = measure(text), cx = b.x * dpr, cy = b.y * dpr, gap = (b.r || 3) * dpr + SKY_LABEL_GAP_PX * dpr;
     if (cy < top || cy > s.H - pad) continue;
-    var rtl = document.documentElement.dir === 'rtl', sides = rtl ? [-1, 1] : [1, -1], put = null;
+    var put = null;
     for (var k = 0; k < 2 && !put; k++) {
       var x0 = sides[k] > 0 ? cx + gap : cx - gap - w, box = { x0: x0, x1: x0 + w, y0: cy - ph / 2, y1: cy + ph / 2 };
       if (box.x0 < pad || box.x1 > s.W - pad) continue;
       if (taken.some(function (t) { return t.of !== b && box.x0 < t.x1 && box.x1 > t.x0 && box.y0 < t.y1 && box.y1 > t.y0; })) continue;
-      put = { text: text, x: box.x0, y: cy, box: box, under: !!b.under };
+      put = { text: text, x: box.x0, y: cy, box: box, under: !!b.under, b: b };
     }
     if (put) { out.push(put); taken.push(put.box); }
   }
   return out;
+}
+// The main page's sky marks nothing of its own: a ring goes round the one body the person tapped, while its tip is open
+// (the tip names it). The Sun and the Moon are their own mark, and what lives on the horizon is a shape, not a point.
+var SKY_RING_GAP_PX = 4, SKY_RING_ALPHA = 0.55;
+function _skySameBody(a, b) {
+  return a.type === b.type && a.name === b.name && a.bin === b.bin && a.idx === b.idx;
+}
+function _skyTappedBody(s) {
+  var tip = document.getElementById('almanac-sky-tip'), was = tip && !tip.hidden && tip._sky;
+  if (!was) return null;
+  for (var i = 0; i < s.bodies.length; i++) if (_skySameBody(s.bodies[i], was)) return s.bodies[i];
+  return null;
+}
+function _skyCardMark(ctx, s) {
+  var b = _skyTappedBody(s), dpr = s.dpr;
+  s.cardMark = b;   // what is ringed, for the tests
+  if (!b || b.type === 'sun' || b.type === 'moon' || b.box || b.x0 != null || !isFinite(b.x) || !isFinite(b.y)) return;
+  var rgb = b.type === 'planet' && _PLANETS[b.name] ? _PLANETS[b.name].glow : '#dce6ff';
+  ctx.save();
+  ctx.lineWidth = dpr;
+  ctx.strokeStyle = _hexToRgba(rgb, SKY_RING_ALPHA);
+  ctx.beginPath(); ctx.arc(b.x * dpr, b.y * dpr, ((b.r || 2) + SKY_RING_GAP_PX) * dpr, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
 }
 function _skyHostLabels(ctx, s) {
   ctx.save();
@@ -2763,7 +2833,7 @@ var AlmanacSkyView = {
     host.appendChild(canvas);
     var s = { hosted: true, lat: place.lat, lon: place.lon, center: _osDefaultHeading(place.lat), span: SKY_SPAN_DEG, lens: null, stored: true, known: true,
       moonAnim: null, twinkle: 0, bodies: [], baseBodies: [], actors: [], sea: null, aurora: null, base: null, baseDirty: true };
-    _skyHost = { host: host, canvas: canvas, s: s, look: { az: _osDefaultHeading(place.lat), alt: 30, fov: 90 } };
+    _skyHost = { host: host, canvas: canvas, s: s, look: { az: _osDefaultHeading(place.lat), alt: _osDefaultPitch(30), fov: 90 } };
     _skyHostSize(_skyHost);
     _skyWatchNight();
     document.addEventListener('zimisky:red', _skyHostRedraw);
@@ -3136,7 +3206,7 @@ function _initSkyScene(now, lat, lon, animateMoon) {
   }
   canvas.style.width = w + 'px';
   canvas.style.height = h + 'px';
-  if (typeof _sunPosition === 'function') canvas.style.setProperty('--sky-pre', _skyPreBackground(_sunPosition(now, lat, lon).altitude));
+  if (typeof _sunPosition === 'function') canvas.style.setProperty('--sky-pre', _skyPreBackground(_sunPosition(now, lat, lon).altitude, _skyPanoPitch()));
   var ts = performance.now();
   var prev = (_skyState && _skyState.canvas === canvas) ? _skyState : null;
   var priorMoon = (animateMoon && prev) ? _skyMoonAt(prev, ts) : null;
@@ -3376,11 +3446,13 @@ function _skyShowTip(b) {
     html += '<span class="alm-sky-tip-line">' + line + '</span>';
   }
   if (b.type === 'planet' && typeof _orreryShowBody === 'function') {
-    html += '<button type="button" class="alm-sky-tip-go" data-sky-orrery="' + _almEsc(b.name) + '" aria-label="' + _almEsc(t('alm_sky_find_orrery')) + '">' + _almEsc(t('alm_solar_system')) + '</button>';
+    // In a line of its own, as the facts are: the separator belongs to the line, so the button (and its underline) is its words only.
+    html += '<span class="alm-sky-tip-line"><button type="button" class="alm-sky-tip-go" data-sky-orrery="' + _almEsc(b.name) + '" aria-label="' + _almEsc(t('alm_sky_find_orrery')) + '">' + _almEsc(t('alm_solar_system')) + '</button></span>';
   }
   tip.innerHTML = html;
   tip.hidden = false;
   tip._sky = b;
+  if (_skyState) _skyKick();   // its ring
   // Off the sky, so it never covers what was tapped (a constellation's figure especially): along the foot of the
   // scene, on the ground. A body that low (the look-around sphere has bodies everywhere) sends it to the top instead.
   var W = wrap.clientWidth, H = (_skyState && _skyState.canvas && _skyState.canvas.clientHeight) || wrap.clientHeight, tw = tip.offsetWidth, th = tip.offsetHeight;
@@ -3389,16 +3461,22 @@ function _skyShowTip(b) {
   tip.style.top = (low ? 2 : foot) + 'px';
   tip.style.left = _skyClamp((W - tw) / 2, 2, Math.max(2, W - tw - 2)) + 'px';
 }
-function _skyHideTip() {
+// A figure shows for the star whose tip is open, and for nothing else.
+function _skyForgetFigure() {
   var s = _skyState;
-  if (s && s.reveal) { s.reveal = null; s.baseDirty = true; if (s.eph) _skyKick(); }
+  if (s && s.reveal) { s.reveal = null; s.baseDirty = true; }
+}
+function _skyHideTip() {
+  _skyForgetFigure();
   var tip = document.getElementById('almanac-sky-tip');
   if (tip) { tip.hidden = true; tip._sky = null; }
+  if (_skyState && _skyState.eph) _skyKick();   // the ring and the figure go with it
 }
 
 // What a tap on a body does; returns 'view' (the 3D view opened) or 'tip'.
 function _skyAct(b) {
   if (b.type === 'star' && b.con) { _skyRevealFigure(b.con); if (!_skyConst) { _skyLoadConstellations(_skyKickDirty); } }
+  else _skyForgetFigure();
   if ((b.type === 'sun' || b.type === 'moon') && (_sky3DAvailable() || _sky3DComing())) {
     _skyHideTip();
     // Not after the Almanac has closed; the sky elsewhere (a game's study) has no Almanac to be open.

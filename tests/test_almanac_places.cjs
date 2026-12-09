@@ -14,7 +14,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'zimi', 'static', 'almanac-earth.js'), 'utf8');
+const STATIC = path.join(__dirname, '..', 'zimi', 'static');
+const src = ['almanac-earth.js', 'almanac-3dui.js'].map(f => fs.readFileSync(path.join(STATIC, f), 'utf8')).join('\n');
 let failures = 0;
 function check(ok, label, extra) {
   if (!ok) { console.error('FAIL: ' + label + (extra ? ' ' + JSON.stringify(extra) : '')); failures++; }

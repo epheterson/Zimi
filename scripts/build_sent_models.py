@@ -76,18 +76,19 @@ class Craft(bsm.Mesh):
         yoke = lo if abs(lo) < abs(hi) else hi
         self.box((yoke, y + thick * 2, z), (0.08, 0.1, chord * 0.28), DARK)
 
-    def flatpanel(self, c, lx, ly, rotz=0.0, color=CELLS, cell=0.11, thick=0.03):
-        """A solar panel lying flat (normal +z): framed, its cells a grid of busbars on top."""
+    def flatpanel(self, c, lx, ly, rotz=0.0, color=CELLS, cell=0.11, thick=0.03, down=False):
+        """A solar panel lying flat (normal +z, or -z with `down`): framed, its cells a grid of busbars on that face."""
         cx, cy, cz = c
+        side = -1.0 if down else 1.0
         co, si = math.cos(rotz), math.sin(rotz)
         put = lambda dx, dy, dz, size, col: self.box((cx + dx * co - dy * si, cy + dx * si + dy * co, cz + dz), size, col, rotz=rotz)
         rim = min(0.04, 0.05 * min(lx, ly))
         put(0, 0, 0, (lx, ly, thick), ALU)
-        put(0, 0, thick / 2 + 0.002, (lx - 2 * rim, ly - 2 * rim, 0.006), color)
+        put(0, 0, side * (thick / 2 + 0.002), (lx - 2 * rim, ly - 2 * rim, 0.006), color)
         for k in range(1, max(2, min(12, int(lx / (cell * 4))))):
-            put(-lx / 2 + rim + (lx - 2 * rim) * k / max(2, min(12, int(lx / (cell * 4)))), 0, thick / 2 + 0.006, (0.01, ly - 2 * rim, 0.004), GRID)
+            put(-lx / 2 + rim + (lx - 2 * rim) * k / max(2, min(12, int(lx / (cell * 4)))), 0, side * (thick / 2 + 0.006), (0.01, ly - 2 * rim, 0.004), GRID)
         for k in range(1, max(2, min(8, int(ly / (cell * 4))))):
-            put(0, -ly / 2 + rim + (ly - 2 * rim) * k / max(2, min(8, int(ly / (cell * 4)))), thick / 2 + 0.006, (lx - 2 * rim, 0.01, 0.004), GRID)
+            put(0, -ly / 2 + rim + (ly - 2 * rim) * k / max(2, min(8, int(ly / (cell * 4)))), side * (thick / 2 + 0.006), (lx - 2 * rim, 0.01, 0.004), GRID)
 
     # ── dishes ──
     def hdish(self, c, r, color=WHITE, depth=0.22, n=20):
@@ -501,7 +502,7 @@ def gaia():
     r = 5.0
     for k in range(12):
         a = math.radians(30 * k + 15)
-        m.flatpanel((r * 0.6 * math.cos(a), r * 0.6 * math.sin(a), -0.6), r * 0.82, r * 0.54, rotz=a + math.pi / 2, cell=0.35, thick=0.05)
+        m.flatpanel((r * 0.6 * math.cos(a), r * 0.6 * math.sin(a), -0.6), r * 0.82, r * 0.54, rotz=a + math.pi / 2, cell=0.35, thick=0.05, down=True)
     m.cyl((0, 0, -0.62), 1.3, 0.1, ALU, n=12)
     m.cyl((0, 0, 0.5), 1.45, 2.3, WHITE, n=24)
     m.frustum((0, 0, 1.6), (0, 0, 2.3), 1.45, 1.1, GOLD, n=24)
@@ -617,6 +618,43 @@ def juice():
         m.wing(s * 1.4, s * 14.6, 2.4, z=-0.2, segs=3)
     m.tube((-8.0, 1.5, 1.0), (8.0, 1.5, 1.0), 0.02, DARK, n=4)
     m.tube((0.9, 1.0, -1.0), (0.9, 1.0, -10.6), 0.03, DARK, n=4)
+    return m
+
+
+def bepicolombo():
+    """BepiColombo (2018), the cruise stack: the transfer module (a 2.4 m box with the four ion thrusters under it, ESA fact sheet),
+    the Mercury Planetary Orbiter on it (2.4 by 2.2 by 1.7 m, gold, its radiator and a 1 m dish) and the Mio orbiter's dark octagonal
+    body under its conical sunshield on top, two arrays of five 2.76 m panels, 30 m across (about 42 m^2 of cells)."""
+    m = Craft()
+    m.block((0, 0, -1.3), (2.4, 2.4, 1.6), GOLD)
+    for dx in (-0.55, 0.55):
+        for dy in (-0.55, 0.55):
+            m.frustum((dx, dy, -2.1), (dx, dy, -2.7), 0.1, 0.22, GREY, n=10)
+    m.block((0, 0, 0.35), (2.4, 2.2, 1.7), GOLD)
+    m.box((0, 1.12, 0.35), (2.0, 0.04, 1.4), WHITE)  # the MPO's radiator, on its cold side
+    m.hdish((0, -1.45, 0.6), 0.5)
+    m.tube((0, -1.1, 0.4), (0, -1.45, 0.6), 0.04, ALU, n=6)
+    m.cyl((0, 0, 1.45), 0.9, 0.6, DARK, n=8)  # Mio, an octagon 1.8 m across
+    m.frustum((0, 0, 1.75), (0, 0, 2.7), 0.95, 0.35, GOLD, n=16)  # the sunshield cone over it
+    for s in (-1, 1):
+        m.tube((s * 1.2, 0, -1.3), (s * 1.6, 0, -1.3), 0.05, ALU, n=6)
+        m.wing(s * 1.6, s * 15.0, 1.5, z=-1.3, segs=5)
+    return m
+
+
+def hera():
+    """Hera (2024): the 1.6 by 1.6 by 1.7 m bus in gold foil, a 1.13 m dish, two arrays of two 2.5 m panels (11.4 m across, ESA), the
+    two cubesats (Milani and Juventas) on the bus sides and the asteroid camera on its front."""
+    m = Craft()
+    m.block((0, 0, 0), (1.6, 1.6, 1.7), GOLD)
+    m.hdish((0, -1.35, 0.15), 0.565)
+    m.tube((0, -0.8, 0.1), (0, -1.35, 0.15), 0.03, ALU, n=6)
+    for s in (-1, 1):
+        m.tube((s * 0.8, 0, 0), (s * 1.0, 0, 0), 0.04, ALU, n=6)
+        m.wing(s * 1.0, s * 5.7, 1.6, segs=2)
+    m.box((0.45, -0.7, -0.95), (0.3, 0.3, 0.45), DARK)  # a 6U cubesat in its dispenser, one each side
+    m.box((-0.45, -0.7, -0.95), (0.3, 0.3, 0.45), GREY)
+    m.instrument((-0.45, -0.85, 0.7), 0.07, 0.15)
     return m
 
 
@@ -1073,7 +1111,7 @@ EXTRAS = {
 
 # The reconstructions the standard Almanac draws close up too (craft-<key>-v1.bin): key -> the axis the view turns toward the Sun
 # (Gaia's sunshield faces it, -z here) or, for an orbiter, along the orbit.
-STOCK = {"gaia": (0, 0, -1)}
+STOCK = {"gaia": (0, 0, -1), "bepicolombo": FRONT, "hera": FRONT}
 
 PROCEDURAL = {
     f.__name__: f
@@ -1101,6 +1139,8 @@ PROCEDURAL = {
         beagle2,
         solarorbiter,
         juice,
+        bepicolombo,
+        hera,
         smart1,
         change1,
         kaguya,

@@ -18,8 +18,11 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import test_almanac_hd_browser as hd
+import tests.kit_almanac_hd_browser as hd
 from browser_slots import WEBGL_ARGS
+
+# Local gate: a continuous climb from the ground to orbit, frame by frame.
+pytestmark = pytest.mark.local_gate
 
 GL_ARGS = WEBGL_ARGS + ["--disable-accelerated-2d-canvas"]
 TILE_DELAY_S = 1.0   # a tile takes this long to arrive: the climb is over before the view's deeper tiles are in

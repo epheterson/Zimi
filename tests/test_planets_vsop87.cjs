@@ -1,5 +1,5 @@
 // Every planet where JPL Horizons has it, through the one function the 3D view, the orrery and the sky draw it with
-// (almanac-ephem.js _ephBodyJ2000, VSOP87D from almanac-vsop87.js), at dates the missions fly: Apollo 11, the Voyagers'
+// (almanac-3dmath.js _ephBodyJ2000, VSOP87D, the generated block of almanac-3dmath.js), at dates the missions fly: Apollo 11, the Voyagers'
 // launch and flybys, Perseverance's landing, and now. Horizons: tests/data/planets-horizons.json (geometric, Sun-centred,
 // J2000 ecliptic). Before VSOP87D the planets came from JPL's approximate elements: Mars 49,500 km off at its 2021 arrival.
 const vm = require('vm'), fs = require('fs'), path = require('path');
@@ -7,7 +7,7 @@ const ROOT = path.join(__dirname, '..');
 const ctx = { console, Math, Date, window: {}, document: { getElementById() { return null; }, addEventListener() {}, createElement() { return {}; } }, navigator: {}, localStorage: { getItem() { return null; } } };
 vm.createContext(ctx);
 vm.runInContext('var SK = {};', ctx);
-for (const f of ['almanac-orrery.js', 'almanac.js', 'almanac-vsop87.js', 'almanac-ephem.js']) {
+for (const f of ['almanac-orrery.js', 'almanac.js', 'almanac-3dmath.js']) {
   try { vm.runInContext(fs.readFileSync(path.join(ROOT, 'zimi', 'static', f), 'utf8'), ctx, { filename: f }); } catch (e) { if (f !== 'almanac.js') throw e; }
 }
 const AU = 149597870.7, ARCSEC = Math.PI / 180 / 3600;
@@ -23,7 +23,7 @@ for (const [name, ut, jd, x, y, z] of truth.data) {
   if (ang > TOL_ARCSEC || dr > TOL_R) fails.push(`${name} ${ut}: ${ang.toFixed(2)}" off, ${(rh - rt).toFixed(0)} km in distance`);
 }
 for (const n in worst) console.log(`ok-ish: ${n} worst ${worst[n].toFixed(2)}"`);
-if (!vm.runInContext("typeof EPH_VSOP87D !== 'undefined' && Object.keys(EPH_VSOP87D).length === 7", ctx)) fails.push('almanac-vsop87.js did not define the seven planets');
+if (!vm.runInContext("typeof EPH_VSOP87D !== 'undefined' && Object.keys(EPH_VSOP87D).length === 7", ctx)) fails.push('almanac-3dmath.js did not define the seven planets');
 // The Almanac's first paint draws the sky before the coefficients come: the page's own files (no ephemeris) must place every planet (its
 // private Keplerian fallback), never throw, and the same call must turn precise once the ephemeris is here.
 const bare = { console, Math, Date, window: {}, document: { getElementById() { return null; }, addEventListener() {}, createElement() { return {}; } }, navigator: {}, localStorage: { getItem() { return null; } } };

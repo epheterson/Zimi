@@ -26,14 +26,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
-GL_ARGS = (
-    []
-    if sys.platform == "darwin"
-    else WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-)
-VIEW = {"width": 390, "height": 844}
-PLACE = {"lat": 37.7749, "lon": -122.4194, "name": "San Francisco"}
-POLL_MS = 100
+from tests.kit_almanac_layout_browser import GL_ARGS, PLACE, POLL_MS  # noqa: E402,F401
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 HERO_CARDS = [
     "alm-hc-illum",
     "alm-hc-nextfull",

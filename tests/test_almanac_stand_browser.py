@@ -92,17 +92,21 @@ def test_tap_card_and_button(page):
     page.wait_for_timeout(500)
     page.evaluate("() => _aeTap(_ae.w / 2, _ae.h / 2)")
     page.wait_for_function("() => !!_ae.pick", timeout=30_000, polling=100)
+    page.wait_for_function("() => !_ae.fly", timeout=90_000, polling=200)   # the first tap flies close over the spot; the button lands once it has come
     card = page.evaluate(
         "() => { _aeHudInfoPaint(true); return { hidden: document.getElementById('ae-card').hidden, pinned: document.getElementById('ah-info').classList.contains('ah-pinned'), body: _ae.pick.body }; }"
     )
     assert card["body"] == "moon" and card["hidden"] and card["pinned"], card   # a tapped spot brings no card: the info corner is fixed on it
     page.evaluate("() => _aeRimSync(true)")
     page.click("#ae-rim")   # the corner's button is the one way down, at the spot
-    page.wait_for_function(
-        "() => _ae.stand && _ae.stand.live && _ae.stand.mode === 'ground'",
+    page.wait_for_function(   # the first stop is the drone's height; its walk button goes on down (a place with no drone height lands at once)
+        "() => _ae.stand && _ae.stand.live && (_ae.stand.mode === 'ground' || _ae.stand.mode === 'drone')",
         timeout=GROUND_MS,
         polling=200,
     )
+    if page.evaluate("() => _ae.stand.mode === 'drone'"):
+        page.click("#ae-stand-walk")
+        page.wait_for_function("() => _ae.stand && _ae.stand.mode === 'ground'", timeout=GROUND_MS, polling=200)
     assert page.evaluate("() => _ae.stand.key") == "moon"
     _leave(page)
     assert not page.errors, page.errors
@@ -161,6 +165,98 @@ def test_hd_terrain_tiles_sharpen_the_heights(page):
     page.evaluate("() => { _aeTerr.moon.hd = null; }")
     assert loaded and abs(after - 1234) < 1 and abs(before - 1234) > 5, (before, after)
     assert far != 1234, "a place whose tiles are not in keeps the shipped map"
+    assert not page.errors, page.errors
+
+
+HD_SPOT = (20.19, 30.77)   # a place on the Moon whose shipped height is far from the tiles' 1234 m
+HD_NEAR_M = 150             # the generated relief over a tile's height stays well inside this
+
+
+class _SlowHdTerrain:
+    """The Almanac HD terrain tiles of the Moon on a slow link: every tile (one height, 1234 m) is held until ``land``."""
+
+    def __init__(self, page):
+        import io
+
+        import numpy as np
+        from PIL import Image
+
+        u = np.full((256, 256), 1234 + 32768, dtype=np.uint16)
+        rgb = np.zeros((256, 256, 3), dtype=np.uint8)
+        rgb[..., 0], rgb[..., 1] = u >> 8, u & 255
+        buf = io.BytesIO()
+        Image.fromarray(rgb, "RGB").save(buf, "WEBP", lossless=True)
+        self.page, self.body, self.held, self.open = page, buf.getvalue(), [], False
+        self.pattern = "**/hdslow/terrain/moon/3/*/*.webp"
+        page.route(self.pattern, self._tile)
+        self.before = page.evaluate(
+            """() => _aeStandReady().then(function () { return _aeTerrainLoad('moon'); }).then(function () {
+              _ae.hdInstalled = true;   // the set is installed and its list of layers names the Moon's terrain alone
+              _ae.hdManP = Promise.resolve({ layers: { 'terrain/moon': { max: 3, base: '/hdslow/' } } });
+              return _aeTerrainHeight('moon', %r, %r, 1e9).h;
+            })"""
+            % HD_SPOT
+        )
+
+    def _tile(self, route):
+        if self.open:
+            route.fulfill(status=200, content_type="image/webp", body=self.body)
+        else:
+            self.held.append(route)
+
+    def land(self):
+        self.open = True
+        for route in self.held:
+            route.fulfill(status=200, content_type="image/webp", body=self.body)
+        self.held = []
+
+    def close(self):
+        self.land()
+        self.page.unroute(self.pattern)
+        self.page.evaluate("() => { _ae.hdInstalled = false; _ae.hdManP = null; _aeTerr.moon.hd = null; }")
+
+
+def test_hd_heights_that_land_before_the_ground_is_reached_are_the_ground(page):
+    """A slow link: the ground is started on the shipped map, the HD heights land while the camera is still on its way down, and the ground reached is made of them."""
+    pytest.importorskip("numpy")
+    slow = _SlowHdTerrain(page)
+    try:
+        assert abs(slow.before - 1234) > HD_NEAR_M, slow.before
+        page.evaluate("([la, lo]) => { _aeStandAt('moon', la, lo); }", list(HD_SPOT))
+        page.wait_for_function("() => _ae.standPending && _ae.standPending.hdLate && _ae.standPending.builder", timeout=READY_MS, polling=50)
+        slow.land()
+        page.wait_for_function("() => _ae.stand && _ae.stand.live && _ae.stand.mode === 'ground' && _ae.stand.fr", timeout=GROUND_MS, polling=200)
+        got = page.evaluate("() => ({ h0: _ae.stand.h0, runs: _ae.stand.pend.run, again: !!_ae.stand.reground })")
+        assert abs(got["h0"] - 1234) < HD_NEAR_M and got["runs"] == 2 and not got["again"], (slow.before, got)
+        _leave(page)
+    finally:
+        slow.close()
+    assert not page.errors, page.errors
+
+
+def test_hd_heights_that_land_under_your_feet_reshape_the_ground(page):
+    """A slower link still: the HD heights land after the ground is stood on. Until they are its shape too, the heights it is walked on stay the ones its mesh was
+    made of; then the mesh, the height of the place and the height underfoot are all the tiles'."""
+    pytest.importorskip("numpy")
+    slow = _SlowHdTerrain(page)
+    try:
+        _stand_anywhere(page, "moon", *HD_SPOT)
+        state = """() => { var st = _ae.stand, g = st.groundMesh.geometry;
+          return { h0: st.h0, mesh: g.getAttribute('aH').array[0], foot: _aeTerrainLocal(st.key, st.lat, st.lon, st.h0, 0, 0, 0, null), live: _aeTerrainHeight(st.key, st.lat, st.lon, 0).h }; }"""
+        first = page.evaluate(state)
+        assert abs(first["h0"] - 1234) > HD_NEAR_M and abs(first["foot"]) < 0.5, first
+        slow.land()
+        page.wait_for_function("() => _aeTerr.moon.hd && _aeTerr.moon.hd.late && Object.keys(_aeTerr.moon.hd.late).length > 0 || Math.abs(_ae.stand.h0 - 1234) < %d" % HD_NEAR_M, timeout=60_000, polling=20)
+        waiting = page.evaluate(state)
+        if abs(waiting["h0"] - 1234) > HD_NEAR_M:   # (seen before the new ground took its place: the old one is still whole)
+            assert abs(waiting["live"] - first["live"]) < 0.5 and abs(waiting["foot"]) < 0.5, (first, waiting)
+        page.wait_for_function("() => Math.abs(_ae.stand.h0 - 1234) < %d && !_ae.stand.reground" % HD_NEAR_M, timeout=GROUND_MS, polling=100)
+        after = page.evaluate(state)
+        assert abs(after["mesh"] - after["h0"]) < 0.5 and abs(after["foot"]) < 0.5 and abs(after["live"] - after["h0"]) < 0.5, after
+        assert page.evaluate("() => _ae.stand.mode") == "ground"
+        _leave(page)
+    finally:
+        slow.close()
     assert not page.errors, page.errors
 
 
@@ -237,3 +333,29 @@ def test_a_low_sun_throws_the_reliefs_shadows(page):
         % stats
     )
     _leave(page)
+
+
+def test_the_drone_stop_honours_reduced_motion(page):
+    """A pinch's height is taken at once under reduced motion, and eased over a few frames without it."""
+    lat, lon = SPOTS["moon"]
+    page.evaluate("() => { _ae.dirty = true; _aeKick(); }")
+    page.evaluate("([la, lo]) => _aeStandAt('moon', la, lo, null, true)", [lat, lon])   # Stand here's own way down: the drone stop first
+    page.wait_for_function("() => _ae.stand && _ae.stand.live && _ae.stand.mode === 'drone'", timeout=GROUND_MS, polling=200)
+    # Ask for a height a tenth of the way down, then read the eye's height on the first frame that moved it.
+    ask = """() => new Promise((res) => {
+      const st = _ae.stand, eye = AE_STAND_EYE_M / 1000, from = st.altKm, to = Math.max(eye * 2, from / 10);
+      st.zoom = st.dz0 * to / st.hz; _aeKick();
+      const t0 = performance.now(), look = () => (_ae.stand.altKm !== from || performance.now() - t0 > 8000) ? res({ from, to, now: _ae.stand.altKm }) : (_aeKick(), requestAnimationFrame(look));
+      requestAnimationFrame(look);
+    })"""
+    for scheme, still in (("no-preference", False), ("reduce", True)):
+        page.emulate_media(reduced_motion=scheme)
+        got = page.evaluate(ask)
+        if still:
+            assert abs(got["now"] - got["to"]) < 1e-6 * got["to"], got
+        else:
+            assert got["now"] > got["to"] * 1.05, got   # eased: still on its way
+        page.evaluate("() => { const st = _ae.stand; st.zoom = st.dz0; st.altKm = st.hz; _aeKick(); }")
+    page.emulate_media(reduced_motion="no-preference")
+    _leave(page)
+    assert not page.errors, page.errors

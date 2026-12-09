@@ -21,6 +21,7 @@ const ctx = {
   AE_EARTH_RADIUS_KM: 6378.137,
   _ae: { gl: { planets: {} } },
   AE_SITE_FACTS: eval('(' + read('almanac-earth.js').match(/var AE_SITE_FACTS = (\{[^;]*\});/)[1] + ')'),   // the view's own table, so the reference and the code are one set of numbers
+  AE_WALKER_PATHS: eval(read('almanac-earth.js').match(/var AE_WALKER_PATHS = ('[^\n]*?');/)[1]),   // the walker icon the site tools draw
   AE_BODY_FACTS: { moon: { gravity: 1.62 }, mars: { gravity: 3.7 }, venus: { gravity: 8.9 }, titan: { gravity: 1.35 }, earth: { gravity: 9.8 } },
   _aeSunShown: () => [100, 0, 0],
   _aeRad: (d) => d * Math.PI / 180,
@@ -46,6 +47,7 @@ for (const name of ['AH_EDGE_PX', 'AE_HIT_PX', 'AH_INFO_GAP_PX', 'AH_INFO_LINES'
   ctx[name] = Number(m[1]);
 }
 ctx.AE_STICK_R_PX = 56; ctx.AE_STICK_ZONE = 0.5;   // almanac-earth.js: the thumb stick the vehicles share
+ctx.MS_PER_DAY = 86400000;   // almanac.js, which loads before every 3D file
 for (const f of ['almanac-sites.js', 'almanac-sites-ground.js', 'almanac-sites-drive.js', 'almanac-sites-launch.js', 'almanac-sites-trail.js']) vm.runInContext(read(f), ctx, { filename: f });
 const S = (name) => vm.runInContext(name, ctx);
 
@@ -64,7 +66,9 @@ const near = (a, b, eps) => Math.abs(a - b) <= eps;
   check(near(alt(161) / 1000, 67, 6), 'about 67 km up at the first stage cut-off (' + (alt(161) / 1000).toFixed(1) + ' km)');
   check(near(down(161) / 1000, 91, 8), 'about 91 km downrange at cut-off (' + (down(161) / 1000).toFixed(1) + ' km)');
   check(near(at(161).v, 2380, 200), 'about 2.4 km/s at cut-off (' + at(161).v.toFixed(0) + ' m/s)');
-  check(at(30).tilt > 0.1 && at(30).tilt < 0.3, 'pitched over by half a minute in (' + (at(30).tilt * 180 / Math.PI).toFixed(1) + ' degrees)');
+  // The shown nose rides the flight path (no angle of attack, as the Saturn V flew to keep loads down), which gravity
+  // bends a little past the program's own pitch.
+  check(at(30).tilt > 0.1 && at(30).tilt < 0.35, 'pitched over by half a minute in (' + (at(30).tilt * 180 / Math.PI).toFixed(1) + ' degrees)');
   const east = at(120);
   check(Math.atan2(east.x, east.y) * 180 / Math.PI > 70 && Math.atan2(east.x, east.y) * 180 / Math.PI < 74, 'flies out on the azimuth it was given (72 degrees)');
   let steady = true;
@@ -153,6 +157,21 @@ const moon = { info: { relief: 0.45, craters: 1 }, radiusM: 1737400, terrain: nu
   const a = solMs(st, data, 100), b = solMs(st, data, 101);
   check(near((b - a) / 1000, 88775.244, 1), 'a sol is 88775.244 s apart (' + ((b - a) / 1000).toFixed(2) + ')');
   check(solMs(st, data, 0) < mslLanding + 86400000 && solMs(st, data, 0) > mslLanding - 86400000 * 2, 'sol 0 is the landing day');
+}
+
+// ── 5. The launch's flame ──
+// A bright core a little longer than the engine cluster, a plume that stays a fraction of the rocket at the pad and opens out
+// with the thinning air; each point faint enough that the many of them do not wash out the rocket.
+{
+  const reach = S('_asFlameReach'), len = S('AS_ROCKET_LEN_M'), dia = S('AS_ROCKET_DIA_M'), gain = S('AS_FLAME_GAIN');
+  const pad = reach(0), high = reach(1), mid = reach(0.5);
+  check(pad.lengthM > 0.25 * len && pad.lengthM < 0.65 * len, 'the pad flame is a fraction of the rocket long, not longer than it (' + pad.lengthM.toFixed(0) + ' m of ' + len + ' m)');
+  check(pad.widthM > 0.7 * dia && pad.widthM < 1.6 * dia, 'the pad flame is about as wide as the first stage (' + pad.widthM.toFixed(1) + ' m of ' + dia + ' m)');
+  check(mid.lengthM > pad.lengthM && high.lengthM > mid.lengthM && high.lengthM < 3.5 * len, 'the plume lengthens as the air thins, without running away (' + high.lengthM.toFixed(0) + ' m)');
+  check(high.widthM > 3 * pad.widthM && mid.widthM > pad.widthM, 'the plume widens with altitude (' + pad.widthM.toFixed(0) + ' > ' + high.widthM.toFixed(0) + ' m)');
+  check(gain > 0 && gain <= 0.6, 'each flame point is faint (' + gain + ')');
+  const frag = S('AS_FLAME_FRAG');
+  check(/vec4\(hot, fade \*/.test(frag) && !/vLife \* 1\.4/.test(frag), 'the flame is blended, its colour kept, not added up to white');
 }
 
 if (failures) { console.error(failures + ' failed'); process.exit(1); }

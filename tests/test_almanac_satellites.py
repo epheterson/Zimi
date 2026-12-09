@@ -46,7 +46,7 @@ from zimi import satellites  # noqa: E402
 from zimi import server as srv  # noqa: E402
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_EARTH_JS = os.path.join(_HERE, "..", "zimi", "static", "almanac-earth.js")
+_EARTH_JS = [os.path.join(_HERE, "..", "zimi", "static", n) for n in ("almanac-earth.js", "almanac-3dmath.js")]
 # The view draws elements up to AE_SAT_WINDOW_DAYS (almanac-earth.js) from
 # their epoch. A machine that never goes online draws satellites only from
 # the snapshot its release shipped, for whatever of that window the snapshot
@@ -60,9 +60,9 @@ OFFLINE_RUNWAY_DAYS = 150
 
 def _earth_js_number(name):
     """A constant of almanac-earth.js written as a product of integers."""
-    with open(_EARTH_JS, encoding="utf-8") as f:
-        m = re.search(r"^var " + name + r" = ([\d *]+);", f.read(), re.M)
-    assert m, f"{name} not found in almanac-earth.js"
+    text = "\n".join(open(p, encoding="utf-8").read() for p in _EARTH_JS)
+    m = re.search(r"^var " + name + r" = ([\d *]+);", text, re.M)
+    assert m, f"{name} not found in almanac-earth.js or almanac-3dmath.js"
     return math.prod(int(x) for x in m.group(1).split("*"))
 
 
@@ -799,7 +799,7 @@ def test_the_satellites_are_kept_with_the_almanac():
     which a kept ZIM or the Almanac opened asks the worker for."""
     urls = _http._almanac_pack_urls()
     assert _http.SATELLITES_PATH in urls
-    assert any(re.fullmatch(r"/static/earth/satellite-[\d.]+\.min\.js(\?v=\w+)?", u) for u in urls), urls
+    assert any(re.fullmatch(r"/static/earth/satellite-[\d.]+\.min\.js(\?v=[\w.-]+)?", u) for u in urls), urls
 
 
 # ── The telescopes with models (Hubble, Chandra) ────────────────────────────
@@ -832,7 +832,7 @@ def test_a_fetch_without_the_telescopes_keeps_the_snapshots(data_dir):
         satellites.SNAPSHOT_PATH,
         satellites.parse_payload([_omm()], [_iss()], now - 86400, [_hubble(), _chandra()]),
     )
-    satellites._memory = satellites.parse_payload([_omm()], [_iss()], now)
+    satellites._state.memory = satellites.parse_payload([_omm()], [_iss()], now)
     got = satellites.get(allow_refresh=False)
     assert got["source"] == "cache" and len(got["craft"]) == 2
 

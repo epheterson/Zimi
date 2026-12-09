@@ -29,6 +29,7 @@ var AM_TAP_PX = 8, AM_TAP_MS = 500;                       // a touch that moves 
 var AM_LINK_PACE = 1;                                      // an address's last field, once the speed button's step: kept at 1 so earlier links still open
 var AM_FLAME_SEGS = 14;
 var AM_FLAME_COLOR = [1.0, 0.5, 0.12];
+var AM_CABLE_COLOR = 0xd8d8d8, AM_CABLE_ALPHA = 0.9;   // a bridle: thin and light
 var AM_ORBIT_EL = 1.45;                                     // how far over or under the camera may go (radians)
 var AM_DRAG_RAD_PX = 0.0065, AM_WHEEL_ZOOM = 0.0015, AM_PINCH_MIN = 0.02;
 var AM_DIST_MIN_M = 3;
@@ -36,7 +37,8 @@ var AM_NEAR_PER_FOCUS = 0.04;                               // the near plane st
 var AM_END_HOLD_S = 4;
 var AM_THREE_ADDITIVE = 2;                                  // three's AdditiveBlending
 var AM_THREE_DOUBLE_SIDE = 2;
-var AM_STILL_KMS = [0.004, 0.06];                          // below the first speed (km/s) it points up, above the second along its path
+var AM_LEVEL_FACE_KMS = [0.002, 0.02];                      // a lander or rover moving slower than the first faces the way a standing one does, faster than the second the way it moves
+var AM_STILL_KMS = [0.004, 0.06];                         // below the first speed (km/s) it points up, above the second along its path
 var AM_KM_RE = 1 / AE_EARTH_RADIUS_KM;                     // one kilometre, in Earth radii
 var AM_ORIGIN = [0, 0, 0];
 var AM_IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
@@ -252,6 +254,28 @@ function _amHelioRaw(leg, t, sc) {
   var S = _ae.gl, pos = S && S.placeNear ? S.placeNear(r.p) : _aeAdd(_aeSunShown(sc), _aeScale(_aeNorm(toS(r.p)), _aeShownDist(_aeLen(r.p))));
   return { pos: pos, vel: toS(r.v), up: toS([0, 0, 1]), km: { p: r.p, v: r.v } };
 }
+// A lander, a rover: standing, facing the way it moves over the ground. Slow or still there is no way it moves, so it faces the heading a
+// standing one has (along the turn of the ground), and the two blend with the speed: a lander coming down upright settles on its feet, whichever
+// way its last metres drift, instead of turning with a velocity that is nearly straight down.
+function _amLevelFacing(vel, up) {
+  var hv = _aeSub(vel, _aeScale(up, _aeDot(vel, up))), still = _aeNorm(_aeCross(up, [0, 0, 1]));
+  var w = _amSmooth(AM_LEVEL_FACE_KMS[0], AM_LEVEL_FACE_KMS[1], _aeLen(hv) * AE_EARTH_RADIUS_KM);
+  if (w <= 0) return still;
+  var f = _aeAdd(_aeScale(_aeNorm(hv), w), _aeScale(still, 1 - w));
+  return _aeLen(f) < 1e-6 ? still : _aeNorm(f);
+}
+// A body-fixed leg never goes under the ground it is drawn over: a part that came down (the heat shield, the backshell) lies on it.
+function _amGroundKm(leg) {
+  if (leg.frame === 'mcmf') return AE_MOON_RADIUS_KM;
+  var b = leg.frame === 'mfix' ? _aePlanetBody(leg.body) : null;
+  return b ? b.km : 0;
+}
+function _amAboveGround(leg, pos) {
+  var g = _amGroundKm(leg), c = g && leg.centre;
+  if (!c) return pos;
+  var rel = _aeSub(pos, c), len = _aeLen(rel) * AE_EARTH_RADIUS_KM;
+  return len > 0 && len < g ? _aeAdd(c, _aeScale(rel, g / len)) : pos;
+}
 // A vehicle's state at mission time t: scene position, the direction it points and its up, its speed (km/s) in its leg's frame.
 // null when it is not there.
 function _amVehicleAt(M, veh, t, sc) {
@@ -266,17 +290,15 @@ function _amVehicleAt(M, veh, t, sc) {
       if (gap) pos = _aeAdd(pos, _aeScale(gap, gone));
     }
   }
-  var up = raw.up || _aeSub(pos, leg.ref === 'moon' ? sc.moon : [0, 0, 0]);
+  var up = raw.up || _aeSub(pos, leg.centre || (leg.ref === 'moon' ? sc.moon : [0, 0, 0]));   // (up is away from the body the leg is over: a planet's own centre, not the Earth's)
   up = _aeLen(up) < 1e-12 ? [0, 0, 1] : _aeNorm(up);
   var fwd = _aeLen(raw.vel) > 1e-12 ? _aeNorm(raw.vel) : up;
   if (leg.att === 'retro') {
     fwd = _aeScale(fwd, -1);
     if (leg.turn) fwd = _aeRotateAbout(fwd, up, Math.PI * _amSmooth(leg.turn[0], leg.turn[1], t));   // turning round to point the engine the other way
   }
-  if (leg.att === 'level') {   // a lander, a rover: standing, facing the way it moves over the ground
-    var hv = _aeSub(raw.vel, _aeScale(up, _aeDot(raw.vel, up)));
-    fwd = _aeLen(hv) > 1e-12 * 0 + 1e-14 ? _aeNorm(hv) : _aeNorm(_aeCross(up, [0, 0, 1]));
-  }
+  if (leg.att === 'level') fwd = _amLevelFacing(raw.vel, up);
+  pos = _amAboveGround(leg, pos);
   // On the pad, and for the first seconds, nothing yet says which way it points: up.
   if (raw.km && leg.frame === 'ecef' && leg.att !== 'level') { var go = _amSmooth(AM_STILL_KMS[0], AM_STILL_KMS[1], _aeLen(raw.km.v)); fwd = _aeNorm(_aeAdd(_aeScale(fwd, go), _aeScale(up, 1 - go))); }
   return { pos: pos, fwd: fwd, up: up, speed: raw.km ? _aeLen(raw.km.v) : 0, vehicle: veh, leg: leg, km: raw.km };
@@ -329,7 +351,7 @@ function _amBasis(st) {
   return { x: _aeCross(y, z), y: y, z: z };
 }
 function _amLocal(b, v) {   // a vehicle-frame vector (metres) into the scene (Earth radii)
-  return [(b.x[0] * v[0] + b.y[0] * v[1] + b.z[0] * v[2]) * AM_MRE, (b.x[1] * v[0] + b.y[1] * v[1] + b.z[1] * v[2]) * AM_MRE, (b.x[2] * v[0] + b.y[2] * v[1] + b.z[2] * v[2]) * AM_MRE];
+  return _aeScale(_aeBasisApply(b, v), AM_MRE);
 }
 
 // A part's place in its vehicle's frame at time t: fixed, or along keyframes ({t, at, rx}: eased between).
@@ -362,11 +384,7 @@ function _amPlanLoad(then) {
   if (typeof _apOpen === 'function') { then(); return; }
   if (_amPlanLoading) return;
   _amPlanLoading = true;
-  var sc = document.createElement('script');
-  sc.src = AM_PLAN_JS;
-  sc.onload = function () { _amPlanLoading = false; then(); };
-  sc.onerror = function () { _amPlanLoading = false; sc.remove(); };
-  document.head.appendChild(sc);
+  _aeLoadJs(AM_PLAN_JS).then(function (ok) { _amPlanLoading = false; if (ok) then(); });
 }
 
 // ── Loading ──
@@ -457,7 +475,7 @@ function _aeMissionOpen(id, atT, back, link) {
     m.models.forEach(function (k) { _aeCraftLoad(k); });
     m.vehicles.forEach(function (v) { v.legs.forEach(function (l) { if (l.frame === 'probe' && AE_CRAFT_MODEL[l.key]) _aeCraftLoad(AE_CRAFT_MODEL[l.key]); }); });   // a probe's own model, drawn by the view itself
     var s = _ae.mission = {
-      id: id, zeroMs: m.zeroMs, parts: {}, flames: {}, dot: null, userCam: false, phaseIdx: -1,
+      id: id, zeroMs: m.zeroMs, parts: {}, flames: {}, cables: {}, dot: null, userCam: false, phaseIdx: -1,
       camAz: 0, camEl: 0.3, camDist: 100, camSet: false, shot: null, back: _ae.missionBack || (_ae.missionBack = { ms: _aeDisplayMs(), rate: typeof _almRate === 'number' ? _almRate : 1, live: !_aeFocusSet() }),
       lastText: 0, ended: 0, state: {}, fov: AM_FOV_DEG, pose: null, focus: null, trackAt: -1, noHandoff: !!back
     };
@@ -489,8 +507,10 @@ function _amStop(quiet) {
   var S = _ae.gl;
   Object.keys(s.parts).forEach(function (k) { var I = s.parts[k]; if (I.root.parent) I.root.parent.remove(I.root); });
   Object.keys(s.flames).forEach(function (k) { var f = s.flames[k]; if (f.parent) f.parent.remove(f); f.geometry.dispose(); f.material.dispose(); });
+  Object.keys(s.cables).forEach(function (k) { var l = s.cables[k]; if (l.parent) l.parent.remove(l); l.geometry.dispose(); l.material.dispose(); });
   if (s.dot) { if (s.dot.parent) s.dot.parent.remove(s.dot); }
   if (s.cleanup) s.cleanup();
+  if (s.shadow) { S.scene.remove(s.shadow); s.shadow.geometry.dispose(); s.shadow.material.dispose(); }
   if (s.pad) {   // the pad's ground and sky go, the globe comes back
     S.scene.remove(s.pad.group); s.pad.ground.geometry.dispose(); s.pad.ground.material.dispose(); s.pad.dome.geometry.dispose(); s.pad.dome.material.dispose();
     S.earth.visible = true; if (s.padAtmo) s.padAtmo.visible = true;
@@ -501,6 +521,13 @@ function _amStop(quiet) {
   _aeMeasureFoot();
   _amHud(false);
   if (!quiet) { _amRestoreTime(); _ae.dirty = true; _aeKick(); }
+}
+// Now (the time strip's, a key's) during a mission that ended before today: the flight is history, so the mission gives way to the view as it
+// is now, the clock where it was put (not back to the moment from before the mission).
+function _amLeaveForNow() {
+  _ae.missionBack = null;
+  _amStop(false);
+  if (typeof _almClockSetRate === 'function') _almClockSetRate(1);
 }
 // The reader's own moment from before the first mission (their chosen date, else now) and the clock's pace, given back
 // once: by the mission's own exit, or by the view closing (almanac-earth.js), whichever comes first. A mission that hands
@@ -539,6 +566,7 @@ function _amSetRate(m, i) {
 function _aeMissionStep(sc) {
   var s = _ae.mission, m = _amMission();
   if (!s || !m) return;
+  if (_aeIsNowMs(sc.ms, Date.now()) && s.zeroMs + m.end * 1000 < Date.now() - AE_NOW_TOL_MS) { _amLeaveForNow(); return; }
   var t = (sc.ms - s.zeroMs) / 1000, now = performance.now(), dt = s.last ? Math.min(0.1, (now - s.last) / 1000) : 0.016;
   s.last = now;
   s.t = t;
@@ -593,7 +621,7 @@ function _aeMissionDraw() {
       if (!on) { if (F) F.visible = false; return; }
       if (!F) F = s.flames[key] = _amFlameMesh(S);
       var b = _amBasis(st), vac = 1 + (f.vac || 0) * _amSmooth(0, 1, (st.km ? _aeLen(st.pos) - 1 : 1) * 6378 / (f.vacAlt || 120)), len = f.len * vac * (0.88 + 0.24 * Math.random());
-      var pos = _aeAdd(st.pos, _amLocal(b, f.at)), bf = f.rx ? _amTurnX(b, f.rx) : b;
+      var pos = _aeAdd(st.pos, _amLocal(b, f.anim ? _amPartPose(f, t).at : f.at)), bf = f.rx ? _amTurnX(b, f.rx) : b;
       F.position.set(pos[0], pos[1], pos[2]);
       var Mf = new S.THREE.Matrix4().makeBasis(new S.THREE.Vector3(bf.x[0], bf.x[1], bf.x[2]), new S.THREE.Vector3(bf.y[0], bf.y[1], bf.y[2]), new S.THREE.Vector3(bf.z[0], bf.z[1], bf.z[2]));
       F.quaternion.setFromRotationMatrix(Mf);
@@ -602,6 +630,7 @@ function _aeMissionDraw() {
       F.material.uniforms.fade.value = _aeFadeU.value;
       F.updateMatrixWorld();
     });
+    (v.cables || []).forEach(function (c, ci) { _amCable(S, s, v, c, v.id + '~' + ci, st, t); });
     if (st && v.dot !== false) {
       var over = !!(m.phases[Math.max(0, s.phaseIdx)].cam || {}).overview;
       _aeSetPoint(s.dot, nDots++, st.pos, [1, 0.82, 0.4], (over ? 1 : Math.max(0, 1 - show)) * _aeFadeU.value, over ? AM_DOT_OVERVIEW_PX : AM_DOT_PX);
@@ -611,8 +640,24 @@ function _aeMissionDraw() {
   if (s.onDraw) s.onDraw();
   _amMark(m, s);
   _amPad(s, s.follow, _ae.scene);
+  _amContactShadow(s, s.follow, _ae.scene);
 }
 
+
+// A cable between two points of a vehicle's frame (the sky crane's bridle): `top` is in the frame of the part `c.part`, wherever its
+// keyframes have it, and `bottom` is in the vehicle's own; drawn from c.from to c.to.
+function _amCable(S, s, v, c, key, st, t) {
+  var L = s.cables[key];
+  if (!st || t < c.from || t >= c.to) { if (L) L.visible = false; return; }
+  if (!L) { L = s.cables[key] = _aeLine(S.THREE, S.THREE.Line, 2, AM_CABLE_COLOR, AM_CABLE_ALPHA); S.scene.add(L); }
+  var b = _amBasis(st), at = _amPartPose(v.parts[c.part], t).at;
+  var arr = L.geometry.attributes.position.array;   // (the points are metres from the vehicle, which is where the line stands: a float32 point out at Mars is kilometres coarse)
+  arr.set(_amLocal(b, [at[0] + c.top[0], at[1] + c.top[1], at[2] + c.top[2]]), 0); arr.set(_amLocal(b, c.bottom), 3);
+  L.position.set(st.pos[0], st.pos[1], st.pos[2]);
+  L.geometry.attributes.position.needsUpdate = true;
+  L.geometry.setDrawRange(0, 2);
+  L.visible = true;
+}
 
 // ── The dawn glow ──
 // Near the Earth with the Sun a few degrees below the horizon, a warm band lies along the horizon the camera sees (the picture's own atmosphere is too thin a glow
@@ -656,14 +701,19 @@ var AM_PAD_FRAG = 'varying vec3 vP; uniform vec3 up, haze, sky; uniform float k,
   'vec3 c = mix(haze, sky, t) * lit; gl_FragColor = vec4(c, k); }';
 var AM_PAD_GROUND_FRAG = 'varying vec3 vP; uniform vec3 colour; uniform float k, rad;' +
   'void main() { float r = length(vP.xy) / rad; gl_FragColor = vec4(colour, k * (1.0 - smoothstep(0.45, 1.0, r))); }';
-function _amPadBuild(S) {
-  var T = S.THREE, g = new T.Group(), n = 48, pos = new Float32Array((n + 1) * 3), idx = [];
-  for (var i = 0; i < n; i++) { var a = i / n * Math.PI * 2; pos[(i + 1) * 3] = Math.cos(a) * AM_PAD_GROUND_RE; pos[(i + 1) * 3 + 1] = Math.sin(a) * AM_PAD_GROUND_RE; idx.push(0, i + 1, (i + 1) % n + 1); }
+// A flat disc in the XY plane, rad across, as a fan.
+function _amDiscGeo(T, rad) {
+  var n = 48, pos = new Float32Array((n + 1) * 3), idx = [];
+  for (var i = 0; i < n; i++) { var a = i / n * Math.PI * 2; pos[(i + 1) * 3] = Math.cos(a) * rad; pos[(i + 1) * 3 + 1] = Math.sin(a) * rad; idx.push(0, i + 1, (i + 1) % n + 1); }
   var geo = new T.BufferGeometry();
   geo.setAttribute('position', new T.BufferAttribute(pos, 3));
   geo.setIndex(idx);
+  return geo;
+}
+function _amPadBuild(S) {
+  var T = S.THREE, g = new T.Group(), geo = _amDiscGeo(T, AM_PAD_GROUND_RE);
   var gu = { colour: { value: new T.Vector3(AM_PAD_GROUND[0], AM_PAD_GROUND[1], AM_PAD_GROUND[2]) }, k: { value: 1 }, rad: { value: AM_PAD_GROUND_RE } };
-  var ground = new T.Mesh(geo, new T.ShaderMaterial({ uniforms: gu, vertexShader: AM_PAD_VERT, fragmentShader: AM_PAD_GROUND_FRAG, transparent: true, depthWrite: true, side: T.DoubleSide }));   // (it writes depth: the stars behind it, round the camera, are under the ground, not on it)
+  var ground = new T.Mesh(geo, new T.ShaderMaterial({ uniforms: gu, vertexShader: AM_PAD_VERT, fragmentShader: AM_PAD_GROUND_FRAG, transparent: true, depthWrite: true, side: AM_THREE_DOUBLE_SIDE }));   // (it writes depth: the stars behind it, round the camera, are under the ground, not on it)
   ground.frustumCulled = false;
   var uni = { up: { value: new T.Vector3(0, 0, 1) }, haze: { value: new T.Vector3(AM_PAD_HAZE[0], AM_PAD_HAZE[1], AM_PAD_HAZE[2]) }, sky: { value: new T.Vector3(AM_PAD_SKY[0], AM_PAD_SKY[1], AM_PAD_SKY[2]) }, k: { value: 1 }, lit: { value: 1 } };
   var dome = new T.Mesh(new T.SphereGeometry(AM_PAD_DOME_RE, 32, 16), new T.ShaderMaterial({ uniforms: uni, vertexShader: AM_PAD_VERT, fragmentShader: AM_PAD_FRAG, side: T.BackSide, transparent: true, depthTest: false, depthWrite: false }));
@@ -673,6 +723,12 @@ function _amPadBuild(S) {
   g.visible = false;
   S.scene.add(g);
   return { group: g, ground: ground, dome: dome, uni: uni, gu: gu };
+}
+// Turns an object so its own +z is the unit direction d, with two vectors kept for it (it runs every frame for the pad and the shadow).
+var _amFaceUpV = null;
+function _amFaceUp(obj, d) {
+  var T = _ae.gl.THREE, v = _amFaceUpV || (_amFaceUpV = [new T.Vector3(0, 0, 1), new T.Vector3()]);
+  obj.quaternion.setFromUnitVectors(v[0], v[1].set(d[0], d[1], d[2]));
 }
 function _amPad(s, st, sc) {
   var legs = st && st.vehicle && st.leg.frame === 'ecef' ? st.vehicle.legs : null;
@@ -687,7 +743,7 @@ function _amPad(s, st, sc) {
   var up = _aeNorm(st.pos), sub = _aeSub(st.pos, _aeScale(up, (sea ? Math.max(0, alt) : alt) / AE_EARTH_RADIUS_KM));   // (the table's last rows run a few metres under the ellipsoid: the sea is where the capsule floats)
   P.group.visible = true;
   P.group.position.set(sub[0], sub[1], sub[2]);
-  P.group.quaternion.setFromUnitVectors(new S.THREE.Vector3(0, 0, 1), new S.THREE.Vector3(up[0], up[1], up[2]));
+  _amFaceUp(P.group, up);
   // the dome's up is in the group's own frame: +z
   P.uni.up.value.set(0, 0, 1);
   P.uni.k.value = k * _aeFadeU.value;
@@ -696,6 +752,28 @@ function _amPad(s, st, sc) {
   var gc = sea ? AM_SEA : AM_PAD_GROUND;
   P.gu.colour.value.set(gc[0] * P.uni.lit.value, gc[1] * P.uni.lit.value, gc[2] * P.uni.lit.value);
   _amPadEarth(s, alt >= AM_PAD_HIDE_KM);
+}
+// ── A craft coming down onto a body's ground: its shadow ──
+// Over a plain with nothing on it the height of a lander is unreadable. A soft dark blob on the ground right under it, smaller and darker the nearer it is.
+var AM_SHADOW_NEAR_M = 5, AM_SHADOW_SPREAD = 0.12, AM_SHADOW_FAR_M = [10, 160], AM_SHADOW_DARK = 0.6, AM_SHADOW_LIFT_M = 0.05;   // radius on the ground, its growth per metre of height; where it fades in and out; how black at the ground
+function _amContactShadow(s, st, sc) {
+  var leg = st && st.leg, g = leg && _amGroundKm(leg), S = _ae.gl, c = g && (leg.centre || (leg.ref === 'moon' ? sc.moon : null));
+  var h = c ? (_aeLen(_aeSub(st.pos, c)) * AE_EARTH_RADIUS_KM - g) * 1000 : Infinity;   // metres over the ground
+  var k = _aeClamp(1 - _amSmooth(AM_SHADOW_FAR_M[0], AM_SHADOW_FAR_M[1], h), 0, 1) * _aeFadeU.value;
+  if (!(k > 0.001)) { if (s.shadow) s.shadow.visible = false; return; }
+  if (!s.shadow) {
+    var T = S.THREE;
+    s.shadow = new T.Mesh(_amDiscGeo(T, 1), new T.ShaderMaterial({ uniforms: { colour: { value: new T.Vector3(0, 0, 0) }, k: { value: 0 }, rad: { value: 1 } }, vertexShader: AM_PAD_VERT, fragmentShader: AM_PAD_GROUND_FRAG, transparent: true, depthWrite: false }));
+    s.shadow.frustumCulled = false; s.shadow.renderOrder = -80;
+    s.shadow.material.polygonOffset = true; s.shadow.material.polygonOffsetFactor = -2; s.shadow.material.polygonOffsetUnits = -4;
+    S.scene.add(s.shadow);
+  }
+  var n = _aeNorm(_aeSub(st.pos, c)), at = _aeAdd(c, _aeScale(n, (g + AM_SHADOW_LIFT_M / 1000) / AE_EARTH_RADIUS_KM)), r = (AM_SHADOW_NEAR_M + AM_SHADOW_SPREAD * Math.max(0, h)) * AM_MRE;
+  s.shadow.visible = true;
+  s.shadow.position.set(at[0], at[1], at[2]);
+  _amFaceUp(s.shadow, n);
+  s.shadow.scale.set(r, r, r);
+  s.shadow.material.uniforms.k.value = AM_SHADOW_DARK * k;
 }
 // The globe and its atmosphere: put away while the pad's ground stands in, given back above it (and when the mission closes).
 function _amPadEarth(s, show) {
@@ -803,6 +881,7 @@ function _amCamera(m, s, st, ph, dt, sc) {
   if (shot.overview) { s.shotBody = null; _amOverviewShot(s, st, c); return; }
   if (shot.body) { _amBodyShot(s, st, shot, c, dt); return; }
   s.shotBody = null;
+  if (shot.site && _amSitePose(m, s, st, c, sc)) return;
   // The shot turns about the vehicle's axis (az 0: from its up side, 90: from its right) and leans toward its tail by el.
   var off = [Math.sin(c.az) * ch * c.dist, -Math.sin(c.el) * c.dist, Math.cos(c.az) * ch * c.dist];
   var pos = _aeAdd(st.pos, _amLocal(b, off));
@@ -811,6 +890,18 @@ function _amCamera(m, s, st, ph, dt, sc) {
   up = _aeSub(up, _aeScale(look, _aeDot(up, look)));
   up = _aeLen(up) < 1e-9 ? b.z : _aeNorm(up);
   s.pose = { pos: pos, up: up, look: look, tp: focus, fov: AM_FOV_DEG, nearRe: Math.max(0.2 * AM_MRE, c.dist * AM_MRE * AM_NEAR_PER_FOCUS) };
+}
+// The last metres of a landing, seen from the ground: the camera stands where the vehicle's last leg ends (az from north, el above the
+// horizon, c.dist metres off) and does not move, looking at a point look[2] metres over that spot, so the vehicle is seen to come down to it.
+function _amSitePose(m, s, st, c, sc) {
+  var legs = st.vehicle.legs, end = legs[legs.length - 1], raw = _amLegRaw(m, end, end.s[end.s.length - 1][0], sc);
+  if (!raw) return false;
+  var ctr = end.centre || (end.ref === 'moon' ? sc.moon : [0, 0, 0]), up = _aeNorm(_aeSub(raw.pos, ctr)), east = _aeNorm(_aeCross(up, [0, 0, 1])), north = _aeCross(up, east);
+  var d = c.dist * AM_MRE, ch = Math.cos(c.el);
+  var pos = _aeAdd(raw.pos, _aeAdd(_aeAdd(_aeScale(east, Math.sin(c.az) * ch * d), _aeScale(north, Math.cos(c.az) * ch * d)), _aeScale(up, Math.sin(c.el) * d)));
+  var focus = _aeAdd(raw.pos, _aeScale(up, c.look[2] * AM_MRE)), look = _aeNorm(_aeSub(focus, pos));
+  s.pose = { pos: pos, up: up, look: look, tp: focus, fov: AM_FOV_DEG, nearRe: Math.max(0.2 * AM_MRE, c.dist * AM_MRE * AM_NEAR_PER_FOCUS) };
+  return true;
 }
 // The whole inner system from above the ecliptic: the camera over the Sun (c.dist Earth radii), looking down at it.
 function _amOverviewShot(s, st, c) {
@@ -1261,11 +1352,15 @@ function _amSiteChip(ev, m, hi) {
 }
 // The launch phase's way down to the pad (almanac-padview.js, fetched when it is pressed): a chip at the head of the phase's own.
 var AM_PAD_IDS = AE_PAD_IDS;   // (the 3D view's: the Go to sheet lists the same pads)
+var AM_FRESH_S = 1;   // a paused flight within this of its start has not been started
 function _amPadChip(ev, m) {
   var id = _ae.mission.id;
   ev.insertAdjacentHTML('afterbegin', '<button type="button" class="am-chip" id="am-pad">' + AM_ICONS.pad + '<span>' + _almEsc(_aeT('alm_pad_at')) + '</span></button>');
   _aeById('am-pad').onclick = function () {
-    _aePadOpen(id, { back: { where: _aeT('alm_ms_' + id) === 'alm_ms_' + id ? m.name : _aeT('alm_ms_' + id), go: function () { _aeMissionOpen(id, m.start); } } });
+    // The launch goes on at the pad from this second, and Back comes to the flight at the pad's. A flight not yet started (paused at its
+    // first second) has nothing to go on from: the pad's own count from the start, running.
+    var s = _ae.mission, fresh = s.paused && Math.abs(s.t - m.start) < AM_FRESH_S;
+    _aePadOpen(id, { atS: fresh ? null : s.t, paused: !fresh && !!s.paused, back: { where: _aeT('alm_ms_' + id) === 'alm_ms_' + id ? m.name : _aeT('alm_ms_' + id), go: function (t) { _aeMissionOpen(id, t == null ? m.start : t); } } });
   };
 }
 // Progress through the phases: each segment fills as the time passes through it.

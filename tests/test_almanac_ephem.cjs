@@ -1,4 +1,4 @@
-// The Almanac's one ephemeris (zimi/static/almanac-ephem.js): the Sun
+// The Almanac's one ephemeris (zimi/static/almanac-3dmath.js): the Sun
 // (VSOP87D), the Moon (Meeus 47) and the planets, in the two frames the
 // views use, pinned at fixed dates against JPL Horizons (DE441) and against
 // each other. Pure maths: this file loads no GL and no DOM.
@@ -47,7 +47,7 @@ vm.runInContext(
   'var JULIAN_CENTURY = 36525; var DEG_TO_RAD = Math.PI / 180;', S);
 for (const fn of ['_dateToJD', '_jdToJulianCentury', '_solveKepler', '_jdnToGregorian', '_cnDeltaTdays']) vm.runInContext(extractFn(almSrc, fn), S);
 vm.runInContext(read('almanac-orrery.js'), S);
-vm.runInContext(read('almanac-ephem.js'), S);
+vm.runInContext(read('almanac-3dmath.js'), S);
 const E = (expr) => vm.runInContext(expr, S);
 const AU_KM = E('AU_KM');
 const DEG = 180 / Math.PI;
@@ -160,8 +160,8 @@ for (const jdTT of [2451545.0, 2461000.5, 2470000.5, 2433282.5]) {
 near(E('EPH_OBLIQUITY_DEG'), 23.4392911, 1e-6, 'J2000 mean obliquity');
 
 // One source: nothing but the ephemeris defines these, and it needs no GL or DOM.
-const ephSrc = read('almanac-ephem.js'), earthSrc = read('almanac-earth.js');
-check(!/\b(document|window|THREE|WebGL|requestAnimationFrame|getContext)\b/.test(ephSrc.replace(/\/\/.*$/gm, '')), 'almanac-ephem.js touches no DOM, window or GL');
+const ephSrc = read('almanac-3dmath.js'), earthSrc = read('almanac-earth.js');
+check(!/\b(document|window|THREE|WebGL|requestAnimationFrame|getContext)\b/.test(ephSrc.replace(/\/\/.*$/gm, '')), 'almanac-3dmath.js touches no DOM, window or GL');
 for (const def of [/function _aeSun\(/, /function _aeMoon\(/, /var AE_VSOP_L\b/, /var AE_MOON_LR\b/, /function _aeNutation\(/, /function _aeGast\(/]) {
   check(def.test(ephSrc) && !def.test(earthSrc), def + ' is defined in the ephemeris only');
 }

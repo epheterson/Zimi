@@ -11,7 +11,10 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
+from tests.kit_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
+
+# Local gate: a body approached through every distance.
+pytestmark = pytest.mark.local_gate
 
 DISC_ALPHA = """([body, px]) => {
   var el = document.createElement('i'), m = { x: 100, y: 100, r: 5, el: el, ringed: false, body: body, px: px };

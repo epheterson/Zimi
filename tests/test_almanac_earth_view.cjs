@@ -193,6 +193,7 @@ vm.runInContext(
   'var _almRevealing = false, _almRevealTimer = 0, _almShownJobs = [];', S)
 for (const fn of ['_dateToJD', '_almEsc', '_jdnToGregorian', '_cnDeltaTdays',
                   '_almanacTeardown', '_almFirstOpenCancel', '_almFocusInstant']) vm.runInContext(extractFn(almSrc, fn), S);
+S._almScript = () => new Promise(() => {});   // the Almanac's loader (almanac.js): nothing is fetched here
 vm.runInContext(extractFn(read('app.js'), '_smoothstep'), S);
 vm.runInContext(extractFn(read('app.js'), '_rawGet'), S);
 // The shared angle and Moon-orientation helpers the view borrows from the
@@ -212,8 +213,10 @@ for (const name of ['_STARS', '_SKY_FIELD_STARS']) {
   const sky = read('almanac-sky.js'), at = sky.indexOf('var ' + name + ' = [');
   vm.runInContext(sky.slice(at, sky.indexOf('\n];', at) + 3), S);
 }
-vm.runInContext(read('almanac-ephem.js'), S);
+vm.runInContext(read('almanac-3dmath.js'), S);
+vm.runInContext(read('almanac-3dinput.js'), S);
 vm.runInContext(read('almanac-earth.js'), S);
+vm.runInContext(read('almanac-3dui.js'), S);
 // The slices of the view's preparation breathe on timers and frames; here they run back to back.
 vm.runInContext('_aeBreath = function () { return Promise.resolve(); };', S);
 vm.runInContext(read('earth/satellite-7.1.0.min.js'), S);
@@ -437,8 +440,8 @@ const run = (code) => vm.runInContext(code, S);
     const lastReq = () => requests[requests.length - 1];
     // A frame first (none run here on their own): it places the satellites,
     // which is what says whether any is drawn.
-    // The data's date and Get fresh data are a row in the gear's sheet; the line under the controls keeps only the
-    // quiet stale warning.
+    // The data's date and Get fresh data are a row in the gear's sheet; the line under the controls never says the
+    // data is old and carries no Update button.
     const askText = () => {
       run('_ae.gl && _aeUpdate(_aeDisplayMs()); _aeUpdateText(_aeDisplayMs())');
       return el('ae-ask').hidden ? null : text('ae-ask-text');
@@ -451,12 +454,9 @@ const run = (code) => vm.runInContext(code, S);
     check(lastReq().url === S.AE_SATS_URL && lastReq().method === 'GET', 'the view asks for its data with a GET');
     const dated = askText();
     check(dated !== null && dated.includes('alm_earth_sat_data_from') && offered(), 'under Ask first, stale data is dated in the gear and offered fresh (' + dated + ')');
-    check(!note().includes('alm_earth_data_from') && !note().includes('alm_earth_sat_data_from') && note().includes('alm_earth_data_stale'),
-      'and the line under the controls says only that it may be out of date');
+    check(!note().includes('alm_earth_data_from') && !note().includes('alm_earth_sat_data_from') && !note().includes('alm_earth_data_stale'),
+      'and the line under the controls says nothing about it');
     check(text('ae-fresh') === 'alm_earth_get_fresh', 'the button says Get fresh data');
-    // The stale line under the controls carries the update itself, so it is one tap without the gear.
-    const lineFresh = () => { askText(); return !el('ae-note-fresh').hidden; };
-    check(lineFresh() && text('ae-note-fresh') === 'update', 'the stale line offers Update beside it');
 
     // The button: one POST, and the view redraws from its answer.
     const before = requests.length;
@@ -468,18 +468,6 @@ const run = (code) => vm.runInContext(code, S);
       'Get fresh data is one POST to the admin route');
     check(run('_ae.sats.source') === 'cache' && run('_ae.sats.fetched') === '2026-09-28T18:00:00Z', 'and the fresh elements are drawn');
     check(!offered() && (askText() || '').includes('alm_earth_sat_data_from') && !note().includes('alm_earth_data_stale'), 'fresh, the offer goes, the date stays, and no stale warning');
-    check(!lineFresh(), 'and the stale line\'s Update goes with it');
-
-    // The line's Update is the same fetch.
-    fetches.push(stale({}));
-    await reopen();
-    const lineBefore = requests.length;
-    fetches.push(answer({ source: 'cache', fetched: '2026-09-28T18:00:00Z', mode: 'ask', stale: false, can_change: true }));
-    el('ae-note-fresh').onclick();
-    check(text('ae-note-fresh') === 'alm_earth_getting_fresh' && el('ae-note-fresh').disabled === true, 'the line\'s Update says it is getting fresh data, and waits');
-    await flush();
-    check(requests.length === lineBefore + 1 && lastReq().method === 'POST' && lastReq().url === S.AE_SATS_REFRESH_URL && !lineFresh(),
-      'one POST, and fresh, it goes');
 
     fetches.push(stale({}));
     await reopen();
@@ -495,10 +483,10 @@ const run = (code) => vm.runInContext(code, S);
 
     fetches.push(stale({ can_change: false }));
     await reopen();
-    check(!offered() && !lineFresh() && (askText() || '').includes('alm_earth_sat_data_from') && note().includes('alm_earth_data_stale'), 'a viewer who may not fetch sees the date, the stale warning and no button');
+    check(!offered() && (askText() || '').includes('alm_earth_sat_data_from') && !note().includes('alm_earth_data_stale'), 'a viewer who may not fetch sees the date and no button');
     fetches.push(stale({ mode: 'never' }));
     await reopen();
-    check(!offered() && !lineFresh() && (askText() || '').includes('alm_earth_sat_data_from') && note().includes('alm_earth_data_stale'), 'under Never, stale data is dated and says it may be out of date');
+    check(!offered() && (askText() || '').includes('alm_earth_sat_data_from') && !note().includes('alm_earth_data_stale'), 'under Never, stale data is dated and the note stays quiet');
     fetches.push(stale({ mode: 'auto', refreshing: true }));
     await reopen();
     check(!offered(), 'under Automatically nothing is offered: the server is fetching already');
@@ -515,7 +503,8 @@ const run = (code) => vm.runInContext(code, S);
     check(panel.hidden === false && gear.getAttribute('aria-expanded') === 'true', 'the gear opens "Satellite data from the internet"');
     check(/value="ask" checked/.test(html) && !/disabled/.test(html), 'an admin sees Ask first chosen, and may change it');
     check(['alm_earth_sat_ask', 'alm_earth_sat_auto', 'alm_earth_sat_never'].every((k) => html.includes(k)), 'with all three choices');
-    check((html.match(/class="ae-set-ico"/g) || []).length === 3 && !/<small/.test(html), 'each a picture and a short label, the hints only in tooltips');
+    // Three pictures for the satellite-data choices, three for how a spacecraft is lit.
+    check((html.match(/class="ae-set-ico"/g) || []).length === 6 && !/<small/.test(html), 'each a picture and a short label, the hints only in tooltips');
     check(/title="[^"]*alm_earth_sat_auto_hint/.test(html), 'the longer words are the tooltip');
     const n0 = requests.length;
     fetches.push({ mode: 'auto', locked: null, choices: ['ask', 'auto', 'never'] });
@@ -550,7 +539,9 @@ const run = (code) => vm.runInContext(code, S);
     el('ae-canvas').listeners.pointerdown[0]({ pointerId: 1, clientX: 0, clientY: 0 });
     check(panel.hidden === true, 'so does a touch on the globe');
     run('_ae.el').listeners.keydown[0](escape);
-    check(run('_aeIsOpen') === false, 'and the next Escape leaves the view');
+    check(run('_aeIsOpen') === true && run('_ae.preset') === 'planets', 'the next Escape steps out to the whole solar system (opened from the orrery)');
+    run('_ae.el').listeners.keydown[0](escape);
+    check(run('_aeIsOpen') === false, 'and the one after leaves the view');
   }
 
   // ── 7. Taps on the Earth, the Moon and the Sun ────────────────────────
@@ -649,26 +640,25 @@ const run = (code) => vm.runInContext(code, S);
     // One continuous move: the camera's path is sampled across the whole flight; it never stops, and its speed has no jumps.
     const path = (from, to, n) => JSON.parse(run('(function () {' +
       ' _ae.fly = null; _ae.target = "' + from + '"; _ae.dist = _aeClampDist(_aeFitDist(AE_FIT_EARTH)); _ae.az = 0.3; _ae.el_ = 0.2;' +
-      ' _aePreset("' + to + '"); var f = _ae.fly, total = AE_FLY_APPROACH_MS + f.ms + AE_FLY_TAIL_MS, out = [];' +
+      ' _aePreset("' + to + '"); var f = _ae.fly, lead = _aeFlyLead(f), total = lead + f.ms + AE_FLY_TAIL_MS, out = [];' +
       ' for (var i = 0; i <= ' + n + '; i++) { f.start = 0; _aeStepFly(total * i / ' + n + ' - (i === ' + n + ' ? 1e-6 : 0)); var l = _aeFlyTargetPos();' +
       '   out.push(_aeAdd(l, _aeCameraOffset(_ae.az, _ae.el_, _ae.dist))); if (!_ae.fly) break; }' +
-      ' _ae.fly = null; _aeFarFor(0); return JSON.stringify(out); })()'));
+      ' _ae.fly = null; _aeFarFor(0); return JSON.stringify({ pts: out, lead: lead, total: total }); })()'));
     // How fast the view moves is how far the camera goes against how far it is from the nearer of the two bodies.
     const near = (pt, from, to) => {
       const at = (n) => run('(function () { return JSON.stringify(' + (n === 'earth' ? '[0, 0, 0]' : n === 'moon' ? '_ae.scene.moon' : '_aeSunShown(_ae.scene)') + '); })()');
       return Math.min(...[from, to].map((n) => Math.hypot(...JSON.parse(at(n)).map((v, k) => v - pt[k]))));
     };
-    const flightMs = (from, to) => run('(function () { _ae.fly = null; _ae.target = "' + from + '"; _ae.dist = _aeClampDist(_aeFitDist(AE_FIT_EARTH)); _aePreset("' + to + '"); var m = _ae.fly.ms; _ae.fly = null; _aeFarFor(0); return m; })()');
     const NS = 160;
     for (const [from, to] of [['earth', 'moon'], ['earth', 'sun'], ['moon', 'sun'], ['sun', 'earth'], ['moon', 'earth']]) {
-      const pts = path(from, to, NS);
+      const run1 = path(from, to, NS), pts = run1.pts;
       const step = [];
       for (let i = 1; i < pts.length; i++) {
         const m = pts[i].map((v, k) => (v + pts[i - 1][k]) / 2);
         step.push(Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]) / near(m, from, to));
       }
       // Across the shoulder (a dozen frames either side) the pace changes smoothly; over the whole flight it is never zero.
-      const total = S.AE_FLY_APPROACH_MS + S.AE_FLY_TAIL_MS + flightMs(from, to), jIdx = Math.round(NS * S.AE_FLY_APPROACH_MS / total);
+      const total = run1.total, jIdx = Math.round(NS * run1.lead / total);   // (a flight stretched to turn gently has its lead stretched too)
       const around = step.slice(jIdx - 12, jIdx + 12);
       const avg = step.reduce((x, y) => x + y, 0) / step.length;
       // The ratio between neighbours, wherever the picture moves at all (in the crawl's turn round the shoulder the steps are a

@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_almanac_phone_defects_browser import (
+from tests.kit_almanac_phone_defects_browser import (
     READY_MS,
     _page,
     browser,
@@ -47,6 +47,7 @@ def _pinch(ctx, pg, cx, cy, d0, d1, steps=10):
     cdp.detach()
 
 
+@pytest.mark.local_gate  # leaves a stand, a mission or a pinch in motion
 def test_pinching_out_of_the_planets_view_closes_it_without_an_error(browser, served):
     ctx, pg, errors = _page(browser, served)
     try:
@@ -81,12 +82,15 @@ def _fly_apollo_and_go_back(pg):
     )
     pg.click("#ae-back")  # the one way out steps out one level: out of the mission first
     pg.wait_for_function("() => !_ae.mission", timeout=20_000, polling=100)
+    pg.click("#ae-back")  # then out to the whole solar system
+    pg.wait_for_function("() => _ae.preset === 'planets'", timeout=20_000, polling=100)
     pg.click("#ae-back")  # then out of the view
     pg.wait_for_function("() => !_aeIsOpen", timeout=20_000, polling=100)
     pg.wait_for_timeout(500)
     return pg.evaluate(FOCUS)
 
 
+@pytest.mark.local_gate  # leaves a stand, a mission or a pinch in motion
 def test_leaving_a_mission_puts_the_almanac_back_at_now(browser, served):
     ctx, pg, errors = _page(browser, served)
     try:
@@ -101,6 +105,7 @@ def test_leaving_a_mission_puts_the_almanac_back_at_now(browser, served):
         ctx.close()
 
 
+@pytest.mark.local_gate  # leaves a stand, a mission or a pinch in motion
 def test_leaving_a_mission_puts_back_the_date_the_reader_chose(browser, served):
     ctx, pg, errors = _page(browser, served)
     try:
@@ -137,6 +142,8 @@ def test_back_from_stand_here_returns_to_the_globe_it_was_entered_from(browser, 
                 pg.evaluate("_aeIsOpen") is True
             ), body  # one level out: the globe, not the Almanac page
             assert pg.evaluate("_ae.target") == body
+            pg.click("#ae-back")  # the next one steps out to the whole solar system
+            pg.wait_for_function("() => _ae.preset === 'planets' && _aeIsOpen", timeout=20_000, polling=100)
             pg.click("#ae-back")  # and the next one leaves the view
             pg.wait_for_function("() => !_aeIsOpen", timeout=20_000, polling=100)
             pg.wait_for_timeout(400)
@@ -146,6 +153,7 @@ def test_back_from_stand_here_returns_to_the_globe_it_was_entered_from(browser, 
         ctx.close()
 
 
+@pytest.mark.local_gate  # leaves a stand, a mission or a pinch in motion
 def test_back_from_stand_here_entered_from_the_sky_card_returns_to_the_card(
     browser, served
 ):

@@ -1,4 +1,5 @@
-"""The UFO button is always there: over a site, in a drive and on the Earth's ground it takes the craft up from where you are.
+"""The UFO button is there near a world: over a site, in a drive and on the Earth's ground it takes the craft up from where you are.
+Over the whole solar system and the grid of worlds there is no world to fly from, so it is put away.
 
 Run: pytest tests/test_almanac_ufo_browser.py -v
 """
@@ -8,7 +9,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_almanac_sites_browser as base  # noqa: E402
+import tests.kit_almanac_sites_browser as base  # noqa: E402
+import pytest
+
+# Local gate: the UFO taken up from a site, a drive and the ground.
+pytestmark = pytest.mark.local_gate
 
 base.GL_ARGS.append("--disable-accelerated-2d-canvas")
 served = base.served
@@ -49,3 +54,18 @@ def test_called_rover_does_not_wait_overhead_forever(page):
         " st.rover.airborne = true; st.rover.vz = 0; st.rover.z += 30; st.calledAt = performance.now() - 60000; }"
     )
     page.wait_for_function("() => _ae.site && _ae.site.rover.vz < 0", timeout=20000, polling=200)
+
+
+def test_no_ufo_button_over_the_solar_system_or_the_grid(page):
+    page.evaluate("() => { if (_ae.ship) _afStop(true); if (_ae.site) _aeSiteLeave(true); _ae.fly = null; _aePreset('planets'); }")
+    page.wait_for_function("() => !_ae.fly && _aeMode() === 'system'", timeout=60_000, polling=200)
+    page.evaluate("() => _aeHudRender()")
+    assert _button(page)["hidden"], _button(page)
+    page.evaluate("() => { _ae.fly = null; _aePreset(AE_SPIN_KEY); }")
+    page.wait_for_function("() => _aeMode() === 'sbs'", timeout=60_000, polling=200)
+    page.evaluate("() => _aeHudRender()")
+    assert _button(page)["hidden"], _button(page)
+    page.evaluate("() => { _ae.fly = null; _aePreset('earth'); }")
+    page.wait_for_function("() => !_ae.fly && _aeMode() === 'orbit'", timeout=60_000, polling=200)
+    page.evaluate("() => _aeHudRender()")
+    assert not _button(page)["hidden"], _button(page)

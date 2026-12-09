@@ -18,7 +18,10 @@ sys.path.insert(0, ROOT)
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+
+# Local gate: the clock running at a day a second in the 3D view.
+pytestmark = pytest.mark.local_gate
 PLACE = '{"lat":40.71,"lon":-74.0,"name":"New York"}'
 READY_MS = 240_000
 FAST = 86400  # a day a second

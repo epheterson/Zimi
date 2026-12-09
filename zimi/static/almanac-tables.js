@@ -1895,7 +1895,7 @@ var TB_MODELS_ON = {
   k_poles: ['spin'],
   k_time: ['frames'],
   k_nav: ['planets_nav', 'navstars', 'refraction'],
-  k_physics: ['relativity', 'jump', 'transfers', 'planner'],
+  k_physics: ['relativity', 'jump', 'weight', 'dustdevil', 'transfers', 'planner'],
   k_scene: ['stars', 'airmass', 'skylight', 'meteors', 'aurora', 'sats']
 };
 var TB_METHOD_KEYS = [].concat.apply([], Object.keys(TB_MODELS_ON).map(function (k) { return TB_MODELS_ON[k]; }));
@@ -1927,7 +1927,9 @@ function _tbMethodsRows(keys) {
     transfers: ['Hohmann ellipse between the two orbits', 'Hohmann 1925'],
     planner: ['Lambert’s problem by universal variables · C3 = v∞²', 'Bate, Mueller & White 5.2'],
     relativity: ['γ = 1 ÷ √(1 − β²) · lag = t β² ÷ (1 + √(1 − β²))', 'Einstein 1905'],
-    jump: ['h = v² ÷ 2g, v = ' + n(_tbDefined('AE_WALK_JUMP_MS'), 1) + ' m/s, g the body’s own', 'NASA fact sheet (g)']
+    jump: ['h = v² ÷ 2g, v = ' + n(_tbDefined('AE_WALK_JUMP_MS'), 1) + ' m/s, g the body’s own · hang time 2v ÷ g', 'NASA fact sheet (g)'],
+    weight: ['W = m g ÷ ' + TB_G0_M_S2 + ' (what a scale set on the Earth reads), the figure drawn to the height ÷ ' + n(AE_PHEN.figureM, 2) + ' m', 'CGPM 1901 (standard gravity); NASA fact sheet (g)'],
+    dustdevil: ['count = ' + n(AE_PHEN.dustMax, 0) + ' × season × the Sun’s height; Ls = the Mars24 mean terms (±0.5°)', 'Allison & McEwen 2000']
   };
   return (keys || TB_METHOD_KEYS).map(function (k) { return [null, M[k][0], 0, '', M[k][1], _tbT('km_' + k)]; });
 }
@@ -1957,6 +1959,13 @@ var TB_CONST_ROWS = {
       ['sun_motion', AE_SUN_ANOMALY_RATE / JULIAN_CENTURY, 6, '°/d', 'Meeus 47.3'],
       ['sun_rotation', AE_SUN_CARRINGTON_DEG_DAY, 4, '°/d', 'IAU 2015'],
       ['sun_diff_rot', AE_SNODGRASS.join(', '), 0, '°/d', 'Snodgrass & Ulrich 1990'],
+      ['sun_cycles', AE_CYCLE_MINIMA.length, 0, '', 'Sunspot Index and Long-term Solar Observations, v2 (cycle minima and peaks, 1755 to 2020)'],
+      ['sun_cycle_mean', [AE_CYCLE_YEARS, AE_CYCLE_RISE_YEARS, AE_CYCLE_SPAN_YEARS].join(', '), 0, 'yr', 'Zimi (from the recorded cycles)'],
+      ['sun_spot_lat', [AE_SPOT_LAT0_DEG, AE_SPOT_LAT_DECAY_YEARS, AE_SPOT_LAT_SPREAD_DEG].join(', '), 0, '°, yr, °', 'Sporer\'s law; Zimi fit'],
+      ['sun_spot_joy', AE_SPOT_JOY_DEG, 0, '°', 'Joy\'s law (Hale et al. 1919)'],
+      ['sun_spot_groups', AE_SPOT_GROUP_PER_R, 2, 'per R', 'Wolf number R = 10 g + s'],
+      ['sun_spot_life', AE_SPOT_LIFE_DAYS.join(' to '), 0, 'd', 'Zimi (real: days to months)'],
+      ['sun_spot_size', AE_SPOT_R_DEG.join(' to '), 1, '°', 'Zimi (drawn larger than life)'],
       ['sun_granules', AE_GRANULES_PER_RADIUS, 0, '', 'Zimi (real: about 700)'],
       ['sun_prom_height', AE_PROM_HEIGHT.join(' to '), 0, 'R☉', 'Zimi (real: up to about 0.15)'],
       ['sun_flare', AE_FLARE_RISE_MIN + ', ' + AE_FLARE_DECAY_MIN, 0, 'min', 'Zimi (illustrative)'],
@@ -2025,6 +2034,52 @@ var TB_CONST_ROWS = {
       ['sat_train_plane', AE_SATS_REF.trainRaanDeg, 0, '°', 'Zimi'],
       ['sat_gps_el', AE_SATS_REF.gpsMinEl, 0, '°', 'Zimi'],
       ['sat_leo_gone', AE_SATS_REF.leoGoneDays, 0, 'd', 'Zimi'],
+      // Moments (almanac-moments.js): the Starlink train modelled from a launch, because no element sets from the past are held.
+      ['mom_lost', AE_MOMENT_REF.lostIds.join(', '), 0, '', 'McDowell, General Catalog of Artificial Space Objects (its first orbit, 140 by 266 km, is below any working orbit); SpaceX mission update of 2024-07-11 (the second stage failed)'],
+      ['mom_launch_pitch', AE_MOMENT_REF.launchPitchDeg, 0, '°', 'Zimi (a rocket climbing from the pad: seen a little above the horizon along its ascent)'],
+      ['mom_zenith_alt', AE_MOMENT_REF.zenithAltDeg, 0, '°', 'Zimi (above this height a body has no useful bearing; the view heads the way the eclipse shadow travels)'],
+      ['mom_shadow_heading', AE_MOMENT_REF.shadowHeadingDeg, 0, '°', 'Espenak & Meeus, Five Millennium Canon of Solar Eclipses (the Moon’s shadow runs west to east over the ground)'],
+      ['mom_view_fov', AE_MOMENT_REF.lookFovDeg, 0, '°', 'Zimi'],
+      ['mom_partial_loss', Object.keys(AE_MOMENT_REF.partialLosses).map(function (k) { var l = AE_MOMENT_REF.partialLosses[k]; return k + ': ' + l.kept + ' kept, ' + l.decayDays.length + ' with a catalogued decay day (' + l.decayDays.join(', ') + '), the rest down between day ' + l.fromDays + ' and ' + l.toDays; }).join('; '), 0, '', 'SpaceX, "Starlink Update" of 8 February 2022 (38 of 49 satellites lost to the storm of 3 to 4 February); McDowell, General Catalog of Artificial Space Objects (decay dates of 6 of the 38; the other 32 were never catalogued, so Zimi spreads them across the same span; the order they fell in is not modelled)'],
+      ['mom_loss_stride', AE_MOMENT_REF.lossStride, 0, '', 'Zimi'],
+      ['mom_tail_share', AE_MOMENT_REF.tailShare, 1, '', 'Zimi (so neighbouring points of a close train never run into one streak)'],
+      ['mom_recent', AE_MOMENT_REF.recentLaunches, 0, '', 'Zimi'],
+      ['mom_ecl_count', AE_MOMENT_REF.eclipseCount, 0, '', 'Zimi'],
+      ['mom_ecl_back', AE_MOMENT_REF.eclipseBackDays, 0, 'd', 'Zimi'],
+      ['mom_ecl_method', 'Greatest eclipse: the instant the shadow axis passes nearest the Earth’s centre; the point is where the axis meets the ground (solar) or where the Moon is overhead (lunar)', 0, '', 'Espenak & Meeus, Five Millennium Canon of Solar Eclipses (NASA TP-2006-214141); positions: the Almanac’s own Sun (VSOP87D) and Moon (Meeus 47)'],
+      ['mom_launch_az', 'sin(azimuth) = cos(inclination) ÷ cos(latitude)', 0, '', 'Sutton & Biblarz, Rocket Propulsion Elements (launch azimuth for a given inclination)'],
+      ['mom_train_days', AE_MOMENT_REF.trainDays, 0, 'd', 'Zimi'],
+      ['mom_release_after', AE_MOMENT_REF.insertAfterS, 0, 's', 'The first missions’ announced deployment (about T+15 min)'],
+      ['mom_release_arc', AE_MOMENT_REF.insertArcDeg, 0, '°', 'Zimi (about 4,000 km downrange)'],
+      ['mom_hold', AE_MOMENT_REF.holdDays, 0, 'd', 'Zimi'],
+      ['mom_raise', AE_MOMENT_REF.eras[0].raiseKmDay, 0, 'km/d', 'Zimi (the 2019-2021 missions, raised from about 280 km)'],
+      ['mom_raise2', AE_MOMENT_REF.eras[1].raiseKmDay, 0, 'km/d', 'Zimi (missions from mid-2021, raised from insertions of 210 to 330 km)'],
+      ['mom_shell_43', AE_MOMENT_REF.shells[0].km, 0, 'km', 'SpaceX (FCC filings)'],
+      ['mom_shell_53', AE_MOMENT_REF.shells[1].km, 0, 'km', 'SpaceX (FCC filings; the first shell)'],
+      ['mom_shell_532', AE_MOMENT_REF.shells[2].km, 0, 'km', 'SpaceX (FCC filings)'],
+      ['mom_shell_70', AE_MOMENT_REF.shells[3].km, 0, 'km', 'SpaceX (FCC filings)'],
+      ['mom_shell_976', AE_MOMENT_REF.shells[4].km, 0, 'km', 'SpaceX (FCC filings)'],
+      ['mom_elements', AE_MOMENT_REF.elementDays, 0, 'd', 'Zimi (GPS and the station are hidden at a past Moment without elements this near)'],
+      ['mom_table', 'planet4589.org/space/gcat', 0, '', 'Jonathan McDowell, General Catalog of Artificial Space Objects (every orbital launch and the ascents off the Moon: lift-off to the second where known, vehicle, site, payloads, inclination, release orbit; launch sites from its sites table)'],
+      ['mom_train_rule', AE_MOMENT_REF.trainMinN + ' to ' + AE_MOMENT_REF.trainMaxN + ' payloads, mean height ' + AE_MOMENT_REF.trainMinKm + ' to ' + AE_MOMENT_REF.trainMaxKm + ' km, apogee at most ' + AE_MOMENT_REF.trainMaxEccKm + ' km above perigee', 0, '', 'Zimi (a release is drawn as a train only when its orbit is low, near circular and known)'],
+      ['mom_release_other', AE_MOMENT_REF.releaseAfterOtherS, 0, 's', 'Zimi (rideshare and constellation deployments fall between about T+15 min and T+2 h; the catalogue dates orbits to the day only)'],
+      ['mom_mag_other', AE_MOMENT_REF.magAt550Other, 1, '', 'Zimi (a satellite of a few square metres, as sat_area_*: about the naked eye’s limit)'],
+      ['mom_rl_reach', Math.round(Math.sqrt(2 * AE_MOMENT_REF.earthRadiusKm * AE_MOMENT_REF.relive.rocketReachKm)), 0, 'km', 'Horizon distance √(2 R h) of a point at height h = ' + AE_MOMENT_REF.relive.rocketReachKm + ' km (Zimi’s height for a rocket’s plume seen from afar)'],
+      ['mom_rl_launch_rule', 'seen at lift-off within ' + AE_MOMENT_REF.relive.nearKm + ' km, else ' + AE_MOMENT_REF.relive.farViewS + ' s after; Sun below ' + AE_MOMENT_REF.relive.launchMaxSunAlt + '°; looked at ' + AE_MOMENT_REF.relive.rocketViewKm + ' km up; satellites released ' + AE_MOMENT_REF.relive.releaseViewS + ' s before they are looked at; counted above ' + AE_MOMENT_REF.relive.minEl + '° and no fainter than magnitude ' + AE_MOMENT_REF.relive.magLimit, 0, '', 'Zimi (the plume is lit and seen against a darkening sky; the naked eye’s limit under a dark sky is about magnitude 6.5)'],
+      ['mom_rl_night', 'Sun below ' + AE_MOMENT_REF.relive.sunsetAlt + '° (found every ' + AE_MOMENT_REF.relive.edgeStepMin + ' min), else local ' + AE_MOMENT_REF.relive.fallbackFromH + ':00 to 0' + AE_MOMENT_REF.relive.fallbackToH + ':00; a time is ±' + AE_MOMENT_REF.relive.timeAroundMin + ' min; sky read every ' + AE_MOMENT_REF.relive.stepMin + ' min; a launch ' + AE_MOMENT_REF.relive.leadMin + ' min before the span still counts', 0, '', 'Zimi (the Sun’s centre at sunrise and sunset, as the Almanac’s rise and set)'],
+      ['mom_rl_items', 'eclipse within ' + AE_MOMENT_REF.relive.eclipseSlackH + ' h, solar within ' + AE_MOMENT_REF.relive.solarReachKm + ' km of its greatest point; shower within ' + AE_MOMENT_REF.relive.meteorDays + ' d of its peak, radiant above ' + AE_MOMENT_REF.relive.radiantMinAlt + '° in a Sun below ' + AE_MOMENT_REF.relive.meteorSunAlt + '°; bodies within ' + AE_MOMENT_REF.relive.conjDeg + '°, above ' + AE_MOMENT_REF.relive.planetMinAlt + '°, Sun below ' + AE_MOMENT_REF.relive.conjSunAlt + '°', 0, '', 'Espenak & Meeus, Five Millennium Canon of Solar Eclipses (a penumbra about 3,500 km in radius); International Meteor Organization Working List of Meteor Showers (peak dates, radiants); Zimi'],
+      ['mom_rl_score', Object.keys(AE_MOMENT_REF.relive.score).map(function (k) { return k + ' ' + AE_MOMENT_REF.relive.score[k]; }).join(', ') + '; at most ' + AE_MOMENT_REF.relive.listMax + ' listed', 0, '', 'Zimi (a base for each kind and what closeness, size or hourly rate adds, so a launch or a train seen from the place ranks above a shower or two planets)'],
+      ['mom_search_max', AE_MOMENT_REF.searchMax, 0, '', 'Zimi'],
+      ['mom_gap0', AE_MOMENT_REF.spacingStartDeg, 3, '°', 'Zimi'],
+      ['mom_gap_rate', AE_MOMENT_REF.spacingDegPerDay, 2, '°/d', 'Zimi (from the spacing of the first nights’ trains, about 10 km a day)'],
+      ['mom_ecc', AE_MOMENT_REF.eccentricity, 4, '', 'Zimi'],
+      ['mom_bucket', AE_MOMENT_REF.bucketS, 0, 's', 'Zimi'],
+      ['mom_step', AE_MOMENT_REF.stepS, 0, 's', 'Zimi'],
+      ['mom_mag', AE_MOMENT_REF.magAt550, 1, '', 'Observers’ reports of new trains (magnitude 2 to 4 at 290 km)'],
+      ['mom_re', AE_MOMENT_REF.earthRadiusKm, 3, 'km', 'WGS84'],
+      ['mom_mu', AE_MOMENT_REF.muKm3S2, 4, 'km³/s²', 'IERS Conventions'],
+      ['mom_j2', AE_MOMENT_REF.j2, 8, '', 'Earth Gravitational Model 1996'],
+      ['mom_model', 'gap = g₀ + g₁ · days; node drift = −1.5 · J2 · (Rₑ ÷ a)² · n · cos i', 0, '', 'Vallado, Fundamentals of Astrodynamics (the J2 drift of the node)'],
       // Fly (almanac-fly.js): what the ship flies by, and how the speed it shows is worked out.
       ['fly_tau', AE_FLY_REF.tauS, 0, 's', 'Zimi; speed = height over the nearest surface ÷ this (time to contact: Lee 1976, Perception 5, 437)'],
       ['fly_trip', 't = τ · (ln(D ÷ 2h₀) + ln(D ÷ 2h₁)); peak speed D ÷ 2τ', 0, '', 'Zimi (from the law above: D the way, h₀ and h₁ the heights it starts and stops at)'],
@@ -2053,12 +2108,20 @@ var TB_CONST_ROWS = {
       ['gnd_match', 'k = E(globe) ÷ E(ground), E(d) = −ln(1 − d^' + AE_GROUND_REF.gamma + ')', 0, '', 'Zimi (the tone curve inverted; d: mean luminance, Rec. 709 weights ' + AE_GROUND_REF.luma.join(', ') + ', of a ' + AE_GROUND_REF.matchPx + ' px square of each picture, read every ' + AE_GROUND_REF.matchEveryMs / 1000 + ' s)'],
       ['gnd_match_limits', '÷' + Math.round(1 / AE_GROUND_REF.matchK[0]) + ' … ×' + AE_GROUND_REF.matchK[1] + ' · ÷' + AE_GROUND_REF.matchHue + ' … ×' + AE_GROUND_REF.matchHue, 0, '', 'Zimi (the exposure, then each colour left over; a mean over ' + AE_GROUND_REF.matchWhite + ' is clipped and read as that)'],
       ['gnd_settle', 's = S(log₁₀(top ÷ h) ÷ ' + AE_GROUND_REF.settleDecades + ')', 0, '', 'Zimi (the match is raised to the power 1 − s: the ground is at its own exposure and colour ' + AE_GROUND_REF.settleDecades + ' tenfolds of height below the band’s top)'],
-      ['gnd_hd', AE_GROUND_REF.hdPx, 0, 'px', 'Zimi (two pictures of Almanac HD’s tiles round the place: one reaching a = ' + AE_GROUND_REF.hdFar + ' · acos(R ÷ (R + top)), one ' + _orrNum(AE_GROUND_REF.hdNearShare, null, 3) + ' of that; looked at every ' + AE_GROUND_REF.hdEveryMs + ' ms)'],
+      ['gnd_hd', AE_GROUND_REF.hdPx, 0, 'px', 'Zimi (two pictures of Almanac HD’s tiles round the place: one reaching a = ' + AE_GROUND_REF.hdFar + ' · acos(R ÷ (R + top)), one at most ' + _orrNum(AE_GROUND_REF.hdNearShare, null, 3) + ' of that, narrower as the eye comes down (a texel of it about 1.5 px wide straight down from the eye’s height, no narrower than at the drone’s height); looked at every ' + AE_GROUND_REF.hdEveryMs + ' ms)'],
       ['gnd_hd_window', '[a ÷ (2π · max(cos φ, ' + AE_GROUND_REF.hdMinCos + ')), a ÷ π]', 0, '', 'Zimi (a: the picture’s angle, φ: the latitude; the near one is drawn again once the craft is ' + AE_GROUND_REF.hdRecentre + ' of its half-size off its middle)'],
       ['gnd_hd_level', 'n = ⌈log₂(0.5 ÷ v)⌉', 0, '', 'Zimi (v: the picture’s half-height on the map; no deeper than the layer goes)'],
       ['gnd_warm', AE_GROUND_REF.warmPx + ' px · ' + AE_GROUND_REF.warmMs + ' ms', 0, '', 'Zimi (each program compiled and used once on a small target before the ground shows, a step a frame; given up after the time)'],
       ['gnd_slice', AE_GROUND_REF.sliceMs + ' · ' + AE_GROUND_REF.sliceIdleMs, 0, 'ms', 'Zimi (beside a flight one slice follows each frame; standing, back to back)'],
       ['gnd_trees', _arNum(AE_GROUND_REF.treesMax, 0) + ' · ' + AE_GROUND_REF.treeChunk, 0, '', 'Zimi (from ' + AE_GROUND_REF.treesRangeM[0] + ' m to ' + _arNum(AE_GROUND_REF.treesRangeM[1], 0) + ' m off; the same trees every visit: their places are drawn from a seed the place gives)'],
+      ['gnd_air', '×' + AE_GROUND_REF.airVeil.along + ' · ×' + AE_GROUND_REF.airVeil.down + ' (sin ≥ ' + AE_GROUND_REF.airVeil.steep + ') · ×' + AE_GROUND_REF.airVeil.sea, 0, '', 'Zimi (shares of what the sky’s own march gives through clear air; all of it once the air hides ' + AE_GROUND_REF.airVeil.thick[0] + ' to ' + AE_GROUND_REF.airVeil.thick[1] + ' of the land: a far range melts into the sky)'],
+      ['gnd_air_near', AE_GROUND_REF.airNearKm, 1, 'km', 'Zimi (its light there is under a hundredth of the ground’s own)'],
+      ['gnd_gen', AE_GROUND_REF.genOctaves + ' · ' + Math.round(1 / AE_GROUND_REF.genPixels[0]) + ' … ' + Math.round(1 / AE_GROUND_REF.genPixels[1]) + ' px · ' + AE_GROUND_REF.genCrest, 0, '', 'Zimi (an octave of the terrain’s own value noise that the mesh does not hold tips the light while its wavelength is the first count of pixels or more, and is gone by the second)'],
+      ['gnd_bounce', AE_GROUND_REF.bounce, 1, '', 'Coakley 2003, Reflectance and albedo, surface (Encyclopedia of Atmospheric Sciences): land without snow gives back about 0.1 to 0.3'],
+      ['gnd_cavity', AE_GROUND_REF.cavity.join(' · '), 0, '', 'Zimi (the relief as a share of the body’s amplitude)'],
+      ['gnd_rock_slope', AE_GROUND_REF.rockSlope.map(function (s) { return Math.round(Math.asin(s) * 180 / Math.PI) + '°'; }).join(' … '), 0, '', 'Zimi, after Carson & Kirkby 1972, Hillslope Form and Process (soil-mantled slopes end near 40°; loose debris rests near 35°)'],
+      ['gnd_cover', '2^' + AE_GROUND_REF.biome.lod + ' · ' + AE_GROUND_REF.biome.edge + ' · ×' + AE_GROUND_REF.biome.wood + ' · ' + AE_GROUND_REF.biome.field.join(' · '), 0, '', 'Zimi (texels a side of the land’s colour that stand for its surroundings; how far an edge wanders; the canopy a tone’s difference adds or takes; where pale ground that is not green begins to keep its own colour, keeps the most, and how much)'],
+      ['gnd_veg_far', AE_GROUND_REF.crownFarM.join(' · ') + ' m · ' + AE_GROUND_REF.grassThin.map(function (g) { return g[0] + ' m: ' + g[1]; }).join(' · '), 0, '', 'Zimi (a crown has fewer sides from each distance; a tuft of grass that many blades, each wider)'],
       // The mission player (almanac-missions.js): what its strip lays out and words by.
       ['mission_coast_m', AE_MISSION_REF.coastM, 0, 'm', 'Zimi'],
       ['mission_turn_share', AE_MISSION_REF.turnShare * 100, 0, '%', 'Zimi'],
@@ -2099,7 +2162,10 @@ var TB_CONST_ROWS = {
       ['heli_h', span(SKY_HELI.km), 0, 'km', SRC],
       ['heli_v', span(SKY_HELI.kms, TB_S_PER_HOUR), 0, 'km/h', SRC],
       ['heli_beacon', SKY_HELI_BEACON_MS, 0, 'ms', SRC]
-    ];
+    ].concat(typeof AE_RING_SHALLOW === 'undefined' ? [] : [
+      ['ring_shallow', AE_RING_SHALLOW, 2, '', SRC + '; set by eye, no photometric source yet'],
+      ['ring_unlit', AE_RING_UNLIT, 2, '', SRC + '; set by eye, no photometric source yet']
+    ]);
   },
   // What each capability level draws (capability.js): the table a light device, a standard one and a roomy one read.
   k_capability: function () { return _tbCapabilityRows(); },
@@ -3172,3 +3238,235 @@ window.AlmanacRef = {
     _tbBookSend(ids, showing, action === 'share');
   }
 };
+
+// The 3D view's sheets, listed here, not in almanac-earth.js: only these pages read them (the numbers they stand on are earth's).
+// ── The sheet's numbers, listed ──
+// The Almanac's Constants pages "Bodies" and "Axes and orbits" (almanac-tables.js) list every number a sheet shows and
+// every constant the axes are drawn from, each with its source: rows [name key, value, digits, unit, source, name, id].
+// _aeInfoRefNeeds says, for each row of a sheet, which listed rows it stands on; the test fails on a row it cannot place or
+// a need the pages do not list.
+var AE_REF_ORDER = ['sun', 'mercury', 'venus', 'earth', 'moon', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'pluto', 'ceres', 'vesta',
+  'io', 'europa', 'ganymede', 'callisto', 'titan', 'mimas', 'enceladus', 'tethys', 'dione', 'rhea', 'iapetus', 'triton', 'charon', 'phobos']
+  .concat(typeof AMN_KEYS !== 'undefined' ? AMN_KEYS : [], typeof SMC_KEYS !== 'undefined' ? SMC_KEYS : []);   // the minor bodies (almanac-minor.js) and the comets (almanac-small.js)
+var AE_REF_SRC_FACTS = 'NASA fact sheet', AE_REF_SRC_MOONCOUNT = 'NASA Science, read 2026-11-06', AE_REF_SRC_POLE = 'IAU WGCCRE 2015';
+var AE_REF_SRC_ELEMENTS = 'JPL (Standish) mean motion', AE_REF_SRC_MOONS = 'JPL Horizons fit';
+// A mass as scientific notation ("4.867e+24"): the constants tables set the power of ten as a real superscript (_tbConstVal).
+var AE_REF_MASS_DIGITS = 3;
+function _aeRefMass(kg) { var e = Math.floor(Math.log10(kg)); return (kg / Math.pow(10, e)).toFixed(AE_REF_MASS_DIGITS) + 'e' + (e < 0 ? '' : '+') + e; }
+function _aeRefName(k, nameKey) { return _aeInfoName(k) + ' · ' + _aeT(nameKey); }
+// What a sheet row stands on: the listed rows' ids, or null for a row nothing is known of.
+function _aeInfoRefNeeds(k, rowId) {
+  var b = _aeFactBase(k), f = AE_BODY_FACTS[k] || {}, probe = k === 'iss' || _aeIsProbe(k);
+  var own = function (s) { return [k + '.' + s]; };
+  var live = k === 'moon' ? 'live.moon' : b && b.track === 'kepler' ? 'live.minor' : b && b.track ? 'live.tracks' : 'live.planets';
+  switch (rowId) {
+    case 'diameter': return own('radius');
+    case 'mass': case 'gravity': case 'escape': case 'tilt': case 'moons': case 'temp': case 'atmo': case 'found': return own(rowId);
+    case 'day': return (b.pole ? own('rotation_rate') : k === 'moon' ? own('orbit_period') : own('orbit_rate')).concat(f.solarDayH ? own('solar_day') : []);
+    case 'year': return own('orbit_period');
+    case 'from_parent': return own('orbit_radius').concat(b.kep ? own('elements') : []);
+    case 'range': return own('peri').concat(own('apo'));
+    case 'from_sun': case 'from_earth': return [probe ? 'live.tracks' : live];
+    case 'launched': case 'age': return [k === 'iss' ? 'iss.launch' : _aeIsOrbiter(k) ? 'craft.sent' : 'probes.launch'];   // (the age: the shown date less the launch)
+    case 'operator': case 'craft_mass': return ['craft.sent'];
+    case 'speed': return [_aeIsEarthCraft(k) ? 'live.iss' : 'live.tracks'];
+    case 'height': case 'orbit': case 'data': return ['live.iss'];
+    case 'mission': return [];   // prose, not a quantity
+    case 'plumes': return k === 'io' ? ['plume.pele', 'plume.prometheus'] : ['plume.europa'];
+    case 'rings': return ['rings.gaps', 'rings.tau', 'rings.sizes', 'rings.thick', 'rings.pace'];
+  }
+  return null;
+}
+// "Bodies": the fact sheet's numbers, and the radius, orbit and day they stand beside.
+// A far body's orbit in one line: size, shape and tilt (a moon's in km, a dwarf's in AU).
+function _aeRefElements(b) {
+  var e = b.kep, au = !b.parent;
+  return 'a ' + (au ? e.a.toFixed(3) + ' AU' : Math.round(e.a) + ' km') + ' · e ' + e.e + ' · i ' + e.i.toFixed(2) + '°';
+}
+function _aeRefBodiesRows() {
+  var rows = [], jd = Date.now() / MS_PER_DAY + JD_UNIX_EPOCH;
+  var add = function (k, id, nameKey, value, unit, src) { rows.push([null, value, null, unit, src, _aeRefName(k, nameKey), k + '.' + id]); };
+  AE_REF_ORDER.forEach(function (k) {
+    var b = _aeFactBase(k), f = AE_BODY_FACTS[k] || {}, parent = b.parent;
+    add(k, 'radius', 'tb_kn_eq_radius', b.km, 'km', b.sizeSrc || (f.minor ? AMN_SRC_SAT : k === 'sun' ? 'IAU 2015' : 'IAU'));
+    if (f.mass) add(k, 'mass', 'alm_bi_mass', _aeRefMass(f.mass), 'kg', f.minor ? f.src : AE_REF_SRC_FACTS);
+    if (f.gravity) add(k, 'gravity', 'alm_bi_gravity', f.gravity, 'm/s²', f.minor ? AMN_SRC_WORKED : AE_REF_SRC_FACTS);
+    if (f.escape) add(k, 'escape', 'alm_bi_escape', f.escape, 'km/s', f.minor ? AMN_SRC_WORKED : AE_REF_SRC_FACTS);
+    if (f.solarDayH) add(k, 'solar_day', 'tb_kn_solar_day', f.solarDayH, 'h', AE_REF_SRC_FACTS);
+    if (f.periKm) add(k, 'peri', 'tb_kn_peri', f.periKm, 'km', AE_REF_SRC_FACTS);
+    if (f.apoKm) add(k, 'apo', 'tb_kn_apo', f.apoKm, 'km', AE_REF_SRC_FACTS);
+    if (AE_SPIN_ORDER.indexOf(k) >= 0) {
+      var g = _aeSpinFacts(_aeSpinBody(k), jd);
+      add(k, 'tilt', 'alm_bi_tilt', g.tiltDeg, '°', 'IAU pole, orbit plane (worked out)');
+    } else if (typeof f.tilt === 'number') add(k, 'tilt', 'alm_bi_tilt', f.tilt, '°', AE_REF_SRC_FACTS);
+    if (parent) {
+      add(k, 'orbit_radius', 'tb_kn_orbit_radius', b.orbit[0], 'km', AE_REF_SRC_MOONS);
+      add(k, 'orbit_rate', 'tb_kn_orbit_rate', b.orbit[2], '°/d', AE_REF_SRC_MOONS);
+      add(k, 'orbit_period', 'tb_kn_orbit_period', 360 / Math.abs(b.orbit[2]), 'd', AE_REF_SRC_MOONS);
+    } else if (k === 'moon') add(k, 'orbit_period', 'tb_kn_orbit_period', AE_MOON_SIDEREAL_DAYS, 'd', 'Meeus 47');
+    else if (b.kep) add(k, 'orbit_period', 'tb_kn_orbit_period', _aeYearDays(b.eph), 'd', AMN_SRC_ELEMENTS + ', epoch JD ' + b.kep.epoch);
+    else if (b.eph && typeof _PLANETS !== 'undefined' && _PLANETS[b.eph]) add(k, 'orbit_period', 'tb_kn_orbit_period', _aeYearDays(b.eph), 'd', AE_REF_SRC_ELEMENTS);
+    else if (f.yearDays) add(k, 'orbit_period', 'tb_kn_orbit_period', f.yearDays, 'd', AE_REF_SRC_FACTS);
+    if (b.kep) add(k, 'elements', 'tb_kn_elements', _aeRefElements(b), '', parent ? AE_REF_SRC_MOONS + ', mean over 1990–2060 (worst miss ' + b.miss + '°)' : AMN_SRC_ELEMENTS + ', epoch JD ' + b.kep.epoch);
+    if (typeof f.tempC === 'number') add(k, 'temp', 'alm_bi_temp', f.tempC, '°C', AE_REF_SRC_FACTS);
+    if (typeof f.moons === 'number') add(k, 'moons', 'alm_bi_moons', f.moons, '', k === 'earth' || k === 'mars' ? AE_REF_SRC_FACTS : AE_REF_SRC_MOONCOUNT);
+    if (f.atmo) add(k, 'atmo', 'alm_bi_atmo', _aeT('alm_bi_atmo_' + f.atmo), '', AE_REF_SRC_FACTS);
+    if (f.found) add(k, 'found', 'alm_bi_found', _aeT('alm_bi_found_by', { by: f.found.by, year: f.found.year }), '', 'IAU Minor Planet Center');
+  });
+  return rows;
+}
+// "Axes and orbits": the IAU poles and turning rates the maps and axes stand on, what draws them, and where positions come from.
+function _aeRefAxesRows() {
+  var rows = [];
+  var add = function (id, name, value, unit, src) { rows.push([null, value, null, unit, src, name, id]); };
+  AE_REF_ORDER.forEach(function (k) {
+    var b = _aeFactBase(k);
+    if (!b.pole) return;
+    var poleSrc = b.poleAssumed ? 'Zimi (not measured: drawn upright to the ecliptic)' : k === 'earth' ? 'IAU, Meeus 12.4' : AE_REF_SRC_POLE;
+    add(k + '.pole_ra', _aeRefName(k, 'tb_kn_pole_ra'), b.pole[0], '°', poleSrc);
+    add(k + '.pole_dec', _aeRefName(k, 'tb_kn_pole_dec'), b.pole[1], '°', poleSrc);
+    add(k + '.pole_w0', _aeRefName(k, 'tb_kn_pole_w0'), b.pole[2], '°', poleSrc);
+    add(k + '.rotation_rate', _aeRefName(k, 'tb_kn_rotation'), b.pole[3], '°/d', b.rotSrc || (k === 'earth' ? 'Meeus 12.4' : AE_REF_SRC_POLE));
+  });
+  add('moon.pole_tilt', _aeRefName('moon', 'tb_kn_pole_tilt'), _MOON_EQUATOR_TILT_DEG, '°', 'IAU (Cassini)');
+  add('live.planets', _aeT('tb_kn_live_planets'), 'VSOP87D (1″, 1500–2500)', '', 'Bretagnon & Francou 1988, IMCCE (almanac-3dmath.js: the 3D view, the solar system and the sky draw every planet from it); Pluto: JPL (Standish) elements');
+  add('live.moon', _aeT('tb_kn_live_moon'), 'ELP / Meeus 47', '', 'Meeus 47');
+  add('live.tracks', _aeT('tb_kn_live_tracks'), 'JPL Horizons tables', '', 'JPL Horizons');
+  add('live.minor', _aeT('tb_kn_live_minor'), 'JPL osculating elements, two-body', '', 'JPL Small-Body Database, osculating elements (almanac-minor.js; the far moons: JPL Horizons fit)');
+  add('live.iss', _aeT('tb_kn_live_iss'), 'SGP4', '', 'CelesTrak');
+  add('probes.launch', _aeT('tb_kn_probe_launch'), 'JPL Horizons tables', '', 'JPL Horizons');
+  add('craft.sent', _aeT('tb_kn_craft_facts'), 'sent-v1.json', '', 'each craft\'s operator (NASA, ESA, JAXA...), launch mass as published; the row\'s own source link');
+  add('iss.launch', _aeT('tb_kn_iss_launch'), _aeFmtDate(AE_ISS_LAUNCH_MS), '', 'NASA');
+  add('axis.reach', _aeT('tb_kn_axis_reach'), AE_SPIN_AXIS_R, '×', 'Zimi');
+  add('axis.min_px', _aeT('tb_kn_axis_min'), AE_AXIS_MIN_PX, 'px', 'Zimi');
+  add('axis.barb', _aeT('tb_kn_axis_barb'), AE_SPIN_BARB + ' · ' + AE_SPIN_BARB_DEG + '°', '', 'Zimi');
+  add('axis.plane', _aeT('tb_kn_axis_plane'), AE_SPIN_PLANE_R, '×', 'Zimi (its direction: the cross product of the planet\'s places ' + AE_SPIN_NORMAL_DAYS + ' days either side)');
+  // The picture itself: the camera, and what is drawn nearer or bigger than it is.
+  add('view.fov', _aeT('tb_kn_view_fov'), AE_FOV_DEG, '°', 'Zimi');
+  add('view.near', _aeT('tb_kn_view_near'), AE_NEAR_FRACTION * 100, '%', 'Zimi (depth is sharpest where the camera is closest)');
+  add('view.sun', _aeT('tb_kn_view_sun'), AE_SUN_SHOW_DIST + ' · ' + AE_SUN_SHOW_R, 'R⊕', 'Zimi (true: ' + Math.round(AU_KM / AE_EARTH_RADIUS_KM) + ' · ' + Math.round(AE_SUN_RADIUS_RE) + '; drawn nearer and smaller so the Earth, the Moon and the Sun fit one view; its direction is true)');
+  add('view.squeeze', _aeT('tb_kn_view_squeeze'), 'd = ' + AE_SUN_SHOW_DIST + ' · s(a) / s(1)', 'R⊕', 'Zimi (a: the true distance in AU; s: the orrery\'s log map of distance; direction and size are true)');
+  add('view.glow', _aeT('tb_kn_view_glow'), AE_ATMOSPHERE_SCALE, '×', 'Zimi (about ' + Math.round((AE_ATMOSPHERE_SCALE - 1) * AE_EARTH_RADIUS_KM) + ' km above the surface)');
+  // The lines: orbits and the Moon's path, and how finely each is stepped.
+  add('orbit.points', _aeT('tb_kn_orbit_points'), AE_ORBIT_POINTS + ' · ' + AE_ORBIT_REDRAW_DAYS + ' d', '', 'Zimi (' + 360 / AE_ORBIT_POINTS + '° a step)');
+  add('orbit.fine', _aeT('tb_kn_orbit_fine'), AE_ORBIT_FINE_POINTS + ' · ' + AE_ORBIT_FINE_SHARE * 100 + ' %', '', 'Zimi (' + +(360 * AE_ORBIT_FINE_SHARE / AE_ORBIT_FINE_POINTS).toFixed(3) + '° a step: coarser steps show as corners where the line runs past the camera)');
+  add('orbit.fade', _aeT('tb_kn_orbit_fade'), AE_ORBIT_FADE_FROM + '–' + AE_ORBIT_FADE_TO, '', 'Zimi');
+  add('moonpath.span', _aeT('tb_kn_moonpath'), AE_MOON_PATH_HALF_DAYS + ' d · ' + AE_MOON_PATH_STEP_HOURS + ' h', '', 'Zimi (half a sidereal month, Meeus 47)');
+  add('moonpath.fine', _aeT('tb_kn_moonpath_fine'), AE_MOON_PATH_FINE_STEP_MIN + ' min · ' + AE_MOON_PATH_FINE_HOURS + ' h', '', 'Zimi (a 6-hour chord is thirteen Moon radii long; 10 minutes is 0.09° of its orbit)');
+  add('iss.ring', _aeT('tb_kn_iss_ring'), AE_ISS_RING_POINTS, '', 'Zimi (0.02° apart at the station, 4° at the far side: a chord stands 4 km off its arc at most)');
+  add('gps.shell', _aeT('tb_kn_gps_shell'), AE_GPS_SHELL_RE, 'R⊕', 'GPS Interface Specification IS-GPS-200 (26,560 km)');
+  add('stand.walk', _aeT('tb_kn_walk_pace'), AE_WALK_PACE_MS, 'm/s', 'Zimi (a person\'s usual pace, 5 km/h)');
+  add('stand.move', _aeT('tb_kn_move_ms'), AE_MOVE_MS, 'ms', 'Zimi (long enough that the ground is built by the time it ends)');
+  // Go to by name, and the flights to a spacecraft's model.
+  add('place.towns', _aeT('tb_kn_place_towns'), 'Kiwix maps · OpenMapTiles', '', 'OpenStreetMap contributors');
+  add('maps.fade', _aeT('tb_kn_maps_fade'), '1-' + AE_MAPS.fadeRatio, '×', 'Zimi (the roads arrive over a decade of height above where the Earth\'s one picture blurs)');
+  add('maps.min_alt', _aeT('tb_kn_maps_min'), window.AlmanacMaps && isFinite(AlmanacMaps.floor()) ? +((AlmanacMaps.floor() - 1) * AE_EARTH_RADIUS_KM).toFixed(1) : '-', 'km', 'Zimi (where the map\'s deepest tile is drawn at ' + AE_MAPS.tilePx + ' px)');
+  add('maps.tile_px', _aeT('tb_kn_maps_tile'), AE_MAPS.tilePx, 'px', 'Zimi');
+  add('maps.ride', _aeT('tb_kn_maps_ride'), AE_MAPS.rideKm, 'km', 'Zimi');
+  add('maps.data', _aeT('tb_kn_maps_data'), 'Kiwix maps · OpenMapTiles', '', 'OpenStreetMap contributors');
+  add('place.landmarks', _aeT('tb_kn_place_landmarks'), 'landmarks-v1.json', '', 'Wikidata (CC0)');
+  add('place.alt', _aeT('tb_kn_place_alt'), (AE_PLACE_DIST - 1) * AE_EARTH_RADIUS_KM, 'km', 'Zimi');
+  add('place.match', _aeT('tb_kn_place_match'), AE_PLACE_ARTICLE_KM, 'km', 'Zimi');
+  add('craft.view', _aeT('tb_kn_craft_view'), AE_CRAFT_VIEW_SPANS, '×', 'Zimi');
+  // Almanac HD's tiles, how near the camera comes, and the edges' smoothing.
+  add('hd.split', _aeT('tb_kn_hd_split'), AE_HD_TILE_PX * AE_HD_SPLIT, 'px', 'Zimi (a tile holds ' + AE_HD_TILE_PX + ' px a side)');
+  add('hd.min_body', _aeT('tb_kn_hd_min_body'), AE_HD_MIN_BODY_PX, 'px', 'Zimi');
+  add('hd.keep', _aeT('tb_kn_hd_keep'), '0–' + AE_HD_KEEP_LEVEL, '', 'Zimi (' + AE_HD_KEEP_TILES + ' tiles a layer: the stand-ins for every other)');
+  add('hd.memory', _aeT('tb_kn_hd_memory'), AE_HD_GPU_MB_PHONE + ' · ' + AE_HD_GPU_MB_DESKTOP, 'MB', 'Zimi (and never more than the capability level allows)');
+  add('hd.loads', _aeT('tb_kn_hd_loads'), AE_HD_LOADS + ' · ' + AE_HD_UPLOADS, '', 'Zimi');
+  add('hd.skirt', _aeT('tb_kn_hd_skirt'), AE_HD_SKIRT * 100, '%', 'Zimi (no crack shows where two levels meet)');
+  add('hd.retry', _aeT('tb_kn_hd_retry'), 'min(' + AE_HD_RETRY_MAX_MS + ', ' + AE_HD_RETRY_MS + ' × 2^(n − 1))', 'ms', 'Zimi (n: its failures in a row)');
+  add('hd.mask', _aeT('tb_kn_hd_mask'), 'stencil: tile = k, map where ≠ k', '', 'Zimi (k: the body\'s number; the WebGL stencil test, Khronos WebGL 2.0)');
+  add('hd.min_alt', _aeT('tb_kn_hd_min_alt'), AE_HD_MIN_ALT_KM, 'km', 'Zimi');
+  add('stop.texel', _aeT('tb_kn_stop_texel'), AE_CLOSE_TEXEL_PX, 'px', 'Zimi (nearer, the picture only blurs)');
+  add('stop.formula', _aeT('tb_kn_stop_formula'), 'd = R + (2πR / W) · H / (' + AE_CLOSE_TEXEL_PX + ' · θ)', '', 'Zimi (R: radius; W: the map\'s texels round the equator, ' + AE_EARTH_MAP_W + ' for the Earth, ' + AE_BODY_MAP_W + ' for a planet; H: the screen\'s height in device pixels; θ: the field of view in radians)');
+  add('stop.near', _aeT('tb_kn_stop_near'), AE_NEAR_STOP + ' · ' + AE_AT_STOP, '×', 'Zimi');
+  add('maps.lookup', _aeT('tb_kn_maps_lookup'), AE_NEAR_STOP, '×', 'Zimi (over an installed map the stop gives way to the map\'s own)');
+  add('gl.msaa', _aeT('tb_kn_gl_msaa'), AE_MSAA_BELOW_DPR + ' · ' + AE_MSAA_APPLE_DPR, '×', 'Zimi (chosen once, with the WebGL context; 4 samples a pixel)');
+  // Stand here: its ground and the air over it.
+  add('stand.eye', _aeT('tb_kn_stand_eye'), AE_STAND_EYE_M, 'm', 'Zimi');
+  add('stand.terrain', _aeT('tb_kn_stand_terrain'), 'LOLA · MOLA · Magellan · MESSENGER · ETOPO 2022 · Dawn · New Horizons · HRSC · Cassini', '', 'NASA, USGS, NOAA, ESA/DLR (public domain)');
+  add('stand.detail', _aeT('tb_kn_stand_detail'), 'seeded by the place', '', 'Zimi');
+  add('stand.dust', _aeT('tb_kn_stand_dust'), AE_STAND_MARS_TAU, '', 'Lemmon et al. 2015');
+  add('walk.person', _aeT('tb_kn_walk_person'), AE_PHEN.person[0] + ' kg · ' + AE_PHEN.person[1] + ' cm', '', 'Zimi (until the person says their own; kept with them)');
+  add('walk.figure', _aeT('tb_kn_walk_figure'), AE_PHEN.figureM, 'm', 'Zimi');
+  add('dust.width', _aeT('tb_kn_dust_width'), AE_PHEN.dustD[0] + ' to ' + AE_PHEN.dustD[1], 'm', 'Greeley et al. 2010 (Gusev); Newman et al. 2022 (Jezero); drawn log-uniform, so most are small');
+  add('dust.drift', _aeT('tb_kn_dust_drift'), AE_PHEN.dustV[0] + ' to ' + AE_PHEN.dustV[1], 'm/s', 'Greeley et al. 2010; Newman et al. 2022 (they travel with the wind)');
+  add('dust.life', _aeT('tb_kn_dust_life'), AE_PHEN.dustLifeS[0] + ' to ' + AE_PHEN.dustLifeS[1], 's', 'Greeley et al. 2010 (tens of seconds to minutes)');
+  add('dust.height', _aeT('tb_kn_dust_height'), AE_PHEN.dustH, '× width', 'Zimi (seen from tens of metres to kilometres: Fenton & Lorenz 2015)');
+  add('dust.season', _aeT('tb_kn_dust_season'), 'Ls 0 to 200 (north) · 180 to 360 (south); ' + Math.round(AE_PHEN.dustOff * 100) + '% of that out of season', '', 'Newman et al. 2022 (Jezero); Moores et al. 2015 (Gale); approximate');
+  add('dust.day', _aeT('tb_kn_dust_day'), 'none with the Sun below 7°, most above 37°', '', 'Newman et al. 2022 (most around midday)');
+  add('titan.seas', _aeT('tb_kn_titan_seas'), AE_PHEN.titanSeas.map(function (s) { return s.name + ' ' + s.lat + '° N ' + s.lon + '° E · ' + s.areaKm2 + ' km²'; }).join(' · '), '', 'Hayes 2016, Ann. Rev. Earth Planet. Sci. (Kraken Mare area); Cassini RADAR shoreline surveys of Ligeia Mare (Stofan et al. 2012; Le Gall et al. 2016); the outline is drawn, not surveyed');
+  add('titan.bank', _aeT('tb_kn_titan_bank'), AE_PHEN.titanBankM, 'm', 'Zimi (set by eye; no public height model of Titan)');
+  add('titan.smooth', _aeT('tb_kn_titan_smooth'), _tbDefined('AE_ST_WATER', null) ? AE_ST_WATER.titan.wave + ' (the Earth\'s sea: ' + AE_ST_WATER.earth.wave + ')' : 'about 0.002', 'slope', 'Cassini RADAR found Ligeia Mare flat to within a few millimetres (as the Ligeia Mare article summarises it); the slope here and the share of the sky it gives back (0.3) are set by eye');
+  add('titan.light', _aeT('tb_kn_titan_light'), '1 ÷ 9.54² × the haze\'s ' + Math.round(100 * _tbDefined('AE_ST_ATMO', { titan: { diffuse: { frac: 0.1 } } }).titan.diffuse.frac) + '% ≈ 0.1', '% of the Sun at the Earth', 'NASA Saturn fact sheet (9.54 AU); the haze\'s share is Zimi\'s own, and the Huygens DISR figure was not checked');
+  add('plume.pele', _aeT('tb_kn_plume_pele'), AE_PHEN.plumes[0].km + ' · ' + Math.abs(AE_PHEN.plumes[0].lat) + '° S ' + AE_PHEN.plumes[0].lon + '° E', 'km', 'Voyager 1, 1979 (JPL); Galileo gave 300 to 426 km (JPL release pages); the vent: USGS Gazetteer of Planetary Nomenclature, 18.71° S 255.28° W');
+  add('plume.prometheus', _aeT('tb_kn_plume_prometheus'), AE_PHEN.plumes[1].km + ' · ' + Math.abs(AE_PHEN.plumes[1].lat) + '° S ' + Math.abs(AE_PHEN.plumes[1].lon) + '° W', 'km', 'JPL Galileo image captions give 75 to 100 km; the vent: the IAU names as Wikipedia lists them (not checked at the USGS Gazetteer)');
+  add('plume.shape', _aeT('tb_kn_plume_shape'), 'z = H − r² ÷ (4H) · lands at r = 2H', '', 'the ballistic envelope under Io\'s gravity (Zimi); 2H = 600 km for Pele, the 1,200 km ring Voyager 1 saw');
+  add('plume.europa', _aeT('tb_kn_plume_europa'), 'tentative · 200', 'km', 'Roth et al. 2014, Science 343 (Hubble ultraviolet emission; not confirmed, and no plume is drawn)');
+  add('rings.gaps', _aeT('tb_kn_rings_gaps'), 'Encke 133,589 · 325 · Keeler 136,505 · 35', 'km', 'Encke: Wikipedia, Rings of Saturn (centre and width); the PDS Rings Node table (Colwell et al. 2009, French et al. 2017) gives 133,423 to 133,745, 322 km wide. Keeler: the PDS table, 136,487 to 136,522');
+  add('rings.tau', _aeT('tb_kn_rings_tau'), 'C 0.1 · B 2 · Cassini Division 0.15 · A 0.5', 'normal optical depth', 'PDS Rings Node (C 0.05 to 0.35, B 0.4 to 5, Cassini Division 0 to 0.2, A 0.4 to 1.0); Miller et al. 2023, arXiv 2311.17344 (C average 0.05 to 0.10, Cassini Division 0.10 to 0.20, A about 0.5); Tiscareno 2013. The B ring runs 0.4 to 5, so its one value is a middle figure, not a measurement; the C ring\'s is a round figure in its range');
+  add('rings.sizes', _aeT('tb_kn_rings_sizes'), 'q 2.8 to 3.16 · drawn from 0.1 m to 13 m · largest 7 to 11 m', '', 'Zebker, Marouf and Tyler 1985 (A ring q 2.7, C ring 3.11, Cassini Division 2.79; as reported by Miller et al. 2023, the paper itself was not read); Jerousek et al. 2018 and 2020 by region, tabulated by Miller et al.: C 3.16, 0.42 cm to 11 m; Cassini Division 2.85, 0.41 cm to 8.9 m; A 2.9 inside the Encke Gap and 3.05 outside, to 5 to 10 m; B about 2.8 to 7 m, poorly constrained. Zimi draws only the sizes from 10 cm up, from a power law of q = 3, and counts them so every ring\'s optical depth is kept');
+  add('rings.thick', _aeT('tb_kn_rings_thick'), 'C 5 · B 10 · A 20', 'm', 'NASA NSSDC Saturn ring fact sheet (C 5 m, B 5 to 10 m, A 10 to 30 m); Wikipedia, Rings of Saturn (B 5 to 15 m). Miller et al. 2023 give lower dynamical estimates for the A ring (about 6 m, up to 20 m): the drawn thickness is the tabulated one. The Cassini Division is drawn 5 m (3 to 5 m, Colwell et al. 2009 as reported by Miller et al.)');
+  add('rings.pace', _aeT('tb_kn_rings_pace'), _tbDefined('AR_PACE_MIN_MS', 30), 'm/s', 'Zimi (set by eye: slow enough to watch a metre-sized particle pass, fast enough to cross)');
+  add('stand.haze', _aeT('tb_kn_stand_haze'), AE_STAND_HAZE_VIS_KM.venus + ' · ' + AE_STAND_HAZE_VIS_KM.titan, 'km', 'Zimi, after Venera and Huygens');
+  add('stand.charon', _aeT('tb_kn_stand_charon'), AE_STAND_CHARON_KM, 'km', 'NASA/JPL (New Horizons)');
+  add('stand.coast', _aeT('tb_kn_stand_coast'), 'Natural Earth 1:10m land · 8192 × 4096', '', 'Natural Earth (public domain)');
+  add('stand.shadow', _aeT('tb_kn_stand_shadow'), AE_STAND_SHADE_GRIDS, 'm', 'Zimi');
+  add('stand.stars', _aeT('tb_kn_stand_stars'), 'none with the Sun above ' + Math.round(_aeDeg(Math.asin(AE_STAND_AIRLESS_DAY_MU[1]))) + '° (fading from ' + Math.round(_aeDeg(Math.asin(AE_STAND_AIRLESS_DAY_MU[0]))) + '°)', '', 'Zimi, after the Apollo crews');
+  add('site.lamps', _aeT('tb_kn_site_lamps'), 'Sun below ' + Math.round(_aeDeg(Math.asin(AE_SITE_LAMP_SUN[1]))) + '° (fading out from 0°)', '', 'Zimi');
+  add('craft.models', _aeT('tb_kn_craft_models'), 'NASA 3D Resources · scripts/build_craft_models.py, build_craft_hd.py', '', 'NASA (public domain)');
+  add('craft.sun', _aeT('tb_kn_craft_sun'), AE_CRAFT_SUN_E, '', 'Zimi (a Lambert albedo of 0.8 head on reads 0.76)');
+  add('craft.shine', _aeT('tb_kn_craft_shine'), AE_CRAFT_SHINE_REFLECT, '', 'Zimi (a world\'s albedo, disc size and phase seen from the craft)');
+  AE_CRAFT_LIGHT_MODES.forEach(function (mode) {
+    add('craft.light_' + mode, _aeT('tb_kn_craft_light_' + mode), _aeT('alm_craft_light_' + mode + '_hint'), '',
+      'Zimi (the craft\'s camera fill, ' + AE_CRAFT_FILL + ' by default, plus ' + AE_CRAFT_LIGHT_FILL[mode] + '; even light ' + AE_CRAFT_LIGHT_FLOOD[mode] + ')');
+  });
+  // The landing sites: where the models, the sol and the Saturn V's flight come from.
+  add('site.models', _aeT('tb_kn_site_models'), 'NASA 3D Resources · scripts/build_site_models.py', '', 'NASA (public domain); the rest written for Zimi');
+  add('site.sol', _aeT('tb_kn_site_sol'), AE_SITE_FACTS.solSeconds, 's', 'NASA/JPL');
+  add('site.msd', _aeT('tb_kn_site_msd'), 'MSD = (JD(TT) − ' + AE_SITE_FACTS.msdEpochJd + ') / ' + AE_SITE_FACTS.marsSolDays + ' + 44796 − 0.0009626', '', 'Allison & McEwen 2000, NASA GISS Mars24');
+  add('site.drive_hour', _aeT('tb_kn_site_drive_hour'), AE_SITE_FACTS.driveLmstH.msl + ' (Curiosity) · ' + AE_SITE_FACTS.driveLmstH.m20 + ' (Perseverance)', 'h', 'Zimi: the waypoints carry no times; the mission\'s usual hour, local mean solar time');
+  add('site.traverse', _aeT('tb_kn_site_traverse'), 'MMGIS waypoints · traverses-v1.json', '', 'NASA/JPL-Caltech/MSL and Mars 2020 teams');
+  add('site.lrv_speed', _aeT('tb_kn_site_lrv_speed'), AE_SITE_FACTS.lrvSpeedMs, 'm/s', 'NASA (13 km/h)');
+  add('site.fast_rate', _aeT('tb_kn_site_fast_rate'), '×' + AE_SITE_FACTS.driveFastRate + ' (×' + AE_SITE_FACTS.marsDriveFastRate + ' on Mars)', '', 'Zimi (the clock\'s rate while the stick is pushed further: time runs forward, the vehicle keeps its real top speed)');
+  add('site.rate_cap', _aeT('tb_kn_site_rate_cap'), '×' + AE_SITE_FACTS.driveHeldRateCap, '', 'Zimi (the most a rate may be while a thumb steers)');
+  add('site.boost', _aeT('tb_kn_site_boost'), '×' + AE_SITE_FACTS.driveBoostMax + ' after ' + AE_SITE_FACTS.driveBoostAfterS + ' s, over ' + AE_SITE_FACTS.driveBoostRampS + ' s', '', 'Zimi (the stick held full: the vehicle covers ground faster, its own speed and the clock unchanged)');
+  add('site.apollo_pos', _aeT('tb_kn_site_apollo_pos'), 'LROC NAC · ALSJ photogrammetry · site maps (sites-v1.json)', '', 'Wagner et al. 2017 (ASU/PDS); Pustynski and Jones, ALSJ; NASA Preliminary Science Reports; USGS 1978 Apollo 11 map');
+  add('site.apollo_relief', _aeT('tb_kn_site_apollo_relief'), 'depth 0.196 D^1.01 · rim 0.036 D^1.014 (D in km)', 'km', 'Lunar Sourcebook, table 4.1 (as the ALSJ quotes it)');
+  add('site.mars_landed', _aeT('tb_kn_site_mars_landed'), _aeT('tb_kn_site_mars_landed_v'), '', 'NSSDCA (Viking 1 and 2, Mars Pathfinder: spacecraft time); NASA/JPL (Curiosity 05:17:57, Phoenix 23:38:24, InSight 19:44:52, Perseverance 20:43:38: spacecraft time); Spirit and Opportunity from their Earth-received 04:35 and 05:05 UTC, less the light time; Wei et al. and Hu et al. 2022, Astrodynamics 6(1) (Zhurong 23:18, the landing itself, reconstructed from the vehicle\'s own measurements; heard on Earth near 23:36); checked by scripts/missions/mars_landings.json');
+  add('site.mars_speed', _aeT('tb_kn_site_mars_speed'), AE_SITE_FACTS.marsDriveSpeedMs, 'm/s', 'NASA (Perseverance and Curiosity: about 0.04 m/s, 152 m/h)');
+  add('site.saturn_mass', _aeT('tb_kn_site_saturn_mass'), AE_SITE_FACTS.saturnMassKg, 'kg', 'NASA Saturn V flight manual');
+  add('site.saturn_thrust', _aeT('tb_kn_site_saturn_thrust'), AE_SITE_FACTS.saturnThrustN, 'N', 'NASA Saturn V flight manual');
+  add('site.saturn_burn', _aeT('tb_kn_site_saturn_burn'), AE_SITE_FACTS.saturnBurnKgS, 'kg/s', 'NASA Saturn V flight manual');
+  add('site.saturn_cutoff', _aeT('tb_kn_site_saturn_cutoff'), AE_SITE_FACTS.saturnCutoffS, 's', 'NASA Apollo 11 flight report');
+  add('site.launch_azimuth', _aeT('tb_kn_site_azimuth'), AE_SITE_FACTS.launchAzimuthDeg, '°', 'NASA Apollo 11 flight report');
+  add('site.saturn_vac', _aeT('tb_kn_site_saturn_vac'), AE_SITE_FACTS.saturnThrustVacN, 'N', 'NASA Saturn V flight manual');
+  add('site.saturn_drag', _aeT('tb_kn_site_saturn_drag'), 'Cd ' + AE_SITE_FACTS.saturnDragCd + ' × ' + AE_SITE_FACTS.saturnAreaM2 + ' m²', '', 'Zimi (10.1 m across)');
+  add('site.saturn_pitch', _aeT('tb_kn_site_saturn_pitch'), AE_SITE_FACTS.saturnTilt.perS + ' · (t − ' + AE_SITE_FACTS.saturnTilt.startS + ' s)^' + AE_SITE_FACTS.saturnTilt.pow + ', ≤ ' + AE_SITE_FACTS.saturnTilt.maxDeg, '°', 'Zimi, fitted to the Apollo 11 flight report');
+  add('site.jump', _aeT('tb_kn_site_jump'), AE_SITE_FACTS.jumpMs.moon + ' (' + _tp('Moon') + ') · ' + AE_SITE_FACTS.jumpMs.mars + ' (' + _tp('Mars') + ')', 'm/s', 'Zimi');
+  add('site.tower', _aeT('tb_kn_site_tower'), AE_SITE_FACTS.launchTowerM, 'm', 'NASA Launch Complex 39');
+  // The missions' (almanac-missions.js): the report's numbers the Apollo 11 flight is fitted to, and the fit's one allowance.
+  var MR = 'NASA Apollo 11 Mission Report MSC-00171';
+  add('ms.a11_zero', _aeT('tb_kn_ms_a11_zero'), '1969-07-16 13:32:00', 'UT', MR + ', table 3-I');
+  add('ms.a11_park', _aeT('tb_kn_ms_park'), '186.5 × 183.7 · 32.521', 'km · °', MR);
+  add('ms.a11_tli', _aeT('tb_kn_ms_tli'), '2:44:16.2 – 2:50:03.2', 'h:mm:ss', MR + ', table 3-I');
+  add('ms.a11_loi', _aeT('tb_kn_ms_loi'), '75:49:50.4 + 357.6 s · 314.3 × 111.1', 'km', MR + ', table 7-II');
+  add('ms.a11_pdi', _aeT('tb_kn_ms_pdi'), '102:33:05 · 7,129 ft at 125 ft/s (P64, 102:41:32)', '', MR + ', tables 5-I and 5-III');
+  add('ms.a11_land', _aeT('tb_kn_ms_land'), '102:45:39.9 · 0.67408 N 23.473 E', '', MR + ', table 5-I; LROC');
+  add('ms.a11_chain', _aeT('tb_kn_ms_chain'), '23 report states · coasts land on each · burns fitted to their cut-off', '', 'Zimi (scripts/mission_fit.py, scripts/missions/apollo11.json: ' + MR + ', tables 7-II and 7-VII; every event within its tolerance, tests/test_mission_events.py)');
+  add('ms.a11_ei', _aeT('tb_kn_ms_ei'), '195:03:05.7 · 3.19 S 171.96 E · 36,194 ft/s · −6.48', 'h:mm:ss · ° · °', MR + ', table 7-VII');
+  add('ms.a11_entry_note', _aeT('tb_kn_ms_entry'), _aeT('tb_kn_ms_entry_v'), '', MR + ', table 7-VII');
+  add('ms.m20_launch', _aeT('tb_kn_ms_m20_launch'), _aeT('tb_kn_ms_m20_launch_v'), '', 'NASA/JPL Mars 2020 press kit; ULA Atlas V Launch Services User\'s Guide; JPL Horizons -168');
+  add('ms.m20_edl', _aeT('tb_kn_ms_m20'), _aeT('tb_kn_ms_m20_v'), '', 'NASA/JPL Mars 2020 press kit (touchdown 20:55:00 UTC as received on Earth, less its 11 min 22 s one-way light time: 20:43:38 on Mars); JPL Horizons -168 (the place at the entry, 20:36:46 UTC)');
+  add('ms.a11_rendezvous', _aeT('tb_kn_ms_rdv'), _aeT('tb_kn_ms_rdv_v'), '', MR + ', table 3-I');
+  add('ms.a11_splash', _aeT('tb_kn_ms_splash'), '195:18:35 · 13.30 N 169.15 W', '', MR + ', table 7-VII');
+  add('ms.a11_fit', _aeT('tb_kn_ms_fit'), '× 1.055 (first stage), × 0.983 (second and third)', '', 'Zimi (scripts/mission_ascent_fit.py), fitted to the first-stage cut-off of the Saturn V AS-506 flight evaluation (67 km, 2.4 km/s)');
+  add('ms.voyager_flybys', _aeT('tb_kn_ms_voyager'), 'Jupiter 348,435 · Saturn 184,030 km (Voyager 1)', 'km', 'NASA/JPL Horizons; checked against NSSDCA\'s Voyager trajectory tables (closest-approach times read as ephemeris time, TT, which is how they sit against Horizons\' UT)');
+  // Stand at the pad (almanac-padview.js): what is assumed in it.
+  add('pv.view', _aeT('tb_kn_pv_view'), _aeT('tb_kn_pv_view_v'), '', 'Zimi (almanac-padview.js PV_PADS)');
+  add('pv.climb', _aeT('tb_kn_pv_climb'), _aeT('tb_kn_pv_climb_v'), '', 'Zimi, fitted to the mission\'s own table (static/earth/missions-v1.json)');
+  add('pv.pad', _aeT('tb_kn_pv_pad'), _aeT('tb_kn_pv_pad_v'), '', 'NASA Apollo Saturn V Launch Vehicle Flight Handbook (the launch umbilical tower); ULA Atlas V Launch Services User\'s Guide; approximate');
+  add('pv.exhaust', _aeT('tb_kn_pv_exhaust'), _aeT('tb_kn_pv_exhaust_v'), '', 'Zimi (the mission player\'s flame lengths, almanac-missions.js)');
+  return rows;
+}

@@ -4,14 +4,15 @@
 // Almanac's own scope (it calls the view's helpers: _ae, _aeFocalPx, _aeLatLonVec).
 //
 // What it does, per frame, and what it costs:
-//   - below AE_MAPS.startKm of altitude it finds the point under the camera and asks which installed map holds it
+//   - below the Earth's own sharp stop (fadeKm) it finds the point under the camera and asks which installed map holds it
 //     (ZimiMapHere.lookup, the same answer every view uses; remembered, so a pan inside a map asks nothing);
 //   - it wants the slippy tiles round that point at the zoom where a tile is about AE_MAPS.tilePx CSS pixels wide, reads
 //     them from the map ZIM (tiles/z/x/y.pbf, Mapbox Vector Tile) in a worker, draws each as roads and names on a
 //     canvas, and lays the canvas on the Earth as a patch of sphere a hair above the surface;
-//   - the patches fade in between startKm and fullKm; one tile is drawn per frame, never more.
-// Where no installed map holds what is looked at, a quiet chip offers the map worth downloading (or, over a map, opens
-// it). The map data is OpenStreetMap contributors', as the maps carry it.
+//   - the patches fade in over the decade above that stop, lit by the Sun and feathered at the map's edge; one tile is
+//     drawn per frame, never more; over a map the camera's floor is where its deepest tile is drawn at its own size (floor).
+// Where no installed map holds what is looked at and the camera rests at its floor, a quiet chip offers the map
+// worth downloading; over a map there is only the credit. The map data is OpenStreetMap contributors', as the maps carry it.
 
 var AlmanacMaps = (function () {
   var TILE_CANVAS_PX = 640;           // a tile's canvas: sharp for a tile drawn 320 CSS pixels across on a 2x screen
@@ -52,18 +53,32 @@ var AlmanacMaps = (function () {
 
   var MAX_ANISOTROPY = 4;
   // The canvas as it is, straight onto the globe: the page's colours are the screen's, so no colour-space step.
-  var PATCH_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
-  var PATCH_FRAG = 'uniform sampler2D map; uniform float opacity; varying vec2 vUv; void main() { vec4 c = texture2D(map, vUv); gl_FragColor = vec4(c.rgb, c.a * opacity); }';
+  // Lit by the Sun at the vertex's place (the night side shows no web of white roads) and feathered to nothing at the map's own edge.
+  var NIGHT_SHARE = 0.16;             // how much of its colour a road keeps with the Sun far below the horizon
+  var TERMINATOR_DOT = [-0.1, 0.16];  // the Sun's height (dot with the surface normal) over which a road goes from night to day
+  var FEATHER_SHARE = 0.1;            // the feather at a map's edge: this share of its smaller side, at most one tile
+  var PATCH_VERT = 'attribute float edge; varying vec2 vUv; varying vec3 vN; varying float vEdge; void main() { vUv = uv; vEdge = edge; vN = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+  var PATCH_FRAG = 'uniform sampler2D map; uniform float opacity; uniform vec3 sun; varying vec2 vUv; varying vec3 vN; varying float vEdge; void main() { vec4 c = texture2D(map, vUv);' +
+    ' float lit = mix(' + NIGHT_SHARE + ', 1.0, smoothstep(' + TERMINATOR_DOT[0].toFixed(2) + ', ' + TERMINATOR_DOT[1].toFixed(2) + ', dot(normalize(vN), sun)));' +
+    ' gl_FragColor = vec4(c.rgb * lit, c.a * opacity * vEdge); }';
 
-  var CSS =
-    '.ae-maps-chip{display:flex;justify-content:center;align-items:center;gap:6px;pointer-events:none;min-height:0}' +
+  // Built when the 3D view puts it in: it reads almanac-earth.js's sizes, which this file may be loaded without.
+  function css() { return (
+    '.ae-maps-chip{display:flex;justify-content:center;align-items:center;gap:6px;pointer-events:none;flex:none}' +
     '.ae-maps-chip[hidden]{display:none}' +
+    '@media (orientation:landscape) and (max-height:460px){.ae-bottom>.ae-maps-chip{margin-bottom:70px}}' +   // (over the foot's row, and the info corner's own line beside search when it has one: the gravity on foot)
+    // With the minimap and the info corner in the band over the foot's row, the chip stands where the hint does (over the band, between the side
+    // columns: almanac-earth.js .ah-band .ae-hint), and the hint gives way to it: one quiet line there at a time.
+    '@media not all and (orientation:landscape) and (max-height:460px){' +
+      '.ae-view.ah-band:not(.ae-go-up) .ae-bottom>.ae-maps-chip{position:absolute;left:0;right:0;margin:0 auto;bottom:calc(100% + ' + (AE_MINI_PX - 2) + 'px);max-width:calc(100% - ' + 2 * (AH_EDGE_PX + AE_HIT_PX + AH_GAP_PX) + 'px)}' +
+      '.ae-view.ah-band:not(.ae-go-up) .ae-maps-chip:not([hidden])~.ae-hint{display:none}}' +
+    '.ae-maps-act{min-width:0;max-width:100%}.ae-maps-act>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
     '.ae-maps-chip>*{pointer-events:auto}' +
     '.ae-maps-act{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:0 12px;border-radius:18px;border:1px solid var(--border);background:rgba(10,14,24,.78);color:var(--text2);font:inherit;font-size:12.5px;cursor:pointer}' +
     '.ae-maps-act:focus-visible{outline:2px solid var(--amber);outline-offset:2px}' +
     '@media (hover:hover){.ae-maps-act:hover{color:var(--amber)}}' +
     '.ae-maps-x{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:14px;background:rgba(10,14,24,.78);color:var(--text3);cursor:pointer;font-size:16px;line-height:1}' +
-    '.ae-maps-credit{font-size:10px;color:var(--text3);text-shadow:0 0 3px rgba(0,0,0,.9)}';
+    '.ae-maps-credit{font-size:11px;color:var(--text2);padding:2px 8px;border-radius:10px;background:rgba(10,14,24,.68);text-shadow:0 0 3px rgba(0,0,0,.9)}'); }
 
   var S = null, THREE = null, group = null, TexClass = null;
   var tiles = {};                     // key -> { key, z, x, y, mesh, mat, tex, state: 'new'|'loading'|'ready'|'empty', used }
@@ -76,6 +91,7 @@ var AlmanacMaps = (function () {
   var centre = null, centreAt = 0, lastCentreKey = '', visibleZ = -1, opacity = -1, restSince = 0;
   var chip = null, chipKey = '', dismissed = {};
   var cfgFetched = {};
+  var sunUni = { value: null };       // the Sun's direction in the Earth's own frame, shared by every patch (set in frame)
 
   function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
   function smooth(x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }
@@ -118,16 +134,29 @@ var AlmanacMaps = (function () {
   }
   function keyOf(z, x, y) { return map.name + '/' + z + '/' + x + '/' + y; }
 
+  // The map's edge: a country map ends in a straight cut, so its roads fade over the last tile (or a tenth of the map's smaller side).
+  function featherDeg(tileSpan) {
+    var b = map && map.bounds;
+    return b && b.length === 4 ? Math.min(tileSpan, FEATHER_SHARE * Math.min(Math.abs(b[2] - b[0]), Math.abs(b[3] - b[1]))) : 0;
+  }
+  function edgeShare(lat, lon, feather) {
+    var b = map && map.bounds;
+    if (!b || b.length !== 4 || !(feather > 0) || map.world) return 1;
+    var dLon = Math.min(lon - b[0], b[2] - lon), dLat = Math.min(lat - b[1], b[3] - lat);
+    return smooth(Math.min(dLon, dLat) / feather);
+  }
+
   // A tile's patch of sphere: columns even in longitude, rows even in the web map's y (so the picture is not bent).
   function geometry(z, x, y) {
     var n = Math.pow(2, z), span = WORLD_DEG / n, seg = clamp(Math.ceil(span / MAX_SEG_DEG), 2, MAX_SEG), lon0 = -180 + x * span;
-    var pos = [], uv = [], idx = [], r = 1 + SURFACE_LIFT;
+    var pos = [], uv = [], edge = [], idx = [], r = 1 + SURFACE_LIFT, feather = featherDeg(span);
     for (var i = 0; i <= seg; i++) {
       var lat = latOfY((y + i / seg) / n);
       for (var j = 0; j <= seg; j++) {
-        var v = _aeLatLonVec(lat, lon0 + span * j / seg, AE_EARTH_FLATTENING);
+        var lon = lon0 + span * j / seg, v = _aeLatLonVec(lat, lon, AE_EARTH_FLATTENING);
         pos.push(v[0] * r, v[1] * r, v[2] * r);
         uv.push(j / seg, 1 - i / seg);
+        edge.push(edgeShare(lat, lon, feather));
       }
     }
     for (i = 0; i < seg; i++) {
@@ -139,6 +168,7 @@ var AlmanacMaps = (function () {
     var g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
     g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2));
+    g.setAttribute('edge', new THREE.BufferAttribute(new Float32Array(edge), 1));
     g.setIndex(idx);
     return g;
   }
@@ -325,8 +355,8 @@ var AlmanacMaps = (function () {
     tex.needsUpdate = true;
     tex.anisotropy = MAX_ANISOTROPY;
     t.tex = tex;
-    t.mat = new THREE.ShaderMaterial({ uniforms: { map: { value: tex }, opacity: { value: Math.max(0, opacity) } }, vertexShader: PATCH_VERT, fragmentShader: PATCH_FRAG,
-      transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    t.mat = new THREE.ShaderMaterial({ uniforms: { map: { value: tex }, opacity: { value: Math.max(0, opacity) }, sun: sunUni }, vertexShader: PATCH_VERT, fragmentShader: PATCH_FRAG,
+      transparent: true, depthWrite: false, side: AE_THREE_DOUBLE_SIDE, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     t.mesh = new THREE.Mesh(geometry(t.z, t.x, t.y), t.mat);
     t.mesh.renderOrder = 5;
     t.mesh.visible = false;
@@ -402,7 +432,7 @@ var AlmanacMaps = (function () {
   var NAME_PX = { country: 15, state: 13, city: 15, town: 13, island: 12, village: 12, suburb: 11.5, hamlet: 11, neighbourhood: 11 };
   var NAME_PRIORITY = ['city', 'town', 'island', 'village', 'suburb', 'hamlet', 'neighbourhood', 'state', 'country'];   // who keeps a spot
   var NAME_MAX = 44, NAME_MARGIN = 5, NAME_DOT_PX = 8, NAME_CHAR_PX = 0.56;
-  var layer = null, spans = {}, nameMeasure = null;
+  var layer = null, spans = {}, nameMeasure = null, groundList = [];   // groundList: the tiles of the ground's last picture
   function nameLayer() {
     if (layer) return layer;
     var anchor = document.getElementById('ae-lbl-place');
@@ -414,7 +444,8 @@ var AlmanacMaps = (function () {
     layer = document.createElement('div');
     layer.className = 'ae-maps-names';
     layer.setAttribute('aria-hidden', 'true');
-    anchor.parentNode.appendChild(layer);
+    var labels = anchor.closest ? anchor.closest('.ae-labels') : null;   // (beside the labels, not in them: a ground hides that box, and its names are drawn there)
+    (labels && labels.parentNode || anchor.parentNode).appendChild(layer);
     return layer;
   }
   function nameWidth(text, px) {
@@ -424,35 +455,57 @@ var AlmanacMaps = (function () {
   }
   // The names of the tiles in view, nearest to the screen's middle first among equals of one kind; those that would
   // run into one already placed, or off the screen, are left out.
-  function placeNames(on) {
-    var el = nameLayer();
+  // Over the globe (no `ground`): the tiles shown, a place's spot read off the sphere. On a ground (Stand here's, a site's): `ground` is
+  // { tiles, locate(lat, lon) } and a place's spot is where the ground's own camera sees it standing on the terrain.
+  function globeSpot(lat, lon) {
+    var v = _aeLatLonVec(lat, lon, AE_EARTH_FLATTENING);
+    var a = _aeXyz(new THREE.Vector3(v[0], v[1], v[2]).applyMatrix4(S.earth.matrixWorld));
+    return _aeFacing(a) ? _aeProject(a) : null;
+  }
+  function shownTiles() {
+    return Object.keys(tiles).map(function (k) { return tiles[k]; }).filter(function (t) { return t.mesh && t.mesh.visible; });
+  }
+  // Where a name may not go, in the view's own pixels: below the top of the bottom bar, and over the picked place's ring and label (its mark stands a label's gap to the side).
+  var SPOT_GAP_PX = 22;
+  function clearBands() {
+    var view = _ae.el && _ae.el.getBoundingClientRect(), lbl = document.getElementById('ae-lbl-place');
+    var out = { bottom: _ae.h, spot: null };
+    if (!view) return out;
+    Array.prototype.forEach.call(document.querySelectorAll('.ae-bottom .ae-row'), function (row) {   // (the bar is its rows: the element itself may reach the top of a wide view)
+      if (row.offsetHeight) out.bottom = Math.min(out.bottom, row.getBoundingClientRect().top - view.top);
+    });
+    if (lbl && !lbl.hidden) {
+      var r = lbl.getBoundingClientRect();
+      out.spot = [r.left - view.left - SPOT_GAP_PX, r.top - view.top - NAME_MARGIN, r.right - view.left + SPOT_GAP_PX, r.bottom - view.top + NAME_MARGIN];
+    }
+    return out;
+  }
+  function placeNames(on, ground) {
+    var el = nameLayer(), op = ground ? 1 : Math.max(0, opacity);
     if (!el) return;
-    el.style.opacity = on ? String(Math.max(0, opacity)) : '0';
-    if (!on || opacity <= 0) { for (var k0 in spans) spans[k0].hidden = true; return; }
+    el.style.opacity = on ? String(op) : '0';
+    if (!on || op <= 0) { for (var k0 in spans) spans[k0].hidden = true; return; }
     var lv = labelLevel();
     if (lv === 'none') { for (var k1 in spans) spans[k1].hidden = true; return; }   // roads only
-    var cand = [], n, W = _ae.w, H = _ae.h, cx = W / 2, cy = H / 2;
-    for (var key in tiles) {
-      var t = tiles[key];
-      if (!t.places || !t.mesh || !t.mesh.visible) continue;
+    var cand = [], n, W = _ae.w, H = _ae.h, cx = W / 2, cy = H / 2, spot = ground ? ground.locate : globeSpot;
+    (ground ? ground.tiles : shownTiles()).forEach(function (t) {
+      if (!t.places) return;
       n = Math.pow(2, t.z);
       t.places.forEach(function (p) {
         var st = PLACE_STYLE[p[1]];
         if (!st || (LABEL_CLASSES[lv] && LABEL_CLASSES[lv].indexOf(p[1]) < 0) || t.z < st.z0 || t.z > st.z1 || p[3] < 0 || p[3] >= 1 || p[4] < 0 || p[4] >= 1) return;
-        var v = _aeLatLonVec(latOfY((t.y + p[4]) / n), -WORLD_DEG / 2 + (t.x + p[3]) / n * WORLD_DEG, AE_EARTH_FLATTENING);
-        var w = new THREE.Vector3(v[0], v[1], v[2]).applyMatrix4(S.earth.matrixWorld), a = _aeXyz(w);
-        if (!_aeFacing(a)) return;
-        var sc = _aeProject(a);
+        var sc = spot(latOfY((t.y + p[4]) / n), -WORLD_DEG / 2 + (t.x + p[3]) / n * WORLD_DEG);
         if (!sc || sc.x < 0 || sc.y < 0 || sc.x > W || sc.y > H) return;
         cand.push({ id: t.key + '|' + p[0] + '|' + p[3].toFixed(3), name: p[0], cls: p[1], rank: p[2], x: sc.x, y: sc.y, d: Math.abs(sc.x - cx) + Math.abs(sc.y - cy) });
       });
-    }
+    });
     cand.sort(function (a, b) { return NAME_PRIORITY.indexOf(a.cls) - NAME_PRIORITY.indexOf(b.cls) || a.rank - b.rank || a.d - b.d; });
-    var boxes = [], used = {}, shown = 0;
+    var boxes = [], used = {}, shown = 0, free = clearBands();
+    if (free.spot) boxes.push(free.spot);   // the picked place's own ring and name: nothing is written over them
     for (var i = 0; i < cand.length && shown < NAME_MAX; i++) {
       var c = cand[i], px = NAME_PX[c.cls] || 12, dot = c.cls !== 'country' && c.cls !== 'state' && c.cls !== 'island';
       var w2 = nameWidth(c.name, px), h2 = px * 1.25, left = c.x - (dot ? NAME_DOT_PX / 2 : w2 / 2);
-      if (left < 2 || left + w2 > W - 2) continue;
+      if (left < 2 || left + w2 > W - 2 || c.y + h2 / 2 > free.bottom) continue;
       var box = [left - NAME_MARGIN, c.y - h2 / 2 - NAME_MARGIN, left + w2 + NAME_MARGIN, c.y + h2 / 2 + NAME_MARGIN];
       if (boxes.some(function (b) { return box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]; })) continue;
       boxes.push(box);
@@ -477,12 +530,63 @@ var AlmanacMaps = (function () {
     }
   }
 
+  // ── the ground's map strips ──
+  // The tiles the ground (Stand here, a craft's, a site's) draws into its local picture: every tile of one level that touches a window of latitude
+  // and longitude, asked for, loaded and painted here as for the globe, and handed back with the rows the picture needs (a tile's south and north
+  // latitude; its canvas is Mercator between them). The window is { lat0, lat1, lon0, lon1 } in degrees (a longitude may run past the map's edge);
+  // `px` is how many picture pixels its height fills. The same canvases the globe's patches show: no second copy.
+  function groundZoom(win, px, m) {
+    var budget = tileBudget(), latC = (win.lat0 + win.lat1) / 2;
+    // a tile's canvas is no sharper than its own pixels: the level where a tile's latitude span fills no more picture pixels than the canvas has
+    var fit = Math.log(WORLD_DEG * Math.max(MAX_COS_LAT, Math.cos(latC * Math.PI / 180)) * px / (Math.max(1e-6, win.lat1 - win.lat0) * budget.px)) / Math.LN2;
+    var z = clamp(Math.ceil(fit), Z_MIN, maxZoomOf(m));
+    while (z > Z_MIN && groundCount(win, z) > budget.tiles) z--;   // never more tiles than are kept
+    return z;
+  }
+  function groundCount(win, z) {
+    var n = Math.pow(2, z);
+    return (Math.floor((win.lon1 + 180) / WORLD_DEG * n) - Math.floor((win.lon0 + 180) / WORLD_DEG * n) + 1) * (tileY(win.lat0, z) - tileY(win.lat1, z) + 1);
+  }
+  function groundTiles(Sx, win, px) {
+    S = Sx; THREE = S.THREE;
+    var out = { tiles: [], map: null, busy: false }, lat = (win.lat0 + win.lat1) / 2, lon = (win.lon0 + win.lon1) / 2;
+    groundList = [];
+    var held = mapAt(lat, lon);
+    if (held === undefined) { ask(lat, lon); out.busy = true; return out; }
+    if (held === null) return out;
+    if (held !== map) { map = held; for (var k in tiles) free(tiles[k]); visibleZ = -1; queue = []; drawQueue = []; }
+    if (!group) { group = new THREE.Group(); group.renderOrder = 5; group.visible = false; S.earth.add(group); }
+    _ae.drawFrame = (_ae.drawFrame || 0) + 1;
+    var z = groundZoom(win, px, map), n = Math.pow(2, z);
+    var x0 = Math.floor((win.lon0 + 180) / WORLD_DEG * n), x1 = Math.min(Math.floor((win.lon1 + 180) / WORLD_DEG * n), x0 + n - 1), y0 = tileY(win.lat1, z), y1 = tileY(win.lat0, z);
+    for (var y = y0; y <= y1; y++) {
+      for (var x = x0; x <= x1; x++) {
+        var wx = ((x % n) + n) % n, t = getTile(z, wx, y);
+        want(t);
+        t.used = _ae.drawFrame;
+        if (t.state === 'ready') { groundList.push(t); out.tiles.push({ z: z, x: wx, y: y, tex: t.tex, latN: latOfY(y / n), latS: latOfY((y + 1) / n) }); }
+        else if (t.state !== 'empty') out.busy = true;
+      }
+    }
+    if (drawQueue.length) { var next = drawQueue.shift(); if (tiles[next.key] === next) { paint(next); trim(); } out.busy = true; }
+    pump();
+    out.map = map;
+    if (queue.length || loads) out.busy = true;
+    return out;
+  }
+
+  // The names of the tiles the ground drew last, each at the spot `locate(lat, lon)` gives (the ground's camera's, on the terrain); null puts them away.
+  function groundNames(locate) {
+    if (!layer && !locate) return;
+    placeNames(!!locate && groundList.length > 0, { tiles: groundList, locate: locate });
+  }
+
   // ── the chip ──
   function chipEl() {
     if (chip) return chip;
     var bottom = document.querySelector('.ae-bottom');
     if (!bottom) return null;
-    _aeCss('ae-maps-style', CSS);
+    _aeCss('ae-maps-style', css());
     chip = document.createElement('div');
     chip.className = 'ae-maps-chip';
     chip.id = 'ae-maps-chip';
@@ -496,9 +600,10 @@ var AlmanacMaps = (function () {
     };
     return chip;
   }
-  // One quiet chip: over an installed map the map's own icon (opens it there); where none holds the view and one
-  // can be had, its name and size with the download mark (the offers); the map data's credit beside either.
-  function setChip(kind, a, dim) {
+  // One quiet chip with one meaning: what would let the camera go lower. Where no installed map holds the view and the
+  // camera rests at its floor, the map to get (name, size, the download mark). Over an installed map there is no chip,
+  // only the map data's credit while its roads show.
+  function setChip(kind, a) {
     var el = chipEl();
     if (!el) return;
     var key = kind + '/' + (kind === 'offer' ? cellOf(centre.lat, centre.lon) : map && map.name);
@@ -510,12 +615,46 @@ var AlmanacMaps = (function () {
         var o = (a.offers || [])[0] || (a.world || [])[0];
         h = '<button type="button" class="ae-maps-act" aria-label="' + _almEsc(_aeT('map_here')) + '">' + Z.MAP_SVG + '<span>' + _almEsc(o.title) + (o.size_bytes && typeof fmtBytes === 'function' ? ' &middot; ' + _almEsc(fmtBytes(o.size_bytes)) : '') + '</span>' + Z.DOWN_SVG + '</button>' +
           '<button type="button" class="ae-maps-x" aria-label="' + _almEsc(_aeT('alm_tm_close')) + '">&times;</button>';
-      } else {
-        h = '<button type="button" class="ae-maps-act" aria-label="' + _almEsc(_aeT('map_here')) + '">' + Z.MAP_SVG + '</button><span class="ae-maps-credit">&copy; OpenStreetMap</span>';
-      }
+      } else h = '<span class="ae-maps-credit">&copy; OpenStreetMap</span>';
       el.innerHTML = h;
     }
-    el.hidden = !!dim;
+    el.hidden = false;
+  }
+
+  // ── the heights: none of them picked, all of them where a layer stops being sharp ──
+  // The roads arrive over one decade of height above where the Earth's one picture blurs (its sharp stop, _aeSharpMin).
+  function fadeKm() {
+    var start = Math.max(0, (_aeSharpMin('earth', S) - 1) * AE_EARTH_RADIUS_KM);
+    return { start: start, full: start / cfg().fadeRatio };
+  }
+  // The nearest the camera may come over the installed map: where its deepest tile is still drawn at its own size
+  // (zoomFor's rule run the other way). Infinity where no map holds the view.
+  function floorAt(lat, m) {
+    var cosLat = Math.max(MAX_COS_LAT, Math.cos(lat * Math.PI / 180));
+    return 1 + 2 * Math.PI * cosLat * _aeFocalPx() / (cfg().tilePx * Math.pow(2, maxZoomOf(m)));
+  }
+  function floor() { return map && centre ? floorAt(centre.lat, map) : Infinity; }
+  // The same rule for a place a ground stands on, as a height in km over it: null where no installed map holds it, undefined while that is still being asked.
+  function floorKmAt(lat, lon) {
+    var m = mapAt(lat, lon);
+    if (m === undefined) { ask(lat, lon); return undefined; }
+    return m ? (floorAt(lat, m) - 1) * AE_EARTH_RADIUS_KM : null;
+  }
+  // The Sun's direction in the Earth's own frame, for the patches' night side.
+  var sunScratch = null;   // (reused: this runs every frame the roads fade in)
+  function setSun() {
+    if (!sunUni.value) sunUni.value = new THREE.Vector3();
+    var p = S.earth.worldToLocal((sunScratch || (sunScratch = new THREE.Vector3())).copy(S.shared.sunPos.value));
+    sunUni.value.copy(p.normalize());
+  }
+  // A map came into the library (or went): what was asked of the library is asked again, and the floor follows it.
+  function libraryChanged() {
+    none = {}; known = []; map = null; visibleZ = -1;
+    if (typeof ZimiMapHere !== 'undefined' && ZimiMapHere.forget) ZimiMapHere.forget();
+    for (var k in tiles) free(tiles[k]);
+    queue = []; drawQueue = [];
+    _ae.dirty = true;
+    _aeRedraw();
   }
 
   // ── the frame ──
@@ -528,10 +667,10 @@ var AlmanacMaps = (function () {
   function frame(Sx) {
     S = Sx;
     THREE = S.THREE;
-    var alt = (_ae.dist - 1) * AE_EARTH_RADIUS_KM, c = cfg();
+    var alt = (_ae.dist - 1) * AE_EARTH_RADIUS_KM, fd = fadeKm();
     // Above where the roads begin nothing is drawn; but a camera held at the one map's own stop (_aeCloseStop) is still
     // told what is under it, so the stop can give way to an installed map and the chip can offer one to get.
-    var far = alt > c.startKm, watch = far && !!_ae.mapsWatch;
+    var far = alt > fd.start, watch = far && !!_ae.mapsWatch;
     if (_ae.target !== 'earth' || _ae.spin || (far && !watch)) {
       if (group) setOpacity(0);
       if (layer) layer.style.opacity = '0';
@@ -555,7 +694,8 @@ var AlmanacMaps = (function () {
     }
     if (held !== map && held) { map = held; for (var k in tiles) free(tiles[k]); visibleZ = -1; queue = []; drawQueue = []; }
     if (held === null) map = null;
-    var fade = map ? 1 - smooth((alt - c.fullKm) / (c.startKm - c.fullKm)) : 0;
+    var fade = map ? 1 - smooth((alt - fd.full) / (fd.start - fd.full)) : 0;
+    if (fade > 0) setSun();
     if (map && !far) {
       var z = clamp(zoomFor(centre), Z_MIN, maxZoomOf(map)), list = wanted(z, centre), ready = 0;
       list.forEach(function (w) { var t = getTile(w.z, w.x, w.y); want(t); if (t.state === 'ready' || t.state === 'empty') ready++; });   // an empty tile (open sea) is as done as a drawn one
@@ -573,14 +713,13 @@ var AlmanacMaps = (function () {
     setOpacity(fade);
     placeNames(!!map && !far);
     // The chip, after the camera has rested.
-    var rested = now - restSince >= HINT_QUIET_MS && (alt <= c.hintKm || (watch && _ae.atStop));
-    if (!rested) { if (chip) chip.hidden = true; }
-    else if (map) setChip('open', null, false);
-    else if (held === null) {
+    var rested = now - restSince >= HINT_QUIET_MS;
+    if (map) { if (fade > 0.05) setChip('credit'); else if (chip) chip.hidden = true; }
+    else if (rested && held === null && _ae.atStop) {
       var n = none[cellOf(centre.lat, centre.lon)];
       var has = n && ZimiMapHere.outcome(n.answer) === 'offer';
-      setChip(has ? 'offer' : 'none', n && n.answer, false);
-    }
+      setChip(has ? 'offer' : 'none', n && n.answer);
+    } else if (chip) chip.hidden = true;
     if (drawQueue.length || queue.length || loads) _aeRedraw();
   }
   function release() {
@@ -590,5 +729,5 @@ var AlmanacMaps = (function () {
     if (group) { setOpacity(0); }
     if (chip) chip.hidden = true;
   }
-  return { frame: frame, release: release, _paint: paint, _free: free, _tileBudget: tileBudget, _labelLevel: labelLevel, _labelClasses: LABEL_CLASSES, covers: function () { return !!map && opacity > 0; }, under: under, _known: function () { return !!S && here() !== undefined; }, _tiles: function () { return tiles; }, _map: function () { return map; }, _state: function () { return { map: map && map.name, opacity: opacity, centre: centre, none: none }; } };
+  return { maxLat: MERC_MAX_LAT, frame: frame, release: release, floor: floor, floorKmAt: floorKmAt, fadeKm: fadeKm, libraryChanged: libraryChanged, groundNames: groundNames, groundTiles: groundTiles, _paint: paint, _free: free, _tileBudget: tileBudget, _labelLevel: labelLevel, _labelClasses: LABEL_CLASSES, covers: function () { return !!map && opacity > 0; }, under: under, _known: function () { return !!S && here() !== undefined; }, _tiles: function () { return tiles; }, _map: function () { return map; }, _state: function () { return { map: map && map.name, opacity: opacity, centre: centre, none: none }; } };
 })();

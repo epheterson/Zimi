@@ -39,12 +39,10 @@ import logging
 import math
 import os
 import re
-import threading
 import time
 import urllib.parse
-import urllib.request
 
-from zimi import outbound
+from zimi import outbound, snapcache
 from zimi import server as _srv
 
 log = logging.getLogger("zimi")
@@ -111,23 +109,11 @@ _RANGES = {
 }
 _EPOCH_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z?$")
 
-_lock = threading.Lock()
-_refreshing = False
-_last_fail = 0.0
-# The last good live fetch. The disk cache is its durable copy; this one
-# outlives a data directory that cannot be written, which would otherwise
-# lose every fetch and ask CelesTrak again each FAIL_COOLDOWN_S, forever.
-_memory = None
+_state = snapcache.RefreshState()
 
 
 def _cache_path():
     return os.path.join(_srv.ZIMI_DATA_DIR, CACHE_FILENAME)
-
-
-def _user_agent():
-    from zimi.library import USER_AGENT
-
-    return USER_AGENT
 
 
 def _offline():
@@ -239,11 +225,7 @@ def parse_payload(gps_list, iss_list, fetched_at, craft_list=None):
 
 def _get_json(query):
     url = CELESTRAK_GP_URL + "?" + urllib.parse.urlencode(query)
-    req = urllib.request.Request(url, headers={"User-Agent": _user_agent()})
-    with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S, context=_srv.SSL_CTX) as resp:
-        body = resp.read(MAX_RESPONSE_BYTES + 1)
-    if len(body) > MAX_RESPONSE_BYTES:
-        raise ValueError("response too large")
+    body = snapcache.fetch_bytes(url, MAX_RESPONSE_BYTES, FETCH_TIMEOUT_S)
     return json.loads(body.decode("utf-8"))
 
 
@@ -308,42 +290,21 @@ def write_snapshot(path, payload):
 def refresh():
     """Fetch live and replace the cache. Returns the payload, or None when
     the fetch failed or another refresh is running (the cache stays)."""
-    global _refreshing, _last_fail, _memory
-    with _lock:
-        if _refreshing:
-            return None
-        _refreshing = True
-    try:
-        payload = fetch_live()
-    except Exception as e:
-        _last_fail = time.time()
-        log.info("Satellite elements not refreshed: %s", e)
-        return None
-    finally:
-        with _lock:
-            _refreshing = False
-    _memory = payload
-    # A failed write logs itself and leaves the disk cache as it was.
-    _srv._atomic_write_json(_cache_path(), payload)
-    log.info("Satellite elements refreshed: %d GPS + ISS + %d craft", len(payload["gps"]), len(payload["craft"]))
-    return payload
+    return snapcache.refresh(
+        _state,
+        fetch_live,
+        _cache_path(),
+        "Satellite elements",
+        lambda p: "%d GPS + ISS + %d craft" % (len(p["gps"]), len(p["craft"])),
+    )
 
 
 def _kick_refresh():
     """Start a background refresh unless offline, cooling down after a
     failure, or one is already running. True when a refresh is under way."""
-    if _offline() or time.time() - _last_fail < FAIL_COOLDOWN_S:
-        return False
-    with _lock:
-        if _refreshing:
-            return True
-    threading.Thread(target=refresh, name="satellite-elements", daemon=True).start()
-    return True
-
-
-def _newest(*payloads):
-    have = [p for p in payloads if p]
-    return max(have, key=lambda p: p["fetched_at"]) if have else None
+    return snapcache.kick(
+        _state, _offline(), FAIL_COOLDOWN_S, refresh, "satellite-elements"
+    )
 
 
 def get(allow_refresh=True):
@@ -353,14 +314,10 @@ def get(allow_refresh=True):
     under way, so fresher elements are coming. Under Ask first and Never
     nothing is fetched here; ``stale`` is what lets the view offer to."""
     mode, locked = update_mode()
-    live, snap = _newest(read_cache(), _memory), read_snapshot()
-    best, source = None, "none"
-    if live and (not snap or live["fetched_at"] >= snap["fetched_at"]):
-        best, source = live, "cache"
-    elif snap:
-        best, source = snap, "snapshot"
-    age = time.time() - best["fetched_at"] if best else float("inf")
-    stale = age > CACHE_TTL_S
+    snap = read_snapshot()
+    best, source, stale = snapcache.pick(
+        snapcache.newest(read_cache(), _state.memory), snap, CACHE_TTL_S
+    )
     refreshing = bool(
         allow_refresh and mode == UPDATE_AUTO and stale and _kick_refresh()
     )
@@ -386,25 +343,10 @@ def refresh_now():
     Elements that are already fresh are answered as they are: CelesTrak asks
     not to be asked again for data that has not changed. A fetch already
     under way is answered with ``refreshing``, so the view asks again."""
-    if update_mode()[0] == UPDATE_NEVER:
-        return None, "never"
-    current = get(allow_refresh=False)
-    if not current["stale"]:
-        return current, None
-    fetched = refresh()
-    after = get(allow_refresh=False)
-    if fetched is not None or not after["stale"]:
-        return after, None
-    with _lock:
-        running = _refreshing
-    if running:
-        after["refreshing"] = True
-        return after, None
-    return after, "failed"
+    return snapcache.refresh_now(_state, update_mode()[0], get, refresh, UPDATE_NEVER)
 
 
 def _reset_for_tests():
-    global _refreshing, _last_fail, _memory
-    _refreshing = False
-    _last_fail = 0.0
-    _memory = None
+    _state.reset()
+
+

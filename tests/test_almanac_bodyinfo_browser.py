@@ -10,6 +10,8 @@ Screenshots (390x844 and 1440x900, Chromium and WebKit) go to SHOTS_DIR when it 
 Run: pytest tests/test_almanac_bodyinfo_browser.py -v
 """
 
+from tests.kit_almanac_bodyinfo_browser import GL_ARGS, PHONE, PLACE, ROOT, open_view, page, served  # noqa: E402,F401
+
 import math
 import os
 import re
@@ -18,16 +20,10 @@ import threading
 
 import pytest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from browser_slots import WEBGL_ARGS
-GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-PHONE = {"width": 390, "height": 844}
 DESKTOP = {"width": 1440, "height": 900}
-PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
-READY_MS = 240_000
-WHEN_MS = 1793750400000  # 2026-11-04T00:00:00Z
 SHOTS = os.environ.get("SHOTS_DIR")
 
 # NASA NSSDC planetary fact sheet: mass (1e24 kg), surface gravity (m/s2), escape velocity (km/s).
@@ -86,77 +82,10 @@ QIDS = {
 POLES = {"earth": (0.0, 90.0), "uranus": (257.311, -15.175), "venus": (272.76, 67.16)}
 
 
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    import zimi.renderer as renderer
-
-    if not renderer.browser_available():
-        pytest.skip("playwright + chromium are not usable here")
-    from http.server import ThreadingHTTPServer
-
-    import zimi.server as srv
-    from zimi.http import ZimHandler
-
-    tmp = tmp_path_factory.mktemp("bodyinfo")
-    (tmp / "zims").mkdir()
-    (tmp / "data").mkdir()
-    old = (srv.ZIM_DIR, srv.ZIMI_DATA_DIR)
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = str(tmp / "zims"), str(tmp / "data")
-    srv.load_cache(force=True)
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % httpd.server_address[1]
-    httpd.shutdown()
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = old
-    srv.load_cache(force=True)  # the library cache was built from the temporary folder
 
 
-def open_view(pg, served):
-    pg.goto(served + "/#almanac", wait_until="load")
-    pg.wait_for_function(
-        "() => typeof openAlmanacEarth === 'function' && typeof _aeLoadThree === 'function'",
-        timeout=120_000,
-    )
-    pg.evaluate("openAlmanacEarth({ target: 'earth' })")
-    pg.wait_for_function(
-        "() => typeof _aeReady === 'function' && _aeReady() && _aeIsOpen && !_ae.fly",
-        timeout=READY_MS,
-        polling=200,
-    )
-    pg.evaluate(
-        "(ms) => { _almFocus = new Date(ms); _almClockSetRate(1); _ae.dirty = true; _aeKick(); }",
-        WHEN_MS,
-    )
-    pg.evaluate("_aeTracksLoad()")
-    pg.wait_for_function("() => !!_aeTracks", timeout=60_000, polling=200)
 
 
-@pytest.fixture(scope="module")
-def page(served):
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as pw:
-        br = pw.chromium.launch(args=GL_ARGS)
-        ctx = br.new_context(
-            viewport=PHONE,
-            device_scale_factor=2,
-            has_touch=True,
-            is_mobile=True,
-            service_workers="block",
-            locale="en-US",
-        )
-        ctx.add_init_script(
-            "try { localStorage.setItem('zimi_almanac_place', %r); sessionStorage.setItem('zimi_almanac_location', %r);"
-            " localStorage.setItem('zimi_almanac_units', 'm'); } catch (e) {}"
-            % (PLACE, PLACE)
-        )
-        pg = ctx.new_page()
-        pg.errors = []
-        pg.on("pageerror", lambda e: pg.errors.append(str(e)))
-        open_view(pg, served)
-        yield pg
-        assert not pg.errors, pg.errors
-        br.close()
 
 
 def sheet(pg, key):
@@ -390,6 +319,10 @@ def test_the_sheet_opens_and_shuts(page):
 
 
 def test_the_constants_list_every_quantity_a_sheet_shows(page):
+    # The rows live in the tables' file, which loads with the first tile opened.
+    page.evaluate("() => _almRefOpen('k_bodies')")
+    page.wait_for_function("() => typeof _aeRefBodiesRows === 'function' && typeof _aeInfoRefNeeds === 'function'", timeout=60_000)
+    page.evaluate("typeof _tbClose === 'function' && _tbClose()")
     ids = page.evaluate(
         "() => _aeRefBodiesRows().concat(_aeRefAxesRows()).map(r => r[6])"
     )

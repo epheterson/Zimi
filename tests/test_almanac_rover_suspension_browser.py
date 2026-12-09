@@ -17,7 +17,10 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_almanac_sites_browser as base  # noqa: E402
+import tests.kit_almanac_sites_browser as base  # noqa: E402
+
+# Local gate: a rover driven at top speed on steep ground.
+pytestmark = pytest.mark.local_gate
 
 base.GL_ARGS.append("--disable-accelerated-2d-canvas")
 served = base.served

@@ -323,10 +323,35 @@ def test_the_same_document_again_is_the_same_file(served, monkeypatch):
     assert apdf._files[first["id"]][2] >= made
     status, letter = _post(served, {"html": doc, "paper": "Letter", "name": "cache"})
     assert status == 200 and letter["id"] != first["id"] and len(drawn) == 2
-    # Once it has expired, the document is set again.
+    # Once the reader's copy has expired, the book kept beside the data answers: a new file, no new render.
     apdf.sweep(now=time.time() + apdf.PDF_TTL_SECONDS + 1)
+    t0 = time.monotonic()
     status, later = _post(served, {"html": doc, "paper": "A4", "name": "cache"})
-    assert status == 200 and later["id"] != first["id"] and len(drawn) == 3
+    assert status == 200 and later["id"] != first["id"] and len(drawn) == 2
+    assert time.monotonic() - t0 < 0.5
+    status, got, body = _get(served, "/almanac/pdf/%s/x.pdf" % later["id"])
+    assert status == 200 and body.startswith(b"%PDF")
+
+
+def test_the_book_kept_beside_the_data_survives_a_restart_and_is_bounded(served, monkeypatch):
+    """The same inputs after the in-memory table is gone (a restart): the kept book, no render. Only a few are kept,
+    and a changed document, paper or renderer is another book."""
+    drawn = _counting(monkeypatch)
+    doc = BOOK.replace("Seasons", "Seasons restart")
+    status, first = _post(served, {"html": doc, "paper": "A4", "name": "kept"})
+    assert status == 200 and len(drawn) == 1
+    with apdf._files_lock:
+        apdf._files.clear()
+        apdf._by_key.clear()
+    status, again = _post(served, {"html": doc, "paper": "A4", "name": "kept"})
+    assert status == 200 and len(drawn) == 1 and again["id"] != first["id"]
+    monkeypatch.setattr(apdf, "_renderer_tag", "another renderer")
+    status, _ = _post(served, {"html": doc, "paper": "A4", "name": "kept"})
+    assert status == 200 and len(drawn) == 2
+    books = os.path.join(apdf._dir(), "books")
+    for i in range(apdf.BOOKS_KEPT + 2):
+        _post(served, {"html": doc.replace("restart", "n%d" % i), "paper": "A4", "name": "kept"})
+    assert len([f for f in os.listdir(books) if f.endswith(".pdf")]) == apdf.BOOKS_KEPT
 
 
 def test_a_render_is_a_process_of_its_own(served, monkeypatch):

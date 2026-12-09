@@ -1,4 +1,4 @@
-"""The 3D view's small bugs from the owner's phone and the reviewer's pass (2026-11-10), each as a person meets it.
+"""The 3D view's small bugs found on a phone and in review, each as a person meets it.
 
 At a phone's size in headless Chromium: Stand here's Back returns to where the person came from; the Satellites chip turns the
 layer on; the owner filter says Unassigned and wraps into labelled rows inside the panel; the Stand HUD's phone button is at the top
@@ -8,59 +8,27 @@ launch; the chooser's selection is the app's amber and Saturn's thumbnail is who
 Run: pytest tests/test_almanac_ux3d_browser.py -v
 """
 
+from tests.kit_almanac_ux3d_browser import HERE, LA, VIEW, _open, _open_3d, three_d, three_d_still  # noqa: E402,F401
+
 import os
 import sys
 
 import pytest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from test_almanac_places_browser import (
+from tests.kit_almanac_places_browser import (
     GL_ARGS,
     READY_MS,
     no_map,
 )  # noqa: E402,F401  (no_map is a fixture)
 
-VIEW = {"width": 390, "height": 844}
-LA = '{"lat":34.05,"lon":-118.24,"name":"Los Angeles"}'
 GROUND_MS = 240_000
 
 
-def _open(browser, base, view=VIEW, dpr=2, routes=(), still=False):
-    ctx = browser.new_context(
-        reduced_motion="reduce" if still else "no-preference",
-        viewport=view,
-        device_scale_factor=dpr,
-        has_touch=True,
-        is_mobile=True,
-        service_workers="block",
-    )
-    ctx.add_init_script(
-        "try { localStorage.setItem('zimi_almanac_place', %r); localStorage.setItem('zimi_cap', 'full'); } catch (e) {}"
-        % LA
-    )
-    pg = ctx.new_page()
-    pg.errors = []
-    pg.on("pageerror", lambda e: pg.errors.append(str(e)))
-    for pattern, handler in routes:
-        pg.route(pattern, handler)
-    pg.goto(base + "/#almanac", wait_until="load")
-    pg.wait_for_function(
-        "() => typeof openAlmanacEarth === 'function' && typeof _aeLoadThree === 'function'",
-        timeout=120_000,
-    )
-    return ctx, pg
 
 
-def _open_3d(pg):
-    pg.evaluate("openAlmanacEarth({ target: 'earth' })")
-    pg.wait_for_function(
-        "() => typeof _aeReady === 'function' && _aeReady() && _aeIsOpen && !_ae.fly",
-        timeout=READY_MS,
-        polling=200,
-    )
 
 
 def _stand_up(pg, lat=34.05, lon=-118.24):
@@ -75,31 +43,14 @@ def _stand_up(pg, lat=34.05, lon=-118.24):
     )
 
 
-def _three_d(no_map, still):
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as pw:
-        br = pw.chromium.launch(args=GL_ARGS)
-        try:
-            ctx, pg = _open(br, no_map, still=still)
-            _open_3d(pg)
-            yield pg
-        finally:
-            br.close()
 
 
-@pytest.fixture
-def three_d(no_map):
-    yield from _three_d(no_map, False)
 
 
-@pytest.fixture
-def three_d_still(no_map):
-    """The same page with reduced motion on: every move lands at once, so a test of where things stand reaches the ground in seconds."""
-    yield from _three_d(no_map, True)
 
 
 # ── Back from Stand here ──
+@pytest.mark.local_gate  # moves the 3D view
 def test_back_from_stand_returns_the_3d_view_as_it_was(three_d_still):
     pg = three_d_still
     pg.evaluate("() => _aePreset('earth')")
@@ -123,6 +74,7 @@ def test_back_from_stand_returns_the_3d_view_as_it_was(three_d_still):
     assert not pg.errors, pg.errors
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_back_from_stand_handed_over_by_a_card_goes_to_the_card(three_d_still):
     pg = three_d_still
     pg.evaluate(
@@ -279,6 +231,7 @@ def test_a_probes_mission_opens_at_its_launch_at_the_earth(three_d, mission):
 
 
 # ── The hero disc ──
+@pytest.mark.local_gate  # moves the 3D view
 def test_the_hero_disc_stays_put_under_a_drag_until_the_view_can_turn_it(no_map):
     """Before the 3D view is up the disc is a picture: it must not slide under the finger; the drag is kept to turn the Moon by."""
     from playwright.sync_api import sync_playwright
@@ -339,12 +292,12 @@ def test_a_grazing_sun_does_not_blow_the_ground_out_or_draw_the_grids_squares():
     assert (
         "AE_SHADE_PENUMBRA_CELLS" in shade and "_aeShadeCellOut)" in shade
     ), "a shadow's edge is never sharper than the grid's cell"
-    fine = gl[gl.index("float fine(vec3 p, float foot)") : gl.index("vec2 rocks(")]
+    fine = gl[gl.index("vec2 fineStep(") : gl.index("vec2 rocks(")]
     assert (
         "cos(a)" in fine
     ), "each octave's lattice is turned: aligned, they drew squares"
     assert (
-        "fine(vP + dpx" in gl
+        "fineStep(vP, foot," in gl and "inversesqrt" in fine
     ), "the fine relief's slope is a step along the ground, not a 2 x 2 pixel derivative"
 
 
@@ -382,6 +335,9 @@ def test_the_descent_is_one_path_with_no_black_frame_and_the_ascent_is_the_same_
         frames.append(_mean(pg))
         if pg.evaluate("() => !!_ae.stand && _ae.stand.mode === 'ground'") or len(frames) > 500:
             break
+    # The log is written once per animation frame, so the frame that saw the ground may not be in it yet when the loop's
+    # check (made between frames) first sees it: read the log once it has caught up.
+    pg.wait_for_function("() => { const l = window.__log; return l.length > 0 && l[l.length - 1].mode === 'ground'; }", timeout=10_000)
     log = pg.evaluate("() => window.__log")
     assert log[-1]["mode"] == "ground", "the descent ended on the ground"
     assert min(frames) > DARK_MEAN, "a black frame in the descent: %s" % [round(f) for f in frames]
@@ -409,6 +365,7 @@ def test_the_descent_is_one_path_with_no_black_frame_and_the_ascent_is_the_same_
     assert not pg.errors, pg.errors
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_with_reduced_motion_the_ground_is_a_cross_fade_not_a_flight(no_map):
     from playwright.sync_api import sync_playwright
 
@@ -460,11 +417,14 @@ def test_the_rim_button_lands_on_the_body_at_the_middle_and_leaves_again(three_d
     assert got["right"] <= got["vw"] and got["left"] >= got["rowRight"], got  # at the foot's end, clear of the row
     assert not [u for u in undersized(pg, noscroll=True) if "ae-rim" in u], "the rim button gives a finger 44 x 44"
     pg.click("#ae-rim")
-    pg.wait_for_function(
-        "() => _ae.stand && _ae.stand.live && _ae.stand.mode === 'ground'",
+    pg.wait_for_function(   # the first stop is the drone's height; its walk button goes on down (a place with no drone height lands at once)
+        "() => _ae.stand && _ae.stand.live && (_ae.stand.mode === 'ground' || _ae.stand.mode === 'drone')",
         timeout=GROUND_MS,
         polling=250,
     )
+    if pg.evaluate("() => _ae.stand.mode === 'drone'"):
+        pg.click("#ae-stand-walk")
+        pg.wait_for_function("() => _ae.stand && _ae.stand.mode === 'ground'", timeout=GROUND_MS, polling=250)
     pg.wait_for_function("() => document.getElementById('ae-rim').dataset.kind === 'leave'", timeout=30_000)
     assert pg.get_attribute("#ae-rim", "aria-label") == "Back to orbit"
     pg.click("#ae-rim")
@@ -519,7 +479,9 @@ def test_the_page_bar_is_not_drawn_in_3d_the_way_out_and_the_search_are_two_44_p
     pg.wait_for_selector("#ae-go", state="visible", timeout=30_000)
     assert pg.evaluate("() => !!document.getElementById('ae-go-q') && getComputedStyle(document.querySelector('.topbar')).visibility === 'hidden' && document.getElementById('ae-go').getBoundingClientRect().bottom > innerHeight - 100")   # (above the row)
     pg.evaluate("() => _aeShowGo(false)")
-    # the way out leaves the view
+    # the way out steps to the whole solar system, then leaves the view
+    pg.click("#ae-back")
+    pg.wait_for_function("() => _ae.preset === 'planets' && _aeIsOpen", timeout=30_000)
     pg.click("#ae-back")
     pg.wait_for_function("() => !_aeIsOpen", timeout=30_000)
     assert not pg.errors, pg.errors
@@ -594,6 +556,7 @@ LIT_DOT = """() => { var g = document.querySelector('#ae-rim .ae-rim-glyph'); if
     dimOpacity: +getComputedStyle(g.querySelector('.ae-rim-dim')).opacity }; }"""
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_the_rim_glyph_is_the_arc_and_two_dots_the_lit_one_is_where_you_are_and_it_travels(three_d):
     """C3a: the arc, a dim dot in space (6,6) and a dim one on the ground (16,16), both always drawn; the lit dot is where you are, moves between
     them in the move's time and leaves the dim one behind."""
@@ -617,6 +580,7 @@ def test_the_rim_glyph_is_the_arc_and_two_dots_the_lit_one_is_where_you_are_and_
     assert not pg.errors, pg.errors
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_the_rim_lights_the_space_dot_at_the_globe_and_the_ground_dot_standing(three_d):
     pg = three_d
     pg.add_style_tag(content="*{transition:none!important}")
@@ -641,6 +605,9 @@ def test_the_row_keeps_its_real_planet_pictures_at_the_sun_even_when_the_device_
         """() => Array.from(document.querySelectorAll('#ae-chips .ae-go-disc')).map(d => [d.parentElement.parentElement.getAttribute('data-ae-view'), getComputedStyle(d).backgroundImage.indexOf('go-discs') > -1, !!d.closest('.ae-go-flat')])"""
     )
     assert len(got) > 4 and all(g[1] and not g[2] for g in got), got
+    # and no lit disc drawn in flat colour stands over those pictures (it did, once the level stepped down)
+    pg.evaluate("() => { _aeRowLitPaint(); }")
+    assert pg.evaluate("() => document.querySelectorAll('#ae-chips .ae-lit-on').length") == 0
     assert not pg.errors, pg.errors
 
 
@@ -718,7 +685,7 @@ def test_the_name_pill_opens_the_worlds_sheet_with_its_layers_and_the_right_hand
     got = pg.evaluate(
         """() => { var r = id => document.getElementById(id).getBoundingClientRect(), vis = id => { var e = document.getElementById(id), c = getComputedStyle(e); return e.getBoundingClientRect().width > 0 && c.visibility !== 'hidden'; };
           var p = r('ae-find'), rim = r('ae-rim'), ufo = r('ae-fly-btn'), find = r('ae-find');
-          return { pill: [p.height >= 44, p.left < 60, p.bottom > innerHeight - 24], column: ['ae-gear', 'ae-sats-btn'].map(vis),
+          return { pill: [p.height >= 44, p.left < 60, p.bottom > innerHeight - 24], column: ['ae-gear'].map(vis),
             ufo: [Math.round(ufo.width), Math.round(rim.width), rim.bottom > innerHeight - 24 && rim.right > innerWidth - 24, ufo.top < 30 && ufo.right > innerWidth - 20, vis('ae-fly-btn')] }; }"""
     )
     assert all(got["pill"]) and not any(got["column"]) and got["ufo"] == [44, 44, True, True, True], got   # the UFO is the top bar's right circle; the surface/space circle is bottom right
@@ -747,6 +714,7 @@ def test_the_world_sheet_lists_the_facts_button_and_the_layers_that_are_true_now
     assert "Landmarks" not in rows and "Orbits" not in rows, rows   # (the right edge's buttons, not the band's)
     pg.click("#ae-band-name")
     pg.wait_for_function("() => !!_ae.info && document.querySelector('.ae-info.in') && document.getElementById('ae-go').hidden", timeout=5000)
+    pg.wait_for_selector(".ae-info .ae-info-row", state="attached", timeout=10_000)   # (the rows come with the sheet's file)
     assert pg.evaluate("() => document.querySelector('.ae-info').getBoundingClientRect().height") > 200
     pg.evaluate("() => _aeCloseInfo(false)")
 
@@ -861,7 +829,10 @@ def test_the_chip_shows_in_every_state_only_what_that_state_needs(three_d):
     assert len(live["d"].split()) == 4 and live["d"].split()[-1].isdigit(), live   # "Mon, Nov 16, 2026": a phone has room for the whole date
     run = _chip(pg, "() => { _almClockSetRate(3600); }")
     assert run["d"] and "1969" not in run["d"] and not any(ch.isdigit() and False for ch in run["d"]) and run["t"] and run["rate"] == "1 h/s" and run["arrow"].startswith("M3") and run["now"], run
-    assert 2 <= len(run["d"].split()) <= 3 and run["d"].split()[-1].isdigit() and len(run["d"].split()[-1]) <= 2, run   # "Nov 14" or "Tue, Nov 14" as the line has room (the day's name and the time's own width vary): never this year's year
+    # The date steps down only as far as the line needs, and how far that is depends on the day's own text ("Dec 2, 2026" fits where "Nov 24, 2026"
+    # does not): "Nov 14", "Tue, Nov 14", or, with room, the whole date without its weekday. The line stays one line either way.
+    words = run["d"].split()
+    assert 2 <= len(words) <= 4 and run["fits"] and (words[-1].isdigit() and (len(words[-1]) <= 2 or len(words[-1]) == 4 and 3 <= len(words) <= 4)), run
     paused = _chip(pg, "() => { _aeGoTo(%s); _almClockSetRate(0); }" % PAST)
     assert "1969" in paused["d"] and paused["t"] and paused["paused"] and paused["rate"] == "" and paused["now"], paused   # the year, the clock, a pause mark, Now
     back = _chip(pg, "() => { _almClockSetRate(-3600); }")
@@ -872,6 +843,8 @@ def test_the_chip_shows_in_every_state_only_what_that_state_needs(three_d):
 @pytest.mark.local_gate
 def test_the_chips_date_steps_down_to_fit_and_back_up_with_room(three_d):
     pg = three_d
+    # A day with a long date: on a short one ("Fri, May 1, 2026") the whole date fits a 330 px phone and there is no step down to see.
+    pg.clock.set_system_time("2026-11-25T15:00:00")
     steps = []
     for w, rate in ((1440, 3600), (390, 1), (330, 1), (390, 3600), (1440, 1)):
         pg.set_viewport_size({"width": w, "height": 844})
@@ -915,6 +888,7 @@ def _row_at(pg, ms):
     pg.wait_for_timeout(700)   # (a look already on its way may have read the scene before the date moved: the next one has it)
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_the_rows_worlds_are_lit_as_they_stand_and_turn_with_the_date(three_d):
     pg = three_d
     pg.set_viewport_size({"width": 1440, "height": 900})
@@ -965,6 +939,7 @@ def test_now_on_the_chip_goes_back_without_opening_the_capsule(three_d):
     assert not pg.errors, pg.errors
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_the_capsule_opens_and_shuts_in_180_ms_and_not_at_all_under_reduced_motion(three_d):
     pg = three_d
     pg.evaluate("() => { window._almReduceMotion = function () { return false; }; _aePinSet(true); }")
@@ -1121,10 +1096,11 @@ def test_the_grid_has_the_labelled_first_row_and_sent_from_earth_as_model_tiles_
     pg.wait_for_selector("#ae-go-top .ae-go-top3", state="visible", timeout=30_000)
     cells = pg.evaluate("() => Array.from(document.querySelectorAll('#ae-go-top .ae-go-top3 .ae-go-cell')).map(b => [b.getAttribute('data-ae-go'), b.textContent.trim()])")
     assert [c[0] for c in cells] == ["sun", "planets", "spin"], cells
+    pg.click("[data-ae-tab=missions]")   # the craft are the Missions tab's tiles
     pg.wait_for_function("() => !!_aeSent && !!document.querySelector('#ae-go-groups .ae-sent-tile')", timeout=60_000)
     got = pg.evaluate(
         """() => { var tiles = Array.from(document.querySelectorAll('#ae-go-groups .ae-sent-tile')), models = {}, dup = 0;
-          tiles.forEach(t => { var o = _aeSent.byId[t.hasAttribute('data-ae-go') ? t.getAttribute('data-ae-go').slice(5) : t.getAttribute('data-ae-choose').split(',')[0]]; var k = o.model || o.id; var sec = t.previousElementSibling; if (models[k + '|' + (t.parentElement.previousElementSibling && t.parentElement.previousElementSibling.getAttribute('data-g'))]) dup++; models[k + '|' + (t.parentElement.previousElementSibling && t.parentElement.previousElementSibling.getAttribute('data-g'))] = 1; });
+          tiles.forEach(t => { var o = _aeSent.byId[t.hasAttribute('data-ae-go') ? t.getAttribute('data-ae-go').slice(5) : t.getAttribute('data-ae-choose').split(',')[0]]; var k = o.model || o.id; var sec = t.previousElementSibling; if (models[k + '|' + (t.parentElement.previousElementSibling && t.parentElement.previousElementSibling.getAttribute('data-pill'))]) dup++; models[k + '|' + (t.parentElement.previousElementSibling && t.parentElement.previousElementSibling.getAttribute('data-pill'))] = 1; });
           var shared = tiles.map(t => t.textContent.trim()).filter(x => /\d, \d/.test(x));
           return { n: tiles.length, dup: dup, shared: shared.slice(0, 3), heads: Array.from(document.querySelectorAll('#ae-go-groups .ae-sent-h b')).map(b => +b.textContent), hasPlan: /Plan a flight/.test(document.getElementById('ae-go-groups').innerText) }; }"""
     )
@@ -1138,6 +1114,7 @@ def test_a_tile_of_several_lists_them_to_choose_which(three_d):
     pg = three_d
     pg.click("#ae-find")
     pg.click("[data-ae-gomode=grid]")
+    pg.click("[data-ae-tab=missions]")
     pg.wait_for_function("() => !!_aeSent && !!document.querySelector('#ae-go-groups .ae-sent-tile[data-ae-choose]')", timeout=60_000)
     tile = pg.locator("#ae-go-groups .ae-sent-tile[data-ae-choose]").first
     ids = tile.get_attribute("data-ae-choose").split(",")
@@ -1198,6 +1175,7 @@ def test_no_tile_spins_or_is_asked_for_while_the_server_is_out_of_reach(three_d)
     online again or a doubling wait has passed; a tile the server answered 404 is only that tile."""
     pg = three_d
     ctx = pg.context
+    pg.evaluate("() => _aeLoadJs(AE_HD_JS)")   # (the tile engine is a file fetched once the HD ZIM is installed)
     pg.evaluate(
         "() => { window.__hd0 = _ae.gl.hd; _ae.gl.hd = { man: {}, bodies: [], queue: [], loading: 3, gpu: 0, frame: 0, fresh: [], budget: 0 }; }"
     )
@@ -1259,6 +1237,7 @@ def test_a_registered_mode_leaves_by_the_rim_and_escape_and_owns_the_camera_butt
     assert not pg.errors, pg.errors
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_w_a_s_d_while_just_looking_is_the_rim_button(three_d):
     pg = three_d
     pg.evaluate("() => _aePreset('earth')")
@@ -1270,6 +1249,7 @@ def test_w_a_s_d_while_just_looking_is_the_rim_button(three_d):
     assert not pg.errors, pg.errors
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_the_sky_cards_stand_here_and_the_rim_land_on_the_same_ground(three_d):
     """The card's button and the 3D view's rim each lead to the one ground (almanac-stand.js): the card at
     the Almanac's place by its hand-off (_osStandHere into _aeStandOpen), the rim at the middle of the picture (_aeStandAt)."""
@@ -1291,6 +1271,8 @@ def test_the_sky_cards_stand_here_and_the_rim_land_on_the_same_ground(three_d):
     pg.wait_for_function("() => document.getElementById('ae-rim').dataset.kind === 'enter'", timeout=30_000)
     # The rim's way.
     pg.click("#ae-rim")
+    pg.wait_for_function("() => _ae.stand && _ae.stand.live && (_ae.stand.mode === 'ground' || _ae.stand.mode === 'drone')", timeout=GROUND_MS, polling=250)
+    pg.evaluate("() => _aeStandWalk()")   # (the rim's way down holds at the drone's height first; the walk goes on to the ground)
     pg.wait_for_function("() => _ae.stand && _ae.stand.live && _ae.stand.mode === 'ground'", timeout=GROUND_MS, polling=250)
     from_rim = pg.evaluate("() => ({ key: _ae.stand.key })")
     assert from_card["key"] == from_rim["key"] == "earth" and from_card["near"], (from_card, from_rim)
@@ -1298,6 +1280,7 @@ def test_the_sky_cards_stand_here_and_the_rim_land_on_the_same_ground(three_d):
 
 
 # ── One top for each mode ──
+@pytest.mark.local_gate  # moves the 3D view
 @pytest.mark.parametrize("size", [(390, 844), (1280, 800)])
 def test_no_two_top_controls_cross_while_looking_or_standing(three_d, size):
     from hit_area import top_overlaps
@@ -1321,6 +1304,7 @@ def _touches(cdp, kind, *pts):
     cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": y, "id": i + 1} for i, (x, y) in enumerate(pts)]})
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_two_fingers_turning_roll_the_view_about_the_line_of_sight_and_a_pinch_does_not(three_d):
     """Two fingers rotating turn the picture with them, any way up, without moving the distance; a pure pinch spreads the distance and rolls nothing."""
     import math
@@ -1378,6 +1362,7 @@ def test_two_fingers_turning_roll_the_view_about_the_line_of_sight_and_a_pinch_d
     assert not pg.errors, pg.errors
 
 
+@pytest.mark.local_gate  # moves the 3D view
 @pytest.mark.parametrize("label_first", [True, False])
 def test_a_finger_on_a_label_still_counts_for_a_twist_and_a_pinch(three_d, label_first):
     """A finger that lands on a label, first or second, is one of the two of a twist or a pinch (the labels take no pointer)."""
@@ -1446,15 +1431,20 @@ def test_the_world_is_named_top_centre_where_the_strip_is_not_and_the_pill_stays
 def test_search_lists_each_name_once(three_d):
     pg = three_d
     pg.wait_for_function("() => typeof _aeGoFind === 'function' && _aeLm", timeout=90_000)
-    pg.evaluate("() => _aeShowGo(true)")
+    pg.evaluate("() => { _aeShowGo(true); _aeSentStart(); }")
+    pg.wait_for_function("() => !!_aeSent && typeof _aeSentFind === 'function'", timeout=90_000)   # (the craft rows come from the Missions file, loaded by the first search; the name a craft shares with its site is told apart by that row's own words)
     got = pg.evaluate(
         """() => ['apollo', 'apollo 11'].map(q => { var i = document.getElementById('ae-go-q'); i.value = q; _aeGoRender();
-        return [q, [].map.call(document.querySelectorAll('#ae-go-groups .ae-go-row span:not(.ae-go-thumb)'), e => e.textContent)]; })"""
+        return [q, [].map.call(document.querySelectorAll('#ae-go-groups [data-ae-go]'), r => {
+          var n = r.querySelector('b, .alm-mom-nm, span:not(.ae-go-thumb):not(.ae-go-mark)'), t = r.querySelector('.ae-go-tag');
+          return [n ? n.textContent.trim() : '', t ? t.textContent : '', r.textContent, r.getAttribute('data-ae-go')]; })]; })"""
     )
-    for q, names in got:
-        low = [x.lower() for x in names if x]   # (the rows' glyph spans carry no text, 27c896cda)
-        assert len(low) == len(set(low)), (q, names)
-    assert any("\u00b7" in x for x in got[1][1]), got
+    for q, rows in got:
+        seen = [(n.lower(), t) for n, t, _, _ in rows if n]   # (a row is its name and the tab it is found in: Apollo 11 the craft, the site and the launch are three rows)
+        assert len(seen) == len(set(seen)), (q, rows)
+    assert any("\u00b7" in full for _, _, full, _ in got[1][1]), got
+    keys = [k for _, _, _, k in got[1][1]]
+    assert sum(k in ("ms:apollo11", "pad:apollo11", "sent:apollo-11") for k in keys) == 1, keys   # (one row for the mission: its Missions row; the pad is a button on its ride in Moments)
     assert not pg.errors, pg.errors
 
 
@@ -1473,6 +1463,7 @@ def test_the_minimap_opens_the_solar_system_with_a_side_by_side_offer_and_the_sh
     assert not pg.errors, pg.errors
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_dragging_the_mission_slider_through_the_landing_does_not_take_the_mission_away(three_d):
     pg = three_d
     pg.evaluate("() => _aeMissionStart('apollo11')")
@@ -1488,6 +1479,7 @@ def test_dragging_the_mission_slider_through_the_landing_does_not_take_the_missi
     assert not pg.errors, pg.errors
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_scrubbing_away_while_the_hand_off_waits_for_the_site_cancels_it(three_d):
     pg = three_d
     pg.evaluate("() => _aeMissionStart('apollo11')")
@@ -1514,6 +1506,7 @@ def test_a_moon_is_named_only_in_its_own_planets_view(three_d):
     assert not pg.errors, pg.errors
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_a_walk_is_a_persons_true_pace_and_pushing_past_the_ring_runs_time_not_a_faster_person(three_d):
     pg = three_d
     pg.evaluate("() => _aeStandReady()")   # (the ground's script is loaded on first use)
@@ -1525,7 +1518,7 @@ def test_a_walk_is_a_persons_true_pace_and_pushing_past_the_ring_runs_time_not_a
     assert not pg.errors, pg.errors
 
 
-def test_a_tapped_spot_replaces_you_and_any_tap_away_puts_it_away_without_moving_it(three_d):
+def test_a_tapped_spot_replaces_you_and_a_tap_away_re_targets_it(three_d):
     pg = three_d
     pg.evaluate("() => _aeStandReady()")
     pg.evaluate("() => { _ae.you = { lat: 34.05, lon: -118.24 }; _aeFlyTo('earth', _aeFitDist(AE_FIT_EARTH), _aeAzElOf(_aeFixedToScene(_aeGeodeticToFixed(34.05, -118.24), _ae.scene.gast))); }")
@@ -1537,15 +1530,19 @@ def test_a_tapped_spot_replaces_you_and_any_tap_away_puts_it_away_without_moving
     pg.evaluate("(p) => _aeStandPick('earth', p[0], p[1])", [w * 0.5, h * 0.55])
     pg.wait_for_timeout(600)
     assert pg.evaluate(state) == [True, False], "a tapped spot replaces You as the marker"
+    pg.wait_for_function("() => !_ae.fly", timeout=60_000)   # the first tap came close over the spot
     at = pg.evaluate("() => [_ae.pick.lat, _ae.pick.lon]")
-    pg.evaluate("(p) => _aeStandPick('earth', p[0], p[1])", [w * 0.4, h * 0.5])   # a tap away, on the planet
+    pg.evaluate("(p) => _aeStandPick('earth', p[0], p[1])", [w * 0.5, h * 0.3])   # a tap away, on the planet
     pg.wait_for_timeout(600)
-    assert pg.evaluate(state) == [False, True], "it is put away, not moved"
-    pg.evaluate("(p) => _aeStandPick('earth', p[0], p[1])", [w * 0.4, h * 0.5])   # the next tap picks a new spot
-    assert pg.evaluate("() => !!_ae.pick")
+    assert pg.evaluate(state) == [True, False], "it is a first tap again, on the new spot"
+    assert pg.evaluate("(a) => Math.abs(_ae.pick.lat - a[0]) + Math.abs(_ae.pick.lon - a[1]) > 1e-4", at), "the pick moved"
+    pg.wait_for_function("() => !_ae.fly", timeout=60_000)
+    pg.evaluate("() => _aeCardClear()")   # empty sky puts it away
+    assert not pg.evaluate("() => !!_ae.pick")
     assert not pg.errors, pg.errors
 
 
+@pytest.mark.local_gate  # moves the 3D view
 def test_a_drag_that_starts_on_a_label_turns_the_globe_and_a_tap_opens_it(three_d):
     page = three_d
     """a drag that starts on a label turns the body exactly as one started on the body would; a tap (no movement past the
@@ -1563,6 +1560,7 @@ def test_a_drag_that_starts_on_a_label_turns_the_globe_and_a_tap_opens_it(three_
     page.mouse.up()
     assert abs(page.evaluate("() => _ae.az") - az0) > 0.05, "the drag turned the globe"
     assert page.evaluate("() => !_ae.lm"), "and opened nothing"
+    page.wait_for_function("() => !_ae.coast", timeout=5_000)  # the drag was let go moving: its glide ends first (a touch on a gliding view only stops it)
     page.wait_for_timeout(300)
     x, y, name = page.evaluate(lb)
     page.mouse.click(x, y)
