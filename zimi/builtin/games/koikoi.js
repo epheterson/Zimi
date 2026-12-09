@@ -359,8 +359,19 @@
     }
 
     // ── The flow ──
+    // Watch and learn: both seats computers; each card, draw and koi-koi choice offered with its sentence (explain-fishing.js).
+    var watch = null;
+    var wordsOf = { name: who, card: function (id) { return nameOf(id).split(',')[0]; }, month: function (id) { return root.ZimiText.month(monthOf(id), 'long'); }, matches: matchesOf,
+      list: function (ids) { return ids.map(function (c) { return nameOf(c).split(',')[0]; }).join(', '); } };
+    function watchTurn(st) {
+      var E = root.ZimiExplain.fishing, seat = st.turn, mv, target, calls;
+      if (st.phase === 'koi') { calls = aiKoi(st, seat); watch.step(E.koiDecide(wordsOf, st, seat, calls, yakuOf(st.captured[seat])).text, function () { choose(calls, seat); }); }
+      else if (st.step === 'draw') { target = aiTarget(st, seat); watch.step(E.koiPlay(wordsOf, st, seat, peek(st), target, true).text, function () { doDraw(seat, target); }); }
+      else { mv = aiHand(st, seat); watch.step(E.koiPlay(wordsOf, st, seat, mv.id, mv.target, false).text, function () { doHand(seat, mv.id, mv.target); }); }
+    }
     function drive() {
       var st = session.state;
+      if (watch && watch.on && (st.phase === 'koi' || st.phase === 'play') && !busy()) { watchTurn(st); return; }
       if (st.phase === 'koi') { if (seats.person(st.turn)) seats.ensure(st.turn, refresh); else session.later(aiDecide, AI_MS); return; }
       if (st.phase !== 'play') return;
       if (st.step === 'draw') { driveDraw(); return; }
@@ -428,10 +439,12 @@
     function monthOver() {
       var st = session.state;
       if (st.phase === 'over') { gameOver(); return; }
+      if (watch && watch.on) { watch.step(T.sayLines(resultLines(st)) + ' ' + TX('explain.tricks.nextFollows'), startNextMonth); return; }
       T.lineSheet(TX('koikoi.fact', { n: st.month + 1, of: st.months }), resultLines(st), [{ label: TX('koikoi.nextMonth'), primary: true, onclick: startNextMonth }]);
     }
     function gameOver() {
       var st = session.state, w = gameWinner(st.scores), lines = resultLines(st);
+      if (watch && watch.on) { watch.on.finish(T.sayLines(lines) + ' ' + TX('explain.tricks.wholeGame')); return; }
       lines.unshift(w < 0 ? TX('koikoi.tie') : TX(seats.isYou(w) ? 'cards.result.you' : 'koikoi.result.name', { name: who(w), a: st.scores[w], b: st.scores[1 - w] }));
       if (seats.isYou(w)) session.win(st.scores[w]); else session.lose(w < 0 ? 'draw' : seats.hotseat() ? { name: who(w) } : '', lines, seats.hotseat() ? undefined : st.scores[0], true);
     }
@@ -488,9 +501,18 @@
         return [T.choiceRow(TX('koikoi.length'), MONTH_KEY, MONTH_CHOICES.map(function (n) { return { value: n, label: TX('koikoi.months', { n: n }) }; }), 6, function () { /* read at the next game */ }),
           Z.h('p', { class: 'zc-note', text: TX('koikoi.lengthNote') })];
       },
-      rules: TX('koikoi.rules')
+      rules: TX('koikoi.rules'), saveOff: function () { return !!(watch && watch.on); }, undoOff: function () { return !!(watch && watch.on); }
     });
     board = t.board; session = t.session;
+    watch = T.watcher({
+      seats: seats, script: 'explain-fishing.js', intro: 'explain.koi.intro',
+      begin: function () {
+        view.sel = null; view.show = null; view.pick = false; view.flash = ''; nameSeats();
+        session.reset(newGame(order(), 6, Math.floor(Math.random() * 2)));
+        deal();
+      },
+      fresh: startGame, resume: function (again) { nameSeats(); refresh(); if (again) drive(); }
+    });
     api.session = session; api.board = board;
     startGame();
   }

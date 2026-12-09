@@ -301,11 +301,16 @@
     });
     return Object.keys(seen).length > 1 ? [box] : [];
   }
+  // What an end sheet adds: the article the race was after, then the route taken.
+  function endNodes() {
+    var card = race && !provider.built && Lib.articleCard(T, provider.zim, race.pair.end.path, race.pair.end.title);
+    return (card ? [card] : []).concat(routeNodes());
+  }
   // The end of a race, on the shared end sheet: the clicks and the time; the route stays in the trail above.
   function openResult(ms, n) {
     els.share.hidden = false; paintTrail();
     line.say(T('race.arrived', { target: race.pair.end.title }));
-    ZimiShell.endSheet({ result: 'win', text: (function (note) { return T(note.key, { n: note.n }); })(Engine.parNote(race.pair, n)), stats: [[T('race.clicksLabel'), Play.num(n)], [T('play.time'), Play.fmtClock(ms)]], extra: routeNodes() });
+    ZimiShell.endSheet({ result: 'win', text: (function (note) { return T(note.key, { n: note.n }); })(Engine.parNote(race.pair, n)), stats: [[T('race.clicksLabel'), Play.num(n)], [T('play.time'), Play.fmtClock(ms)]], extra: endNodes() });
   }
 
   function go(path) {
@@ -340,7 +345,7 @@
   function giveUpSheet() {
     els.share.hidden = false;
     line.say(T('race.target', { target: race.pair.end.title }));
-    ZimiShell.endSheet({ result: 'lose', text: T('race.gaveUp', { target: race.pair.end.title, par: parLabel(race.pair) }), after: 0, stats: [[T('race.clicksLabel'), Play.num(clicks())]], extra: routeNodes() });
+    ZimiShell.endSheet({ result: 'lose', text: T('race.gaveUp', { target: race.pair.end.title, par: parLabel(race.pair) }), after: 0, stats: [[T('race.clicksLabel'), Play.num(clicks())]], extra: endNodes() });
   }
 
   function intro(pair, mode, doneBefore) {
@@ -402,6 +407,13 @@
     notice(T('race.finding'));
     var saved = mode === 'daily' ? Play.load(DAILY_KEY, null) : null;
     provider.pick(mode === 'daily').then(function (pair) {
+      // A demo that has the page meanwhile keeps its own race: this one (and its saved progress) waits for the demo's stop.
+      if (ZimiShell.defer && ZimiShell.defer(function () { settle(pair); })) return;
+      settle(pair);
+    }, function () {
+      notice(T('race.noRace'), provider.built ? null : T('race.noLinks'), T('race.retry'), function () { newRace(mode); });
+    });
+    function settle(pair) {
       race = { mode: mode, pair: pair, steps: [{ path: pair.start.path, title: pair.start.title, via: 'start' }], ms: 0, since: 0, begun: false, done: false, page: null, hint: firstSentence(pair.end.node) };
       if (mode === 'hotseat') race.hot = { turn: 0, res: [] };
       paintTarget(); paintHud();
@@ -415,9 +427,7 @@
         if (race.begun) { race.since = performance.now(); line.say(T('race.par', { n: pair.par })); return provider.open(race.steps[race.steps.length - 1].path).then(show); }
       }
       intro(pair, mode, null);
-    }, function () {
-      notice(T('race.noRace'), provider.built ? null : T('race.noLinks'), T('race.retry'), function () { newRace(mode); });
-    });
+    }
   }
 
   // ── wiring ──
@@ -434,9 +444,81 @@
     var m = pendingMode || (race && race.mode === 'daily' && race.done ? 'practice' : (race ? race.mode : 'daily'));
     pendingMode = null; newRace(m);
   });
+  // Watch and learn: a short race told on the real page, two clicks from a start article to a target, the player's own race set aside.
+  // The route is walked from the same source a race uses (the library, or the built-in set), so it works with no library.
+  function linkTo(path) {
+    var links = els.pane.querySelectorAll('.rc-link');
+    for (var i = 0; i < links.length; i++) if (links[i].dataset.path === path) return links[i];
+    return null;
+  }
+  // The built-in set is small and in memory: the shortest route from one article to another, as the pages along it.
+  function routeBetween(from, to) {
+    var parent = {}, queue = [from];
+    parent[from.path] = null;
+    function back(p) { var out = []; for (; p; p = parent[p.path]) out.unshift(p); return out; }
+    function next(i) {
+      if (i >= queue.length) return Promise.resolve([from]);
+      var here = queue[i], todo = here.links.filter(function (l) { return !(l.path in parent); });
+      return Promise.all(todo.map(function (l) { parent[l.path] = here; return provider.open(l.path).then(null, function () { return null; }); })).then(function (got) {
+        for (var k = 0; k < got.length; k++) { if (!got[k]) continue; if (got[k].path === to.path) return back(got[k]); queue.push(got[k]); }
+        return next(i + 1);
+      });
+    }
+    return next(0);
+  }
+  function demoRace(pages) {
+    var Tour = root.ZimiTour, end = pages[pages.length - 1], steps = [], endCard = null;
+    function add(text, run) { steps.push({ text: text, run: run }); }
+    function enter(page) { race.steps.push({ path: page.path, title: page.title, via: 'link' }); show(page); }
+    add(T('explain.rc.intro', { start: pages[0].title, end: end.title, par: pages.length - 1 }), function () {
+      race = { mode: 'practice', pair: { start: pages[0], end: end, par: pages.length - 1, parKind: 'route' }, steps: [{ path: pages[0].path, title: pages[0].title, via: 'start' }], ms: 0, since: 0, begun: true, done: false, page: null, hint: '' };
+      paintTarget(); line.say(T('race.par', { n: race.pair.par })); show(pages[0]); Tour.mark(els.target);
+    });
+    for (var i = 1; i < pages.length; i++) (function (i) {
+      var last = i === pages.length - 1;
+      // The link is named as the page prints it ("libraries" for the article Library), so the words match the ring.
+      var shown = pages[i - 1].node.querySelector('.rc-link[data-path="' + pages[i].path.replace(/(["\\])/g, '\\$1') + '"]'), said = shown ? shown.textContent : pages[i].title;
+      add(T('explain.rc.look', { from: pages[i - 1].title, link: said, end: end.title }), function () { Tour.mark(linkTo(pages[i].path)); });
+      add(T(last ? 'explain.rc.win' : 'explain.rc.click', { link: last ? pages[i].title : said, n: i }), function () {
+        Tour.mark(last ? els.trail : null); enter(pages[i]);
+        if (last) { race.done = true; paintTrail(); endCard = !provider.built && Lib.articleCard(T, provider.zim, end.path, end.title); if (endCard) els.pane.appendChild(endCard); }
+      });
+    })(i);
+    return steps;
+  }
+  var watchApi = {
+    script: 'tour.js', unit: 'step',
+    tour: function () {
+      return root.ZimiTour.session({
+        main: function () { return els.pane; }, steps: demoRace, done: T('explain.rc.done'), failed: T('race.noRace'),
+        park: function () { pause(); return { race: race, snap: snapshot() }; },
+        demo: function () {
+          els.back.disabled = els.give.disabled = true;
+          var rng = Lib.rng(Lib.hash(String(Math.random())));
+          return provider.pick(false).then(function (pair) { return provider.built ? routeBetween(pair.start, pair.end) : walk(provider.open, pair.start, 2, rng); }).then(function (pages) {
+            if (pages.length < 3) throw new Error('no route');
+            return pages;
+          });
+        },
+        restore: function (back, late) {
+          race = back.race; busy = false;
+          if (!race) { if (late) late(); else newRace('practice'); return; }   // late: the race that was being found when the demo began
+          paintTarget(); paintTrail(); paintHud();
+          // Hot seat between the two runs, or after both: the handoff or the result, as it stood.
+          if (race.hot && race.done && race.hot.res.length) { if (race.hot.res.length === 1) hotHandOff(); else hotFinal(); return; }
+          if (!race.begun && !race.done) { intro(race.pair, race.mode, null); return; }
+          resume();
+          provider.open(race.steps[race.steps.length - 1].path).then(function (p) { if (!ZimiShell.isWatching()) show(p); });
+        }
+      });
+    }
+  };
   ZimiShell.game({
+    watch: watchApi,
+    // Help and the splash show the article this race is after, once there is a race.
+    splashCard: function () { return race && !provider.built ? Lib.articleCard(T, provider.zim, race.pair.end.path, race.pair.end.title) : null; },
     about: function () { return Lib.note(T, 'articles', provider && !provider.built ? provider.zim : ''); },
-    inProgress: function () { return !!race && race.begun && !race.done; },
+    inProgress: function () { return !ZimiShell.isWatching() && !!race && race.begun && !race.done; },
     menu: function () {
       return { options: [Play.optionRow(T('race.race'), [['daily', T('play.daily')], ['practice', T('play.practice')], ['hotseat', T('race.hot.mode')]], pendingMode || (race ? race.mode : 'daily'), function (v) { pendingMode = v; })] };
     },

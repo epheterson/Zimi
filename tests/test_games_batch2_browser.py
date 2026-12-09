@@ -12,7 +12,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import frames, game_ready, visible  # noqa: E402
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.phonekit import phone_args  # noqa: E402
 
 SHOT_DIR = os.environ.get("GAMES_SHOT_DIR")
 
@@ -75,7 +76,7 @@ HOST_PAGE = '<!doctype html><style>body{margin:0}</style><iframe id="reader-fram
 
 @pytest.mark.parametrize("game", ["reversi", "hearts"])
 def test_no_mark_peeks_from_under_a_sheet(browser, served, game):
-    c = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, device_scale_factor=2, reduced_motion="reduce")
+    c = browser.new_context(**phone_args(VIEW), device_scale_factor=2, reduced_motion="reduce")
     page = c.new_page()
     page.route(served + "/_host.html", lambda r: r.fulfill(body=HOST_PAGE % ("%s.html" % game), content_type="text/html"))
     page.goto(served + "/_host.html")
@@ -201,7 +202,7 @@ JIG_LCG = "(() => { let s = %d; Math.random = () => { s = (s * 1664525 + 1013904
 
 @pytest.mark.parametrize("count,seed", [(24, 3), (48, 5), (100, 9)])
 def test_jigsaw_tray_pieces_are_never_hidden(browser, served, count, seed):
-    c = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, reduced_motion="reduce")
+    c = browser.new_context(**phone_args(VIEW), reduced_motion="reduce")
     c.add_init_script("try { localStorage.setItem('zimi.games.jigsaw.prefs', JSON.stringify({ count: %d, today: false })); } catch (e) {}" % count)
     c.add_init_script(JIG_LCG % seed)
     page = c.new_page()
@@ -239,8 +240,10 @@ def test_jigsaw_finished_picture_is_seamless_and_the_sheet_does_not_repeat_the_c
         else:
             assert x + w == geo["W"], (i, "the last column stops short of the board's edge")
     card = page.locator(".ar-sheet-card").first.inner_text()
-    caption = page.locator(".jg-credit").inner_text()
-    assert caption and caption not in card, (caption, card)
+    # The credit moves into the sheet for the end; the page's own line hides, so it is said once and the sheet carries it.
+    assert "Picture:" in card, card
+    assert page.locator("#jg-credit").evaluate("e => getComputedStyle(e).visibility") == "hidden"
+    assert page.locator(".jg-credit:visible").count() == 1
     shot(page, "07-jigsaw-win")
     c.close()
 
@@ -290,7 +293,7 @@ def test_memory_touch_leaves_no_ring_on_a_face_down_card(browser, served):
 # 12. Logic puzzles: one line of rules above the board, and Tents' light colours are the page's (no neon lime, no black grid).
 def test_puzzle_pages_say_their_rules_in_one_line(browser, served):
     for name in ("loopy", "tents", "lightup", "net"):
-        c = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, device_scale_factor=2, color_scheme="light")
+        c = browser.new_context(**phone_args(VIEW), device_scale_factor=2, color_scheme="light")
         page = c.new_page()
         page.goto("%s/puzzles/%s.html" % (served, name))
         page.wait_for_selector(".pz-rules", state="attached", timeout=30000)

@@ -17,7 +17,7 @@ GAMES = os.path.join(
     "builtin",
     "games",
 )
-PHONE = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 VARIANTS = [
     ("yukon", "ZimiYukon"),
     ("fortythieves", "ZimiFortyThieves"),
@@ -157,6 +157,9 @@ def test_won_from_one_move_away_with_the_end_sheet(browser, site, page, game):
     at = pg.evaluate(FIND_WIN, game)
     assert at is not None, "the fixture has no card whose tap wins"
     pg.touchscreen.tap(at["x"], at["y"])
+    # The win cascade runs until every card has flown; a tap ends it, as a player would.
+    pg.wait_for_selector(".zc-cascade", timeout=15000)
+    pg.evaluate("() => document.querySelector('.zc-cascade').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))")
     pg.wait_for_function(END % game, timeout=15000)
     assert pg.evaluate("(g) => window[g].isWon(window[g].session.state)", game)
     assert not pg.errors, pg.errors

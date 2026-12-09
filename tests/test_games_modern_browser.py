@@ -22,7 +22,7 @@ GAMES = os.path.join(
     "builtin",
     "games",
 )
-PHONE = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 TURN_MS = 60000  # the computer's reply, on a busy machine
 SHEET = ".ar-sheet.gs-end:not([hidden])"
 

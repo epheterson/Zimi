@@ -19,9 +19,7 @@ GAMES = os.path.join(
     "builtin",
     "games",
 )
-PHONE = {"width": 390, "height": 844}
-
-
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 @pytest.fixture(scope="module")
 def site():
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=GAMES)
@@ -332,10 +330,13 @@ def test_oh_hell_last_hand_ends_the_game(browser, site):
         page.wait_for_timeout(300)
     st = page.evaluate("() => window.ZimiOhHell.session.state")
     assert st["phase"] == "over"
-    page.wait_for_function(
-        "() => document.querySelector('.gs-sheet, .ar-sheet, .zc-sheet, .gs-end')",
-        timeout=10000,
-    )
+    END = "() => document.querySelector('.gs-sheet, .ar-sheet, .zc-sheet, .gs-end')"
+    # A win plays the card cascade before its sheet (seconds of falling cards); a tap ends it, as it does for a player.
+    page.wait_for_function(END + " || document.querySelector('.zc-cascade')", timeout=10000)
+    if page.evaluate("() => !!document.querySelector('.zc-cascade')"):
+        box = page.locator(".zc-cascade").bounding_box()
+        page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.wait_for_function(END, timeout=10000)
     assert not page.errors
     page.ctx.close()
 def cheat_total(page):

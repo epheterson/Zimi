@@ -19,9 +19,7 @@ GAMES = os.path.join(
     "builtin",
     "games",
 )
-PHONE = {"width": 390, "height": 844}
-
-
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 @pytest.fixture(scope="module")
 def site():
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=GAMES)
@@ -269,9 +267,11 @@ def test_oh_hell_five_last_hand_ends_the_game(browser, site):
     assert (
         st["players"] == 5 and st["phase"] == "over"
     ), "the five-player game never ended"
+    # The end sheet follows the win cascade, which may run its full length: 25 cards launched a third of a
+    # second apart, then up to EXIT_MS for the last to leave (cards.js cascadeMaxMs, about 23 s).
     page.wait_for_function(
         "() => document.querySelector('.gs-sheet, .ar-sheet, .zc-sheet, .gs-end')",
-        timeout=10000,
+        timeout=40000,
     )
     assert not page.errors
     ctx.close()

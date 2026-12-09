@@ -88,7 +88,7 @@
   root.ZimiMonteCarlo = api;
 
   function boot() {
-    K.page({ rules: api, id: 'montecarlo', title: 'Monte Carlo', cols: COLS, place: place, cascade: cascade, refuse: 'montecarlo.why.fill', heightShare: HEIGHT_SHARE,
+    K.page({ rules: api, id: 'montecarlo', watch: 'montecarlo.watch.intro', watchScript: 'explain-pairs.js', watchPlan: function (st) { return root.ZimiExplain.pairs.montecarlo(api, Z, st); }, title: 'Monte Carlo', cols: COLS, place: place, cascade: cascade, refuse: 'montecarlo.why.fill', heightShare: HEIGHT_SHARE,
       deal: function () { return newState(Z.shuffled(Z.random())); }, almostWon: almostWon });
   }
   if (root.document && root.document.getElementById('zc-table')) boot();

@@ -153,16 +153,19 @@
     }
     buildSeats(players);
     var name = function (seat) { return seats.name(seat); };
+    // South is you, except in Watch and learn, where every seat is a computer named by its compass point.
+    var watch = null;
+    var you = function (seat) { return seat === 0 && !watch; };
     var label = function (r) { return Z.RANK_LABELS[r - 1]; };
     function repaint() { board.refresh(); t.paint(); }
 
     function said(st) {
       var l = st.last;
       if (!l) return '';
-      var out = TX(l.seat === 0 ? 'cheat.plays.you' : 'cheat.plays', { name: name(l.seat), count: l.count, rank: label(l.rank) });
+      var out = TX(you(l.seat) ? 'cheat.plays.you' : 'cheat.plays', { name: name(l.seat), count: l.count, rank: label(l.rank) });
       if (!l.call) return out;
-      var c = l.call, verdict = TX((c.lying ? 'cheat.lied' : 'cheat.truth') + (l.seat === 0 ? '.you' : ''), { name: name(l.seat) });
-      return TX('cards.then', { first: TX(c.caller === 0 ? 'cheat.called.you' : 'cheat.called', { name: name(c.caller) }), then: TX(c.loser === 0 ? 'cheat.takes.you' : 'cheat.takes', { name: name(c.loser), cards: Z.plural(c.n, 'card'), verdict: verdict }) });
+      var c = l.call, verdict = TX((c.lying ? 'cheat.lied' : 'cheat.truth') + (you(l.seat) ? '.you' : ''), { name: name(l.seat) });
+      return TX('cards.then', { first: TX(you(c.caller) ? 'cheat.called.you' : 'cheat.called', { name: name(c.caller) }), then: TX(you(c.loser) ? 'cheat.takes.you' : 'cheat.takes', { name: name(c.loser), cards: Z.plural(c.n, 'card'), verdict: verdict }) });
     }
     function paintClaim(st) {
       var m = board.metrics();
@@ -180,24 +183,40 @@
       if (st.phase === 'over') { out.text = TX('shell.end.over'); out.label = TX('shell.menu.new'); out.action = newGame; return out; }
       if (st.phase === 'call') {
         var who = st.callers[0];
-        if (who === 0) {
+        if (you(who)) {
           out.text = TX('cheat.callQ', { name: name(st.last.seat), count: st.last.count, rank: label(st.last.rank) });
           out.choices = [{ label: TX('cheat.call'), primary: true, onclick: function () { decideNow(true); } }, { label: TX('cheat.letGo'), onclick: function () { decideNow(false); } }];
         } else out.text = lead(TX('cards.thinking', { name: name(who) }));
         return out;
       }
-      if (st.turn !== 0) { out.text = lead(TX('cards.thinking', { name: name(st.turn) })); return out; }
+      if (!you(st.turn)) { out.text = lead(TX('cards.thinking', { name: name(st.turn) })); return out; }
       var picked = view.picked, n = picked.length;
       out.text = lead(TX('cheat.yourTurn', { rank: label(st.claim) }));
       out.choices = [{ label: n ? TX('cheat.playN', { count: n, rank: label(st.claim) }) : TX('cheat.pickCards'), primary: n > 0, disabled: !n, onclick: playNow }];
       return out;
     }
 
+    // Watch and learn: each play and each call (or letting it go) is offered with its sentence first (explain-shedding.js).
+    var words = function () { return root.ZimiExplain.shedding; };
+    var wordsOf = { name: name, rank: label, rankOf: rankOf, count: count, wasTrue: wasTrue, maxPlay: MAX_PLAY, plural: function (n) { return Z.plural(n, 'card'); } };
+    function watchStep(text, fn) {
+      watch.offer(text, fn);
+    }
+    function watchTurn(st) {
+      if (st.phase === 'call') {
+        var who = st.callers[0], calls = aiCall(st, who);
+        watchStep(words().cheatCall(wordsOf, st, calls).text, function () { session.follow(decide(st, who, calls)); repaint(); drive(); });
+        return;
+      }
+      var ids = aiPlay(st, st.turn);
+      watchStep(words().cheatPlay(wordsOf, st, ids).text, function () { session.follow(play(st, st.turn, ids)); view.picked = []; drive(); });
+    }
     function drive() {
       var st = session.state;
       if (st.phase === 'over') { gameOver(); return; }
-      if (st.phase === 'call') { if (st.callers[0] !== 0) session.later(aiDecide, st.last.seat === 0 ? DECIDE_MS * 2 : DECIDE_MS); return; }
-      if (st.turn !== 0) session.later(aiTurn, st.last && st.last.call ? SHOW_MS : AI_MS);
+      if (watch) { watchTurn(st); return; }
+      if (st.phase === 'call') { if (!you(st.callers[0])) session.later(aiDecide, st.last.seat === 0 ? DECIDE_MS * 2 : DECIDE_MS); return; }
+      if (!you(st.turn)) session.later(aiTurn, st.last && st.last.call ? SHOW_MS : AI_MS);
     }
     function aiTurn() {
       var st = session.state;
@@ -229,6 +248,7 @@
     }
     function gameOver() {
       var st = session.state, w = st.winner;
+      if (watch) { watch.finish(TX(w < 0 ? 'cheat.tied' : 'cheat.won', { name: w >= 0 ? name(w) : '' }) + ' ' + TX('explain.tricks.wholeGame')); return; }
       var line = TX(w === 0 ? 'cheat.won.you' : w < 0 ? 'cheat.tied' : 'cheat.won', { name: w >= 0 ? name(w) : '' });
       if (w === 0) session.win(); else session.lose(w < 0 ? 'draw' : '', [line]);
     }
@@ -237,7 +257,7 @@
       if (pile.charAt(0) !== 'h') return false;
       var id = parseInt(pile.slice(1), 10);
       if (isNaN(id) || st.phase === 'over') return false;
-      if (st.phase !== 'play' || st.turn !== 0) { t.flash(TX('cards.wait.turn')); return false; }
+      if (watch || st.phase !== 'play' || !you(st.turn)) { t.flash(TX('cards.wait.turn')); return false; }
       var at = view.picked.indexOf(id);
       if (at >= 0) view.picked.splice(at, 1);
       else if (view.picked.length >= MAX_PLAY) { t.flash(TX('cheat.fourOnly')); return false; }
@@ -264,9 +284,24 @@
         return [T.choiceRow(TX('cards.seatsAtTable'), PLAYERS_KEY, [{ value: 2, label: '2' }, { value: 3, label: '3' }, { value: 4, label: '4' }], DEFAULT_PLAYERS, function () {}),
           Z.h('p', { class: 'zc-note', text: TX('ce.seatsNote') })];
       },
-      rules: TX('cheat.rules')
+      rules: TX('cheat.rules'), saveOff: function () { return !!watch; }, undoOff: function () { return !!watch; }
     });
     board = t.board; session = t.session;
+    if (root.ZimiShell) root.ZimiShell.game({
+      watch: {
+        script: 'explain-shedding.js', unit: 'step',
+        start: function (ctl) {
+          watch = ctl; buildSeats(players); seats.demo(true); view.flash = ''; view.picked = [];
+          session.reset(deal(Z.shuffled(Math.random), players, Math.floor(Math.random() * players)));
+          repaint(); drive(); ctl.say(TX('explain.cheat.intro'));
+        },
+        // takeover: you play South from here; stop: a fresh game; new: the game's own New game follows.
+        stop: function (kind, pending) {
+          watch = null; seats.demo(false);
+          if (kind === 'stop') newGame(); else if (kind === 'takeover') { repaint(); if (pending) drive(); }
+        }
+      }
+    });
     api.session = session; api.board = board;
     newGame();
   }

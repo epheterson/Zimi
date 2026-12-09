@@ -70,7 +70,7 @@
   root.ZimiCanfield = api;
 
   function boot() {
-    K.page({ rules: R, id: 'canfield', title: 'Canfield', cols: COLS, place: place, refuse: 'sol.why.stockEmpty',
+    K.page({ rules: R, id: 'canfield', watch: 'canfield.watch.intro', title: 'Canfield', cols: COLS, place: place, refuse: 'sol.why.stockEmpty',
       deal: function () { return newState(Z.shuffled(Z.random())); }, almostWon: almostWon });
   }
   if (root.document && root.document.getElementById('zc-table')) boot();

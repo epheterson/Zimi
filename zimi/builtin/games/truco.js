@@ -279,7 +279,7 @@
   root.ZimiTruco = api;
 
   // ── The page ────────────────────────────────────────────────────────────
-  var AI_MS = 650, TRICK_MS = 950, TARGET_KEY = 'truco.target', FLOR_KEY = 'truco.flor', TARGETS = [15, 30];
+  var AI_MS = 650, TRICK_MS = 950, WATCH_HANDS = 3, TARGET_KEY = 'truco.target', FLOR_KEY = 'truco.flor', TARGETS = [15, 30];
   function boot() {
     var d = root.document, t, board, session, view = { flash: '', sweep: false, viewer: 0, hideHand: false };
     // Each seat is the Computer or a Person; two people share the screen behind a handoff.
@@ -321,8 +321,27 @@
       return out;
     }
 
+    // Watch and learn: both seats computers for a few hands, every card, call and answer offered with its sentence (explain-truco.js).
+    var watch = null, watchHands = 0, watchDealt = false;
+    var watchWords = {
+      name: who, card: nameOf, power: power, word: trucoWord, chainValue: chainValue, faltaPoints: faltaPoints, strength: strength,
+      pts: function (seat) { return envidoPoints(session.state.orig[seat]); }
+    };
+    function watchTurn(st) {
+      var seat = actor(st), a;
+      if (st.phase === 'over' || (st.phase === 'handEnd' && watchHands >= WATCH_HANDS)) { watch.on.finish(T.sayLines(handLines(st)) + ' ' + TX('explain.truco.end')); return; }
+      if (st.phase === 'handEnd') {
+        watch.step(T.sayLines(handLines(st)), function () { watchHands++; watchDealt = false; session.follow(nextHand(session.state, order())); drive(); });
+      } else if (!watchDealt) {
+        watch.step(TX('explain.truco.deal', { who: who(st.mano) }), function () { watchDealt = true; drive(); });
+      } else {
+        a = aiAct(st, seat, Math.random);
+        watch.step(root.ZimiExplain.truco(Object.assign({ mano: st.mano }, watchWords), st, seat, a).text, function () { session.follow(act(session.state, seat, a.type, a.id)); drive(); });
+      }
+    }
     function drive() {
       var st = session.state;
+      if (watch && watch.on) { watchTurn(st); return; }
       if (st.phase === 'over') { gameOver(); return; }
       if (st.phase === 'handEnd') { handOver(); return; }
       if (busy()) return;
@@ -390,9 +409,19 @@
           T.choiceRow(TX('truco.florRow'), FLOR_KEY, [{ value: 'off', label: TX('shell.off') }, { value: 'on', label: TX('shell.on') }], 'off', function () {}),
           Z.h('p', { class: 'zc-note', text: TX('truco.nextGame') })];
       },
-      rules: TX('truco.rules')
+      rules: TX('truco.rules'), saveOff: function () { return !!(watch && watch.on); }
     });
     board = t.board; session = t.session;
+    watch = T.watcher({
+      seats: seats, script: 'explain-truco.js', intro: 'explain.truco.intro',
+      begin: function () {
+        watchHands = 0; watchDealt = true; view.sweep = false; view.flash = '';
+        nameSeats();
+        session.reset(newGame(order(), 15, Math.floor(Math.random() * 2), false));
+        refresh(); drive();
+      },
+      fresh: startGame, resume: function () { startGame(); }
+    });
     api.session = session; api.board = board;
     startGame();
   }
