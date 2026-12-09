@@ -42,10 +42,7 @@
   function bit(d) { return 1 << d; }
   function popcount(m) { var n = 0; while (m) { m &= m - 1; n++; } return n; }
   function digitsOf(m) { var out = []; for (var d = 1; d <= N; d++) if (m & bit(d)) out.push(d); return out; }
-  function shuffle(a, rng) {
-    for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rng() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; }
-    return a;
-  }
+  var shuffle = root.ZimiUtil.shuffle;
 
   // Cells whose digit repeats in a row, column or box.
   function conflicts(grid) {
@@ -394,7 +391,7 @@
     setTimeout(function () { el.classList.remove('flash'); el.style.animationDelay = ''; }, delay + 700);
   }
   function enter(d, forceNote) {
-    if (s.done) return;
+    if (s.done || watch) return;
     if (s.sel < 0) { refuse(T('sudoku.pickCell')); return; }
     if (s.puzzle[s.sel]) { refuse(T('sudoku.clueFixed')); return; }
     var i = s.sel, note = s.pencil !== !!forceNote, before = s.grid.slice(), where = '';
@@ -413,12 +410,12 @@
     if (!celebrate(i, d, before) && where) line.reason(T('sudoku.repeat.' + where, { n: Play.num(d) }));
   }
   function erase() {
-    if (s.done || s.sel < 0 || s.puzzle[s.sel] || (!s.grid[s.sel] && !s.notes[s.sel])) return;
+    if (s.done || watch || s.sel < 0 || s.puzzle[s.sel] || (!s.grid[s.sel] && !s.notes[s.sel])) return;
     snap(); s.grid[s.sel] = 0; s.notes[s.sel] = 0; afterChange();
   }
   function undo() {
     var h = s.hist.pop();
-    if (!h || s.done) return;
+    if (!h || s.done || watch) return;
     s.grid = h.grid; s.notes = h.notes; afterChange(true);
   }
   // Hint: a cell that can only be one digit, or else the open cell with the fewest choices.
@@ -444,8 +441,7 @@
   }
   function win() {
     stopClock(); s.done = true;
-    var ms = s.elapsed, record = !best[s.diff] || ms < best[s.diff];
-    if (record) { best[s.diff] = ms; Play.save(BEST_KEY, best); }
+    var ms = s.elapsed, record = Play.keepBest(BEST_KEY, best, s.diff, ms, true);   // a puzzle the demo played is no best time
     persist();
     var wave = !ZimiShell.reducedMotion();
     if (wave) cellEls.forEach(function (el, i) { flash(el, (Math.floor(i / N) + i % N) * WAVE_STEP_MS); });
@@ -468,6 +464,68 @@
     return [Play.optionRow(T('sudoku.level'), DIFFICULTIES.map(function (d) { return [d, levelName(d)]; }), settings.diff, function (v) { settings.diff = v; Play.save(SETTINGS_KEY, settings); })];
   }
   els.fresh.addEventListener('click', function () { newGame(settings.diff); });
+  // Watch and learn: a fresh easy puzzle solved the way a person does, one reason per digit. A square with one digit left
+  // (a naked single) comes first, then a digit with one square left in a row, column or box (a hidden single); the
+  // grid's own solution only settles a square when neither is left. Our own code, GPL-3.0.
+  var watch = null, parked = null, UNIT_KINDS = ['row', 'column', 'box'];
+  function candidates(grid, i) {
+    var mask = FULL;
+    PEERS[i].forEach(function (p) { if (grid[p]) mask &= ~bit(grid[p]); });
+    return mask;
+  }
+  function nextStep(grid, solution) {
+    var i, d, k;
+    for (i = 0; i < CELLS; i++) {
+      if (grid[i]) continue;
+      var m = candidates(grid, i);
+      if (popcount(m) === 1) return { cell: i, digit: digitsOf(m)[0], key: 'naked' };
+    }
+    for (k = 0; k < UNITS.length; k++) {
+      for (d = 1; d <= N; d++) {
+        if (UNITS[k].some(function (c) { return grid[c] === d; })) continue;
+        var spots = UNITS[k].filter(function (c) { return !grid[c] && (candidates(grid, c) & bit(d)); });
+        if (spots.length === 1) return { cell: spots[0], digit: d, key: 'hidden', unit: UNIT_KINDS[Math.floor(k / N)], n: k % N + 1 };
+      }
+    }
+    var best = -1, bestN = 99;
+    for (i = 0; i < CELLS; i++) {
+      if (grid[i]) continue;
+      var n = popcount(candidates(grid, i));
+      if (n < bestN) { bestN = n; best = i; }
+    }
+    return best < 0 ? null : { cell: best, digit: solution[best], key: 'guess' };
+  }
+  function watchStep(mine) {
+    if (watch !== mine) return;
+    var step = nextStep(s.grid, s.solution);
+    if (!step) { stopClock(); mine.finish(T('sudoku.watch.done')); return; }
+    var row = Math.floor(step.cell / N) + 1, col = step.cell % N + 1;
+    var unit = step.unit ? T('sudoku.watch.unit.' + step.unit, { n: Play.num(step.n) }) : '';
+    s.sel = step.cell; render();
+    mine.offer(T('sudoku.watch.' + step.key, { row: Play.num(row), col: Play.num(col), d: Play.num(step.digit), unit: unit }), function () {
+      if (watch !== mine) return;
+      s.grid[step.cell] = step.digit; s.notes[step.cell] = 0;
+      PEERS[step.cell].forEach(function (p) { s.notes[p] &= ~bit(step.digit); });
+      render(); watchStep(mine);
+    });
+  }
+  ZimiShell.game({
+    watch: {
+      script: null, unit: 'step',
+      start: function (ctl) {
+        stopClock(); parked = s; watch = ctl;
+        var p = generate('easy');
+        s = { puzzle: p.puzzle, solution: p.solution, grid: p.puzzle.slice(), notes: emptyNotes(), diff: p.difficulty, elapsed: 0, hist: [], sel: -1, pencil: false, done: false };
+        render(); ctl.say(T('sudoku.watch.intro')); watchStep(ctl);
+      },
+      // takeover: the demo's puzzle goes on as yours; stop: your own game comes back; new: the New game pane follows
+      stop: function (kind) {
+        watch = null;
+        if (kind === 'takeover') { parked = null; if (s.grid.every(Boolean)) { s.done = true; persist(); } else startClock(); return; }
+        if (parked) { s = parked; parked = null; render(); if (kind === 'stop') startClock(); }
+      }
+    }
+  });
   ZimiShell.game({
     hints: true,
     inProgress: function () { return !!s && !s.done && s.grid.some(function (v, i) { return v && !s.puzzle[i]; }); },
@@ -485,6 +543,11 @@
   els.undo.addEventListener('click', undo);
   els.hint.addEventListener('click', hint);
   Play.onHidden(function () { stopClock(); });
+  // The clock waits while the Menu or any sheet is up, and starts again only if it was running.
+  var clockHeld = false;
+  ZimiShell.onHold(function (on) {
+    if (on) { clockHeld = !!ticker; stopClock(); } else if (clockHeld) { clockHeld = false; if (s && !s.done && !watch) startClock(); }
+  });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && s && !s.done && !document.querySelector('.ar-sheet:not([hidden])')) startClock(); });
 
   document.addEventListener('keydown', function (e) {

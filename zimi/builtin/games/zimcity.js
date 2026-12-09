@@ -7,6 +7,7 @@
 
 import { Simulation } from './zimcity/engine/simulation.js';
 import { MapGenerator } from './zimcity/engine/mapGenerator.js';
+import { GameMap } from './zimcity/engine/gameMap.js';
 import * as Messages from './zimcity/engine/messages.js';
 import { View, TILE } from './zimcity-view.js';
 import { Input } from './zimcity-input.js';
@@ -821,8 +822,75 @@ var cities = {
   }
 };
 
+// ── Watch and learn: a short build on blank land, the player's own city set aside ──
+// A road, the three zones, power, and then the city running, each said with its reason. The player's city is packed away as a
+// save would pack it and brought back the same way when the demo ends; the demo's city is never saved.
+var DEMO_RUN_STEPS = 400, DEMO_SCALE = 1.2;   // zoomed out from a first town's view so the whole layout is on screen
+var DEMO = { road: 8, home: 6, shop: 3, work: 5, plant: 3, wire: 1 };   // tiles from the demo's middle, the layout the sentences describe
+function demoSpot() { return [MAP_W >> 1, MAP_H >> 1]; }
+// What the demo builds, in order: [tool, tiles]; the middle of the demo is where the road runs.
+function demoPlan() {
+  var m = demoSpot(), x = m[0], y = m[1], D = DEMO;
+  var path = function () { var out = [arguments[0]]; for (var i = 1; i < arguments.length; i++) out = out.concat(Tools.steps(arguments[i - 1], arguments[i])); return out; };
+  return {
+    road: path([x - D.road, y], [x + D.road, y]),
+    homes: Tools.row('residential', [x - D.home, y - 2], [x - D.home + 3, y - 2]),
+    shops: [[x - D.shop, y + 2]],
+    work: [[x + D.work, y + 2]],
+    plant: [[x + D.plant, y - 3]],
+    wire: path([x + D.wire, y - 2], [x - D.wire, y - 2], [x - D.wire, y + 2], [x + D.plant, y + 2])
+  };
+}
+function demoBuild(tool, tiles, nudged) {
+  hold(tool);
+  var r = Tools.build(city, tool, nudged ? Tools.nudge(city, tool, tiles) : tiles);
+  hold('');
+  if (r.ok) view.flash(r.tiles);
+  return r;
+}
+function trayTool(name) { return d.querySelector('.cy-tool[data-tool="' + name + '"]'); }
+function demoSteps() {
+  var Tour = root.ZimiTour, plan = demoPlan(), out = [];
+  function add(text, run) { out.push({ text: text, run: run }); }
+  add(T('explain.cy.intro'), function () { Tour.mark($('cy-tray')); });
+  add(T('explain.cy.road'), function () { Tour.mark(trayTool('road')); demoBuild('road', plan.road); });
+  add(T('explain.cy.zones'), function () {
+    Tour.mark(trayTool('residential'));
+    demoBuild('residential', plan.homes); demoBuild('commercial', plan.shops); demoBuild('industrial', plan.work);
+  });
+  add(T('explain.cy.power'), function () { Tour.mark(trayTool('more')); demoBuild('coal', plan.plant, true); demoBuild('wire', plan.wire); });
+  add(T('explain.cy.run'), function () {
+    Tour.mark(d.querySelector('.cy-dem'));
+    for (var i = 0; i < DEMO_RUN_STEPS; i++) step();
+    strip(); demand(); advisor();
+    paused = false; Play.pauseLabel(pauseBtn, false); setSpeed(Simulation.SPEED_FAST);
+  });
+  return out;
+}
+var watchApi = {
+  script: 'tour.js', unit: 'step',
+  tour: function () {
+    return root.ZimiTour.session({
+      main: function () { return [$('cy-map'), $('cy-tray')]; }, steps: demoSteps, done: T('explain.cy.done'),
+      park: function () { return { pack: pack(), paused: paused, held: held }; },
+      demo: function () {
+        var blank = new GameMap(MAP_W, MAP_H);
+        paused = true; Play.pauseLabel(pauseBtn, true);   // the demo builds first; it runs only in its last step
+        var cx = demoSpot();
+        install(cityOf(blank, new Simulation(blank, Simulation.LEVEL_EASY, Simulation.SPEED_MED), Simulation.LEVEL_EASY, 0));
+        view.cam.s = DEMO_SCALE; view.centreOn(cx[0], cx[1]); view.keepInside();
+      },
+      restore: function (back) {
+        if (!unpack(back.pack)) install(freshCity(pendingLevel));
+        paused = back.paused; Play.pauseLabel(pauseBtn, paused); owed = 0;
+      }
+    });
+  }
+};
+
 Shell.game({
-  inProgress: function () { return !!city && city.built; },
+  watch: watchApi,
+  inProgress: function () { return !Shell.isWatching() && !!city && city.built; },
   menu: function () { return { options: newGameRows(sheets) }; },
   settings: function () { return settingsRows(sheets); },
   stats: function () {
@@ -858,7 +926,8 @@ if (root.ZimiText && root.ZimiText.onChange) root.ZimiText.onChange(function () 
 // The tests' handle (as every game has one): the city, the map, and the clock run ahead by n steps.
 root.__zimcity = { get city() { return city; }, get view() { return view; }, step: function (n) { for (var i = 0; i < n; i++) step(); strip(); demand(); advisor(); }, news: news, library: Library, happened: happened, land: centreOnLand, said: function () { return messages.concat(shownLine); }, get catching() { return catching; }, catchUp: catchUp, follow: follow, get following() { return following; }, voice: function () { voiceAt = 0; voices(performance.now()); } };
 
-Shell.persist({ save: function () { return city ? pack() : null; }, load: function (k) { if (!unpack(k)) return false; awayFrom(k); if (!catching && city.sim.budget.awaitingValues) setTimeout(function () { if (!sheetOpen()) openBudget(true); }, 0); return true; } });
+// restore: the city given back after Watch and learn. The time the tour took is not time away, so nothing is caught up.
+Shell.persist({ save: function () { return city ? pack() : null; }, restore: function (k) { return unpack(k); }, load: function (k) { if (!unpack(k)) return false; awayFrom(k); if (!catching && city.sim.budget.awaitingValues) setTimeout(function () { if (!sheetOpen()) openBudget(true); }, 0); return true; } });
 if (!city) { install(freshCity(pendingLevel)); record('new'); }
 demand();
 summary();

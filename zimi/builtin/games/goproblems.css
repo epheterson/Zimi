@@ -3,7 +3,7 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --gp-wood: #a07a3e; --gp-wood2: #8f6c35; --gp-line: #2a1c08; --gp-edge: #170f04; --gp-white: #e4e0d4; --gp-mark: #ef6a60; --gp-good: #4cae78; } }
 :root[data-theme="dark"] { --gp-wood: #a07a3e; --gp-wood2: #8f6c35; --gp-line: #2a1c08; --gp-edge: #170f04; --gp-white: #e4e0d4; --gp-mark: #ef6a60; --gp-good: #4cae78; }
 /* Red (games.css): this file's colours as red-on-black, by luminance. */
-:root.gs.night-red { --gp-wood: #7f1008; --gp-wood2: #700e07; --gp-line: #1e0402; --gp-edge: #100201; --gp-black: #190302; --gp-white: #e01c0e; --gp-white-edge: #851108; --gp-mark: #911209; --gp-good: #8b1109; }
+:root.gs.night-red { --gp-wood: #7f1008; --gp-wood2: #700e07; --gp-line: #1e0402; --gp-edge: #100201; --gp-black: #190302; --gp-white: #e01c0e; --gp-white-edge: #851108; --gp-mark: #2a0503; --gp-good: #f01a0a; }
 
 .gp-title { margin: 0; font-weight: 650; text-align: center; }
 .gp-goal { margin: 0; color: var(--ink2); text-align: center; }

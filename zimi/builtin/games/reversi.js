@@ -236,6 +236,7 @@
     var p = state.turn;
     state = { board: play(state.board, p, idx, flips), turn: p };
     lastMove = idx; flipped = BK.reducedMotion() ? [] : flips; cueAt = -1;
+    G.cue('flip');
     note = G.vsComputer() && !G.watching && !G.human(idxOf(p)) ? T('reversi.cpu', { sq: coord(idx) }) : '';
     afterMove();
   }
@@ -245,10 +246,7 @@
     G.later(function () {
       var m = chooseMove(state.board, state.turn, G.settings.level);
       if (!m) return;
-      var ctl = G.watching;
-      if (!ctl) { commit(m.idx, m.flips); return; }
-      var why = root.ZimiExplain.reversi(Engine, state.board, state.turn, m);
-      ctl.offer(why.text, function () { if (G.watching === ctl && !G.over) commit(m.idx, m.flips); });
+      G.computerMove(function () { return root.ZimiExplain.reversi(Engine, state.board, state.turn, m).text; }, function () { commit(m.idx, m.flips); });
     }, COMPUTER_DELAY_MS);
   }
 

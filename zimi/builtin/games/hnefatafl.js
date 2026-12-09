@@ -95,6 +95,7 @@
     clearTimeout(tookTimer);
     if (took.length) tookTimer = setTimeout(function () { took = []; paint(); }, TOOK_MS);
     var n = took.length;
+    if (n) G.cue('capture');
     afterMove(T(G.vsComputer() ? 'hnefatafl.played' : 'hnefatafl.playedTwo', { name: who, move: E.notation(pos, m), taking: n ? T('hnefatafl.taking', { n: n }) : '' }));
   }
   function request(extra) { return Object.assign({ sq: Array.from(pos.sq), turn: pos.turn, shield: pos.shield }, extra); }
@@ -104,7 +105,8 @@
     paint();
     brain.ask(request({ level: G.settings.level }), function (r) {
       if (!G.done(token)) return;
-      play(r && legal.indexOf(r.move) >= 0 ? r.move : legal[0]);
+      var m = r && legal.indexOf(r.move) >= 0 ? r.move : legal[0];
+      G.computerMove(function () { return root.ZimiExplain.hnefatafl(E, pos, m, sideName(turnIdx())).text; }, function () { play(m); });
     });
   }
   function hint() {
@@ -152,6 +154,11 @@
     root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && played.length > 0; } });
   }
   buildBoard();
+  G.registerWatch({
+    script: 'explain-hnefatafl.js', unit: 'move', level: 'medium', intro: 'hnefatafl.watch.intro',
+    whoseTurn: function () { return turnIdx(); },
+    resume: function () { afterMove(); }
+  });
   G.newGame();
   G.persist({
     save: function () { return played.length ? { played: played.slice() } : null; },

@@ -7,7 +7,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_pc_ends_browser import (
+from tests.kit_games_pc_ends_browser import (
     PHONE,
     END,
     _open,
@@ -15,6 +15,7 @@ from test_games_pc_ends_browser import (
     browser,
 )  # noqa: E402,F401
 from games_wait import shell_ready  # noqa: E402
+from tests.phonekit import phone_args  # noqa: E402
 
 
 def test_hex_fits_the_phone_without_scrolling(browser, base):
@@ -74,7 +75,7 @@ def test_chess_puzzles_solved_sheet_and_new_bar_come_back_after_a_reload(browser
 
 def test_chess_puzzles_load_asks_for_nothing_missing(browser, base):
     """The shell asks the server for the day (/games-day); a plain file server has none, and nothing else may 404."""
-    ctx = browser.new_context(viewport=PHONE, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(PHONE))
     pg = ctx.new_page()
     bad = []
     pg.on(

@@ -175,8 +175,9 @@
   if (settings.goal !== GOAL_SHORT) settings.goal = GOAL;
   var g, timer = null, dieEls = [], picked = [], note = '';
 
-  function cpuSeat(i) { return settings.opp === 'cpu' && i === 1; }
-  function nameOf(i) { return settings.opp === 'cpu' ? T(i === 0 ? 'board.you' : 'board.zimi') : T('pig.player', { n: i + 1 }); }
+  var watch = null, parked = null;   // Watch and learn: the demo's control, the player's own game set aside
+  function cpuSeat(i) { return !!watch || settings.opp === 'cpu' && i === 1; }
+  function nameOf(i) { return !watch && settings.opp === 'cpu' ? T(i === 0 ? 'board.you' : 'board.zimi') : T('pig.player', { n: i + 1 }); }
   function mine() { return !g.over && !cpuSeat(g.turn) && !timer; }
   function pickValue() { return pickScore(g, picked); }
 
@@ -191,6 +192,7 @@
   }
   function base() {
     if (g.over) return '';
+    if (watch) return '';   // the Watch strip says what is happening
     if (cpuSeat(g.turn)) return T('shell.thinking');
     if (g.phase === 'roll') return g.pot > 0 && free(g).length === 0 ? T('tenthousand.hot') : T(g.pot > 0 ? 'tenthousand.rollMore' : 'tenthousand.roll');
     if (picked.length && !pickValue()) return T('tenthousand.badPick');
@@ -236,7 +238,7 @@
 
   function end(replay) {
     var opts = { after: replay ? 0 : END_AFTER_MS }, w = g.winner;
-    if (!replay) {
+    if (!replay && ZimiShell.mayRecord()) {
       if (settings.opp === 'cpu') { if (w === 0) stats.a++; else if (w === 1) stats.b++; else stats.d++; }
       Play.save(STATS_KEY, stats);
     }
@@ -343,7 +345,7 @@
 
   // Leaving keeps the scores, the dice on the table with those set aside, and where the dice generator stood.
   function kept() {
-    if (!g.scores[0] && !g.scores[1] && !g.pot && g.phase === 'roll') return null;
+    if (watch || !g.scores[0] && !g.scores[1] && !g.pot && g.phase === 'roll') return null;
     return { g: Engine.snapshot(g), opp: settings.opp, level: settings.level };
   }
   function takeUp(d) {
@@ -356,9 +358,58 @@
     paint();
     if (g.over) { end(true); return true; }
     say();
-    if (cpuSeat(g.turn)) timer = Play.later(g.phase === 'pick' ? cpuPick : cpuRoll, CPU_DELAY_MS);
+    resumeCpu();
     return true;
   }
+  // A computer's turn picked up where it stood (a restored game, a demo ended): the step its phase is waiting for.
+  function resumeCpu() { if (!g.over && cpuSeat(g.turn)) timer = Play.later(g.phase === 'pick' ? cpuPick : cpuRoll, CPU_DELAY_MS); }
+  // Watch and learn: both sides are the computer, to the short goal; each roll, each set-aside and each bank is offered with its
+  // reason (explain-dice.js). A farkle is said with the next sentence.
+  function watchStep(ctl, lead) {
+    if (watch !== ctl) return;
+    var X = root.ZimiExplain.dice, name = nameOf(g.turn), pre = lead ? lead + ' ' : '';
+    if (g.over) { ctl.finish(T('explain.tenk.won', { a: nameOf(0), x: Play.num(g.scores[0]), b: nameOf(1), y: Play.num(g.scores[1]) })); return; }
+    if (g.phase === 'roll') {
+      ctl.offer(pre + X.tenkRoll(Engine, g, name), function () {
+        if (watch !== ctl) return;
+        var was = g.locked.slice(), who = g.turn, lost = g.pot;
+        roll(g); if (!g.farkle) tumble(was);
+        picked = []; paint(); say();
+        watchStep(ctl, g.farkle ? T('explain.tenk.farkle', { name: nameOf(who), pot: lost }) : '');
+      });
+    } else {
+      var s = X.tenkPlan(Engine, g, name);
+      ctl.offer(pre + s.text, function () {
+        if (watch !== ctl) return;
+        // The dice go up and the counters show their worth for a moment before they are set aside.
+        picked = s.idx.slice(); paint();
+        timer = Play.later(function () {
+          timer = null;
+          if (watch !== ctl) return;
+          keep(g, s.idx, s.bank); picked = []; paint(); say(); watchStep(ctl);
+        }, CPU_PICK_MS);
+      });
+    }
+  }
+  ZimiShell.game({
+    watch: {
+      script: 'explain-dice.js', unit: 'step',
+      start: function (ctl) {
+        if (timer) timer.cancel();
+        timer = null; parked = { g: g, note: note, picked: picked }; watch = ctl; g = createGame(Play.randomSeed(), GOAL_SHORT); picked = []; note = '';
+        paint(); ctl.say(T('explain.tenk.intro')); watchStep(ctl);
+      },
+      // takeover: the demo's game goes on as yours; stop: your own game comes back; new: the New game pane follows
+      stop: function (kind) {
+        // A demo pick still showing its dice is dropped: on a person's turn mine() reads a pending timer as "not yours yet".
+        if (timer) timer.cancel();
+        timer = null; watch = null;
+        if (kind === 'takeover') { picked = []; paint(); say(); resumeCpu(); return; }
+        g = parked.g; note = parked.note; picked = parked.picked; parked = null; paint(); say();
+        resumeCpu();   // the computer's turn the demo cut short goes on
+      }
+    }
+  });
   build(); begin();
   ZimiShell.persist({ save: kept, load: takeUp });
   root.__tenthousand = { get g() { return g; } };

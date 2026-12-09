@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import frames, shell_ready, truthy  # noqa: E402
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
 
 SAVE_TEXT = "(() => { const c = Module.cwrap; const p = c('get_save_file', 'number', [])(); const t = UTF8ToString(p); c('free_save_file', 'void', ['number'])(p); return t; })()"
 RUNNING = "document.documentElement.classList.contains('zf-running')"   # the puzzle is up and its saved game, if any, is back
@@ -112,13 +112,13 @@ def test_yacht_comes_back_mid_turn(served, browser):  # noqa: F811
     url = served + "/yacht.html"
     page.goto(url)
     shell_ready(page)
-    start(page, "#yc-go")
+    page.wait_for_function(truthy("__yacht.g"))
     page.click("#yc-roll")
     page.wait_for_function(truthy("__yacht.g.rollsLeft === 2"))
     page.click(".pl-die >> nth=0")   # keep one die
     page.click("#yc-roll")
     page.wait_for_function(truthy("__yacht.g.rollsLeft === 1"))
-    comes_back(page, url, YACHT, "__yacht.g.rollsLeft === 1 && document.querySelector('.ar-sheet[hidden]')")
+    comes_back(page, url, YACHT, "__yacht.g.rollsLeft === 1 && !document.querySelector('.ar-sheet:not([hidden])')")
     page.click("#yc-roll")   # the roll that comes next is the same one it would have been
     ctx.close()
 
@@ -129,7 +129,7 @@ def test_liars_dice_comes_back_after_a_bid(served, browser):  # noqa: F811
     url = served + "/liarsdice.html"
     page.goto(url)
     shell_ready(page)
-    start(page, "#ld-go")
+    page.wait_for_function(truthy("__liarsdice.g"))
     page.wait_for_function(truthy("document.getElementById('ld-bidbtn').getAttribute('aria-disabled') !== 'true'"))
     page.click("#ld-bidbtn")
     # every computer has answered: it is my turn again (Liar is open to me, after a bid that is not mine) or a call has put the reveal up; either way nothing is moving

@@ -110,7 +110,7 @@
   var CPU_DELAY_MS = 650, CPU_HOLD_MS = 450, TUMBLE_MS = 320, FLASH_MS = 2000;
   Play.applyTheme();
 
-  var els = { dice: $('yc-dice'), roll: $('yc-roll'), rolls: $('yc-rolls'), msg: $('yc-msg'), card: $('yc-card'), sheet: $('yc-sheet'), title: $('yc-sheet-title'), text: $('yc-sheet-text'), go: $('yc-go'), opp: $('yc-opp'), nu: $('yc-new') };
+  var els = { dice: $('yc-dice'), roll: $('yc-roll'), rolls: $('yc-rolls'), msg: $('yc-msg'), card: $('yc-card'), nu: $('yc-new') };
   var settings = Play.load(SETTINGS_KEY, { computers: 0 }), best = Play.load(BEST_KEY, {});
   var g, seats, timer = null, dieEls = [];
   // What the last row scored, for the score card to pulse and (when a computer scored it) for the status line to say.
@@ -279,6 +279,7 @@
       else { title = T('shell.end.lose'); ended = 'lose'; text = T('yacht.end.otherYou', { name: winners[0].name, n: top, me: scores[me] }); }
     }
     if (seats.hotseat()) text += ' ' + g.players.map(function (p, i) { return p.name + ' ' + Play.num(scores[i]); }).join(', ') + '.';
+    else if (!ZimiShell.mayRecord()) { /* a card the demo played has no best to show or set */ }
     else if (scores[me] > (best[key] || 0)) { best[key] = scores[me]; Play.save(BEST_KEY, best); text += ' ' + T('yacht.end.newBest'); }
     else text += ' ' + T('yacht.end.best', { n: best[key] });
     els.msg.textContent = text;
@@ -286,26 +287,24 @@
     ZimiShell.endSheet({ title: title, result: ended, text: text, onNew: begin, after: restored ? 0 : undefined });
   }
 
-  function paintOpp() {
-    els.opp.textContent = '';
-    [0, 1, 2, 3].forEach(function (n) {
-      var b = document.createElement('button'); b.type = 'button'; b.textContent = n === 0 ? T('shelf.players.solo') : Play.num(n + 1);
-      b.setAttribute('aria-pressed', String(settings.computers === n));
-      b.addEventListener('click', function () { settings.computers = n; Play.save(SETTINGS_KEY, settings); paintOpp(); });
-      b.setAttribute('aria-label', n === 0 ? T('shelf.players.solo') : T('yacht.nPlayers', { n: n + 1 }));
-      els.opp.appendChild(b);
-    });
+  // Menu > New game: how many play and who sits where. Nothing applies until New game is pressed.
+  var draft = null, seatsBox = null;
+  function paintSeatsBlock() {
+    seatsBox.textContent = '';
+    if (draft.computers > 0) seatsBox.appendChild(root.ZimiSeats.create({ id: 'yacht', seats: draft.computers + 1 }).block());
   }
-  function showSheet(title, text, label) {
-    els.title.textContent = title; els.text.textContent = text; els.go.textContent = label; paintOpp();
-    var host = $('yc-seats'); host.textContent = '';
-    if (settings.computers > 0) host.appendChild(root.ZimiSeats.create({ id: 'yacht', seats: settings.computers + 1 }).block());
-    Play.openSheet(els.sheet, '#yc-go');
+  function menuOptions() {
+    draft = { computers: settings.computers };
+    seatsBox = document.createElement('div'); seatsBox.className = 'gs-seats';
+    var choices = [0, 1, 2, 3].map(function (n) { return [n, n === 0 ? T('shelf.players.solo') : Play.num(n + 1)]; });
+    var count = Play.optionRow(T('dominoes.numPlayers'), choices, draft.computers, function (v) { draft.computers = v; paintSeatsBlock(); });
+    paintSeatsBlock();
+    return { options: [count, seatsBox] };
   }
   function begin() {
     if (timer) timer.cancel();
     newTable();
-    Play.closeSheet(els.sheet); els.msg.textContent = ''; paint();
+    els.msg.textContent = ''; paint();
     if (g.players[g.turn].ai) cpuTurn();
   }
   els.card.addEventListener('click', function (e) {
@@ -314,29 +313,68 @@
     flash(td.textContent.trim() ? 'yacht.msg.used' : 'yacht.msg.rollFirst');
   });
   function humanRoll() { if (mine() && g.rollsLeft > 0) { note = ''; throwDice(); } }
-  els.go.addEventListener('click', begin);
-  els.nu.addEventListener('click', function () { if (timer) timer.cancel(); showSheet(T('shell.menu.new'), T('yacht.new'), T('shell.start')); });
+  els.nu.addEventListener('click', function () {
+    if (draft) { settings.computers = draft.computers; draft = null; Play.save(SETTINGS_KEY, settings); }
+    begin();
+  });
   els.roll.addEventListener('click', humanRoll);
   document.addEventListener('keydown', function (e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || !els.sheet.hidden) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.ar-sheet:not([hidden])')) return;
     if (e.target && e.target.closest && e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
     if (e.key === ' ' || e.key === 'r' || e.key === 'R') { e.preventDefault(); humanRoll(); }
     else if (e.key >= '1' && e.key <= '5') { if (mine() && toggleHold(g, +e.key - 1)) paint(); }
   });
 
+  // Watch and learn: a computer fills one card alone, each roll, keep and row offered with its sentence first (explain-dice.js).
+  var watch = null, parked = null;
+  function watchTurn(ctl) {
+    if (watch !== ctl) return;
+    if (g.over) { ctl.finish(T('explain.yacht.done', { n: total(g.players[0].card) })); return; }
+    var X = root.ZimiExplain.dice, keep = g.rollsLeft < ROLLS && g.rollsLeft > 0 ? X.yachtHold(Engine, g) : null;
+    if (g.rollsLeft === ROLLS) {
+      ctl.offer(T('explain.yacht.roll'), function () { if (watch === ctl) { throwDice(); watchTurn(ctl); } });
+    } else if (keep && !keep.all) {
+      ctl.offer(keep.text, function () { if (watch !== ctl) return; g.held = keep.hold; paint(); throwDice(); g.held = none(); watchTurn(ctl); });
+    } else {
+      var row = X.yachtScore(Engine, g, rowLabel);
+      ctl.offer(row.text, function () { if (watch !== ctl) return; scoreRow(row.cat); paint(); watchTurn(ctl); });
+    }
+  }
+  ZimiShell.game({
+    menu: menuOptions,
+    watch: {
+      script: 'explain-dice.js', unit: 'step',
+      start: function (ctl) {
+        if (timer) timer.cancel();
+        parked = { g: g, fresh: fresh, note: note }; watch = ctl;
+        g = createGame(0, Play.randomSeed()); g.players[0].ai = true; g.players[0].name = T('pig.player', { n: 1 }); fresh = null; note = '';
+        paint();
+        ctl.say(T('explain.yacht.intro')); watchTurn(ctl);
+      },
+      // takeover: the demo's card goes on as yours; stop: your own table comes back; new: the New game pane follows
+      stop: function (kind) {
+        watch = null;
+        if (kind === 'takeover') { g.players[0].ai = false; g.players[0].name = T('board.you'); note = ''; paint(); return; }
+        g = parked.g; fresh = parked.fresh; note = parked.note; parked = null; paint();
+        if (!g.over && g.players[g.turn].ai) cpuTurn();   // the computer's turn the demo cut short goes on
+      }
+    }
+  });
+
   buildDice();
   paint();
-  showSheet(T('game.yacht.title'), T('yacht.intro'), T('shell.start'));
+  if (g.players[g.turn].ai) cpuTurn();
   // Never lose a game: the card, the dice and where the dice generator stood, so the next roll is the roll that was next.
   // Nothing is kept until the first roll.
   ZimiShell.persist({
-    save: function () { return g.rollsLeft < ROLLS || g.players.some(function (p) { return Object.keys(p.card).length; }) ? { g: Engine.snapshot(g) } : null; },
+    save: function () { return watch ? null : g.rollsLeft < ROLLS || g.players.some(function (p) { return Object.keys(p.card).length; }) ? { g: Engine.snapshot(g) } : null; },
     load: function (data) {
       var saved = data && data.g;
       if (!saved || !Array.isArray(saved.players) || !saved.players.length || !Array.isArray(saved.dice) || saved.dice.length !== DICE) return false;
       g = Engine.restore(saved);
+      if (timer) timer.cancel();
       seatPlayers(g.players.length);
-      Play.closeSheet(els.sheet); els.msg.textContent = ''; paint();
+      els.msg.textContent = ''; paint();
       if (g.over) finish(true); else if (g.players[g.turn].ai) cpuTurn();
       return true;
     }

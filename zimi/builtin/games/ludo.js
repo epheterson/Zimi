@@ -124,7 +124,7 @@
   var BK = root.BoardKit, UI = root.BoardUI, T = UI.t, $ = function (id) { return document.getElementById(id); };
   var SETTINGS_KEY = 'ludo.settings', STATS_KEY = 'ludo.stats', SVG_NS = 'http://www.w3.org/2000/svg';
   var COLORS = ['#c13d3b', '#3d9555', '#d9a42d', '#3066b6'], TINTS = ['#e9c0c0', '#c0dcc7', '#eedaa7', '#bbcce6'], COLOR_IDS = ['red', 'green', 'yellow', 'blue'];
-  var MAX_TRIES = 3;
+  var MAX_TRIES = 3, YARD_MARK = 1.5, START_MARK = 0.72;   // how wide a seat's symbol is drawn on its yard and on its start square, in board units
   var ROLL_FRAMES = 7, ROLL_FRAME_MS = 70, STEP_MS = 120, AUTO_MOVE_MS = 520, COMPUTER_ROLL_MS = 650, COMPUTER_MOVE_MS = 600, PASS_MS = 1100;
   var FINISH = [[6.6, 7.5], [7.5, 6.6], [8.4, 7.5], [7.5, 8.4]], FINISH_GAP = 0.56, FINISH_SCALE = 0.55;   // [x, y] where a colour's home tokens sit
 
@@ -132,10 +132,12 @@
   if ([2, 3, 4].indexOf(settings.count) < 0) settings.count = 4;
   if (!LEVELS[settings.level]) settings.level = 'medium';
   if (!Array.isArray(settings.humans)) settings.humans = [true, false, false, false];
+  if (root.ZimiShell) root.ZimiShell.presetLevel(settings, function () { BK.save(SETTINGS_KEY, settings); }, ['easy']);   // the kids room starts on Easy
   var stats = BK.load(STATS_KEY, {});
 
   var svg = $('ld-svg'), tokenLayer, state, phase = 'roll', die = 0, legal = [], over = false, anim = null, timer = 0, tokenEls = [], dieEl = $('ld-die');
   var reduced = BK.reducedMotion();
+  var watch = null, parkedHumans = null;   // Watch and learn: the demo's control, the seats the player had set
 
   function isHuman(seat) { return !!settings.humans[seat]; }
   function colorOf(seat) { return state.seats[seat]; }
@@ -159,11 +161,12 @@
       el('rect', { x: y[1], y: y[0], width: 6, height: 6, fill: COLORS[c], class: 'ld-yard' }, g);
       el('rect', { x: y[1] + 0.8, y: y[0] + 0.8, width: 4.4, height: 4.4, rx: 0.6, class: 'ld-yard-in' }, g);
       for (i = 0; i < 4; i++) el('circle', { cx: y[1] + 2 + (i % 2) * 2, cy: y[0] + 2 + Math.floor(i / 2) * 2, r: 0.62, fill: TINTS[c], class: 'ld-spot' }, g);
+      stamp(g, c, y[1] + 3, y[0] + 3, YARD_MARK);
     }
     RING.forEach(function (rc, a) {
       var startOf = START.indexOf(a);
       var sq = el('rect', { x: rc[1] + 0.04, y: rc[0] + 0.04, width: 0.92, height: 0.92, rx: 0.12, class: 'ld-cell' }, g);
-      if (startOf >= 0) sq.style.fill = COLORS[startOf];
+      if (startOf >= 0) { sq.style.fill = COLORS[startOf]; stamp(g, startOf, rc[1] + 0.5, rc[0] + 0.5, START_MARK); }
       if (startOf < 0 && STARS.indexOf(a) >= 0) el('text', { x: rc[1] + 0.5, y: rc[0] + 0.52, class: 'ld-star' }, g).textContent = '★';
     });
     HOME_CELLS.forEach(function (cells, color) {
@@ -175,6 +178,24 @@
       el('polygon', { points: s[0][0] + ',' + s[0][1] + ' ' + s[1][0] + ',' + s[1][1] + ' 7.5,7.5', fill: COLORS[color], class: 'ld-center' }, g);
     });
     tokenLayer = el('g', {}, svg);
+  }
+
+  // A token's body is its seat's own shape (circle, square, triangle, diamond: the first four of ZimiUtil.SYMBOLS), so whose it is never rests on colour.
+  var TOKEN_SHAPES = [
+    function (s) { return ['circle', { r: 0.5 * s }]; },
+    function (s) { return ['rect', { x: -0.44 * s, y: -0.44 * s, width: 0.88 * s, height: 0.88 * s, rx: 0.1 * s }]; },
+    function (s) { return ['polygon', { points: [0, -0.58 * s, 0.58 * s, 0.42 * s, -0.58 * s, 0.42 * s].join(' ') }]; },
+    function (s) { return ['polygon', { points: [0, -0.6 * s, 0.6 * s, 0, 0, 0.6 * s, -0.6 * s, 0].join(' ') }]; }
+  ];
+  function tokenBody(color, scale, parent) {
+    var shape = TOKEN_SHAPES[color](scale);
+    shape[1].fill = COLORS[color]; shape[1].class = 'ld-disc c' + color;
+    el(shape[0], shape[1], parent);
+  }
+  // The seat's symbol, white with a dark rim, stamped on its yard and start square at `size` board units across.
+  function stamp(parent, color, cx, cy, size) {
+    var k = size / 24, s = el('g', { class: 'ld-mark', transform: 'translate(' + cx + ',' + cy + ') scale(' + k + ') translate(-12,-12)' }, parent);
+    s.innerHTML = root.ZimiUtil.SYMBOLS[color];   // our own fixed drawings
   }
 
   // Where a token is drawn, as [x, y] in board units.
@@ -224,9 +245,8 @@
         // one of your own that this roll cannot move: the board shakes and says so
         g.addEventListener('click', function () { UI.refuse(line, svg, T('ludo.cantMove', { n: die })); });
       }
-      el('circle', { r: 0.5 * d.scale, fill: COLORS[color], class: 'ld-disc c' + color }, g);
-      el('circle', { r: 0.5 * d.scale * 0.62, class: 'ld-disc-in' }, g);
-      var tx = el('text', { class: 'ld-num c' + color, 'font-size': 0.6 * d.scale }, g);
+      tokenBody(color, d.scale, g);
+      var tx = el('text', { class: 'ld-num c' + color, 'font-size': 0.6 * d.scale, dy: color === 2 ? 0.12 * d.scale : 0 }, g);
       tx.textContent = tk.t + 1;
       if (mv) tokenEls.push(g);
     });
@@ -306,7 +326,12 @@
       if (waiting && die !== EXIT_ROLL) state.tries++;
       var note = about('ludo.cannot', seat, { n: die });
       say(again ? UI.noted(note, isHuman(seat) ? T('ludo.rollAgain') : T('ludo.rollsAgain', { name: seatName(seat) })) : note);   // "Roll again" is for the person whose turn it is
-      timer = setTimeout(function () { if (again) startTurn(); else { nextSeat(); startTurn(); } }, PASS_MS); return;
+      var carryOn = function () { if (again) startTurn(); else { nextSeat(); startTurn(); } }, wctl = watch;
+      if (wctl) {   // Watch and learn: a throw that moves nothing is explained too, so the demo's steps are all sentences
+        wctl.offer(T('explain.ludo.' + (waiting ? 'wait' : 'stuck'), { name: seatName(seat), n: die }), function () { if (watch === wctl && !over) carryOn(); });
+        return;
+      }
+      timer = setTimeout(carryOn, PASS_MS); return;
     }
     phase = 'move';
     var distinct = {};
@@ -319,7 +344,11 @@
     } else {
       render();
       say(T('ludo.cpuRolled', { name: seatName(seat), n: die }));
-      timer = setTimeout(function () { choose(chooseMove(state, seat, die, settings.level)); }, COMPUTER_MOVE_MS);
+      var mv = chooseMove(state, seat, die, settings.level), ctl = watch;
+      if (!ctl) { timer = setTimeout(function () { choose(mv); }, COMPUTER_MOVE_MS); return; }
+      // Watch and learn: say why first, then move when it is time.
+      var names = mv.captures.map(function (c) { return seatName(c.seat); });
+      ctl.offer(root.ZimiExplain.ludo(Engine, state, seat, mv, die, seatName(seat), names).text, function () { if (watch === ctl && !over) choose(mv); });
     }
   }
 
@@ -332,7 +361,10 @@
     var i = 0;
     function step() {
       if (i < steps.length && !reduced) { anim = { seat: seat, token: mv.token, p: steps[i++] }; render(); timer = setTimeout(step, STEP_MS); return; }
-      anim = null;
+      land();
+    }
+    function land() {
+      anim = null; landing = null;
       applyMove(state, seat, mv);
       last = { seat: seat, mv: mv };
       render();
@@ -341,7 +373,15 @@
       if (mv.captures.length) say(about('ludo.sent', seat, { list: list(mv.captures.map(function (c) { return seatName(c.seat); })) }));
       timer = setTimeout(function () { if (!extra) nextSeat(); startTurn(); }, mv.captures.length ? PASS_MS * 0.7 : 220);
     }
+    landing = land;
     step();
+  }
+  // A token still walking (Watch and learn stopped mid-move) stops where it is; the move's landing is handed back, not run.
+  var landing = null;
+  function cutMove() {
+    var rest = anim ? landing : null;
+    clearTimeout(timer); anim = null; landing = null;
+    return rest;
   }
   var last = null;
   function list(names) { return root.Intl && Intl.ListFormat ? new Intl.ListFormat(root.ZimiText && root.ZimiText.lang || undefined, { type: 'conjunction' }).format(names) : names.join(', '); }
@@ -412,14 +452,35 @@
   if (root.ZimiShell) root.ZimiShell.game({
     menu: menuOptions,
     stats: function () { var l = recordLine(); return l ? [l] : []; },
-    inProgress: function () { return !over && !!last; }
+    inProgress: function () { return !over && !!last; },
+    watch: {
+      script: 'explain-ludo.js', unit: 'move',
+      start: function (ctl) {
+        clearTimeout(timer);
+        parkedHumans = settings.humans; watch = ctl;
+        settings.humans = [false, false, false, false];
+        newGame(); ctl.say(T('explain.ludo.intro'));
+      },
+      // takeover: you play the colour to move; stop and new: your own seats come back on a fresh table
+      // Stop ends at once, even mid-move: the shell gives the player's game back right after, so nothing may be left to run later.
+      stop: function (kind) {
+        if (!watch) return;
+        var land = cutMove();
+        watch = null; settings.humans = parkedHumans; parkedHumans = null;
+        if (kind !== 'takeover') { newGame(); return; }
+        settings.humans = state.seats.map(function (c, sx) { return sx === state.turn; });
+        if (land) { land(); return; }   // the demo's move lands, and the turn goes on from there
+        if (phase === 'move') { forcedDie = die; if (die === EXIT_ROLL) state.sixes = Math.max(0, state.sixes - 1); }
+        phase = 'roll'; die = 0; paintDie(0); startTurn();
+      }
+    }
   });
 
   buildBoard(); paintDie(0);
   newGame();
   // Leaving and coming back: the table, the options in force, and a die thrown but not yet used (thrown again, the same).
   UI.persist({
-    save: function () { return last ? { cfg: { count: settings.count, level: settings.level, humans: settings.humans }, state: state, die: phase === 'roll' || (phase === 'busy' && !die) ? 0 : die, end: over ? lastEnd : null } : null; },
+    save: function () { return last && !watch ? { cfg: { count: settings.count, level: settings.level, humans: settings.humans }, state: state, die: phase === 'roll' || (phase === 'busy' && !die) ? 0 : die, end: over ? lastEnd : null } : null; },
     load: function (d) {
       clearTimeout(timer);
       settings.count = d.cfg.count; settings.level = d.cfg.level; settings.humans = d.cfg.humans;
