@@ -13,11 +13,10 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_pc_ends_browser import PHONE, base, browser  # noqa: E402,F401
+from tests.kit_games_pc_ends_browser import PHONE, base, browser  # noqa: E402,F401
 from games_wait import shell_ready  # noqa: E402
 
 SHEET = ".ar-sheet:not([hidden])"
-KEY_X = {"1": 77, "2": 129, "3": 181}
 
 
 def canvas_box(pg):
@@ -26,14 +25,23 @@ def canvas_box(pg):
     )
 
 
-def fill(pg, cells, keys_y, cols, rows):
-    """cells: digits row-major ('.' for a given), typed by touching the square and then the keypad."""
+def key_centre(pg, digit):
+    return pg.evaluate(
+        "(d) => { const b = [...document.querySelectorAll('.zf-pad button')].find(b => b.textContent.trim() === d).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }",
+        digit,
+    )
+
+
+def fill(pg, cells, at):
+    """cells: digits row-major ('.' for a given), typed by touching the square and then the keypad. `at`: where the three
+    columns (and rows) of squares are, as fractions of the board: the page centres the board, so nothing is a fixed pixel."""
+    x, y, w, h = canvas_box(pg)
     for i, d in enumerate(cells):
         if d == ".":
             continue
-        pg.touchscreen.tap(cols[i % 3], rows[i // 3])
+        pg.touchscreen.tap(x + w * at[i % 3], y + h * at[i // 3])
         pg.wait_for_timeout(200)
-        pg.touchscreen.tap(KEY_X[d], keys_y)
+        pg.touchscreen.tap(*key_centre(pg, d))
         pg.wait_for_timeout(200)
 
 
@@ -44,13 +52,15 @@ def tap_in(pg, fx, fy, times):
         pg.wait_for_timeout(350)
 
 
+TOWERS_AT = (0.31, 0.5, 0.69)  # the grid sits inside a border of clue numbers
+UNEQUAL_AT = (0.2, 0.5, 0.8)
 CASES = [
     # name, id, how to play it
     ("net", "2x2:2c16", lambda pg: tap_in(pg, 0.27, 0.27, 3)),
     ("twiddle", "2x2n2:3,1,4,2", lambda pg: tap_in(pg, 0.5, 0.5, 1)),
     ("mines", "4x4n3#5", None),
-    ("towers", "3#1", lambda pg: fill(pg, "231123312", 546, (132, 195, 258), (267, 330, 393))),
-    ("unequal", "3#1", lambda pg: fill(pg, ".31123312", 510, (96, 195, 294), (195, 294, 393))),
+    ("towers", "3#1", lambda pg: fill(pg, "231123312", TOWERS_AT)),
+    ("unequal", "3#1", lambda pg: fill(pg, ".31123312", UNEQUAL_AT)),
 ]
 
 

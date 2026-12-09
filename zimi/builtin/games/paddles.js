@@ -121,7 +121,33 @@
   function controls() {
     var bottom = { dir: (keys.br ? 1 : 0) - (keys.bl ? 1 : 0) }, top = { dir: (keys.tr ? 1 : 0) - (keys.tl ? 1 : 0) };
     Object.keys(pointers).forEach(function (id) { var p = pointers[id]; if (p.zone === 'top') top = { target: p.x }; else bottom = { target: p.x }; });
+    if (Play.demo && demoX !== null) bottom = { target: demoX };
     return { bottom: bottom, top: top };
+  }
+
+  // ── Watch and learn: the autopilot plays the bottom paddle against the computer ──
+  // It goes to where the ball will come down (the side walls folded in) and meets it off centre, to send it to the side the
+  // computer's paddle is not on: the bounce angle follows where on the paddle the ball lands.
+  var demoX = null, DEMO_OFFSET = 0.8;
+  function landingX(b) {
+    var run = (BOTTOM_Y - PAD_H / 2 - BALL_R - b.y) / b.vy, span = W - 2 * BALL_R, m = (((b.x + b.vx * run - BALL_R) % (2 * span)) + 2 * span) % (2 * span);
+    return BALL_R + (m > span ? 2 * span - m : m);
+  }
+  function demoThink() {
+    if (mode !== 'playing') return null;
+    var line = T('paddles.scoreLine', { a: st.score.bottom, b: st.score.top });
+    if (st.status !== 'playing') { demoX = W / 2; return { key: 'serve' + line, text: T('paddles.watch.serve', { score: line }) }; }
+    if (st.ball.vy <= 0) { demoX = W / 2; return { key: 'back', text: T('paddles.watch.back') }; }
+    var away = st.top.x < W / 2 ? 1 : -1;
+    demoX = landingX(st.ball) - away * DEMO_OFFSET * PAD_W / 2;
+    return { key: 'defend' + (away > 0 ? 'R' : 'L'), text: T(away > 0 ? 'paddles.watch.right' : 'paddles.watch.left') };
+  }
+  var demoHeld = false;
+  function freezeRun(on) {
+    if (on) { if (mode === 'playing' && !demoHeld) { demoHeld = true; loop.stop(); } } else if (demoHeld) { demoHeld = false; if (mode === 'playing') loop.start(); }
+  }
+  function leaveDemo() {
+    demoHeld = false; demoX = null; loop.stop(); mode = 'ready'; st = createState(settings.mode, settings.level); els.pause.disabled = true; Play.pauseLabel(els.pause, false); status.say(''); hud(); draw(); arm();
   }
 
   var loop = Play.loop(function (dt) {
@@ -166,7 +192,7 @@
   }
   function begin() {
     if (armed) armed.cancel(); armed = null;
-    st = createState(settings.mode, settings.level); runId = Play.runId(); mode = 'playing'; status.say(''); releaseAll(); flashed.top = flashed.bottom = scored.top = scored.bottom = -9;
+    st = createState(Play.demo ? 'cpu' : settings.mode, settings.level); runId = Play.runId(); mode = 'playing'; status.say(''); releaseAll(); flashed.top = flashed.bottom = scored.top = scored.bottom = -9;
     els.cv.style.visibility = ''; Play.pauseLabel(els.pause, false); els.pause.disabled = false; hud(); draw(); loop.start();
   }
   function pause() { if (mode !== 'playing') return; mode = 'paused'; loop.stop(); releaseAll(); Play.pauseLabel(els.pause, true); status.say(T('play.paused')); }
@@ -174,6 +200,7 @@
   function toggle() { if (mode === 'playing') pause(); else resume(); }
   function finish() {
     mode = 'over'; loop.stop(); els.pause.disabled = true; Play.pauseLabel(els.pause, false); releaseAll(); hud(); draw();
+    if (Play.demo) return;   // a demo ends in its own sentence: no record, no end sheet
     if (st.mode !== 'two') { stats.played++; if (st.winner === 'bottom') stats.won++; Play.save(STATS_KEY, stats); }
     showEnd();
   }
@@ -188,6 +215,10 @@
   els.cv.addEventListener('pointerdown', function () { if (mode === 'paused') resume(); });
   Play.onHidden(pause);
   ZimiShell.game({
+    watch: Play.autopilot({
+      begin: begin, freeze: freezeRun, think: demoThink, idle: leaveDemo, revive: function () { if (mode === 'paused') resume(); },
+      over: function () { return mode === 'over' ? T(st.winner === 'bottom' ? 'paddles.watch.won' : 'paddles.watch.lost', { score: T('paddles.scoreLine', { a: Math.max(st.score.top, st.score.bottom), b: Math.min(st.score.top, st.score.bottom) }) }) : ''; }
+    }),
     inProgress: function () { return mode === 'playing' || mode === 'paused'; },
     stats: function () { return stats.played ? [[T('paddles.vsComputer'), T('paddles.record', { won: stats.won, played: stats.played })]] : []; },
     menu: function () { return { options: options() }; }

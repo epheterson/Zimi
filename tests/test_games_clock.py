@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import frames, game_ready, savable  # noqa: E402
-from test_games_persist_browser import VIEW, browser, served, tap  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served, tap  # noqa: E402,F401
 
 START_AT_MS = 1_700_000_000_000
 HIDE = "(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); })()"

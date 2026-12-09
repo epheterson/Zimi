@@ -12,7 +12,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import frames, game_ready  # noqa: E402
-from test_games_persist_browser import browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import browser, served  # noqa: E402,F401
 
 LANDSCAPE = {"width": 844, "height": 390}
 
@@ -49,7 +49,12 @@ def test_bridge_bid_grid_stays_inside_the_table(browser, served):
 
 
 def test_gin_piles_are_not_under_the_tray(browser, served):
-    ctx, page = open_game(browser, served, "gin")
+    # (the dealer is drawn at random: when Zimi deals, it may take the first upcard and the opening offer is not the player's, so there is no tray yet; deal again)
+    for _ in range(20):
+        ctx, page = open_game(browser, served, "gin")
+        if page.query_selector(".ct-panel:not([hidden]) .ct-choice"):
+            break
+        ctx.close()
     page.wait_for_selector(".ct-panel:not([hidden]) .ct-choice", timeout=30000)
     frames(page, 3)
     panel = rects(page, ".ct-panel:not([hidden])")[0]

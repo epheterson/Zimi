@@ -161,14 +161,15 @@
     els.undo.disabled = !g.undo;
   }
   function persist() {
-    if (g.score > best.score) { best.score = g.score; Play.save(BEST_KEY, best); }
+    Play.keepBest(BEST_KEY, best, 'score', g.score);
     // the board itself is kept by the shell (ZimiShell.persist, below)
   }
 
   // The merged and new tiles of the last move arrive when its slide ends; whatever changes the board first lets them arrive now.
   var pending = null;
   function flush() { if (pending) { clearTimeout(pending.t); var p = pending; pending = null; p.fn(); } }
-  function act(dir) {
+  function act(dir, own) {
+    if (watch && own !== watch) return;   // a demo is not played over
     if (document.querySelector('.ar-sheet:not([hidden])')) return;
     flush();
     var res = move(g, dir), instant = Play.reducedMotion();
@@ -184,6 +185,7 @@
     hud(); persist();
     if (res.gain) scored(res);
     note.say('');
+    if (watch) return;   // a demo ends in its own sentence, not the sheet
     if (g.won && !asked) { asked = true; note.say(T('t2048.reached')); endSheet('win'); }
     else if (g.over) { note.say(g.won ? '' : T('t2048.over')); endSheet(g.won ? 'win' : 'lose'); }
   }
@@ -207,6 +209,44 @@
     stats: function () { return [[T('play.best'), Play.num(best.score)]]; }
   });
 
+  // Watch and learn: each swipe is the one whose result looks best a move ahead (points, empty squares, the biggest tile
+  // kept in a corner), and the sentence says which of those won it. Our own code, GPL-3.0.
+  var watch = null, DIRS = ['down', 'left', 'right', 'up'], DIR_BONUS = { down: 3, left: 2, right: 1, up: 0 };
+  var EMPTY_WEIGHT = 12, CORNER_BONUS = 40;
+  function inCorner(vals) {
+    var top = Math.max.apply(null, vals), last = SIZE - 1;
+    return [0, last, last * SIZE, last * SIZE + last].some(function (i) { return vals[i] === top; });
+  }
+  function bestSwipe(game) {
+    var options = [];
+    DIRS.forEach(function (dir) {
+      var sim = fromValues(values(game), game.score), res = move(sim, dir);
+      if (!res.moved) return;
+      var after = values(sim).slice(), empty = after.filter(function (v) { return !v; }).length;
+      if (res.spawned) after[res.spawned.at] = 0;   // the new tile is chance: judge the slide alone
+      options.push({ dir: dir, res: res, empty: empty, score: res.gain + EMPTY_WEIGHT * empty + (inCorner(after) ? CORNER_BONUS : 0) + DIR_BONUS[dir] });
+    });
+    options.sort(function (a, b) { return b.score - a.score; });
+    var pick = options[0];
+    if (!pick) return null;
+    var dir = T('t2048.watch.dir.' + pick.dir), merges = pick.res.merges, top = merges.reduce(function (a, m) { return m.value > a ? m.value : a; }, 0);
+    var key = options.length === 1 ? 'only' : merges.length > 1 ? 'merges' : merges.length ? 'merge' : 'room';
+    return { dir: pick.dir, text: T('t2048.watch.' + key, { dir: dir, value: Play.num(top), half: Play.num(top / 2), n: merges.length, gain: Play.num(pick.res.gain), empty: pick.empty }) };
+  }
+  function watchStep(mine) {
+    if (watch !== mine) return;
+    var plan = bestSwipe(g);
+    if (!plan) { mine.finish(T('t2048.watch.over', { score: Play.num(g.score) })); return; }
+    mine.offer(plan.text, function () { if (watch === mine) { act(plan.dir, mine); watchStep(mine); } });
+  }
+  ZimiShell.game({
+    watch: {
+      script: null, unit: 'move',
+      start: function (ctl) { flush(); watch = ctl; g = createGame(); asked = true; rebuild(); hud(); note.say(''); ctl.say(T('t2048.watch.intro')); watchStep(ctl); },
+      stop: function (kind) { watch = null; if (kind === 'stop') fresh(); else if (kind === 'takeover') { asked = g.won; if (g.over) endSheet(g.won ? 'win' : 'lose'); } }
+    }
+  });
+
   var KEYS = root.ZimiUtil.DIR_KEYS;
   document.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.ar-sheet:not([hidden])')) return;
@@ -224,18 +264,30 @@
     }
   });
 
-  var saved = ZimiShell.saved();
-  g = saved && Array.isArray(saved.v) && saved.v.length === SIZE * SIZE && saved.v.every(function (v) { return v === 0 || (v >= 2 && (v & (v - 1)) === 0); }) ? fromValues(saved.v, saved.score) : createGame();
+  // A kept game, or null when what was kept does not fit. Undo survives leaving: the kept snapshot (cells, score, goal flag) comes back with it.
+  function fromSave(s) {
+    if (!(s && Array.isArray(s.v) && s.v.length === SIZE * SIZE && s.v.every(function (v) { return v === 0 || (v >= 2 && (v & (v - 1)) === 0); }))) return null;
+    var kept = fromValues(s.v, s.score);
+    if (s.undo && Array.isArray(s.undo.cells) && s.undo.cells.length === SIZE * SIZE && s.undo.cells.every(function (t) { return t === null || (t && t.v >= 2 && (t.v & (t.v - 1)) === 0); })) {
+      kept.undo = { cells: s.undo.cells, score: s.undo.score || 0, won: !!s.undo.won, nextId: s.undo.nextId || 1 };
+      kept.nextId = Math.max(kept.nextId, kept.undo.nextId + SIZE * SIZE);
+    }
+    return kept;
+  }
+  g = fromSave(ZimiShell.saved()) || createGame();
   asked = g.won; // already past the goal when restored
   window.addEventListener('resize', layout);
   makeSlots(); layout(); rebuild(); hud(); note.say(startLine());
   if (g.over) endSheet(g.won ? 'win' : 'lose');
-  ZimiShell.persist({ save: function () { return { v: values(g), score: g.score, undo: g.undo }; } });
-  // Undo survives leaving: the kept snapshot (cells, score, goal flag) goes back on the board.
-  if (saved && saved.undo && Array.isArray(saved.undo.cells) && saved.undo.cells.length === SIZE * SIZE && saved.undo.cells.every(function (t) { return t === null || (t && t.v >= 2 && (t.v & (t.v - 1)) === 0); })) {
-    g.undo = { cells: saved.undo.cells, score: saved.undo.score || 0, won: !!saved.undo.won, nextId: saved.undo.nextId || 1 };
-    g.nextId = Math.max(g.nextId, g.undo.nextId + SIZE * SIZE); hud();
-  }
+  ZimiShell.persist({
+    save: function () { return { v: values(g), score: g.score, undo: g.undo }; },
+    restore: function (s) {   // the player's game back after a demo
+      var kept = fromSave(s);
+      if (!kept) return false;
+      flush(); g = kept; asked = g.won; rebuild(); hud(); note.say('');
+      return true;
+    }
+  });
   // A read-only window onto the live game, for the browser tests.
   root.__t2048 = { get g() { return g; } };
 })(this);

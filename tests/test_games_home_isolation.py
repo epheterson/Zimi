@@ -5,6 +5,8 @@
 Run: ZIMI_TORRENT=0 ZIMI_OFFLINE=1 pytest tests/test_games_home_isolation.py -v
 """
 
+from tests.kit_games_home_isolation import HERE, browser, zimi  # noqa: E402,F401
+
 import os
 import socket
 import subprocess
@@ -15,37 +17,12 @@ import pytest
 pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 from games_wait import wait_for_server  # noqa: E402
 
 
-@pytest.fixture(scope="module")
-def zimi(tmp_path_factory):
-    base = tmp_path_factory.mktemp("home")
-    (base / "zims").mkdir()
-    (base / "data").mkdir()
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    env = dict(os.environ, ZIMI_TORRENT="0", ZIMI_OFFLINE="1", ZIMI_RATE_LIMIT="1000000", ZIM_DIR=str(base / "zims"), ZIMI_DATA_DIR=str(base / "data"))
-    env.pop("ZIMI_BUILTIN_ZIMS", None)
-    proc = subprocess.Popen([sys.executable, "-m", "zimi", "serve", "--port", str(port)], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        if not wait_for_server(port):
-            pytest.skip("zimi did not start")
-        yield "http://127.0.0.1:%d/" % port
-    finally:
-        proc.terminate()
 
 
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as p:
-        b = p.chromium.launch()
-        yield b
-        b.close()
 
 
 MESSAGES = [

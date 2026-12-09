@@ -3,7 +3,7 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --gm-wood: #9a7a46; --gm-line: #2c2010; --gm-star: #2c2010; } }
 :root[data-theme="dark"] { --gm-wood: #9a7a46; --gm-line: #2c2010; --gm-star: #2c2010; }
 /* Red (games.css): this file's colours as red-on-black, by luminance. */
-:root.gs.night-red { --gm-wood: #7e1008; --gm-line: #220402; --gm-star: #220402; }
+:root.gs.night-red { --red-board: none; --gm-wood: #7e1008; --gm-line: #220402; --gm-star: #220402; }
 
 .gm-board { --bs: min(100vw - 16px, 100svh - 230px, 580px); }
 .gm-wood { fill: var(--gm-wood); }

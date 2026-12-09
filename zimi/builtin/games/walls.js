@@ -140,7 +140,8 @@
     paint();
     brain.ask(request({ level: G.settings.level }), function (r) {
       if (!G.done(token)) return;
-      play(r && legal.indexOf(r.move) >= 0 ? r.move : legal[0]);
+      var m = r && legal.indexOf(r.move) >= 0 ? r.move : legal[0];
+      G.computerMove(function () { return root.ZimiExplain.walls(E, pos, m, sideName(turnIdx())).text; }, function () { play(m); });
     });
   }
   function hint() {
@@ -223,6 +224,11 @@
     root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && played.length > 0; } });
   }
   buildBoard();
+  G.registerWatch({
+    script: 'explain-walls.js', unit: 'move', level: 'medium', intro: 'walls.watch.intro',
+    whoseTurn: function () { return turnIdx(); },
+    resume: function () { afterMove(); }
+  });
   G.newGame();
   G.persist({
     save: function () { return played.length ? { played: played.slice() } : null; },

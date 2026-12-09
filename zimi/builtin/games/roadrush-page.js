@@ -140,7 +140,9 @@
   }
 
   // ── the run ──────────────────────────────────────────────────────────────
+  var demoIn = null;   // what a Watch and learn demo steers, accelerates and brakes (null outside a demo)
   function inputNow() {
+    if (Play.demo && demoIn) return demoIn;
     var left = held.ArrowLeft || held.a || touchSteer.l, right = held.ArrowRight || held.d || touchSteer.r;
     // Both halves held at once is the brake: the one touch gesture that needs no button.
     var both = touchSteer.l && touchSteer.r;
@@ -167,9 +169,9 @@
   function bgScroll(k, dt) { bg[0] += k * HILL_RATE[0] * dt * 60; bg[1] += k * HILL_RATE[1] * dt * 60; }
 
   function onEvent(e) {
-    if (e.type === 'checkpoint') say(T('roadrush.checkpoint', { n: e.bonus }));
-    else if (e.type === 'finish') say(T('roadrush.stageDone', { stage: stageName(e.stage), next: stageName(e.next) }));
-    else if (e.type === 'crash' || e.type === 'cone') { if (e.type === 'crash') say(T('roadrush.crash')); crashFlash = 1; }
+    if (e.type === 'checkpoint') { say(T('roadrush.checkpoint', { n: e.bonus })); demoNotes.push({ key: 'checkpoint', args: { n: e.bonus } }); }
+    else if (e.type === 'finish') { say(T('roadrush.stageDone', { stage: stageName(e.stage), next: stageName(e.next) })); demoNotes.push({ key: 'stage', args: {} }); }
+    else if (e.type === 'crash' || e.type === 'cone') { if (e.type === 'crash') say(T('roadrush.crash')); crashFlash = 1; demoNotes.push({ key: e.type, args: {} }); }
     else if (e.type === 'over') { say(T('roadrush.timeUp'), 34); finish(); }
   }
 
@@ -197,6 +199,7 @@
 
   function finish() {
     mode = 'over'; loop.stop(); els.pause.disabled = true; Play.pauseLabel(els.pause, false); releaseAll(); render();
+    if (Play.demo) return;   // a demo ends in its own sentence: no best, no end sheet
     var sc = E.totalScore(game);
     if (sc > prefs.best) { prefs.best = sc; savePrefs(); }
     showEnd();
@@ -206,7 +209,64 @@
     setTimeout(function () { if (mode === 'over') arm(); }, READY_ARM_MS);
   }
   els.newBtn.addEventListener('click', begin);
+
+  // ── Watch and learn: the autopilot ──
+  // It reads the road ahead the way a driver does: the three lanes are scored by how far each stays clear of traffic and cones,
+  // the car steers to the best one (leaning against the push of a bend), and the speed follows the sharpest bend in sight.
+  var DEMO_LOOK = 26, DEMO_CURVE_LOOK = 16, DEMO_BEND_PCT = 2.4, DEMO_MIN_PCT = 0.35, DEMO_FOLLOW_SEGS = 9, DEMO_LANE_PULL = 3, DEMO_BEND_STEER = 2;
+  var demoNotes = [], demoPrefs = null, demoHeld = false, demoSeq = 0;
+  function laneCentres() { var out = [], l; for (l = -1; l <= 1; l++) out.push(l * 2 / LANES); return out; }
+  // How many segments ahead x stays clear, and of what it meets first: { d, what }.
+  function clearAhead(x) {
+    var p = game.player, base = E.findSegment(game.road, p.pos + PLAYER_Z).index, n = game.road.segments.length, i, j, sg, o;
+    for (i = 2; i < DEMO_LOOK; i++) {
+      sg = game.road.segments[(base + i) % n];
+      for (j = 0; j < sg.cars.length; j++) { o = sg.cars[j]; if (o.speed < p.speed + MAX_SPEED * 0.05 && E.overlap(x, E.PLAYER_W, o.offset, o.w, 1.2)) return { d: i, what: 'car' }; }
+      for (j = 0; j < sg.sprites.length; j++) { o = sg.sprites[j]; if (o.solid && !o.hit && E.overlap(x, E.PLAYER_W, o.offset, o.w, 1.2)) return { d: i, what: 'cone' }; }
+    }
+    return { d: DEMO_LOOK, what: '' };
+  }
+  function sharpestBend() {
+    var base = E.findSegment(game.road, game.player.pos + PLAYER_Z).index, n = game.road.segments.length, m = 1, i;
+    for (i = 0; i < DEMO_CURVE_LOOK; i++) m = Math.max(m, Math.abs(game.road.segments[(base + i) % n].curve));
+    return m;
+  }
+  function demoThink() {
+    if (mode !== 'ready' && mode !== 'playing') return null;
+    if (mode === 'ready') { demoIn = { steer: 0, gas: 0, brake: 0 }; return { key: 'grid', text: T('roadrush.watch.grid') }; }
+    var p = game.player, seg = E.findSegment(game.road, p.pos + PLAYER_Z), pct = p.speed / MAX_SPEED, lanes = laneCentres(), cur = lanes[0], here, best, bend, allowed, gas = 1, brake = 0, key, note = demoNotes.shift();
+    lanes.forEach(function (x) { if (Math.abs(x - p.x) < Math.abs(cur - p.x)) cur = x; });
+    here = clearAhead(cur); best = { x: cur, c: here };
+    if (here.d < DEMO_LOOK) lanes.forEach(function (x) { var c = clearAhead(x); if (c.d > best.c.d) best = { x: x, c: c }; });
+    bend = sharpestBend(); allowed = Math.max(DEMO_MIN_PCT, Math.min(1, DEMO_BEND_PCT / bend));
+    if (pct > allowed * 1.02) { gas = 0; brake = Math.min(1, Math.max(0.3, (pct - allowed) * 4)); }
+    if (best.c.what === 'car' && best.c.d < DEMO_FOLLOW_SEGS) { gas = 0; brake = 1; }
+    demoIn = { steer: Math.max(-1, Math.min(1, pct * seg.curve * E.CENTRIFUGAL + (best.x - p.x) * DEMO_LANE_PULL)), gas: gas, brake: brake };
+    if (note) return { key: note.key + (demoSeq++), text: T('roadrush.watch.' + note.key, note.args), now: true };
+    if (best.c.what === 'car' && best.c.d < DEMO_FOLLOW_SEGS) key = 'follow';
+    else if (best.x !== cur) key = here.what === 'cone' ? 'coneLane' : 'lane';
+    else if (brake) key = 'bendBrake';
+    else if (Math.abs(seg.curve) >= DEMO_BEND_STEER) key = 'bend';
+    else key = 'straight';
+    return { key: key, text: T('roadrush.watch.' + key), now: key === 'follow' || key === 'lane' || key === 'coneLane' };
+  }
+  function freezeRun(on) {
+    if (on) { if ((mode === 'playing' || mode === 'ready') && !demoHeld) { demoHeld = true; loop.stop(); } } else if (demoHeld) { demoHeld = false; if (mode === 'playing' || mode === 'ready') loop.start(); }
+  }
+  function beginDemo() {
+    demoPrefs = { stage: prefs.stage }; prefs.stage = 0; demoNotes = []; demoIn = null; demoSeq = 0;
+    begin();
+  }
+  function leaveDemo() {
+    demoHeld = false; demoIn = null; loop.stop(); releaseAll();
+    if (demoPrefs) { prefs.stage = demoPrefs.stage; demoPrefs = null; }
+    mode = 'setup'; els.pause.disabled = true; Play.pauseLabel(els.pause, false); status.say('');
+    game = E.newGame(PREVIEW_SEED, prefs.stage); layout(); arm();
+  }
+  function demoEnd() { return mode === 'over' ? T('roadrush.watch.over', { score: Play.num(E.totalScore(game)) }) : ''; }
+
   ZimiShell.game({
+    watch: Play.autopilot({ begin: beginDemo, freeze: freezeRun, think: demoThink, idle: leaveDemo, revive: function () { if (mode === 'paused') resume(); }, over: demoEnd }),
     inProgress: function () { return mode === 'playing' || mode === 'ready' || mode === 'paused'; },
     stats: function () { return prefs.best ? [[T('roadrush.bestStat'), Play.num(prefs.best)]] : []; },
     // Where the run starts and whether the car accelerates by itself are choices about the run, so they sit in the New game pane.

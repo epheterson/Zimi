@@ -13,6 +13,8 @@
 Run: ZIMI_TORRENT=0 ZIMI_OFFLINE=1 pytest tests/test_games_final_fixes.py -v
 """
 
+from tests.kit_games_final_fixes import HERE, PHONE, ROOT, WAIT, _frame, _open, _shelf, browser, chromium, playwright_driver, zimi  # noqa: E402,F401
+
 import json
 import os
 import socket
@@ -26,22 +28,19 @@ import pytest
 pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, ROOT)
 from games_wait import wait_for_server, frames  # noqa: E402
 from zimi.libzimcompat import result_paths
 from browser_slots import WEBGL_ARGS
+from tests.phonekit import phone_args  # noqa: E402
 
 GAMES = os.path.join(ROOT, "zimi", "builtin", "games")
-PHONE = {"width": 390, "height": 844}
 DESKTOP = {"width": 1280, "height": 860}
 START_WAIT_MS = 6500   # the shell's start grace (2.5 s after load, twice) with room
 BATCH = 6
 SLICES = 4   # the page list is dealt into this many tests (it was one test, the longest in the suite)
 XDIST_SPLIT = SLICES   # ...which --dist loadgroup runs on different workers (tests/conftest.py)
-WAIT = 60000
 
 
 def _rows():
@@ -49,84 +48,18 @@ def _rows():
         return json.load(f)
 
 
-@pytest.fixture(scope="module")
-def zimi(tmp_path_factory):
-    import games_library_fixture as fx
-
-    base = tmp_path_factory.mktemp("final")
-    lib, data = base / "lib", base / "data"
-    for d in (lib, data):
-        d.mkdir()
-    zim = fx.games_zim(lib)
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    env = dict(os.environ, ZIMI_TORRENT="0", ZIMI_OFFLINE="1", ZIMI_BUILTIN_ZIMS="0", ZIMI_APPS="1",
-               ZIMI_MANAGE_OPEN="1", ZIM_DIR=str(lib), ZIMI_DATA_DIR=str(data))
-    proc = subprocess.Popen([sys.executable, "-m", "zimi", "serve", "--port", str(port)], cwd=ROOT, env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        if not wait_for_server(port):
-            pytest.skip("the games library did not start")
-        yield {"url": "http://127.0.0.1:%d" % port, "zim": str(zim)}
-    finally:
-        proc.terminate()
 
 
-@pytest.fixture(scope="module")
-def playwright_driver():
-    """One Playwright driver for the module: a second sync_playwright() started while the first is still open (the WebKit and the
-    Chromium fixtures each held one) fails with "Sync API inside the asyncio loop"."""
-    with sync_playwright() as p:
-        yield p
 
 
-@pytest.fixture(scope="module")
-def browser(playwright_driver):
-    try:
-        b = playwright_driver.webkit.launch()
-    except Exception as e:
-        pytest.skip("WebKit is not installed: %s" % e)
-    yield b
-    b.close()
 
 
-@pytest.fixture(scope="module")
-def chromium(playwright_driver):
-    """The Sky Detective checks need no WebKit quirk, so they run wherever Chromium does (CI has no WebKit)."""
-    try:
-        b = playwright_driver.chromium.launch(args=WEBGL_ARGS)
-    except Exception as e:
-        pytest.skip("Chromium is not installed: %s" % e)
-    yield b
-    b.close()
 
 
-def _open(browser, zimi, path, viewport=PHONE, scheme="dark", touch=True):
-    ctx = browser.new_context(viewport=viewport, has_touch=touch, is_mobile=touch, color_scheme=scheme)
-    page = ctx.new_page()
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.goto(zimi["url"] + "/?a=" + urllib.parse.quote("zimi_games/" + path, safe=""))
-    page.locator("#reader.open").wait_for(timeout=WAIT)
-    return ctx, page, errors
 
 
-def _frame(page):
-    page.wait_for_function("() => { const f = document.getElementById('reader-frame'); return !!f && /\\/w\\/zimi_games\\//.test(f.contentWindow.location.pathname); }", timeout=WAIT)
-    return next(f for f in page.frames if "/w/zimi_games/" in f.url)
 
 
-def _shelf(browser, zimi, viewport=PHONE, view="lobby", touch=True):
-    ctx = browser.new_context(viewport=viewport, has_touch=touch, is_mobile=touch, color_scheme="dark")
-    ctx.add_init_script("try { localStorage.setItem('zimi.games.view', %s); } catch (e) {}" % json.dumps(view))
-    page = ctx.new_page()
-    page.goto(zimi["url"] + "/?a=" + urllib.parse.quote("zimi_games/index.html", safe=""))
-    page.locator("#reader.open").wait_for(timeout=WAIT)
-    f = _frame(page)
-    f.wait_for_selector(".sh-nav .sh-chip", state="attached", timeout=WAIT)
-    f.wait_for_function("() => document.querySelector('.sh-main') && !document.querySelector('.sh-wait')", timeout=WAIT)
-    return ctx, page, f
 
 
 # ── every page starts ────────────────────────────────────────────────────────
@@ -137,7 +70,7 @@ def test_every_page_of_games_json_starts_inside_zimi(browser, zimi, part):
     paths = sorted({r["path"] for r in _rows()})
     assert len(paths) > 100 and any(p.startswith("puzzles/") for p in paths)
     paths = paths[part::SLICES]   # every page is in exactly one slice; the slices run on different workers
-    ctx = browser.new_context(viewport=PHONE, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(PHONE))
     # Each open page holds a change stream (/events) for as long as it lives: a browser keeps six connections to one host, and
     # a batch of pages each holding one starves the pages' own requests. The games do not use it.
     ctx.route("**/events*", lambda route: route.abort())
@@ -197,7 +130,6 @@ def test_random_inside_the_games_is_only_ever_a_game(zimi):
             assert card["path"] != "chess.html"
         seen.add(card["path"])
     assert len(seen) > 30
-    assert "pet.html" not in playable
 
 
 def test_the_games_zim_keeps_notices_out_of_its_articles_but_serves_the_licence(zimi):
@@ -276,7 +208,7 @@ def test_the_pet_is_nowhere_on_the_shelf_or_home(browser, zimi):
     assert not [r for r in _rows() if "pet" in r["path"]]
     index = open(os.path.join(GAMES, "index.html"), encoding="utf-8").read()
     assert "pet.html" not in index
-    ctx = browser.new_context(viewport=PHONE, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(PHONE))
     page = ctx.new_page()
     page.goto(zimi["url"] + "/")
     page.evaluate("""() => localStorage.setItem('zimi.games.pet', JSON.stringify({ v: 1, active: 0, pets: [{ name: 'Pip' }] }))""")

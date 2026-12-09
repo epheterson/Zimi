@@ -125,6 +125,7 @@
     history.push(st); hintIdx = -1;
     var took = ns.taken ? ns.taken.length : 0, passed = ns.passes > 0;
     st = ns;
+    if (took) G.cue('capture');
     var note = passed ? T('go.passed', { name: who }) : took ? T('go.took', { name: who, n: took }) : '';
     if (st.passes >= 2) { paint(); enterMark(); return; }
     paint();
@@ -139,10 +140,7 @@
       if (!G.done(token)) return;
       var mv = r && typeof r.move === 'number' ? r.move : -1, ns = Engine.move(st, mv);
       if (!ns) { mv = -1; ns = Engine.move(st, -1); }
-      var ctl = G.watching;
-      if (!ctl) { commit(ns, T('board.zimi')); return; }
-      var why = root.ZimiExplain.go(Engine, st, mv, r || {});
-      ctl.offer(why.text, function () { if (G.watching === ctl && !G.over) commit(Engine.move(st, mv), T('board.zimi')); });
+      G.computerMove(function () { return root.ZimiExplain.go(Engine, st, mv, r || {}).text; }, function () { commit(ns, T('board.zimi')); });
     });
   }
   // The move timer ran out: a quick computer choice is played for the person.
@@ -179,10 +177,9 @@
       if (!G.done(token)) return;
       if (r && r.dead) dead = r.dead;
       paint(); G.say(turnText());
-      var ctl = G.watching;
-      if (ctl) {
+      if (G.watching) {
         var sc = liveScore();
-        ctl.offer(T('go.watch.markIntro', { black: fmt(sc.black), white: fmt(sc.white), komi: Engine.KOMI }), function () { if (G.watching === ctl) accept(); });
+        G.watching.offer(T('go.watch.markIntro', { black: fmt(sc.black), white: fmt(sc.white), komi: Engine.KOMI }), accept);
       }
     });
   }
