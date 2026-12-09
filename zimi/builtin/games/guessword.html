@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Guess the Word - ZimiGames</title>
+<link rel="stylesheet" href="games.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="kidkit.css">
+<link rel="stylesheet" href="guessword.css">
+<!-- zimi-shell --><script src="shell.js"></script><!-- /zimi-shell -->
+</head>
+<body>
+<header class="ar-bar">
+  <a class="ar-back" href="index.html" aria-label="Back to ZimiGames">&lsaquo;</a>
+  <h1>Guess the Word</h1>
+  <button class="ar-btn" id="gw-new" type="button" hidden data-t="shell.menu.new">New game</button>
+</header>
+
+<main class="pl-main">
+  <div class="pl-hud">
+    <div class="pl-stat"><small data-t="guessword.fuel">Fuel</small><b class="gw-fuel" id="gw-fuel" role="img"></b></div>
+    <div class="pl-stat"><small data-t="guessword.streak">Streak</small><b id="gw-streak">0</b></div>
+    <div class="pl-stat"><small data-t="play.best">Best</small><b id="gw-best">-</b></div>
+  </div>
+  <div class="gw-scene">
+    <svg class="gw-rocket" id="gw-rocket" viewBox="0 0 120 170" role="img"></svg>
+    <div class="gw-clue" id="gw-clue" role="img"></div>
+  </div>
+  <div class="gw-word" id="gw-word" role="img"></div>
+  <p class="pl-msg" id="gw-msg"></p>
+  <div class="gw-keys" id="gw-keys" role="group" aria-label="Letters" data-t-aria="guessword.keys"></div>
+</main>
+
+<script src="util.js"></script>
+<script src="playkit.js"></script>
+<script src="pictures.js"></script>
+<script src="wordlists.js"></script>
+<script src="kidkit.js"></script>
+<script src="guessword.js"></script>
+<!-- zimi-recent --><script defer src="recent.js"></script><!-- /zimi-recent -->
+<!-- zimi-about --><footer class="gm-about"><a href="about.html#game=guessword.html">About Guess the Word</a></footer><!-- /zimi-about -->
+</body>
+</html>

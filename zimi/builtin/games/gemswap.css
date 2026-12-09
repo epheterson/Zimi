@@ -1,0 +1,91 @@
+/* Gem Swap: the board, the gems and their effects. Gems are a material: six colours, and each kind also has its own shape and
+   inner facet, so the board reads in Red (every gem a shade of red) and for colour-blind players. */
+:root {
+  --gem0: #d93b3b; --gem1: #e7a412; --gem2: #2f9a4c; --gem3: #2c6ed5; --gem4: #d9dde3; --gem5: #8c4fd2;
+  --gem-edge: rgba(20, 16, 10, 0.55); --gem-facet: rgba(255, 255, 255, 0.34); --gem-facet-line: rgba(255, 255, 255, 0.7);
+  --gem-shine: rgba(255, 255, 255, 0.85); --gem-prism: #2b2733; --gem-power: #ffffff;
+  --gw-cell-a: #ece7dc; --gw-cell-b: #e4ded1;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --gem0: #ef5a55; --gem1: #f2b52c; --gem2: #49b867; --gem3: #4c8cf0; --gem4: #e6e9ee; --gem5: #a874ec;
+    --gem-edge: rgba(0, 0, 0, 0.6); --gem-prism: #3a3546; --gw-cell-a: #1c1c20; --gw-cell-b: #232328;
+  }
+}
+:root[data-theme="dark"] {
+  --gem0: #ef5a55; --gem1: #f2b52c; --gem2: #49b867; --gem3: #4c8cf0; --gem4: #e6e9ee; --gem5: #a874ec;
+  --gem-edge: rgba(0, 0, 0, 0.6); --gem-prism: #3a3546; --gw-cell-a: #1c1c20; --gw-cell-b: #232328;
+}
+/* Red (games.css): the gems as red-on-black, apart in lightness; their shapes carry the rest. */
+:root.night-red {
+  --gem0: #7a1007; --gem1: #ff3020; --gem2: #4a0904; --gem3: #cf1a0d; --gem4: #ff6a50; --gem5: #a8150b;
+  --gem-edge: #0a0101; --gem-facet: rgba(255, 60, 40, 0.3); --gem-facet-line: rgba(255, 90, 70, 0.75); --gem-shine: #ff6a5a;
+  --gem-prism: #2a0503; --gem-power: #ff6a50; --gw-cell-a: #1c0402; --gw-cell-b: #240402;
+}
+
+.gw-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
+.gw-main { --cs: 48px; --gw-pad: 6px; }
+.gw-hud { max-width: calc(var(--cs) * 7 + var(--gw-pad) * 2 + 2px); }
+.gw-hud .pl-stat b { display: flex; align-items: center; justify-content: center; gap: 2px; }
+.gw-hud .pl-stat b svg { width: 0.8em; height: 0.8em; flex: none; }
+.gw-bar { width: calc(var(--cs) * 7 + var(--gw-pad) * 2); max-width: 100%; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.gw-bar i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); transition: width 0.3s ease-out; }
+.gw-bar[hidden] { display: none; }
+
+/* The board: one frame, a grid of cells that take the taps and the focus, the gems drawn under them. */
+.gw-board { position: relative; display: grid; grid-template-columns: repeat(7, var(--cs)); grid-auto-rows: var(--cs); padding: var(--gw-pad);
+  border: 1px solid var(--line); border-radius: var(--r-sheet); background: var(--surface2); touch-action: none; user-select: none; -webkit-user-select: none; }
+.gw-board.gw-pulse { animation: gw-pulse 0.32s ease-out; }
+@keyframes gw-pulse { 0%, 100% { scale: 1; } 40% { scale: 1.025; } }
+.gw-gems { position: absolute; inset: var(--gw-pad); overflow: hidden; border-radius: var(--r-chip);
+  background: repeating-conic-gradient(var(--gw-cell-a) 0 25%, var(--gw-cell-b) 0 50%) 0 0 / calc(var(--cs) * 2) calc(var(--cs) * 2); }
+.gw-fx { position: absolute; inset: var(--gw-pad); pointer-events: none; z-index: 3; }
+.gw-cell { position: relative; z-index: 2; width: var(--cs); height: var(--cs); margin: 0; padding: 0; border: 0; border-radius: var(--r-chip); background: transparent; cursor: pointer; touch-action: none; }
+.gw-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.gw-cell.gw-sel { box-shadow: inset 0 0 0 1px var(--ink), inset 0 0 0 4px var(--accent); }
+.gw-cell.gw-hinted { box-shadow: inset 0 0 0 3px var(--accent); }
+
+.gw-gem { position: absolute; left: 0; top: 0; width: var(--cs); height: var(--cs); transition-property: transform, opacity; transition-timing-function: ease-out; will-change: transform; }
+.gw-gem svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.gw-body { fill: var(--c); stroke: var(--gem-edge); stroke-width: 3; stroke-linejoin: round; }
+.gw-facet { fill: var(--gem-facet); stroke: var(--gem-facet-line); stroke-width: 2.5; stroke-linejoin: round; }
+.gw-shine { fill: var(--gem-shine); }
+[data-k="0"] { --c: var(--gem0); } [data-k="1"] { --c: var(--gem1); } [data-k="2"] { --c: var(--gem2); }
+[data-k="3"] { --c: var(--gem3); } [data-k="4"] { --c: var(--gem4); } [data-k="5"] { --c: var(--gem5); }
+[data-k="-1"] { --c: var(--gem-prism); }
+.gw-power { fill: none; stroke: var(--gem-power); stroke-width: 8; stroke-linecap: round; }
+.gw-power-edge { fill: none; stroke: var(--gem-edge); stroke-width: 14; stroke-linecap: round; }
+.gw-ring { fill: none; stroke: var(--gem-power); stroke-width: 5; stroke-dasharray: 10 8; }
+.gw-star { fill: var(--gem-power); stroke: var(--gem-edge); stroke-width: 2; }
+.gw-gem[data-s="b"] svg, .gw-gem[data-s="p"] svg { animation: gw-glow 1.6s ease-in-out infinite; }
+@keyframes gw-glow { 0%, 100% { scale: 1; } 50% { scale: 1.07; } }
+
+.gw-gem.gw-pop { animation: gw-pop 0.2s ease-in forwards; }
+@keyframes gw-pop { 0% { scale: 1; opacity: 1; } 40% { scale: 1.25; opacity: 1; } 100% { scale: 0.2; opacity: 0; } }
+.gw-gem.gw-born svg { animation: gw-born 0.26s ease-out; }
+@keyframes gw-born { 0% { scale: 0.3; } 70% { scale: 1.2; } 100% { scale: 1; } }
+.gw-gem.gw-hint svg { animation: gw-hint 0.9s ease-in-out infinite; }
+@keyframes gw-hint { 0%, 100% { scale: 1; } 50% { scale: 0.86; } }
+
+.gw-spark { position: absolute; left: 0; top: 0; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: var(--c); border: 1px solid var(--gem-edge); }
+.gw-beam { position: absolute; background: var(--gem-power); box-shadow: 0 0 12px var(--accent); border-radius: 999px; opacity: 0; animation: gw-beam 0.28s ease-out; }
+@keyframes gw-beam { 0% { opacity: 0.95; } 100% { opacity: 0; } }
+.gw-blast { position: absolute; border: 4px solid var(--gem-power); border-radius: 50%; box-shadow: 0 0 14px var(--accent); opacity: 0; animation: gw-blast 0.32s ease-out; }
+@keyframes gw-blast { 0% { opacity: 1; scale: 0.3; } 100% { opacity: 0; scale: 1; } }
+.gw-callout { position: absolute; left: 50%; top: 42%; z-index: 4; translate: -50% -50%; padding: var(--sp-1) var(--sp-4); border-radius: 999px; background: var(--accent); color: var(--accent-ink);
+  border: 1px solid var(--accent-line); font: 800 var(--fs-sheet)/1.2 var(--font); white-space: nowrap; pointer-events: none; box-shadow: var(--shadow-popup);
+  animation: gw-callout 0.9s ease-out forwards; }
+.gw-callout.gw-big { font-size: var(--fs-display); }
+@keyframes gw-callout { 0% { opacity: 0; scale: 0.6; } 15% { opacity: 1; scale: 1.08; } 30% { scale: 1; } 75% { opacity: 1; } 100% { opacity: 0; translate: -50% -80%; } }
+.gw-board .pl-float { translate: -50% 0; z-index: 4; padding: 0 var(--sp-2); border-radius: 999px; background: var(--ink); color: var(--surface2); text-shadow: none; font-size: var(--fs-sheet); }
+
+.gw-actions { min-height: var(--target); }
+
+/* Reduced motion is games.css's one rule: every transition and animation here becomes instant. */
+
+/* The whole page under the board takes no scroll from a drag on it. */
+@media (orientation: portrait) { .gw-main { min-height: calc(100dvh - var(--bar-h, 56px)); } }
+
+/* Red, generated by scripts/games_red.py from the rules above: do not edit. */
+:root.gs.night-red.night-red { --gem0: #2f0603; --gem1: #6c0e07; --gem2: #1c0302; --gem3: #4f0a05; --gem4: #941309; --gem5: #400804; --gem-edge: #040000; --gem-facet: rgba(116, 15, 7, 0.3); --gem-facet-line: rgba(137, 17, 9, 0.75); --gem-shine: #951309; --gem-prism: #100201; --gem-power: #941309; --gw-cell-a: #0b0101; --gw-cell-b: #0d0201; }
+/* end Red */
