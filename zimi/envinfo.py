@@ -104,6 +104,10 @@ VARS: dict[str, tuple[str, str]] = {
         "Add-ons (the Browser, SingleFile, Video, Import) fetched into the data folder: ask (only when an admin presses Add), auto (when a capture needs one) or never",
         "Add-ons",
     ),
+    "ZIMI_OCR": (
+        "Reading PDFs that are only page pictures, so search finds their words (a Tesseract on this machine, else the OCR add-on): ask (only when an admin presses Read now), auto or never",
+        "Scanned PDFs",
+    ),
     "ZIMI_VOICE_DOWNLOADS": (
         "Clearer voices for the Dictionary's Say (Piper from Hugging Face, Kokoro from GitHub): ask (only when an admin asks), auto or never",
         "Voices for Dictionary",
@@ -216,6 +220,8 @@ VARS: dict[str, tuple[str, str]] = {
 NOT_ENV = {
     # A module attribute read with getattr(_srv, "ZIMI_VERSION"), not os.environ.
     "ZIMI_VERSION",
+    # Set by Zimi for the OCR add-on's child process, pointing at its models folder.
+    "ZIMI_OCR_MODELS",
 }
 
 

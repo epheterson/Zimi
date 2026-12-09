@@ -154,7 +154,14 @@ def popen(cmd, **kwargs):
     On POSIX ``start_new_session`` gives the child a new session and so a new
     process group. On Windows the equivalent is a creation flag, and the group
     is torn down by ``taskkill /T`` rather than by a signal — see ``stop``.
+
+    Once the server is stopping it starts nothing (OSError, as a program that
+    cannot start). A child started while ``stop_all`` was taking its list is
+    stopped here: ``stopping`` is set before that list is taken, so a child
+    either made the list or sees the flag after it was added.
     """
+    if stopping.is_set():
+        raise OSError("not started: the server is stopping")
     if _WINDOWS:
         kwargs.setdefault(
             "creationflags",
@@ -167,6 +174,9 @@ def popen(cmd, **kwargs):
         _live.add(proc)
     except TypeError:
         pass   # a test double that is no process
+    if stopping.is_set():
+        stop(proc)
+        raise OSError("stopped at start: the server is stopping")
     return proc
 
 

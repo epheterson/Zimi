@@ -1,13 +1,17 @@
-/* One scale for type, radius, spacing, touch and motion, declared once. The shell gets it inlined in its <head>
-   (http.SEARCH_UI_HTML) and each app page in front of apps.css (http._inline_apps_assets), so neither pays a request.
-   The ground (neutrals and amber) is here too, so the shell and the app pages draw on the same paper and the same night;
-   the rest of each theme stays with its stylesheet. */
+/* One source for type, shape, space, touch, time, colour and every theme, properties only (the rules that use them are kit.css).
+   The shell gets it inlined in its <head> (http.SEARCH_UI_HTML) and each app page in front of apps.css
+   (http._inline_apps_assets), so neither pays a request; the Games ZIM imports its staged copy (games.css). Whatever draws
+   on Zimi's paper and night reads these names. A stylesheet adds only what is its own (materials, a page's layout). */
 :root {
-  --fs-caption: 11px; --fs-small: 13px; --fs-body: 15px; --fs-title: 17px; --fs-sheet: 20px; --fs-brand: 26px; --fs-display: 32px;
+  /* Type in rem, so the browser's text size reaches every word that reads a step; the caption is 11px at the default size. */
+  --fs-caption: 0.6875rem; --fs-small: 0.8125rem; --fs-body: 0.9375rem; --fs-title: 1.0625rem; --fs-sheet: 1.25rem; --fs-brand: 1.625rem; --fs-display: 2rem;
   --fw-regular: 400; --fw-strong: 600;
-  --r-chip: 6px; --r-sheet: 14px; --r-full: 999px;
+  /* Shape: chips and cells, buttons and fields and cards, sheets and panels, pills. */
+  --r-chip: 6px; --radius: 10px; --r-sheet: 14px; --r-full: 999px;
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --gutter: 16px;
-  --target: 44px;
+  /* Touch: a control's hit area is --target on a coarse pointer and --target-fine at the least on a fine one; its drawn height
+     is --ctl-h, or --ctl-h-compact in a compact row (the hit area still reaches --target, kit.css .zk-hit). */
+  --target: 44px; --target-fine: 24px; --ctl-h: 44px; --ctl-h-compact: 28px;
   --pill-h: 28px;   /* a pill: 28 drawn, a 44 hit area (app.css .pill and the 3D view's row of chips) */
   /* Small controls that float over a live scene (the 3D view's round buttons and chips): glass. 32px drawn, a 44px hit area.
      What is behind them changes every frame, so they show it through and keep the ink readable; text sits on opaque surfaces. */
@@ -16,98 +20,42 @@
   --glass-blur: blur(16px) saturate(140%);
   /* A sheet (the 3D view's Go to, cards, settings): opaque, never glass, so the words on it never sit on a moving scene. */
   --sheet-bg: #141416;
-  --dur-press: 120ms; --dur-settle: 200ms; --dur-travel: 320ms;
+  --dur-press: 120ms; --dur-settle: 200ms; --dur-travel: 320ms; --dur-moment: 350ms;
   --ease-press: ease-out; --ease-settle: cubic-bezier(.25, 1, .5, 1); --ease-travel: ease-in-out;
+  --focus: var(--amber);
+  /* Grids of things to pick (kit.css .pick-grid, .pick-tiles). */
+  --tile-size: 112px; --pick-max: 1600px; --pick-card: 360px; --pick-tile: 84px; --pick-icon: 56px; --pick-gap: 8px;
 }
-@media (prefers-reduced-motion: reduce) { :root { --dur-press: 0.001ms; --dur-settle: 0.001ms; --dur-travel: 0.001ms; } }
-/* The section label: what every list's heading looks like, on Home and in every app (13, strong, caps, the quiet ink).
-   A page's own title (.head h2) is a different thing and stays a title. */
-:is(.cat-heading, .discover-label, .shelf-h h2, .section-h, .sec-h h2, .lang-h h2, .fg-h2) {
-  font-family: inherit; font-size: var(--fs-small); font-weight: var(--fw-strong); line-height: 1.5; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text2);
-}
-/* hscroll:start Every sideways scroller's bar, one rule ("on Macs, the scroll bar usually shows up when
-   you hover over a scrollable area"). A finger swipes and sees no bar. A mouse gets a thin bar that is always there but
-   clear, and takes the thumb's colour on hover: the room is the same either way, so a row never jumps when it shows. A new scroller adds .hscroll, or its name here; one that
-   floats over the 3D scene in a fixed height (.hscroll-none) keeps no bar, as a bar would sit on the picture.
-   The Almanac ZIM and the games ZIM carry this block too (almanacstage.py, games.css). */
-:root { --hs-thumb: var(--text2); }
-@supports (color: color-mix(in srgb, red, blue)) { :root { --hs-thumb: color-mix(in srgb, var(--text2) 60%, transparent); } }
-.hscroll, .pills-row, .lang-pills, .catalog-lang-scroll, .games-row-list, .manage-tabs, .voice-default,
-  .discover-scroll, .chips, .strip, .trail, .am-ev, .ap-row, .tb-tabs, .tk-seg, .tb-eq-m, .alm-tiles,
-  .hscroll-none, .ae-chips, .ae-go-pills, .as-strip, #ae-views { scrollbar-width: none; }
-.hscroll::-webkit-scrollbar, .pills-row::-webkit-scrollbar, .lang-pills::-webkit-scrollbar,
-  .catalog-lang-scroll::-webkit-scrollbar, .games-row-list::-webkit-scrollbar,
-  .manage-tabs::-webkit-scrollbar, .voice-default::-webkit-scrollbar, .discover-scroll::-webkit-scrollbar,
-  .chips::-webkit-scrollbar, .strip::-webkit-scrollbar, .trail::-webkit-scrollbar, .am-ev::-webkit-scrollbar,
-  .ap-row::-webkit-scrollbar, .tb-tabs::-webkit-scrollbar, .tk-seg::-webkit-scrollbar,
-  .tb-eq-m::-webkit-scrollbar, .alm-tiles::-webkit-scrollbar, .hscroll-none::-webkit-scrollbar,
-  .ae-chips::-webkit-scrollbar, .ae-go-pills::-webkit-scrollbar, .as-strip::-webkit-scrollbar,
-  #ae-views::-webkit-scrollbar { display: none; }
-@media (hover: hover) and (pointer: fine) {
-  /* Chrome and Safari: a ::-webkit-scrollbar of our own is a classic bar, drawn even where the system's bars are overlays
-     (macOS), and always there, so it never changes the row's height. The standard properties go back to auto here: once
-     either is set, Chrome ignores ::-webkit-scrollbar. The thumb reads its colour from a property of the row, set on
-     hover: Chrome does not repaint a thumb styled by row:hover::-webkit-scrollbar-thumb, but it does when the row's own
-     style changes. */
-  .hscroll, .pills-row, .lang-pills, .catalog-lang-scroll, .games-row-list, .manage-tabs, .voice-default,
-    .discover-scroll, .chips, .strip, .trail, .am-ev, .ap-row, .tb-tabs, .tk-seg, .tb-eq-m, .alm-tiles { scrollbar-width: auto; scrollbar-color: auto; --hs-now: transparent; }
-  .hscroll:hover, .pills-row:hover, .lang-pills:hover, .catalog-lang-scroll:hover, .games-row-list:hover,
-    .manage-tabs:hover, .voice-default:hover, .discover-scroll:hover, .chips:hover, .strip:hover,
-    .trail:hover, .am-ev:hover, .ap-row:hover, .tb-tabs:hover, .tk-seg:hover, .tb-eq-m:hover,
-    .alm-tiles:hover { --hs-now: var(--hs-thumb); }
-  .hscroll::-webkit-scrollbar, .pills-row::-webkit-scrollbar, .lang-pills::-webkit-scrollbar,
-    .catalog-lang-scroll::-webkit-scrollbar, .games-row-list::-webkit-scrollbar,
-    .manage-tabs::-webkit-scrollbar, .voice-default::-webkit-scrollbar, .discover-scroll::-webkit-scrollbar,
-    .chips::-webkit-scrollbar, .strip::-webkit-scrollbar, .trail::-webkit-scrollbar,
-    .am-ev::-webkit-scrollbar, .ap-row::-webkit-scrollbar, .tb-tabs::-webkit-scrollbar,
-    .tk-seg::-webkit-scrollbar, .tb-eq-m::-webkit-scrollbar, .alm-tiles::-webkit-scrollbar { display: block; width: 6px; height: 6px; background: transparent; }
-  .hscroll::-webkit-scrollbar-thumb, .pills-row::-webkit-scrollbar-thumb, .lang-pills::-webkit-scrollbar-thumb,
-    .catalog-lang-scroll::-webkit-scrollbar-thumb, .games-row-list::-webkit-scrollbar-thumb,
-    .manage-tabs::-webkit-scrollbar-thumb, .voice-default::-webkit-scrollbar-thumb,
-    .discover-scroll::-webkit-scrollbar-thumb, .chips::-webkit-scrollbar-thumb,
-    .strip::-webkit-scrollbar-thumb, .trail::-webkit-scrollbar-thumb, .am-ev::-webkit-scrollbar-thumb,
-    .ap-row::-webkit-scrollbar-thumb, .tb-tabs::-webkit-scrollbar-thumb, .tk-seg::-webkit-scrollbar-thumb,
-    .tb-eq-m::-webkit-scrollbar-thumb, .alm-tiles::-webkit-scrollbar-thumb { background: var(--hs-now); border-radius: 3px; }
-  /* Firefox, which has no ::-webkit-scrollbar: the standard thin bar, clear until hover. */
-  @supports not selector(::-webkit-scrollbar) {
-    .hscroll, .pills-row, .lang-pills, .catalog-lang-scroll, .games-row-list, .manage-tabs, .voice-default,
-      .discover-scroll, .chips, .strip, .trail, .am-ev, .ap-row, .tb-tabs, .tk-seg, .tb-eq-m, .alm-tiles { scrollbar-width: thin; scrollbar-color: transparent transparent; }
-    .hscroll:hover, .pills-row:hover, .lang-pills:hover, .catalog-lang-scroll:hover, .games-row-list:hover,
-      .manage-tabs:hover, .voice-default:hover, .discover-scroll:hover, .chips:hover, .strip:hover,
-      .trail:hover, .am-ev:hover, .ap-row:hover, .tb-tabs:hover, .tk-seg:hover, .tb-eq-m:hover,
-      .alm-tiles:hover { scrollbar-color: var(--hs-thumb) transparent; }
-  }
-}
-/* hscroll:end */
-/* Grids of things to pick, one layout wherever a person picks among things (Home's library and apps today; written for the
-   Games shelf, Bookshelf and ZimiTube to take as they are). .pick-grid: cards that keep a card's width (--pick-card) and
-   are never stretched past it by much: as many as fit, so 1 on a phone, 2 at 820, 3 at 1280 and 4 at --pick-max, where
-   the page stops. .pick-tiles: launcher tiles, one size on every screen (a rounded
-   icon square over a one-word name), packed from the start edge at one gap and never stretched to fill the row.
-   A tile is .pick-tile > .pick-ic + .pick-name, drawn as a tile only inside .pick-tiles (the same markup is a row elsewhere). Reading views, Settings and forms keep their own widths. */
-:root { --pick-max: 1600px; --pick-card: 360px; --pick-tile: 84px; --pick-icon: 56px; --pick-gap: 8px; }
-.pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--pick-card)), 1fr)); }
-.pick-tiles { display: grid; grid-template-columns: repeat(auto-fill, var(--pick-tile)); gap: var(--sp-4) var(--pick-gap); justify-content: start; }
-.pick-tiles .pick-tile { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); min-width: 0; width: var(--pick-tile); text-align: center; }
-.pick-tiles .pick-ic { width: var(--pick-icon); height: var(--pick-icon); flex: none; border-radius: var(--r-sheet); display: flex; align-items: center; justify-content: center; }
-.pick-tiles .pick-name { max-width: 100%; font-size: var(--fs-small); font-weight: var(--fw-regular); line-height: 1.35; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (pointer: fine) { :root { --ctl-h: 36px; } }
+@media (prefers-reduced-motion: reduce) { :root { --dur-press: 0.001ms; --dur-settle: 0.001ms; --dur-travel: 0.001ms; --dur-moment: 0.001ms; } }
 /* The ground, dark. The shell stamps data-theme on <html>; an app page has none and follows the system. */
 :root {
-  --bg: #0a0a0b; --surface: #141416; --surface2: #1c1c20; --border: #27272b; --text: #e8e8ed; --text2: #8a8a94;
+  --bg: #0a0a0b; --surface: #141416; --surface2: #1c1c20; --border: #27272b; --border-strong: #64646e;
+  --text: #e8e8ed; --text2: #8a8a94; --text3: #85858f;
   --amber: #f59e0b; --amber2: #d97706; --on-amber: #000;
   --amber-glow: rgba(245, 158, 11, 0.08); --amber-border: rgba(245, 158, 11, 0.25);
+  /* Right, caution and wrong: lightness differs as well as hue (ok the darker, bad the lighter) and a use always carries a mark too. */
+  --ok: #2b8a55; --warn: #e0a84a; --bad: #ff9486; --on-ok: #fff; --on-bad: #2a0a06;
+  /* Seats (players and sides), in the order that stays apart for colour-blind eyes: blue, orange, light, dark first. A use pairs the colour with a mark. */
+  --seat-1: #6694db; --seat-2: #f59a45; --seat-3: #ececec; --seat-4: #3a3a44; --seat-5: #b184ee; --seat-6: #3fc1e8;
 }
 /* Light: warm paper, the amber deepened to clear AA as text on it (5.35:1), ink on a fill flips to white. */
 :root[data-theme="light"] {
-  --bg: #f2efe8; --surface: #fbfaf6; --surface2: #ffffff; --border: #e4dfd4; --text: #26241f; --text2: #6a675e;
+  --bg: #f2efe8; --surface: #fbfaf6; --surface2: #ffffff; --border: #e4dfd4; --border-strong: #8c826f;
+  --text: #26241f; --text2: #6a675e; --text3: #6f6b60;
   --amber: #9d4a08; --amber2: #92400e; --on-amber: #fff;
   --amber-glow: rgba(180, 83, 9, 0.10); --amber-border: rgba(180, 83, 9, 0.28);
+  --ok: #176437; --warn: #b7791f; --bad: #e0614d; --on-ok: #fff; --on-bad: #1a0a08;
+  --seat-1: #3062b3; --seat-2: #c2570a; --seat-3: #f3efe4; --seat-4: #26241f; --seat-5: #8a55c9; --seat-6: #1e9ec4;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
-    --bg: #f2efe8; --surface: #fbfaf6; --surface2: #ffffff; --border: #e4dfd4; --text: #26241f; --text2: #6a675e;
+    --bg: #f2efe8; --surface: #fbfaf6; --surface2: #ffffff; --border: #e4dfd4; --border-strong: #8c826f;
+    --text: #26241f; --text2: #6a675e; --text3: #6f6b60;
     --amber: #9d4a08; --amber2: #92400e; --on-amber: #fff;
     --amber-glow: rgba(180, 83, 9, 0.10); --amber-border: rgba(180, 83, 9, 0.28);
+    --ok: #176437; --warn: #b7791f; --bad: #e0614d; --on-ok: #fff; --on-bad: #1a0a08;
+    --seat-1: #3062b3; --seat-2: #c2570a; --seat-3: #f3efe4; --seat-4: #26241f; --seat-5: #8a55c9; --seat-6: #1e9ec4;
   }
 }
 
@@ -115,5 +63,16 @@
    disc it always was. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root { --glass-bg: rgba(18, 18, 20, 0.92); } }
 @media (prefers-reduced-transparency: reduce) { :root { --glass-bg: rgba(18, 18, 20, 0.92); --glass-blur: none; } }
-/* Red night light: no glass (the scene is already dimmed) and no white hairline, the brightest thing in the frame. */
+/* Red night light, the one definition (the shell and every app page add night-red to <html>; the Games' shell too). Deep red on
+   black, no white or blue light: the neutrals and the accent here, every tier of text 4.5:1 on every surface; a stylesheet's
+   own Red keeps only what it alone draws (pictures, materials). The Almanac's own dark scope takes the same values (html: outranks
+   the light theme's dark seam whatever the order of the sheets). No glass
+   (the scene is already dimmed) and no white hairline, the brightest thing in the frame. */
+html:root.night-red, html:root.night-red .almanac-view, html:root.night-red body.almanac-mode, html:root.night-red.almanac-boot body {
+  --bg: #000; --surface: #0d0000; --surface2: #160000; --border: #5c0e06; --border-strong: #c0200f;
+  --text: #ff2a14; --text2: #f01a0a; --text3: #f01a0a;
+  --amber: #ff2010; --amber2: #f01a0a; --on-amber: #000; --amber-glow: rgba(255, 32, 16, 0.16); --amber-border: rgba(255, 32, 16, 0.4);
+  --ok: #6a0d06; --warn: #ae160b; --bad: #e01c0e; --on-ok: #ff2010; --on-bad: #000;
+  --seat-1: #ff5a44; --seat-2: #e02a18; --seat-3: #bc2012; --seat-4: #971a0e; --seat-5: #701208; --seat-6: #4a0c05;
+}
 :root.night-red { --sheet-bg: #000; --glass-bg: rgba(0, 0, 0, 0.6); --glass-line: #5c0e06; --glass-ink: #ff2a14; --glass-blur: none; }

@@ -630,9 +630,7 @@ def videos_for(name):
     once the background build has read them (request_details)."""
     from zimi.search import _get_fts_archive
 
-    entry = next(
-        (z for z in (_srv._zim_list_cache or []) if z.get("name") == name), None
-    )
+    entry = _srv.zim_record(name)
     if not is_tube_zim(entry):
         return []
     try:

@@ -47,11 +47,11 @@ def _stage_almanac(dest):
 
 
 def _stage_games(dest):
-    """The Games' folder as it is, plus Zimi's footer from static/ (one definition for Home, the Games and the Almanac)."""
+    """The Games' folder as it is, plus Zimi's footer and the kit's stylesheets from static/ (one definition for Home, the Games and the Almanac)."""
     from zimi import almanacstage
 
     shutil.copytree(os.path.join(SOURCE_ROOT, "games"), dest, dirs_exist_ok=True)
-    almanacstage.copy_footer(dest)
+    almanacstage.copy_shared(dest)
 
 
 OWN = (

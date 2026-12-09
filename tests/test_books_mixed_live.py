@@ -30,8 +30,7 @@ from zimi import books  # noqa: E402
 
 pytest.importorskip("libzim.writer")
 
-PHONE = {"width": 390, "height": 844}
-# A thumb's target, less a hair for sub-pixel rounding.
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 THUMB = 43.5
 
 
@@ -42,7 +41,7 @@ def served(tmp_path_factory):
     from http.server import ThreadingHTTPServer
 
     import books_sources_fixture as fx
-    from test_books_sources import _gutenberg, _libretexts, _water
+    from tests.kit_books_sources import _gutenberg, _libretexts, _water
 
     from zimi.http import ZimHandler
 

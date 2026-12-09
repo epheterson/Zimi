@@ -11,9 +11,11 @@ import struct
 
 import pytest
 
-np = pytest.importorskip("numpy")
-Image = pytest.importorskip("PIL.Image")
-pytest.importorskip("scipy.ndimage")
+# The terrain build's own tools, which a machine that never builds terrain need not have.
+BUILD_TOOLS = "opt-in: the terrain build's tools (numpy, Pillow, scipy) are not installed"
+np = pytest.importorskip("numpy", reason=BUILD_TOOLS)
+Image = pytest.importorskip("PIL.Image", reason=BUILD_TOOLS)
+pytest.importorskip("scipy.ndimage", reason=BUILD_TOOLS)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

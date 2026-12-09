@@ -23,35 +23,11 @@ from libzim.writer import Creator, Hint, Item, StringProvider  # noqa: E402
 from conftest_zim import build_fixture_zim, split_fixture_zim  # noqa: E402
 import zimi.server as server  # noqa: E402
 from zimi import health, zimcheck  # noqa: E402
+from tests.kit_checksum_check import _Video, _flip  # noqa: E402,F401
 
 
-def _flip(path, offset):
-    with open(path, "r+b") as f:
-        f.seek(offset)
-        b = f.read(1)
-        f.seek(offset)
-        f.write(bytes([b[0] ^ 0xFF]))
 
 
-class _Video(Item):
-    def __init__(self, i, data):
-        super().__init__()
-        self.i, self.data = i, data
-
-    def get_path(self):
-        return f"v/{self.i}.webm"
-
-    def get_title(self):
-        return ""
-
-    def get_mimetype(self):
-        return "video/webm"
-
-    def get_contentprovider(self):
-        return StringProvider(self.data)
-
-    def get_hints(self):
-        return {Hint.FRONT_ARTICLE: False, Hint.COMPRESS: False}
 
 
 class TestChecksum(unittest.TestCase):

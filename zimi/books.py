@@ -932,10 +932,7 @@ def set_whole(name, whole):
         _whole["names"] = names
         _shelf["key"] = None
     return reader_of(
-        next(
-            (z for z in _srv._zim_list_cache or [] if z.get("name") == name),
-            {"name": name},
-        )
+        _srv.zim_record(name) or {"name": name}
     )
 
 

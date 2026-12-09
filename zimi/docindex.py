@@ -56,6 +56,25 @@ _QUERY_WORD = re.compile(r"\w+", re.UNICODE)
 # ── the one PDF reader ────────────────────────────────────────────────────
 
 
+
+def _ocr():
+    """The scanned-PDF reader, or None where this install has none (zimi-mcp ships the index, not the reader)."""
+    if not _srv.bundled("ocr"):
+        return None
+    from zimi import ocr
+
+    return ocr
+
+
+def _ocr_stored(zim_name, path, size):
+    o = _ocr()
+    return o.stored_text(zim_name, path, size) if o else ""
+
+
+def _ocr_docs_ready(name):
+    o = _ocr()
+    return o.on_docs_ready(name) if o else None
+
 def _pymupdf():
     """PyMuPDF's module, or None when it is not installed. The current
     module name; `fitz` warns to stdout on import and is going away."""
@@ -254,6 +273,8 @@ def build_docs(zim_name, zim_path):
                 body = text or ""
             except Exception as e:  # one bad PDF costs its text, not the build
                 log.debug("pdf text of %s/%s: %s", loggable(zim_name), loggable(path), e)
+        if _is_pdf(item) and pages and not body:
+            body = _ocr_stored(zim_name, path, item.size)  # a scan read before: kept through this rebuild
         rows.append((path, ti, dsc, aut, body, pages, blank))
     # Only entries the ZIM holds: a listed file it lacks is not a hit that opens.
     return _builder.write(zim_name, zim_path, archive, rows, setup=_fts_setup)
@@ -278,7 +299,7 @@ _builder = DetailsBuilder(
     build=lambda name, path: build_docs(name, path),
     load=None,
     lock=threading.Lock(),
-    on_keep=lambda name, key, details: _forget_answers(),
+    on_keep=lambda name, key, details: (_forget_answers(), details and _ocr_docs_ready(name)),
     # PDF text is slow per entry, not per entry count: always in a child.
     isolate_min=0,
 )

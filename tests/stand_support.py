@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hit_area import undersized  # noqa: E402
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
 READY_MS = 240_000
 GROUND_MS = 180_000
@@ -100,23 +100,38 @@ def _clock_back_to_now(page):
     page.evaluate("() => { if (typeof _aeNow === 'function') _aeNow(); }")
 
 
-def _stand(pg, body):
+def _stand(pg, body, at_once=False):
+    """On the ground at the body's spot. at_once: the way down as reduced motion takes it (the ground at once), for a test whose subject
+    is the ground and not the fall: the fall eases a short step each frame, and at a second a frame (software GL) a second fall in one
+    page ran close to three minutes."""
     lat, lon = SPOTS[body]
-    pg.evaluate("([b, la, lo]) => _aeStandAt(b, la, lo)", [body, lat, lon])
-    pg.wait_for_function(
-        "() => _ae.stand && _ae.stand.live && _ae.stand.mode === 'ground'",
-        timeout=GROUND_MS,
-        polling=200,
-    )
+    if at_once:
+        pg.emulate_media(reduced_motion="reduce")
+    try:
+        pg.evaluate("([b, la, lo]) => _aeStandAt(b, la, lo)", [body, lat, lon])
+        pg.wait_for_function(
+            "() => _ae.stand && _ae.stand.live && _ae.stand.mode === 'ground'",
+            timeout=GROUND_MS,
+            polling=200,
+        )
+    finally:
+        if at_once:
+            pg.emulate_media(reduced_motion="no-preference")
 
 
 def _leave(pg):
-    pg.evaluate("() => _aeStandLeave()")
-    pg.wait_for_function(
-        "() => !_ae.stand && !document.getElementById('ae-view').classList.contains('ae-standing')",
-        timeout=60_000,
-        polling=200,
-    )
+    """Back up to the orbit view, at once as reduced motion takes it. The climb out eases a share of the way each frame, frames
+    without number under software GL (past a minute at 800 ms a frame); a test that leaves only to end has no use for it."""
+    pg.emulate_media(reduced_motion="reduce")
+    try:
+        pg.evaluate("() => _aeStandLeave()")
+        pg.wait_for_function(
+            "() => { _aeKick(); return !_ae.stand && !document.getElementById('ae-view').classList.contains('ae-standing'); }",
+            timeout=60_000,
+            polling=200,
+        )
+    finally:
+        pg.emulate_media(reduced_motion="no-preference")
 
 
 def _stand_anywhere(pg, body, lat, lon):

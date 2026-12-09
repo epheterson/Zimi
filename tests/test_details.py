@@ -25,8 +25,8 @@ import zimi.server as srv  # noqa: E402
 from zimi import books, search, tube  # noqa: E402
 from zimi.details import DetailsBuilder  # noqa: E402
 
-import test_books  # noqa: E402
-import test_tube  # noqa: E402
+from tests import kit_books  # noqa: E402
+from tests import kit_tube  # noqa: E402
 
 KIND = "detailtest"
 ROWS = [("a", "alpha"), ("b", "beta")]
@@ -225,7 +225,7 @@ def _unread(monkeypatch, module):
 def test_video_details_1_11_wrote_are_current_and_served_as_they_are(
     tmp_path, monkeypatch
 ):
-    name = test_tube._yt3_library(tmp_path, monkeypatch, "yt3old")
+    name = kit_tube._yt3_library(tmp_path, monkeypatch, "yt3old")
     db, written = _write_as_1_11(
         "tube",
         name,
@@ -247,7 +247,7 @@ def test_video_details_1_11_wrote_are_current_and_served_as_they_are(
 def test_book_records_1_11_wrote_are_current_and_served_as_they_are(
     tmp_path, monkeypatch
 ):
-    test_books._library(tmp_path, monkeypatch, test_books.LIBRARY[:1], details=False)
+    kit_books._library(tmp_path, monkeypatch, kit_books.LIBRARY[:1], details=False)
     name = "gutenberg_la"
     db, written = _write_as_1_11(
         "books",
@@ -277,11 +277,11 @@ def test_book_records_1_11_wrote_are_current_and_served_as_they_are(
 
 
 def _tube_library(tmp_path, monkeypatch):
-    return tube, test_tube._yt3_library(tmp_path, monkeypatch, "yt3new"), VIDEOS_1_11
+    return tube, kit_tube._yt3_library(tmp_path, monkeypatch, "yt3new"), VIDEOS_1_11
 
 
 def _books_library(tmp_path, monkeypatch):
-    test_books._library(tmp_path, monkeypatch, test_books.LIBRARY[:1], details=False)
+    kit_books._library(tmp_path, monkeypatch, kit_books.LIBRARY[:1], details=False)
     return books, "gutenberg_la", BOOKS_1_11
 
 

@@ -2867,9 +2867,7 @@ def _map_home_view(name):
     None for a map without one, which then opens where it opens itself."""
     from zimi import mapsearch
 
-    entry = next(
-        (z for z in (_srv._zim_list_cache or []) if z.get("name") == name), None
-    )
+    entry = _srv.zim_record(name)
     if not entry or entry.get("kind") != "map" or not _srv.zim_allowed(name):
         return None
     try:
@@ -2884,7 +2882,7 @@ def _map_home_view(name):
         return mapsearch.home_view(archive)
 
 
-def _random_map_place(name):
+def _random_map_place(name, notable=False):
     """Somewhere on the map ``name``, for the dice: ``{zim, path, title, pos}``
     with the map's own page and a ``map=z/lat/lng`` hash, or None when the
     map has no place Zimi can find. StreetZim maps carry a place index;
@@ -2892,9 +2890,7 @@ def _random_map_place(name):
     few random draws find one."""
     from zimi import mapsearch
 
-    entry = next(
-        (z for z in (_srv._zim_list_cache or []) if z.get("name") == name), None
-    )
+    entry = _srv.zim_record(name)
     # A map this request may not read is one it cannot roll on either: the
     # pooled archive behind this has no gate of its own (the route's does not
     # reach get_archive on the map branch).
@@ -2915,7 +2911,8 @@ def _random_map_place(name):
     with lock:
         place = None
         if mapsearch.has_place_index(archive):
-            found = mapsearch.random_place(archive)
+            mapsearch.warm_notable(archive, lock)
+            found = mapsearch.random_place(archive, notable=notable, build_notable=False)
             if found:
                 place = (found["name"], found["zoom"], found["lat"], found["lng"])
         else:
@@ -4758,6 +4755,10 @@ def _build_index_child_main(kind, data_dir, zim_name, zim_path):
         from zimi import mapplaces
 
         mapplaces.build_places(zim_name, zim_path)
+    elif kind == "ocr":
+        from zimi import ocr
+
+        ocr.run_zim(zim_name, zim_path)
     else:
         raise SystemExit(f"unknown index kind {kind!r}")
 

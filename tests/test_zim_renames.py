@@ -120,6 +120,7 @@ def test_download_replaces_old_file_and_carries_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "ZIM_DIR", str(tmp_path))
     monkeypatch.setattr(server, "release_zim_handles", lambda names: None)
     monkeypatch.setattr(library, "_carry_zim_state", lambda a, b: moved.append((a, b)))
+    monkeypatch.setattr(library, "_replacement_checks_out", lambda path: True)
     monkeypatch.setattr(server, "register_zim_file", lambda *a, **k: True)
     for fn in ("_search_cache_clear", "_suggest_cache_clear", "_clean_stale_title_indexes"):
         monkeypatch.setattr(server, fn, lambda: None)

@@ -78,9 +78,10 @@ def test_fetch_peer_list_uses_cache():
         mock_open.return_value = cm
 
         disc.fetch_peer_list("home-nas")
+        first = mock_open.call_count
         disc.fetch_peer_list("home-nas")  # cached
 
-    assert mock_open.call_count == 1
+    assert mock_open.call_count == first
 
 
 def test_fetch_peer_list_cache_expires(monkeypatch):
@@ -92,6 +93,7 @@ def test_fetch_peer_list_cache_expires(monkeypatch):
         mock_open.return_value = cm
 
         disc.fetch_peer_list("home-nas")
+        first = mock_open.call_count
         # Force cache expiry
         full = "home-nas._zimi._tcp.local."
         disc._peer_list_cache[full] = (
@@ -100,7 +102,7 @@ def test_fetch_peer_list_cache_expires(monkeypatch):
         )
         disc.fetch_peer_list("home-nas")
 
-    assert mock_open.call_count == 2
+    assert mock_open.call_count == 2 * first
 
 
 def test_fetch_peer_list_returns_none_on_network_error():
@@ -138,3 +140,56 @@ def test_fetch_peer_list_capped_size():
         # Either a positional cap arg or no arg (we assert it's bounded)
         if call.args:
             assert call.args[0] <= 10 * 1024 * 1024
+
+
+# ---- from test_peer_torrent_adopt.py ----
+# A torrent a LAN peer sends is kept only once the pulled file matches it.
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest  # noqa: E402
+
+from zimi import library  # noqa: E402
+from zimi import server as _srv  # noqa: E402
+
+NAME = "demo_2025-03.zim"
+
+
+def _torrent(name, length):
+    n = name.encode()
+    return b"d4:infod6:lengthi%de4:name%d:%see" % (length, len(n), n)
+
+
+@pytest.fixture
+def held(tmp_path, monkeypatch):
+    monkeypatch.setattr(_srv, "ZIMI_DATA_DIR", str(tmp_path / "data"))
+    os.makedirs(_srv.torrents_dir())
+    return tmp_path
+
+
+def _pend(data):
+    with open(library._peer_torrent_pending(NAME), "wb") as f:
+        f.write(data)
+
+
+def _zim(tmp_path, size):
+    p = tmp_path / NAME
+    p.write_bytes(b"x" * size)
+    return str(p)
+
+
+def test_a_matching_torrent_is_kept(held):
+    _pend(_torrent(NAME, 100))
+    assert library._adopt_peer_torrent(NAME, _zim(held, 100))
+    assert os.path.exists(library._local_torrent_path(NAME))
+    assert not os.path.exists(library._peer_torrent_pending(NAME))
+
+
+@pytest.mark.parametrize("data", [_torrent(NAME, 999), _torrent("other.zim", 100), b"d4:infoxe", b"junk"])
+def test_a_torrent_that_does_not_match_is_discarded(held, data):
+    _pend(data)
+    assert not library._adopt_peer_torrent(NAME, _zim(held, 100))
+    assert not os.path.exists(library._local_torrent_path(NAME))
+    assert not os.path.exists(library._peer_torrent_pending(NAME))

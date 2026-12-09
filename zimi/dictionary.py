@@ -1213,7 +1213,7 @@ def is_dictionary(name):
 
 
 def _record(name):
-    return next((z for z in _srv._zim_list_cache or [] if z.get("name") == name), {})
+    return _srv.zim_record(name) or {}
 
 
 def _read(archive, path):
@@ -1293,7 +1293,7 @@ def _parsed(name, archive, path):
     real_path, html_text = page
     from zimi import wiki as _wiki
 
-    lang = _wiki._language(z) if z else ""
+    lang = _srv.zim_lang1(z) if z else ""
     got = parse_page(
         html_text, real_path, lang, name, archive_has=lambda p: _has_entry(archive, p)
     )
@@ -1703,7 +1703,7 @@ def _five_letters_drawn(name, day):
     else:
         seed = hashlib.md5(("five|%s|%s" % (name, day)).encode()).hexdigest()[:12]
         rng = random.Random(int(seed, 16))
-    lang = _wiki._language(_record(name))
+    lang = _srv.zim_lang1(_record(name))
     archive = _wiki._archive(name)
     for path, title in _five_titles(archive, rng):
         with _srv._zim_lock:
@@ -1738,7 +1738,7 @@ def define_five_letter_word(name, word):
         page = _wiki._read_page(archive, word)
     if not page:
         return {}
-    got, _ = _wiki._judge("word", name, _wiki._language(_record(name)), page[0], word, page[2])
+    got, _ = _wiki._judge("word", name, _srv.zim_lang1(_record(name)), page[0], word, page[2])
     return {"title": word, "blurb": got["blurb"]} if got and got.get("blurb") else {}
 
 
