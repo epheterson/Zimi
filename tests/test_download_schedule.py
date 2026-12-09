@@ -2,8 +2,9 @@
 
 When scheduling is enabled, downloads started outside the local-time window
 are held in the queue as ``scheduled`` and released when the window opens
-(by the watcher tick or a config change). Window logic is server-local time,
-supports overnight-spanning ranges, and never traps downloads on bad config.
+(by the watcher tick or a config change). Window logic is in the zone of
+whoever set it (server-local time when none was saved), supports
+overnight-spanning ranges, and never traps downloads on bad config.
 """
 
 import os
@@ -120,6 +121,7 @@ def test_save_and_reload():
         "locked": False,
         "upload_restrict": False,
         "upload_trickle_kb": library._DEFAULT_UPLOAD_TRICKLE_KB,
+        "tz": None,
     }
 
 
@@ -379,3 +381,199 @@ def test_start_now_on_active_item_reports_already_active(_no_real_threads, monke
     dl_id, _ = library._start_download(_kiwix_url("a"), size_bytes=100)
     assert dl_id in library._active_downloads
     assert library._start_scheduled_now(dl_id) == ("already_active", 200)
+
+
+# ---- from test_download_resume.py ----
+# HTTP downloads resume from the partial via Range, and restart clean when the
+# remote file's size no longer matches the partial.
+#
+# Field report: relaunching mid-download surfaced "Download failed / Retry" and a
+# "clean up" offer for a partial that was still wanted. Retry must resume from the
+# staged .zim.tmp using a Range request when the total still matches, and discard
+# the partial + restart from zero when it doesn't (a spliced file would be a
+# corrupt ZIM). These tests drive _download_from_url with a fake urlopen that
+# records the Range headers it receives.
+import os
+import sys
+import urllib.request
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import zimi.library as lib  # noqa: E402
+import zimi.server as server  # noqa: E402
+
+
+class _FakeResp:
+    def __init__(self, status, headers, body):
+        self.status = status
+        self.headers = headers
+        self._body = body
+        self._pos = 0
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            chunk = self._body[self._pos :]
+            self._pos = len(self._body)
+            return chunk
+        chunk = self._body[self._pos : self._pos + n]
+        self._pos += len(chunk)
+        return chunk
+
+    def close(self):
+        pass
+
+
+_FULL = bytes(range(256)) * 4  # 1024-byte "complete file"
+
+
+def _install_fake(monkeypatch, responder):
+    """responder(range_header) -> _FakeResp. Records every Range header seen."""
+    seen = []
+
+    def fake_urlopen(req, *a, **k):
+        rng = req.get_header("Range")
+        seen.append(rng)
+        return responder(rng)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    return seen
+
+
+def test_resume_sends_range_and_appends(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "SSL_CTX", None, raising=False)
+    tmp_dest = str(tmp_path / "x_2026-01.zim.tmp")
+    with open(tmp_dest, "wb") as f:
+        f.write(_FULL[:400])  # 400 bytes already downloaded
+
+    def responder(rng):
+        assert rng == "bytes=400-", f"expected resume Range, got {rng!r}"
+        return _FakeResp(
+            206,
+            {
+                "Content-Range": f"bytes 400-{len(_FULL) - 1}/{len(_FULL)}",
+                "Content-Length": str(len(_FULL) - 400),
+            },
+            _FULL[400:],
+        )
+
+    seen = _install_fake(monkeypatch, responder)
+    dl = {"filename": "x_2026-01.zim", "size_bytes": len(_FULL)}
+
+    ok, err = lib._download_from_url(dl, "https://download.kiwix.org/x.zim", tmp_dest)
+
+    assert ok and err is None
+    assert seen == ["bytes=400-"]  # exactly one request, with the resume Range
+    assert os.path.getsize(tmp_dest) == len(_FULL)
+    with open(tmp_dest, "rb") as f:
+        assert f.read() == _FULL  # partial + remainder reassembled correctly
+
+
+def test_size_mismatch_discards_partial_and_restarts_clean(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "SSL_CTX", None, raising=False)
+    tmp_dest = str(tmp_path / "x_2026-01.zim.tmp")
+    with open(tmp_dest, "wb") as f:
+        f.write(b"\xaa" * 400)  # partial from an OLD build of a different size
+
+    def responder(rng):
+        if rng == "bytes=400-":
+            # Mirror reports a DIFFERENT total than the partial expects (1024):
+            # resuming would splice two files. Code must discard + restart.
+            return _FakeResp(
+                206,
+                {
+                    "Content-Range": "bytes 400-899/900",
+                    "Content-Length": "500",
+                },
+                b"\xbb" * 500,
+            )
+        # Clean restart: no Range → full file from zero.
+        assert rng is None
+        return _FakeResp(200, {"Content-Length": str(len(_FULL))}, _FULL)
+
+    seen = _install_fake(monkeypatch, responder)
+    dl = {"filename": "x_2026-01.zim", "size_bytes": len(_FULL)}
+
+    ok, err = lib._download_from_url(dl, "https://download.kiwix.org/x.zim", tmp_dest)
+
+    assert ok and err is None
+    # First a resume attempt (Range), then a clean restart (no Range).
+    assert seen == ["bytes=400-", None]
+    assert os.path.getsize(tmp_dest) == len(_FULL)
+    with open(tmp_dest, "rb") as f:
+        assert f.read() == _FULL  # the old 0xAA partial was NOT spliced in
+
+
+# ────────────────────────────────────────────────────────────────────────────
+# Time zones: a container runs on UTC unless it was given one
+# ────────────────────────────────────────────────────────────────────────────
+
+
+class _FixedClock(library.datetime.datetime):
+    """02:30 UTC on a winter day: 18:30 the evening before in Los Angeles."""
+
+    @classmethod
+    def now(cls, tz=None):
+        base = library.datetime.datetime(
+            2026, 12, 7, 2, 30, tzinfo=library.datetime.timezone.utc
+        )
+        return base.astimezone(tz) if tz else base
+
+
+@pytest.fixture
+def _utc_server_at_0230(monkeypatch):
+    monkeypatch.setattr(library.datetime, "datetime", _FixedClock)
+    monkeypatch.setattr(library, "_now_local_minutes", lambda: 2 * 60 + 30)
+
+
+def test_window_is_read_in_the_zone_it_was_set_in(_utc_server_at_0230):
+    # 01:00-07:00 set from a browser in Los Angeles: closed at 18:30 there,
+    # though the UTC server's own clock says 02:30.
+    library._save_download_schedule(True, "01:00", "07:00", tz="America/Los_Angeles")
+    assert library._load_download_schedule()["tz"] == "America/Los_Angeles"
+    assert library._within_download_window() is False
+    # The same window set from London is open (02:30 there).
+    library._save_download_schedule(True, "01:00", "07:00", tz="Europe/London")
+    assert library._within_download_window() is True
+
+
+def test_window_without_a_zone_keeps_server_time(_utc_server_at_0230):
+    library._save_download_schedule(True, "01:00", "07:00")
+    assert library._load_download_schedule()["tz"] is None
+    assert library._within_download_window() is True
+
+
+def test_unknown_zone_is_ignored_and_a_saved_one_kept(_utc_server_at_0230):
+    library._save_download_schedule(True, "01:00", "07:00", tz="Asia/Tokyo")
+    for bad in ("Not/AZone", "../../etc/passwd", "", 42, "x" * 200):
+        library._save_download_schedule(True, "01:00", "07:00", tz=bad)
+        assert library._load_download_schedule()["tz"] == "Asia/Tokyo"
+
+
+def test_status_names_the_zone(monkeypatch):
+    monkeypatch.setattr(library, "_server_tz_name", lambda: "UTC")
+    # A window saved without a zone is read in the server's, and says so.
+    library._save_download_schedule(True, "01:00", "07:00")
+    assert library._download_schedule_status()["tz"] == "UTC"
+    library._save_download_schedule(True, "01:00", "07:00", tz="Europe/Paris")
+    assert library._download_schedule_status()["tz"] == "Europe/Paris"
+
+
+def test_a_zone_set_on_the_server_wins(_utc_server_at_0230, monkeypatch):
+    # TZ=Europe/London on the container: 02:30 there, so 01:00-07:00 is open
+    # even though the window was saved from Los Angeles (18:30).
+    monkeypatch.setenv("TZ", "Europe/London")
+    library._save_download_schedule(True, "01:00", "07:00", tz="America/Los_Angeles")
+    assert library._within_download_window() is True
+    status = library._download_schedule_status()
+    assert (status["tz"], status["tz_now"]) == ("Europe/London", "02:30")
+    monkeypatch.delenv("TZ")
+    status = library._download_schedule_status()
+    assert (status["tz"], status["tz_now"]) == ("America/Los_Angeles", "18:30")
+    assert library._within_download_window() is False
+
+
+def test_server_zone_name_follows_tz(monkeypatch):
+    monkeypatch.setenv("TZ", "America/Chicago")
+    assert library._server_tz_name() == "America/Chicago"

@@ -1428,9 +1428,7 @@ def get_article_languages(zim_name, article_path, qid=_QID_UNKNOWN):
         return {"languages": []}
 
     # Determine the source ZIM's project type and language
-    src_info = next(
-        (z for z in (_srv._zim_list_cache or []) if z.get("name") == zim_name), None
-    )
+    src_info = _srv.zim_record(zim_name)
     src_lang = src_info.get("language", "en") if src_info else "en"
 
     zim_list = _srv._zim_list_cache or []

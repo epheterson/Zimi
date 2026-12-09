@@ -479,7 +479,7 @@ _cache_lock = threading.Lock()
 
 
 def _zim_entry(zim):
-    return next((z for z in _srv._zim_list_cache or [] if z.get("name") == zim), None)
+    return _srv.zim_record(zim)
 
 
 def _meta(zim, z, reader, root):

@@ -409,6 +409,25 @@ def test_the_node_files_follow_the_os_layout(monkeypatch):
     assert node.endswith(os.path.join("bin", "node")) and os.path.join("lib", "node_modules") in npm
 
 
+def test_npm_keeps_its_cache_in_the_work_folder_not_home(monkeypatch, tmp_path):
+    """A container's user may have no home (HOME=/): npm must not reach for /.npm, and its cache goes after."""
+    seen = {}
+
+    def run(cmd, env=None):
+        seen["env"] = env
+        os.makedirs(env["npm_config_cache"], exist_ok=True)
+
+    monkeypatch.setenv("HOME", "/")
+    monkeypatch.setattr(addons, "_run", run)
+    monkeypatch.setattr(addons, "_node_files", lambda work, part: ("node", "npm-cli.js", "bin"))
+    monkeypatch.setattr(addons, "_set", lambda **kw: None)
+    part = addons.Npm("pkg", "dest", "node", 7)
+    assert addons._do_part(part, str(tmp_path), 7, 0) == 7
+    cache = seen["env"]["npm_config_cache"]
+    assert cache.startswith(str(tmp_path)), cache
+    assert not os.path.exists(cache), "the one-install cache is removed"
+
+
 def test_a_mac_or_windows_target_installs_from_its_own_pin(home, served, monkeypatch):
     """The recipe's files are looked up by the machine's target (mac-x64, win-x64...), not the bare CPU."""
     base, files = served
@@ -502,6 +521,8 @@ def test_every_wheel_the_frozen_path_needs_is_pinned_for_every_target():
             if isinstance(part, addons.Pip):
                 for t in addons.TARGETS:
                     for abi in w.ABIS:
+                        if a.key == "ocr" and (abi, t) not in w.OCR_WHEELS:  # hidden there: see the OCR pin tests
+                            continue
                         orig = (addons.target, addons._abi)
                         try:
                             addons.target, addons._abi = (lambda t=t: t), (lambda abi=abi: abi)
@@ -637,3 +658,78 @@ def test_ffmpeg_is_one_gzipped_file_only_where_its_download_is_one():
     ff = addons._ARCHIVES["ffmpeg"]
     for target, (url, _sha, _size) in ff.files.items():
         assert addons._is_single(ff, url) == target.startswith(("mac-", "win-")), (target, url)
+
+
+# ── OCR in a frozen app ───────────────────────────────────────────────────
+
+#: Where a frozen app can add OCR; macOS on Intel is left out because onnxruntime publishes no wheel for it.
+OCR_FROZEN_TARGETS = ("x64", "arm64", "mac-arm64", "win-x64")
+
+
+def test_the_ocr_runtime_is_pinned_for_every_target_that_has_one():
+    from zimi import addon_wheels as w
+
+    for t in OCR_FROZEN_TARGETS:
+        for abi in w.ABIS:
+            pins = w.OCR_WHEELS[(abi, t)]
+            names = [p[0].rsplit("/", 1)[1].split("-")[0].lower().replace("_", "-") for p in pins]
+            assert {"rapidocr", "onnxruntime", "numpy", "opencv-python-headless"} <= set(names), (t, abi)
+            assert len(names) == len(set(names)), "one wheel per package"
+            for url, sha, size in pins:
+                assert url.startswith("https://files.pythonhosted.org/") and len(sha) == 64 and size > 0
+                tag = url.rsplit("/", 1)[1]
+                # a compiled wheel carries this Python's tag (or the stable ABI), never another's
+                assert not any(other in tag for other in w.ABIS if other != abi), tag
+    assert ("cp312", "mac-x64") not in w.OCR_WHEELS and ("cp313", "mac-x64") not in w.OCR_WHEELS
+    assert w.PLAYWRIGHT_WHEELS and w.UNIVERSAL_WHEELS, "the other add-ons' pins are still there"
+
+
+@pytest.mark.parametrize("target, abi, hidden", [
+    ("mac-x64", "cp312", True), ("mac-x64", "cp313", True),
+    ("mac-arm64", "cp312", False), ("win-x64", "cp313", False), ("x64", "cp312", False), ("arm64", "cp313", False),
+])
+def test_a_frozen_app_hides_ocr_only_where_no_runtime_is_pinned(monkeypatch, target, abi, hidden):
+    monkeypatch.setattr(addons, "_frozen", lambda: True)
+    monkeypatch.setattr(addons, "_abi", lambda: abi)
+    monkeypatch.setattr(addons, "target", lambda: target)
+    assert addons.frozen_unavailable("ocr") is hidden
+    assert addons.frozen_unavailable("video") is False
+    if hidden:
+        assert addons.install("ocr") == (False, "unsupported")
+
+
+def test_a_frozen_app_unpacks_the_ocr_runtime_once_and_fetches_its_recognizers(home, served, monkeypatch):
+    """Both OCR packages share one pinned set of wheels; the script recognizers land beside it, all under one install."""
+    from zimi import addon_wheels
+
+    base, files = served
+    pins = []
+    for name in ("rapidocr", "onnxruntime", "numpy"):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(name + "/__init__.py", "NAME = %r\n" % name)
+        files[name + ".whl"] = buf.getvalue()
+        pins.append((base + name + ".whl", hashlib.sha256(buf.getvalue()).hexdigest(), len(buf.getvalue())))
+    files["model.onnx"] = b"onnx bytes"
+    model = (base + "model.onnx", hashlib.sha256(files["model.onnx"]).hexdigest(), len(files["model.onnx"]))
+    monkeypatch.setattr(addons, "_frozen", lambda: True)
+    monkeypatch.setattr(addons, "_abi", lambda: "cp312")
+    monkeypatch.setattr(addon_wheels, "OCR_WHEELS", {("cp312", "x64"): tuple(pins)})
+    real = addons.BY_KEY["ocr"]
+    parts = tuple(p if not isinstance(p, addons.Plain) else addons.Plain(p.dest, model) for p in real.parts)
+    addon = real._replace(parts=parts, check=None)
+    _register(monkeypatch, addon)
+    assert addons._wheels(parts[0].requirements) == pins, "the runtime once, not once per package"
+    addons.POLICY.set("ask")
+    monkeypatch.delenv("ZIMI_OCR_MODELS", raising=False)
+    assert addons.install("ocr") == (True, None)
+    _wait()
+    assert addons._state["error"] is None
+    site = home / "addons" / "ocr" / "site"
+    assert all((site / n / "__init__.py").exists() for n in ("rapidocr", "onnxruntime", "numpy"))
+    for name, _pin in addons.OCR_MODELS.values():
+        assert (home / "addons" / "ocr" / "models" / name).read_bytes() == b"onnx bytes"
+    assert os.environ["ZIMI_OCR_MODELS"] == str(home / "addons" / "ocr" / "models")
+    os.environ.pop("ZIMI_OCR_MODELS", None)
+    if str(site) in sys.path:
+        sys.path.remove(str(site))

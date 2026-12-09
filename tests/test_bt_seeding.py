@@ -575,3 +575,44 @@ def test_accounting_tick_books_upload(tmp_path, monkeypatch):
     )
     library.apply_seed_policy()
     assert library._seed_ledger()["wiki.zim"]["uploaded"] == 100
+
+
+def test_reseed_finds_the_catalogs_torrent_when_nothing_was_recorded(
+    _ledger_env, tmp_path, monkeypatch
+):
+    """An installed file with no recorded torrent details is seeded again at
+    start-up from the catalog's torrent, as mirror seeding already did."""
+    lib = _ledger_env
+    (tmp_path / "wiki.zim").write_bytes(b"z")
+    lib.record_seed("wiki.zim")
+    monkeypatch.setattr(lib, "_get_torrent_metadata", lambda: {})
+    monkeypatch.setattr(
+        lib,
+        "_cached_catalog_zim_urls",
+        lambda: {"wiki.zim": "https://download.kiwix.org/zim/wiki.zim"},
+    )
+    backend = MagicMock()
+    backend.list_managed.return_value = []
+    monkeypatch.setattr(p2p, "peek_backend", lambda: backend)
+    monkeypatch.setattr(p2p, "is_seeding_enabled", lambda: True)
+    monkeypatch.setattr(p2p, "is_mirror_enabled", lambda: False)
+    monkeypatch.setattr(p2p, "get_seed_ratio_cap", lambda: 2.0)
+    assert lib.reseed_from_ledger() == 1
+    assert backend.add_torrent.call_args[0][0] == "https://download.kiwix.org/zim/wiki.zim.torrent"
+
+
+def test_torrent_source_chain_order(tmp_path, monkeypatch):
+    import zimi.library as lib
+
+    monkeypatch.setattr(lib, "_streetzim_seed_source", lambda f: None)
+    kept = tmp_path / "a.torrent"
+    kept.write_bytes(b"t")
+    cat = {"a.zim": "https://download.kiwix.org/zim/a.zim"}
+    meta = {"torrent_file": str(kept), "torrent_url": "https://x/u.torrent"}
+    assert lib._torrent_source_for("a.zim", meta, cat) == str(kept)
+    meta["torrent_file"] = str(tmp_path / "gone.torrent")
+    assert lib._torrent_source_for("a.zim", meta, cat) == "https://x/u.torrent"
+    assert lib._torrent_source_for("a.zim", {}, cat).endswith("a.zim.torrent")
+    assert lib._torrent_source_for("a.zim", None) is None
+    url = "https://download.kiwix.org/zim/a.zim"
+    assert lib._torrent_source_for("a.zim", None, url=url) == url + ".torrent"

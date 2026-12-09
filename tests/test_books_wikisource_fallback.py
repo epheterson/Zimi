@@ -24,7 +24,7 @@ pytest.importorskip("libzim.writer")
 import books_sources_fixture as fx  # noqa: E402
 import wikisource_fallback_fixture as wf  # noqa: E402
 from libzim.reader import Archive  # noqa: E402
-from test_books_sources import MWOFFLINER, shelf_lib  # noqa: E402,F401
+from tests.kit_books_sources import MWOFFLINER, shelf_lib  # noqa: E402,F401
 from zimi import booksources  # noqa: E402
 
 SK = "wikisource_sk_all_maxi_2026-07.zim"

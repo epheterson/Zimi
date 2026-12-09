@@ -21,8 +21,8 @@ import zimi.crawler as crawler  # noqa: E402
 import zimi.creator as creator  # noqa: E402
 import zimi.manage as manage  # noqa: E402
 import zimi.netguard as netguard  # noqa: E402
-from tests.test_create_routes import _post, clean_job  # noqa: E402,F401
-from tests.test_creator_site import (  # noqa: E402,F401
+from tests.kit_create_routes import _post, clean_job  # noqa: E402,F401
+from tests.kit_creator_site import (  # noqa: E402,F401
     BASE,
     HOSTED,
     OTHER,

@@ -16,7 +16,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from zimi import btclient, manage, p2p  # noqa: E402
-from tests.test_qbittorrent import (
+from tests.kit_qbittorrent import (
     REMOTE_DL,
     REMOTE_LIB,
     _backend,

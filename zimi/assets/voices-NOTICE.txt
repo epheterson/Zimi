@@ -17,7 +17,7 @@ espeakng-loader        MIT                https://github.com/thewh1teagle/espeak
 phonemizer             GPL-3.0            https://github.com/bootphon/phonemizer
 kokoro-onnx            MIT                https://github.com/thewh1teagle/kokoro-onnx
 misaki                 Apache-2.0         https://github.com/hexgrad/misaki
-onnxruntime            MIT                https://github.com/microsoft/onnxruntime
+onnxruntime            MIT                https://onnxruntime.ai
 jieba                  MIT                https://github.com/fxsjy/jieba
 pypinyin               MIT                https://github.com/mozillazg/python-pinyin
 cn2an                  MIT                https://github.com/Ailln/cn2an
@@ -38,3 +38,11 @@ https://huggingface.co/rhasspy/piper-voices; Kokoro-82M (by hexgrad,
 Apache-2.0, https://huggingface.co/hexgrad/Kokoro-82M) from
 https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0.
 Voices under a non-commercial licence, or no stated licence, are not offered.
+
+Voice samples (shipped)
+-----------------------
+zimi/assets/voice-samples holds a clip of about four seconds for each voice
+the picker offers, so a voice can be heard before it is downloaded. A Piper
+clip is cut from the sample published beside that voice in the repository
+above and keeps the voice's licence and credit (listed in Zimi and pinned in
+zimi/voices.py). scripts/voice_samples.py builds them.

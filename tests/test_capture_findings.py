@@ -87,7 +87,7 @@ def test_breakdown_parts_sum_exactly_to_the_file_size(tmp_path):
 
 @pytest.fixture
 def media_server(tmp_path, monkeypatch):
-    from tests.test_unregister_zim import _start_server
+    from tests.kit_unregister_zim import _start_server
     from zimi.zimwriter import atomic_zim_creator, make_asset_item
 
     zdir = tmp_path / "zims"

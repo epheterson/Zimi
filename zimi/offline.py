@@ -6,7 +6,9 @@ this reads their answers side by side and invents no state of its own. Nothing h
 download: a row says what is here, what is missing, its size, and the request that would fetch it, which the page
 sends to that piece's own endpoint.
 
-A row: ``id``, ``group``, ``here``, ``bytes`` (0 when small or unknown), ``get`` (``{"path", "body"}`` to POST) and,
+A row: ``cancel`` and ``remove`` (each ``{"path", "body"}`` to POST) say what the page's one cross does while the piece
+is coming and once it is here; a row without ``remove`` has no cross there. ``error`` is a short code (browser,
+verify, space, start, net, install, other) the page words. ``id``, ``group``, ``need`` (read, listen, maps, sky or create: what the list is grouped by), ``here``, ``bytes`` (0 when small or unknown), ``get`` (``{"path", "body"}`` to POST) and,
 when it cannot be fetched now, ``why``: "offline" (ZIMI_OFFLINE), "never" (that piece's setting), "unsupported"
 (this install brings its own) or "unavailable" (no file for this version).
 """
@@ -44,6 +46,13 @@ def _coming(done, total):
     return {"busy": True, "done": int(done or 0), "total": int(total or 0)}
 
 
+def _error_code(error):
+    """A failed install as a short code the page words; none for no error or a cancel."""
+    from zimi import addons
+
+    return addons.failure_code(error) if error and error != "cancelled" else None
+
+
 def _addon_rows():
     from zimi import addons
 
@@ -70,6 +79,16 @@ def _addon_rows():
                 why,
                 key=a["key"],
                 requires=a["requires"],
+                own=bool(a.get("own")),
+                step=p.get("step", ""),
+                error=_error_code(p.get("error")),
+                cancel={"path": "/manage/addons", "body": {"cancel": True}},
+                **(
+                    {"remove": {"path": "/manage/addons", "body": {"remove": a["key"]}}}
+                    if a.get("own")
+                    else {}
+                ),
+                cancelling=bool(p.get("cancelling")),
                 **({"note": a["note"]} if a.get("note") else {}),
                 **coming,
             )
@@ -93,6 +112,12 @@ def _almanac_hd_row():
         offer.get("size"),
         {"path": "/manage/almanac-hd", "body": {"start": True}},
         why,
+        cancel={"path": "/manage/almanac-hd", "body": {"cancel": True}},
+        **(
+            {"remove": {"path": "/manage/almanac-hd", "body": {"remove": True}}}
+            if st["installed"]
+            else {}
+        ),
         **(_coming(dl.get("done"), dl.get("size")) if dl else {}),
     )
 
@@ -101,20 +126,32 @@ def _voices_row(lang):
     """A voice better than the basic one for the person's language: a Natural or a Clear voice, here or fetchable."""
     from zimi import voices
 
-    try:
-        have = voices.installed()
-        primary = voices._primary(lang or "en")
-        mode, locked = voices.POLICY.mode()
-        row = voices._lang_row(
-            primary,
-            have,
-            voices.choices(),
-            voices._usable(voices.PIPER) and mode != outbound.NEVER,
-        )
-    except Exception as e:
-        log.debug("offline readiness: voices: %s: %s", type(e).__name__, e)
-        return None
+    have = voices.installed()
+    primary = voices._primary(lang or "en")
+    mode, locked = voices.POLICY.mode()
+    row = voices._lang_row(
+        primary,
+        have,
+        voices.choices(),
+        voices._usable(voices.PIPER) and mode != outbound.NEVER,
+    )
     here = any(e in (voices.KOKORO, voices.PIPER) for e in row["engines"])
+    # Which voice (Natural is Kokoro, Clear is Piper) and which languages already have one here, for the row's line.
+    engine = (
+        voices.KOKORO
+        if voices.KOKORO in row["engines"]
+        else voices.PIPER if voices.PIPER in row["engines"] else None
+    )
+    # installed() is keyed by model id; each record carries its tag and its bytes.
+    have_langs = sorted(
+        {voices._primary(r["tag"]) for r in have.values() if r["tag"] != voices.KOKORO_TAG}
+        | (set(voices._KOKORO_PRIMARIES) if voices.KOKORO in row["engines"] else set())
+    )
+    here_bytes = sum(
+        r.get("bytes", 0)
+        for r in have.values()
+        if voices._primary(r["tag"]) == primary or r["tag"] == voices.KOKORO_TAG
+    )
     offer = row.get("piper")
     from zimi import runtimes
 
@@ -128,14 +165,17 @@ def _voices_row(lang):
         "voices",
         "voices",
         here,
-        offer["bytes"] if offer else 0,
+        offer["bytes"] if offer else here_bytes,
         (
             {"path": "/manage/voices/download", "body": {"lang": offer["tag"]}}
             if offer
             else None
         ),
         _why(mode, locked),
+        cancel={"path": "/manage/voices/cancel", "body": {}},
         lang=primary,
+        engine=engine,
+        have_langs=have_langs,
         **(_coming(dl.get("done"), dl.get("total")) if dl.get("tag") else {}),
     )
 
@@ -152,6 +192,12 @@ def _satellites_row():
         0,
         {"path": "/manage/satellites/refresh", "body": {}},
         _why(st["mode"], st["locked"]),
+        size_kind="small",
+        keep={
+            "path": "/manage/satellites",
+            "mode": st["mode"],
+            "locked": st["locked"] or None,
+        },
     )
 
 
@@ -164,42 +210,54 @@ def _maps_row():
     zim = next(
         (n for n in server.get_zim_files() if server._zim_kind_of(n) == "map"), None
     )
-    return _row("maps", "almanac", zim, choose=True, zim=zim)
+    return _row("maps", "almanac", zim, choose=True, zim=zim, size_kind="varies")
 
 
-#: The list's order, one place: Zimi's own pieces that help offline, Create's extras (the add-ons) last.
-ORDER = ("almanac_hd", "maps", "voices", "satellites", "addon")
+#: The needs a list is grouped by, in order: what someone prepping for no internet wants, Create's tools last.
+NEEDS = ("read", "listen", "maps", "sky", "create")
+_NEED_OF = {
+    "almanac_hd": "sky",
+    "satellites": "sky",
+    "maps": "maps",
+    "voices": "listen",
+    "addon:ocr": "read",
+}
 
 
-def _rank(row):
-    for i, key in enumerate(ORDER):
-        if row["id"] == key or row["group"] == key:
-            return i
-    return len(ORDER)
+def _need(row):
+    return _NEED_OF.get(row["id"], "create")
 
 
 def readiness(lang="en"):
     """{"offline": ZIMI_OFFLINE is on, "items": [row, ...]} for the "Offline Readiness" list, in ORDER."""
     items = []
-    for build in (_almanac_hd_row, _satellites_row, _maps_row):
+    unread = 0  # pieces that could not be read: never counted as here, never hidden from the summary
+    for piece, build in (
+        ("almanac_hd", _almanac_hd_row),
+        ("satellites", _satellites_row),
+        ("maps", _maps_row),
+        ("voices", lambda: _voices_row(lang)),
+    ):
         try:
-            items.append(build())
+            row = build()
         except Exception as e:
-            log.debug(
-                "offline readiness: %s: %s: %s", build.__name__, type(e).__name__, e
-            )
-    voices_row = _voices_row(lang)
-    if voices_row:
-        items.append(voices_row)
-    items = sorted(
-        items + _addon_rows(), key=_rank
-    )  # stable: add-ons keep their own order
+            unread += 1
+            log.debug("offline readiness: %s: %s: %s", piece, type(e).__name__, e)
+            continue
+        if row:
+            items.append(row)
+    items = items + _addon_rows()
+    for row in items:
+        row["need"] = _need(row)
+    # Stable: inside a need, pieces keep the order they were read in (Zimi's own, then the add-ons').
+    items.sort(key=lambda r: NEEDS.index(r["need"]))
     from zimi import runtimes
 
     # config_kept: False when a container's data folder is not on a volume (told once, in the list); None elsewhere.
     return {
         "offline": _offline(),
         "items": items,
+        "unread": unread,
         "config_kept": runtimes.config_kept(),
     }
 

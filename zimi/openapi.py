@@ -471,6 +471,40 @@ def build_openapi():
                 },
             }
         },
+        "/catalog/search": {
+            "get": {
+                "summary": "This library as a Kiwix-shaped OPDS catalog (Nearby sharing)",
+                "description": "One Atom entry per shared ZIM: name, title, language, flavour, date, size, and links "
+                "to /dl/<file> and, when held, /torrent/<file>.torrent. Same gate as /dl/: the sharing switch "
+                "and a private-network client. Also served at /catalog/v2/entries.",
+                "operationId": "nearbyCatalog",
+                "responses": {
+                    "200": {
+                        "description": "OPDS (Atom) feed",
+                        "content": {"application/atom+xml": {"schema": {"type": "string"}}},
+                    },
+                    "403": {"description": "Sharing is off or the client is not on a private network"},
+                },
+            }
+        },
+        "/torrent/{file}": {
+            "get": {
+                "summary": "The held .torrent of a shared ZIM (Nearby sharing)",
+                "operationId": "nearbyTorrent",
+                "parameters": [
+                    _param("file", {"type": "string"}, required=True, where="path",
+                           description="The ZIM's file name plus .torrent"),
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The torrent file",
+                        "content": {"application/x-bittorrent": {"schema": {"type": "string", "format": "binary"}}},
+                    },
+                    "403": {"description": "Sharing is off or the client is not on a private network"},
+                    "404": {"description": "No torrent is held for that file"},
+                },
+            }
+        },
         "/list": {
             "get": {
                 "summary": "List installed ZIM sources",
@@ -569,6 +603,7 @@ def build_openapi():
                 "operationId": "random",
                 "parameters": [
                     _param("zim", {"type": "string"}),
+                    _param("notable", {"type": "string", "enum": ["1"]}, description="On a map: a place people know (a city, peak, park, airport) rather than any entry"),
                 ],
                 "responses": {
                     **_json_response(
