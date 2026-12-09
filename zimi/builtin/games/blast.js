@@ -274,7 +274,7 @@
       els.wins.dataset.key = key; els.wins.textContent = '';
       st.kinds.forEach(function (k, i) {
         var box = document.createElement('div'), lab = document.createElement('small'), dot = document.createElement('i'), num = document.createElement('b');
-        box.className = 'pl-stat'; dot.className = 'bl-dot'; dot.style.background = COLORS[i]; dot.setAttribute('aria-hidden', 'true');
+        box.className = 'pl-stat'; dot.className = 'bl-dot'; dot.style.background = COLORS[i]; dot.textContent = Play.num(i + 1); dot.setAttribute('aria-hidden', 'true');
         lab.appendChild(dot); lab.appendChild(document.createTextNode(labelOf(i))); box.appendChild(lab); box.appendChild(num); els.wins.appendChild(box);
       });
     }
@@ -333,8 +333,8 @@
       ctx.globalAlpha = 1 - k; ctx.drawImage(botSprite(p.color, 0), px, py - Math.round(k * 8)); ctx.globalAlpha = 1; return;
     }
     ctx.drawImage(botSprite(p.color, Math.floor(p.walk) % 2), px, py - 2);
-    // a mark so two similar colours stay apart: a small number or a CPU dot above the head
-    if (p.human) Kit.text(ctx, String(p.id + 1), px + 3, py - 7, '#ffffff', 1);
+    // the bomber's number over its head, the same number as in its score box, so no bomber is told apart by colour alone
+    Kit.text(ctx, String(p.id + 1), px + 3, py - 7, '#ffffff', 1);
   }
   function draw() {
     if (!ctx || !st) return;
@@ -387,7 +387,7 @@
     step(st, dt);
     st.events.forEach(function (e) {
       if (e.name === 'item') status.reason(Tx('blast.took.' + e.data.type, { name: nameOf(e.data.id) }));
-      else if (e.name === 'round') status.say('');
+      else if (e.name === 'round') { status.say(''); demoRound = true; }
     });
     st.events.length = 0;
     if (st.status === 'roundover' && st.statusT <= 0 && mode === 'playing') nextRound();
@@ -427,6 +427,7 @@
   function finish(mw) {
     mode = 'over'; loop.stop(); els.pause.disabled = true; Play.pauseLabel(els.pause, false);
     var human = st.kinds[mw] === 'person', solo = setup.humans === 1, opts;
+    if (Play.demo) { hud(); draw(); return; }   // a demo ends in its own sentence: no record, no end sheet
     if (solo) { if (human) record.won++; else record.lost++; Play.save(SCORE_KEY, record); }
     hud(); draw();
     opts = { stats: [[Tx('blast.roundsWon'), Play.num(st.wins[mw])]] };
@@ -439,7 +440,46 @@
   els.pause.addEventListener('click', toggle);
   pad.stage.addEventListener('pointerdown', function () { if (mode === 'paused') resume(); });
   Play.onHidden(pause);
+  // ── Watch and learn: the autopilot ──
+  // The first bomber is played by the computer bombers' own brain (think), with the reason for each move read off the same
+  // board: running from a blast, dropping a bomb where it hits a block or a rival, going for a power-up, or heading for blocks.
+  var DEMO_SETUP = { humans: 1, cpus: 2 }, demoSetup = null, demoRound = false, demoHeld = false, demoKey = '';
+  function demoReason(p, t, danger) {
+    var here = key(Math.round(p.x), Math.round(p.y)), r, hyp;
+    if (danger[here] !== undefined) return 'flee';
+    if (t.bomb) {
+      hyp = { x: Math.round(p.x), y: Math.round(p.y), t: FUSE_S, range: p.range, owner: p.id, pass: {} };
+      r = blastOf(st, hyp);
+      return st.players.some(function (o) { return o.id !== p.id && o.alive && r.cells.some(function (c) { return c.x === Math.round(o.x) && c.y === Math.round(o.y); }); }) ? 'bombFoe' : 'bombBlock';
+    }
+    if (!t.dir) return 'hide';
+    return reach(st, p, danger).some(function (nd) { return isSafeTile(danger, nd.x, nd.y) && itemAt(st, nd.x, nd.y) >= 0; }) ? 'item' : 'walk';
+  }
+  function demoThink() {
+    if (mode !== 'playing') return null;
+    var p = st.players[0], danger, t, why, wasRound = demoRound;
+    demoRound = false;
+    if (wasRound) return { key: 'round' + st.round, text: Tx('blast.watch.round'), now: true };
+    if (st.status !== 'playing') return null;
+    if (!p.alive) { setInput(st, 0, null, false); return { key: 'out' + st.round, text: Tx('blast.watch.out'), now: true }; }
+    danger = dangerMap(st); t = think(st, p); why = demoReason(p, t, danger);
+    if (t.bomb) { placeBomb(st, p); t = think(st, p); }
+    setInput(st, 0, t.dir, false);
+    return { key: why + (why === 'item' ? st.round : ''), text: Tx('blast.watch.' + why), now: why !== 'walk' };
+  }
+  function freezeRun(on) {
+    if (on) { if (mode === 'playing' && !demoHeld) { demoHeld = true; loop.stop(); } } else if (demoHeld) { demoHeld = false; if (mode === 'playing') loop.start(); }
+  }
+  function beginDemo() { demoSetup = { humans: setup.humans, cpus: setup.cpus }; setup.humans = DEMO_SETUP.humans; setup.cpus = DEMO_SETUP.cpus; demoRound = false; begin(); }
+  function leaveDemo() {
+    demoHeld = false; loop.stop();
+    if (demoSetup) { setup.humans = demoSetup.humans; setup.cpus = demoSetup.cpus; demoSetup = null; }
+    els.pause.disabled = true; Play.pauseLabel(els.pause, false); status.say(''); arm();
+  }
+  function demoEnd() { return mode === 'over' ? Tx('blast.watch.over') : ''; }
+
   ZimiShell.game({
+    watch: Play.autopilot({ begin: beginDemo, freeze: freezeRun, think: demoThink, idle: leaveDemo, revive: function () { if (mode === 'paused') resume(); }, over: demoEnd }),
     inProgress: function () { return mode === 'playing' || mode === 'paused'; },
     stats: function () { return record.won + record.lost ? [[Tx('blast.won'), Play.num(record.won)], [Tx('blast.lost'), Play.num(record.lost)]] : []; },
     menu: function () { return { options: [setupRows()] }; }

@@ -230,7 +230,48 @@
   $('gp-show').addEventListener('click', showAnswer);
   $('gp-next').addEventListener('click', next);
 
+  // Watch and learn: the proved solution of an easy problem (not the one in hand), a move at a time with what each move
+  // proves (explain-tsumego.js). Take over loads that problem to play; Stop brings your own problem back as it was.
+  var lesson = null, parked = null, parkedIdx = 0, demoIdx = 0;
+  function stonesOn(board) { var n = 0; for (var i = 0; i < board.length; i++) if (board[i]) n++; return n; }
+  function lessonStep(ctl, i) {
+    if (lesson !== ctl) return;
+    if (i >= P.v.length) { over = true; drawBoard(); ctl.finish(T('explain.tsumego.done.' + P.k)); return; }
+    var p = P.v[i], black = i % 2 === 0;
+    ctl.offer(root.ZimiExplain.tsumego({ black: black, sq: p < 0 ? '' : pointName(p), pass: p < 0, captured: lessonCaptures(p, black), first: i === 0, kind: P.k }).text, function () {
+      if (lesson !== ctl) return;
+      var nx = S.after(b, p, black ? BLACK : WHITE);
+      if (nx) { b = nx.b; ko = nx.ko; last = p; }
+      drawBoard(); lessonStep(ctl, i + 1);
+    });
+  }
+  function lessonCaptures(p, black) {
+    if (p < 0) return false;
+    var nx = S.after(b, p, black ? BLACK : WHITE);
+    return !!nx && stonesOn(nx.b) < stonesOn(b) + 1;
+  }
+  // The easy problem with the longest solution (a one-move answer teaches little), other than the one in hand.
+  function demoProblem() {
+    var best = -1, len = 0;
+    problems.forEach(function (p, i) { if (String(p.g) === '1' && p !== P && p.v && p.v.length > len) { best = i; len = p.v.length; } });
+    return best >= 0 ? best : problems[0] === P ? Math.min(1, problems.length - 1) : 0;
+  }
   if (root.ZimiShell) root.ZimiShell.game({
+    watch: {
+      script: 'explain-tsumego.js', unit: 'move',
+      start: function (ctl) {
+        parked = hooks.save(); parkedIdx = problems.indexOf(P); lesson = ctl;
+        demoIdx = demoProblem(); load(demoIdx);
+        ctl.say(T('explain.tsumego.intro', { goal: T(P.k === 'kill' ? 'gp.goal.kill' : 'gp.goal.live') }));
+        lessonStep(ctl, 0);
+      },
+      stop: function (kind) {
+        lesson = null;
+        if (kind === 'takeover') { load(demoIdx); return; }
+        if (parked && hooks.load(parked) !== false) hooks.resume(); else load(parkedIdx);
+        parked = null;
+      }
+    },
     menu: menuOptions, hints: true,
     inProgress: function () { return !over && plies > 0; }
   });
@@ -238,8 +279,8 @@
   problems.forEach(function (p, i) { if (p.c + ':' + p.id === state.last) start = i; });
   load(start);
   // Leaving and coming back: the same problem with the moves made so far (and White's answer, if it was on its way).
-  UI.persist({
-    save: function () { return history.length || over ? { i: problems.indexOf(P), b: b, ko: ko, plies: plies, last: last, history: history.slice(-40), over: over, thinking: thinking } : null; },
+  var hooks = {
+    save: function () { return (history.length || over) && !lesson ? { i: problems.indexOf(P), b: b, ko: ko, plies: plies, last: last, history: history.slice(-40), over: over, thinking: thinking } : null; },
     load: function (d) {
       if (!problems[d.i]) return false;
       load(d.i);
@@ -249,7 +290,8 @@
       showStats(); drawBoard();
     },
     resume: function () { if (over) { showEnd(); return; } if (thinking) { say(T('gp.whiteAnswers'), true); clearTimeout(replyTimer); replyTimer = setTimeout(whiteReplies, REPLY_DELAY_MS); } }
-  });
+  };
+  UI.persist(hooks);
 
   if (new URLSearchParams(location.search).has('debug')) {
     root.__gp = { load: load, play: blackPlays, problem: function () { return P; }, over: function () { return over; }, thinking: function () { return thinking; }, problems: problems };

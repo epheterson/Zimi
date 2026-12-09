@@ -283,7 +283,8 @@
   var touch = { left: false, right: false, jump: false };
   var pad = Play.pad(els.cv, { dirs: ['left', 'right'], actions: [{ name: 'jump', label: Tx('play.jump') }], on: function (name, down) { touch[name] = down; } });
 
-  function input() { return { left: keys.held.left || touch.left, right: keys.held.right || touch.right, jump: keys.held.jump || touch.jump }; }
+  var demo = { right: false, jump: false };   // what a Watch and learn demo holds down, read as if a player held it
+  function input() { return { left: keys.held.left || touch.left, right: keys.held.right || touch.right || demo.right, jump: keys.held.jump || touch.jump || demo.jump }; }
   function layout() { var f = Kit.fit(els.cv, VIEW_W, VIEW_H, CHROME_PX, MAX_SCALE); ctx = f.ctx; scale = f.scale; if (st) draw(); }
 
   function hud() {
@@ -374,11 +375,12 @@
   var loop = Play.loop(function (dt) {
     step(st, dt, input());
     st.events.forEach(function (e) {
-      if (e.name === 'hurt') status.reason(Tx(e.data === 'fell' ? 'hopper.fell' : 'hopper.hurt'));
-      else if (e.name === 'checkpoint') status.reason(Tx('hopper.flag'));
+      if (e.name === 'hurt') { status.reason(Tx(e.data === 'fell' ? 'hopper.fell' : 'hopper.hurt')); demoNote = 'hurt'; }
+      else if (e.name === 'checkpoint') { status.reason(Tx('hopper.flag')); demoNote = demoNote || 'checkpoint'; }
       else if (e.name === 'stomp') status.say('');
     });
     st.events.length = 0;
+    if (demo.jump && st.onGround) demo.jump = false;   // landed: the next jump is a fresh press, as a thumb would make it
     if (st.status === 'over' && mode === 'playing') finishOver();
     else if (st.status === 'won' && st.winT >= WIN_PAUSE_S && mode === 'playing') finishWin();
   }, function () { draw(); hud(); }, 60);
@@ -400,13 +402,15 @@
   function clock() { return window.ZimiText ? window.ZimiText.clock(st.time) : Play.fmtClock(st.time * 1000); }
   var lastEnd = null;
   function over(result, stats) {
-    lastEnd = { result: result, stats: stats };
     mode = 'over'; loop.stop(); els.pause.disabled = true; Play.pauseLabel(els.pause, false); clearHeld(); hud(); draw();
+    if (Play.demo) return;   // a demo ends in its own sentence: no end sheet, nothing kept
+    lastEnd = { result: result, stats: stats };
     ZimiShell.endSheet({ result: result, stats: stats });
     setTimeout(function () { if (mode === 'over') { st = createState(levelIndex); Play.ready({ say: status.say, target: pad.stage, start: begin }); } }, READY_ARM_MS);
   }
   function finishOver() { over('over', [[Tx('play.level'), Play.num(levelIndex + 1)], [Tx('hopper.coins'), Play.num(st.coins)]]); }
   function finishWin() {
+    if (Play.demo) { over('win', []); return; }
     var key = String(levelIndex), best = save.coins[key] || 0, more = levelIndex + 1 < LEVELS.length;
     if (st.coins > best) save.coins[key] = st.coins;
     if (more && save.unlocked < levelIndex + 2) save.unlocked = levelIndex + 2;
@@ -419,7 +423,88 @@
   els.pause.addEventListener('click', toggle);
   pad.stage.addEventListener('pointerdown', function () { if (mode === 'paused') resume(); });
   Play.onHidden(pause);
+  // ── Watch and learn: the autopilot ──
+  // Each tick the autopilot plays a few short futures of the real rules on a copy of the state (run on; or jump, now or a moment
+  // later, held long or short) and keeps the first that gets through the next stretch without a hurt. It jumps as late as is safe,
+  // so a jump always has a reason, and the caption names it: the crawler, the spikes, the gap or the coins.
+  var DEMO_LEVEL = 1, SIM_DT = 1 / 60, SIM_FRAMES = 54, LATER_FRAMES = 6, JUMP_HOLDS = [60, 40, 25, 12], AIR_HOLDS = [60, 40, 25, 12], FLAG_LOOKAHEAD_TILES = 6;
+  var demoNote = '', demoLevel = 0, demoHeld = false, demoKey = 'run', demoSay = null;
+  function cloneState(s) {
+    var c = Object.assign({}, s);
+    c.enemies = s.enemies.map(function (e) { return Object.assign({}, e); });
+    c.taken = Object.assign({}, s.taken); c.events = [];
+    return c;
+  }
+  // Run the rules on a copy while holding right and pressing jump at frame `at` for `hold` frames (at < 0: never).
+  function rollout(plan) {
+    var c = cloneState(st), r = { hurt: '', coins: 0, until: SIM_FRAMES }, i, j;
+    for (i = 0; i < SIM_FRAMES && c.status === 'playing'; i++) {
+      step(c, SIM_DT, { left: false, right: true, jump: plan.at >= 0 && i >= plan.at && i < plan.at + plan.hold });
+      for (j = 0; j < c.events.length; j++) {
+        if (c.events[j].name === 'hurt' && !r.hurt) { r.hurt = c.events[j].data; r.until = i; }
+        else if (c.events[j].name === 'coin') r.coins++;
+      }
+      c.events.length = 0;
+    }
+    return r;
+  }
+  // The first plan that gets through unhurt; failing that, the one that lasts longest before the hurt.
+  function bestPlan(plans) {
+    var best = null, until = -1;
+    for (var i = 0; i < plans.length; i++) {
+      var r = rollout(plans[i]);
+      if (!r.hurt) return { plan: plans[i], safe: true };
+      if (r.until > until) { until = r.until; best = plans[i]; }
+    }
+    return { plan: best, safe: false };
+  }
+  function plansAt(at, holds) { return holds.map(function (h) { return { at: at, hold: h }; }); }
+  // The caption for a situation: said at once when the situation is new (a jump is captioned before it is made), else left to the kit's pace.
+  function say(key, text, now) {
+    var changed = key !== demoKey;
+    demoKey = key; demoSay = { key: key, text: Tx('hopper.watch.' + text) };
+    return { key: key, text: demoSay.text, now: !!now && changed };
+  }
+  function demoThink() {
+    if (mode !== 'playing') return null;
+    var note = demoNote, run = rollout({ at: -1, hold: 0 }), pick = null, why = '', airborne = !st.onGround;
+    demoNote = '';
+    demo.right = true;
+    if (airborne) {   // in the air only the length of the jump is left to choose
+      pick = run.hurt ? bestPlan(plansAt(0, AIR_HOLDS)).plan : null;
+      demo.jump = !!pick;
+      return demoSay && { key: demoSay.key, text: demoSay.text, now: false };
+    }
+    if (run.hurt) {
+      why = run.hurt;
+      // a jump a moment later still clears it: not yet
+      pick = bestPlan(plansAt(LATER_FRAMES, JUMP_HOLDS)).safe ? null : bestPlan(plansAt(0, JUMP_HOLDS)).plan;
+    } else {
+      var up = rollout({ at: 0, hold: 30 });
+      if (!up.hurt && up.coins > run.coins) { pick = { at: 0, hold: 30 }; why = 'coin'; }
+    }
+    demo.jump = !!pick;
+    if (note === 'hurt') return say('hurt', 'hurt', true);
+    if (pick) return say('jump' + why, why === 'enemy' || why === 'spikes' || why === 'coin' ? why : 'gap', true);
+    if (note === 'checkpoint') return say('checkpoint', 'checkpoint', true);
+    if (st.flag && st.flag.col * T - st.x < FLAG_LOOKAHEAD_TILES * T) return say('flag', 'flag');
+    return say('run', 'run');
+  }
+  function freezeRun(on) {
+    if (on) { if (mode === 'playing' && !demoHeld) { demoHeld = true; loop.stop(); } } else if (demoHeld) { demoHeld = false; if (mode === 'playing') loop.start(); }
+  }
+  function beginDemo() { demoLevel = levelIndex; levelIndex = DEMO_LEVEL; demoKey = 'run'; demoSay = null; demoNote = ''; begin(); }
+  function leaveDemo() {
+    demoHeld = false; demo.right = demo.jump = false; loop.stop(); clearHeld(); levelIndex = demoLevel;
+    els.pause.disabled = true; Play.pauseLabel(els.pause, false); status.say(''); arm();
+  }
+  function demoEnd() {
+    if (mode !== 'over') return '';
+    return st.status === 'won' ? Tx('hopper.watch.won', { n: Play.num(st.coins), total: Play.num(st.totalCoins) }) : Tx('hopper.watch.over', { n: Play.num(levelIndex + 1) });
+  }
+
   ZimiShell.game({
+    watch: Play.autopilot({ begin: beginDemo, freeze: freezeRun, think: demoThink, idle: leaveDemo, revive: function () { if (mode === 'paused') resume(); }, over: demoEnd }),
     inProgress: function () { return mode === 'playing' || mode === 'paused'; },
     stats: function () {
       var rows = LEVELS.slice(0, save.unlocked).map(function (lv, i) { return [Tx('hopper.level.' + lv.theme), Play.num(save.coins[String(i)] || 0)]; });

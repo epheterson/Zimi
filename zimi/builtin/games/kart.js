@@ -405,7 +405,7 @@
     race.ranked = function () { return rankKarts(race); };
     return race;
   }
-  function shuffle(a, rng) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rng() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+  var shuffle = root.ZimiUtil.shuffle;
   function rankKarts(race) {
     return race.karts.slice().sort(function (a, b) {
       if (a.finished != null && b.finished != null) return a.finished - b.finished;
@@ -527,7 +527,7 @@
     STEP: STEP, WORLD: WORLD, VMAX: VMAX, SHOULDER: SHOULDER, WALL_W: WALL_W, KART_R: KART_R, OIL_R: OIL_R, BOX_R: BOX_R, NCP: NCP, COUNT_S: COUNT_S, SHIELD_S: SHIELD_S, MAGNET_S: MAGNET_S, SPIN_S: SPIN_S, DRIFT_MIN_V: DRIFT_MIN_V, GHOST_DT: GHOST_DT, BOX_AGAIN_S: BOX_AGAIN_S,
     track: track, buildTrack: buildTrack, pointAt: pointAt, locate: locate, makeCamera: makeCamera, project: project, groundAt: groundAt,
     driftLevel: driftLevel, turnRate: turnRate, newKart: newKart, placeKart: placeKart, respawn: respawn, stepKart: stepKart, endDrift: endDrift,
-    itemWeights: itemWeights, drawItem: drawItem, hitKart: hitKart, useItem: useItem, aiInput: aiInput, createRace: createRace, step: step, rankKarts: rankKarts, clockOf: clockOf,
+    itemWeights: itemWeights, drawItem: drawItem, hitKart: hitKart, useItem: useItem, aiInput: aiInput, aiUsesItem: aiUsesItem, createRace: createRace, step: step, rankKarts: rankKarts, clockOf: clockOf,
     addPoints: addPoints, cupOrder: cupOrder, ghostNew: ghostNew, ghostPush: ghostPush, ghostAt: ghostAt, ordinal: ordinal, fmtTime: fmtTime,
     clamp: clamp, angDiff: angDiff, mulberry: mulberry, angWrap: angWrap
   };

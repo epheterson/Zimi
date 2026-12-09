@@ -27,7 +27,7 @@ GAMES = os.environ.get("PA_GAMES_DIR") or os.path.join(
     "builtin",
     "games",
 )
-PORTRAIT = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PORTRAIT  # noqa: E402
 LANDSCAPE = {"width": 844, "height": 390}
 CENTRE_TOLERANCE_PX = 1.5
 MIN_LANDSCAPE_SQUARE_PX = 18  # a finger's width is ~40, a board square on a short screen can be less, never a few pixels
@@ -93,8 +93,6 @@ def test_in_landscape_a_courtier_hand_can_be_played_without_scrolling(served, br
     page = ctx.new_page()
     page.goto("%s/courtier.html" % served)
     shell_ready(page)
-    page.wait_for_selector("#cr-sheet:not([hidden]) #cr-go")
-    page.tap("#cr-go")
     page.wait_for_function(
         "document.querySelectorAll('#cr-hand button.cr-card').length > 0 || !document.getElementById('cr-play').hidden",
         timeout=30000,

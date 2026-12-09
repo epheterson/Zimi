@@ -407,6 +407,39 @@
     stats: function () { var l = $('dm-stats').textContent; return l ? [l] : []; },
     inProgress: function () { return !matchOver && round > 0 && (round > 1 || (st && st.chain.length > 1)); }
   });
+  // Watch and learn: every seat is the computer on a fresh table; each play, draw and pass is offered with its reason (explain-tiles.js).
+  var watch = null, parked = null;
+  function watchName(p) { return T('pig.player', { n: p + 1 }); }
+  function watchStep(ctl) {
+    if (watch !== ctl) return;
+    var X = root.ZimiExplain.tiles, p = st.turn;
+    if (st.hands.some(function (h) { return !h.length; }) || isBlocked(st)) { ctl.finish(X.dominoesEnd(Engine, st, st.hands.map(function (h, q) { return watchName(q); }))); return; }
+    var s = X.dominoes(Engine, st, p, watchName(p));
+    ctl.offer(s.text, function () {
+      if (watch !== ctl) return;
+      if (s.kind === 'play') play(st, p, s.play); else if (s.kind === 'draw') draw(st, p); else pass(st, p);
+      if (s.kind !== 'draw') st.turn = (p + 1) % players();   // a draw keeps the turn: the same seat looks again
+      render(); watchStep(ctl);
+    });
+  }
+  if (root.ZimiShell) root.ZimiShell.game({
+    watch: {
+      script: 'explain-tiles.js', unit: 'step',
+      start: function (ctl) {
+        clearTimeout(timer);
+        parked = { st: st, selected: selected, ghosts: ghosts, busy: busy }; watch = ctl; busy = true; selected = -1; ghosts = null;
+        st = deal(settings.mode, players()); st.turn = firstPlayer(st);
+        render(); ctl.say(T('explain.dominoes.intro')); watchStep(ctl);
+      },
+      // takeover: the demo's table goes on as yours; stop: your own game comes back; new: the New game pane follows
+      stop: function (kind) {
+        watch = null; busy = false;
+        if (kind !== 'takeover' && parked) { st = parked.st; selected = parked.selected; ghosts = parked.ghosts; }
+        parked = null; render();
+        if (!matchOver && st.turn >= 0 && (kind === 'takeover' ? !(st.hands.some(function (h) { return !h.length; }) || isBlocked(st)) : round > 0)) takeTurn();
+      }
+    }
+  });
   newMatch();
   UI.persist({
     save: function () { return snap && (snap.phase !== 'turn' || snap.round > 1 || snap.st.chain.length > 1 || snap.scores.some(Boolean)) ? snap : null; },

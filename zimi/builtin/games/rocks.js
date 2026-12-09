@@ -198,8 +198,44 @@
     pad: { dirs: ['left', 'right'], actions: [{ name: 'thrust', label: T('play.thrust') }, { name: 'fire', label: T('play.fire') }] },
     newRun: function () { st = createState(); burst.clear(); },
     snapshot: function () { return Play.plain(st); },
-    restore: function (saved) { st = Play.overlay(createState(), saved); st.events = []; burst.clear(); }
+    restore: function (saved) { st = Play.overlay(createState(), saved); st.events = []; burst.clear(); },
+    demo: { think: demoThink, over: function () { return T('rocks.watch.over', { score: Play.num(st.score) }); } }
   });
+
+  // ── Watch and learn: the autopilot ──
+  var AIM_OK = 0.12, FIRE_RANGE = 250, DANGER_R = 62;
+  function wrapDelta(d) { return d > SIZE / 2 ? d - SIZE : d < -SIZE / 2 ? d + SIZE : d; }
+  function turnTo(a, dx, dy) {   // the angle to turn through to face (dx, dy), the ship's 0 being straight up
+    var d = Math.atan2(dx, -dy) - a;
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    return d;
+  }
+  function nearest(list, s) {
+    var best = null, bd = 1e9;
+    list.forEach(function (o) { var d = torusDist(o.x, o.y, s.x, s.y); if (d < bd) { bd = d; best = o; } });
+    return best && { o: best, d: bd };
+  }
+  function demoThink() {
+    var s = st.ship, held = { left: false, right: false, thrust: false, fire: false };
+    page.demoHeld = held;
+    if (!s.alive) return { key: 'wait', text: T('rocks.watch.wait') };
+    var near = nearest(st.rocks, s), sau = st.saucer && nearest([st.saucer], s), tgt = sau || near;
+    if (!tgt) return { key: 'clear', text: T('rocks.watch.clear') };
+    var o = tgt.o, d = turnTo(s.a, wrapDelta(o.x - s.x), wrapDelta(o.y - s.y));
+    if (near && near.d < DANGER_R + near.o.r && !sau) {   // a rock about to touch: face away from it and thrust clear
+      var away = turnTo(s.a, -wrapDelta(near.o.x - s.x), -wrapDelta(near.o.y - s.y));
+      held.left = away < -0.1; held.right = away > 0.1; held.thrust = Math.abs(away) < 0.6;
+      return { key: 'flee', text: T('rocks.watch.flee') };
+    }
+    held.left = d < -AIM_OK / 2; held.right = d > AIM_OK / 2;
+    if (Math.abs(d) < AIM_OK && tgt.d < FIRE_RANGE) {
+      held.fire = true;
+      return sau ? { key: 'saucer', text: T('rocks.watch.saucer') }
+        : { key: 'fire' + o.size, text: T(o.size > 1 ? 'rocks.watch.fireBig' : 'rocks.watch.fireSmall', { n: st.rocks.length }) };
+    }
+    return sau ? { key: 'saucerAim', text: T('rocks.watch.saucerAim') } : { key: 'aim', text: T('rocks.watch.aim', { n: st.rocks.length }) };
+  }
   var status = page.status;
 
   // A rock, the saucer or the ship coming apart shows as spokes flying out for a moment.

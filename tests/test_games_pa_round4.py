@@ -23,14 +23,16 @@ GAMES = os.environ.get("PA_GAMES_DIR") or os.path.join(
     "builtin",
     "games",
 )
-PORTRAIT = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PORTRAIT  # noqa: E402
 LANDSCAPE = {"width": 844, "height": 390}
 MIN_TEXT_PX = 11
 TOUCH_PX = 44
 
+# A bar button drawn as an icon (Hint, Help, and Undo and Menu beside a long name) keeps its word for a screen reader at
+# size 0: nothing is drawn, so there is nothing to read small. It is skipped the way the Back link is.
 SMALL_TEXT = """(min) => { const out = [];
   for (const e of document.querySelectorAll('body *')) {
-    if (e.closest('script,style,[hidden],.ar-back,.ar-game-art')) continue;
+    if (e.closest('script,style,[hidden],.ar-back,.ar-game-art,.gs-bar-ic,.gs-bar-tight > .gs-bar-ic-tight')) continue;
     if (![...e.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim())) continue;
     const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
     const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none') continue;

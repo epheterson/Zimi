@@ -170,6 +170,11 @@
   function updateTimeText() { els.time.textContent = BK.fmtTime(seconds); }
   function stopTimer() { clearInterval(timer); timer = 0; }
   function startTimer() { if (!timer) timer = setInterval(function () { seconds++; updateTimeText(); }, 1000); }
+  // The clock waits while the Menu or any sheet is up, and starts again only if it was running.
+  var timerHeld = false;
+  if (root.ZimiShell) root.ZimiShell.onHold(function (on) {
+    if (on) { timerHeld = !!timer; stopTimer(); } else if (timerHeld) { timerHeld = false; if (started && !won && !watch) startTimer(); }
+  });
 
   var CHROME_PX = 260;
   // The size of one half-tile so the layout fits the room, and the layout's own bounds.
@@ -275,7 +280,7 @@
   }
 
   function onTile(i) {
-    if (won || !alive[i]) return;
+    if (won || watch || !alive[i]) return;
     if (!isFree(an, alive, i)) {
       UI.refuse(line, buttons[i], T('mahjong.blocked'));
       return;
@@ -362,6 +367,38 @@
     menu: menuOptions, hints: true,
     stats: function () { var l = els.stats.textContent; return l ? [l] : []; },
     inProgress: function () { return started && !won; }
+  });
+  // Watch and learn: a fresh board is cleared pair by pair; the pair about to go is lit and its sentence says why it goes first (explain-tiles.js).
+  var watch = null, parked = null;
+  function watchStep(ctl) {
+    if (watch !== ctl) return;
+    if (!remainingCount()) { ctl.finish(T('explain.mahjong.cleared')); return; }
+    var s = root.ZimiExplain.tiles.mahjong(Engine, an, alive, faces, faceName);
+    if (!s) { ctl.finish(T('explain.mahjong.stuck', { n: remainingCount() })); return; }
+    hintPair = s.pair; paint();
+    ctl.offer(s.text, function () {
+      if (watch !== ctl) return;
+      alive[s.pair[0]] = alive[s.pair[1]] = 0; hintPair = null; paint(); watchStep(ctl);
+    });
+  }
+  if (root.ZimiShell) root.ZimiShell.game({
+    watch: {
+      script: 'explain-tiles.js', unit: 'step',
+      start: function (ctl) {
+        parked = { layout: layout, deal0: deal0, an: an, faces: faces, alive: alive, removed: removed, seconds: seconds, started: started, won: won };
+        stopTimer(); watch = ctl; newGame(); started = false;
+        ctl.say(T('explain.mahjong.intro')); watchStep(ctl);
+      },
+      // takeover: the demo's board goes on as yours; stop: your own board comes back; new: the New game pane follows
+      stop: function (kind) {
+        watch = null; hintPair = null;
+        if (kind === 'takeover') { removed = []; paint(); say(T('mahjong.match')); return; }
+        layout = parked.layout; deal0 = parked.deal0; an = parked.an; faces = parked.faces; alive = parked.alive; removed = parked.removed;
+        seconds = parked.seconds; started = parked.started; won = parked.won; parked = null; selected = -1; tabStop = -1;
+        buildTiles(); layoutStage(); updateTimeText(); paint();
+        if (started && !won) startTimer();
+      }
+    }
   });
   newGame();
   // Leaving and coming back: the layout, the tiles still on it, what was taken (for Undo), the clock.

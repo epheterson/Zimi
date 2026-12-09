@@ -296,6 +296,7 @@
     idle: function () { st = createState(1); want = null; },
     newRun: function () { st = createState(1); want = null; },
     release: function () { want = null; },
+    demo: { think: demoThink, over: function () { return Tx('muncher.watch.over', { score: Play.num(st.score) }); } },
     snapshot: function () { return st; },
     restore: function (saved) {
       if (!saved.grid) return false;
@@ -403,6 +404,49 @@
     if (st.status === 'ready') Kit.textCentered(ctx, Tx('muncher.ready'), W_PX / 2, 11 * TILE + 2, '#ffe14d', 2);
     if (st.status === 'cleared') Kit.textCentered(ctx, Tx('muncher.clear'), W_PX / 2, 11 * TILE + 2, '#ffe14d', 2);
   }
+
+  // ── Watch and learn: the autopilot ──
+  // A breadth-first search from the player's tile to the nearest goal (a dot, a pellet, the fruit, or a blue chaser), through tiles
+  // that keep clear of the chasers that can still hurt; the first step of that route is the steer.
+  var KEEP_CLEAR = 2, FLEE_RANGE = 5, PELLET_REACH = 9, HUNT_REACH = 8, HUNT_MIN_S = 2;
+  function tileKey(x, y) { return x + ',' + y; }
+  function route(avoid, isGoal) {
+    var p = playerTile(st), seen = {}, queue = [{ x: p.x, y: p.y, first: null, d: 0 }];
+    seen[tileKey(p.x, p.y)] = true;
+    for (var i = 0; i < queue.length; i++) {
+      var n = queue[i];
+      if (n.first && isGoal(n.x, n.y)) return n;
+      for (var k = 0; k < DIRS.length; k++) {
+        var nx = wrapCol(st, n.x + DIRS[k].dx), ny = n.y + DIRS[k].dy, key = tileKey(nx, ny);
+        if (seen[key] || !open(st, nx, ny, false) || (avoid(nx, ny) && n.d > 0)) continue;
+        seen[key] = true;
+        queue.push({ x: nx, y: ny, first: n.first || DIRS[k], d: n.d + 1 });
+      }
+    }
+    return null;
+  }
+  function demoThink() {
+    if (st.status !== 'playing') return null;
+    var p = playerTile(st), danger = [], blue = [];
+    st.chasers.forEach(function (c) {
+      if (c.mode === 'normal') danger.push({ x: Math.round(c.x), y: Math.round(c.y) });
+      else if (c.mode === 'scared') blue.push({ x: Math.round(c.x), y: Math.round(c.y) });
+    });
+    function near(list, x, y, r) { return list.some(function (c) { return Math.abs(c.x - x) + Math.abs(c.y - y) <= r; }); }
+    function unsafe(x, y) { return near(danger, x, y, KEEP_CLEAR); }
+    var close = near(danger, p.x, p.y, FLEE_RANGE), go = null, key = 'dots';
+    if (st.scared > HUNT_MIN_S && blue.length) { go = route(function () { return false; }, function (x, y) { return near(blue, x, y, 0); }); if (go && go.d <= HUNT_REACH) key = 'hunt'; else go = null; }
+    if (!go && close && !st.scared) {
+      go = route(unsafe, function (x, y) { return cellAt(st, x, y) === 'o'; });
+      if (go && go.d <= PELLET_REACH) key = 'pellet'; else go = null;
+    }
+    if (!go) go = route(unsafe, function (x, y) { var c = cellAt(st, x, y); return c === '.' || c === 'o' || (st.fruit && st.fruit.x === x && st.fruit.y === y); });
+    if (!go) { go = route(function () { return false; }, function (x, y) { return !near(danger, x, y, KEEP_CLEAR + 1) && (x !== p.x || y !== p.y); }); key = 'flee'; }
+    if (go && close && key === 'dots') key = 'flee';
+    if (go) want = go.first;
+    return { key: key, text: Tx(WATCH_TEXT[key]) };
+  }
+  var WATCH_TEXT = { dots: 'muncher.watch.dots', flee: 'muncher.watch.flee', pellet: 'muncher.watch.pellet', hunt: 'muncher.watch.hunt' };
 
   // ── flow ──
   page.run(function (dt) {

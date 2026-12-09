@@ -236,7 +236,7 @@
     level: $('st-level'), best: $('st-best'), msg: $('st-msg'), pause: $('st-pause'), newBtn: $('st-new'), wrap: $('st-wrap'), holdBox: $('st-holdbox')
   };
   var ctx = els.board.getContext('2d'), hctx = els.hold.getContext('2d'), nctx = els.next.getContext('2d');
-  var g, flash = null, cs = 24, mode = 'ready', last = 0, gravAcc = 0, lockAcc = 0, resets = 0, best = Play.load(BEST_KEY, { score: 0 });
+  var g, flash = null, cs = 24, mode = 'ready', last = 0, raf = 0, gravAcc = 0, lockAcc = 0, resets = 0, best = Play.load(BEST_KEY, { score: 0 });
   var pal = {}, armed = null, status = Play.status(els.msg);
 
   function readPalette() {
@@ -345,7 +345,7 @@
 
   // ── the loop ──
   function frame(t) {
-    if (mode !== 'playing') return;
+    if (mode !== 'playing' || demoHeld) return;
     var dt = Math.min(100, t - last); last = t;
     if (grounded(g)) {
       lockAcc += dt;
@@ -356,9 +356,9 @@
       while (gravAcc >= ms && !grounded(g)) { gravAcc -= ms; stepDown(g, false); }
     }
     draw(); hud();
-    if (mode === 'playing') requestAnimationFrame(frame);
+    if (mode === 'playing') raf = requestAnimationFrame(frame);
   }
-  function startLoop() { last = performance.now(); requestAnimationFrame(frame); }
+  function startLoop() { last = performance.now(); cancelAnimationFrame(raf); raf = requestAnimationFrame(frame); }
 
   function newPiece() { gravAcc = 0; lockAcc = 0; resets = 0; }
   function afterLock(res) {
@@ -400,6 +400,7 @@
   var lastEnd = null;
   function finish() {
     mode = 'over'; els.pause.disabled = true; Play.pauseLabel(els.pause, false); stopRepeat();
+    if (Play.demo) { draw(); hud(); return; }   // a demo ends in its own sentence: no best, no end sheet
     if (g.score > best.score) { best.score = g.score; Play.save(BEST_KEY, best); }
     lastEnd = [[Tx('play.score'), Play.num(g.score)], [Tx('play.best'), Play.num(best.score)]];
     draw(); hud();
@@ -409,7 +410,80 @@
   els.newBtn.addEventListener('click', begin);
   els.pause.addEventListener('click', toggle);
   Play.onHidden(pause);
+  // ── Watch and learn: the autopilot ──
+  // Each piece is tried in every turn and column of the well (and in place of the held piece); the drop that leaves the surface
+  // lowest and levellest, with the fewest covered holes and the most full rows, wins. The caption says which of those it was.
+  var W_HEIGHT = -0.51, W_LINES = 0.76, W_HOLES = -0.36, W_BUMPS = -0.18, TALL_ROWS = 12, HOLD_MARGIN = 0.4;
+  var demoHeld = false, demoPlan = null, demoSay = null;
+  function surface(board) {   // the column heights, the holes under them and how uneven the top is
+    var heights = [], holes = 0, bumps = 0, total = 0, c, r;
+    for (c = 0; c < COLS; c++) {
+      for (r = HIDDEN; r < ROWS && !board[r][c]; r++);
+      heights.push(ROWS - r); total += ROWS - r;
+      for (r++; r < ROWS; r++) if (!board[r][c]) holes++;
+    }
+    for (c = 1; c < COLS; c++) bumps += Math.abs(heights[c] - heights[c - 1]);
+    return { total: total, holes: holes, bumps: bumps, top: Math.max.apply(null, heights) };
+  }
+  // Every place the piece of this type can be dropped from the top: { rot, x, score, lines, holes }.
+  function placements(type) {
+    var out = [], rot, x, y, cells, board, lines, sf, i;
+    for (rot = 0; rot < 4; rot++) for (x = -2; x < COLS; x++) {
+      if (collides(g.board, type, rot, x, 1)) continue;
+      for (y = 1; !collides(g.board, type, rot, x, y + 1); y++);
+      board = g.board.map(function (row) { return row.slice(); });
+      cells = ROT[type][rot];
+      for (i = 0; i < cells.length; i++) board[y + cells[i][1]][x + cells[i][0]] = 1;
+      lines = board.filter(function (row) { return row.every(Boolean); }).length;
+      board = board.filter(function (row) { return !row.every(Boolean); });
+      while (board.length < ROWS) board.unshift(new Array(COLS).fill(0));
+      sf = surface(board);
+      out.push({ rot: rot, x: x, lines: lines, holes: sf.holes, top: sf.top, score: W_HEIGHT * sf.total + W_LINES * lines * 10 + W_HOLES * sf.holes * 10 + W_BUMPS * sf.bumps });
+    }
+    return out;
+  }
+  function bestOf(type) { return placements(type).sort(function (a, b) { return b.score - a.score; })[0]; }
+  function planPiece() {
+    var here = bestOf(g.cur.type), other = null, swap = false, pick, key, text;
+    if (g.canHold) {
+      var t = g.hold || nextTypes(g, 1)[0];
+      other = t && bestOf(t);
+      swap = !!other && (here.holes > 0 || other.score > here.score + HOLD_MARGIN) && other.score > here.score;
+    }
+    pick = swap ? other : here;
+    if (swap) { key = g.hold ? 'hold' : 'holdFirst'; text = 'stacker.watch.' + key; }
+    else if (pick.lines > 1) { key = 'rows'; text = 'stacker.watch.rows'; }
+    else if (pick.lines === 1) { key = 'row'; text = 'stacker.watch.row'; }
+    else if (pick.top >= TALL_ROWS) { key = 'tall'; text = 'stacker.watch.tall'; }
+    else { key = pick.holes ? 'hole' : 'flat'; text = 'stacker.watch.' + key; }
+    demoPlan = { piece: g.cur, target: pick, swap: swap };
+    demoSay = { key: key, text: Tx(text), now: swap || pick.lines > 0 };
+    return demoSay;
+  }
+  function demoThink() {
+    if (mode !== 'playing') return null;
+    if (!demoPlan || demoPlan.piece !== g.cur) {
+      var said = planPiece();
+      if (demoPlan.swap) { doHold(); demoPlan = null; return said; }
+      return said;
+    }
+    var c = g.cur, t = demoPlan.target;
+    if (c.rot !== t.rot) doRotate(1);
+    else if (c.x !== t.x) { if (c.x < t.x) doRight(); else doLeft(); }
+    else doDrop();
+    return { key: demoSay.key, text: demoSay.text, now: false };
+  }
+  function freezeRun(on) {
+    if (on) { if (mode === 'playing' && !demoHeld) demoHeld = true; } else if (demoHeld) { demoHeld = false; if (mode === 'playing') startLoop(); }
+  }
+  function leaveDemo() {
+    demoHeld = false; demoPlan = null; demoSay = null; cancelAnimationFrame(raf); stopRepeat();
+    els.pause.disabled = true; Play.pauseLabel(els.pause, false); status.say(''); arm();
+  }
+  function demoEnd() { return mode === 'over' ? Tx('stacker.watch.over', { score: Play.num(g.score) }) : ''; }
+
   ZimiShell.game({
+    watch: Play.autopilot({ begin: begin, freeze: freezeRun, think: demoThink, idle: leaveDemo, revive: function () { if (mode === 'paused') resume(); }, over: demoEnd }),
     inProgress: function () { return mode === 'playing' || mode === 'paused'; },
     stats: function () { return [[Tx('play.best'), Play.num(best.score)]]; }
   });

@@ -12,6 +12,7 @@ import os
 import threading
 
 import pytest
+from tests.phonekit import phone_context
 
 GAMES = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -44,9 +45,7 @@ def browser():
 
 
 def _level_shown(browser, site, settings=None):
-    ctx = browser.new_context(
-        viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True
-    )
+    ctx = phone_context(browser)
     if settings:
         ctx.add_init_script(
             "try { localStorage.setItem('zimi.games.chess.settings', %s); } catch (e) {}"

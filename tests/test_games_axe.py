@@ -16,7 +16,7 @@ import pytest
 
 pytest.importorskip("playwright")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_trick_fixtures import GAMES, browser, served  # noqa: E402,F401
+from tests.kit_games_trick_fixtures import GAMES, browser, served  # noqa: E402,F401
 from games_wait import quiet  # noqa: E402
 
 XDIST_SPLIT = 4   # independent cases, cheap module fixtures: dealt over workers (tests/conftest.py)

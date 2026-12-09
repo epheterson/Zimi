@@ -5,7 +5,7 @@
 .ld-opp.ld-turn { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .ld-opp.ld-out { opacity: 0.5; }
 .ld-opp .ld-dots { display: flex; gap: 3px; min-height: 14px; align-items: center; }
-.ld-opp .ld-dots i { width: 12px; height: 12px; border-radius: 3px; background: var(--ink2); }
+.ld-opp .ld-dots > i { width: 12px; height: 12px; border-radius: 3px; background: var(--ink2); }
 .ld-opp small { color: var(--ink2); min-height: 1.2em; }
 .ld-opp.ld-top small { color: var(--ink); font-weight: 600; }
 .ld-bid { width: 100%; max-width: 440px; padding: 10px; text-align: center; border: 1px dashed var(--line); border-radius: var(--r-sheet); background: var(--surface); }
@@ -29,3 +29,9 @@
 .ld-ctl.ld-wait { opacity: 0.45; }
 .ld-hid { background: var(--line); opacity: .7; }
 .ld-hid i { visibility: hidden; }
+/* the demo shows the cups at the foot of the page and leaves the Watch strip above them tappable */
+.gs-watching #ld-reveal { pointer-events: none; }
+.ld-opp .ld-dots { flex-wrap: wrap; }
+.ld-opp .ld-dots .pl-die { --die-size: 18px; padding: 2px; flex: none; }
+.ld-cup { flex-wrap: wrap; }
+.ld-cup .pl-die { --die-size: 26px; }

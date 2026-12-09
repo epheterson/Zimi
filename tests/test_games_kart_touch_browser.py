@@ -10,7 +10,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.phonekit import phone_args  # noqa: E402
 
 SLIDE = """() => {
   const [l, r] = [...document.querySelectorAll('.kt-pad[data-p="0"] .kt-steer .kt-btn')], rr = r.getBoundingClientRect(), lr = l.getBoundingClientRect();
@@ -24,10 +25,10 @@ SLIDE = """() => {
 
 
 def _race(browser, served):
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(VIEW))
     page = ctx.new_page()
     page.goto("%s/kart.html?debug" % served)
-    page.locator(".ar-sheet-actions .gs-primary").first.tap()
+    page.locator(".gs-splash .gs-sp-play").tap()
     page.wait_for_function("() => window.__kart && __kart.g.race && __kart.g.race.karts.length === 8")
     return ctx, page
 
@@ -57,12 +58,13 @@ def test_no_kart_behind_you_is_drawn_over_yours(served, browser):
 
 def test_two_player_pads_are_big_enough_and_on_screen(served, browser):
     """Two players on one phone: each side's four buttons are at least 44px both ways, inside the screen, and none overlaps another."""
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(VIEW))
     page = ctx.new_page()
     page.goto("%s/kart.html?debug" % served)
-    page.locator(".ar-sheet-actions .gs-primary").first.wait_for()
-    page.evaluate("() => { [...document.querySelectorAll('.ar-sheet button')].filter(b => b.textContent.trim() === '2').forEach(b => b.click()); }")
-    page.locator(".ar-sheet-actions .gs-primary").first.tap()
+    page.locator(".gs-splash .gs-sp-play").wait_for()
+    page.wait_for_function("() => window.__kart && __kart.prefs")
+    page.evaluate("() => { __kart.prefs.players = 2; }")   # what choosing 2 players in the New game pane does
+    page.locator(".gs-splash .gs-sp-play").tap()
     page.wait_for_function("() => window.__kart && __kart.g.race && __kart.g.race.karts.length === 8")
     boxes = page.evaluate(
         """() => [...document.querySelectorAll('.kt-pad[data-p] .kt-btn')].filter(b => b.offsetWidth).map(b => { const r = b.getBoundingClientRect();

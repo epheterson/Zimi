@@ -20,7 +20,7 @@ GAMES = os.path.join(
     "builtin",
     "games",
 )
-PHONE = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 CLUBS, DIAMONDS, HEARTS, SPADES = 0, 1, 2, 3
 
 

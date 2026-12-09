@@ -61,6 +61,7 @@
   }
   // Play the computer's moves until it is the player's turn or the line ends.
   function advance() {
+    if (watching) return;   // the demo plays both sides itself
     if (step >= line.moves.length) { complete(); return; }
     if (pos.turn === userColor) { busy = false; say(T(step === 0 ? 'openings.first' : 'openings.what')); return; }
     busy = true; say(T('openings.continues'), true);
@@ -171,14 +172,39 @@
     else if (e.key === 'Escape' && sel >= 0) { sel = -1; targets = {}; paint(); }
   });
 
+  // Watch and learn: the computer plays the whole line, a sentence before each move from what the move does on the board
+  // (explain-chess.js), and says when a move makes the position a named opening.
+  var watching = null;
+  function openingAfter(m) {
+    E.make(pos, m);
+    var hit = index.byKey[E.key(pos)];
+    E.unmake(pos);
+    return hit;
+  }
+  function watchStep(ctl) {
+    if (watching !== ctl) return;
+    if (step >= line.moves.length) { ctl.finish(T('explain.openings.done', { name: line.name })); return; }
+    var m = lineMove(), text = root.ZimiExplain.chess(E, pos, m, { ply: step }).text, hit = openingAfter(m);
+    if (hit) text += ' ' + T('explain.openings.named', { name: hit.name, eco: hit.eco });
+    ctl.offer(text, function () { if (watching !== ctl) return; play(m); watchStep(ctl); });
+  }
   if (root.ZimiShell) root.ZimiShell.game({
     menu: menuOptions, hints: true,
-    inProgress: function () { return !finished && step > 1; }
+    watch: {
+      script: 'explain-chess.js', unit: 'move',
+      start: function (ctl) { clearTimeout(timer); watching = ctl; start(line); busy = true; ctl.say(T('openings.watch.intro', { name: line.name })); watchStep(ctl); },
+      // takeover: you play on from here, the side to move; stop: the line starts over; new: the New game pane follows
+      stop: function (kind) {
+        watching = null;
+        if (kind === 'takeover') { userColor = pos.turn; advance(); } else if (kind === 'stop') start(line);
+      }
+    },
+    inProgress: function () { return !watching && !finished && step > 1; }
   });
   start(families[state.family][0]);
   // Leaving and coming back: the same line, played as far as it was (the position is played again from the start).
   UI.persist({
-    save: function () { return line ? { key: lineKey(line), side: state.side, step: step, mistakes: mistakes, hinted: hinted, hintLevel: hintLevel, finished: finished } : null; },
+    save: function () { return line && !watching ? { key: lineKey(line), side: state.side, step: step, mistakes: mistakes, hinted: hinted, hintLevel: hintLevel, finished: finished } : null; },
     load: function (d) {
       var l = lines.filter(function (x) { return lineKey(x) === d.key; })[0];
       if (!l) return false;

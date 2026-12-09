@@ -15,6 +15,7 @@ import sys
 import threading
 
 import pytest
+from tests.phonekit import phone_context
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import frames, game_ready  # noqa: E402
@@ -101,9 +102,7 @@ HOVER_BORDER = [
 def test_a_tapped_tile_does_not_stay_lit_on_a_touch_screen(
     served, browser, name, ready, sel
 ):
-    ctx = browser.new_context(
-        viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
-    )
+    ctx = phone_context(browser)
     page = ctx.new_page()
     page.goto("%s/%s.html" % (served, name))
     game_ready(page, ready)

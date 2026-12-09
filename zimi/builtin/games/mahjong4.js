@@ -28,16 +28,19 @@
   function newSeats() { return root.ZimiSeats.create({ id: 'mahjong4', seats: SEATS, onChange: function () { if (t) render(); } }); }
   function me() { return seats.view(); }   // the seat whose hand is face up
   function level() { return G.settings.level; }
+  var watch = null, parked = null;   // Watch and learn: the demo's control, the player's own table set aside (the snapshot of the turn)
+  function person(p) { return !watch && seats.person(p); }
+  function you(p) { return !watch && seats.isYou(p); }
   function seatName(p) { return T('mahjong.wind.' + E.seatOf(t, p)); }
   function seatInitial(p) { return T('mahjong4.initial.' + E.seatOf(t, p)); }
   // Names go into markup built as strings: a person's typed name must not become markup.
   function esc(x) { return String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function list(names) { return root.Intl && Intl.ListFormat ? new Intl.ListFormat(undefined, { type: 'conjunction' }).format(names) : names.join(', '); }
-  function nameOf(p) { return seats.person(p) ? seats.name(p) : seatName(p); }
-  function labelOf(p) { return seats.person(p) ? T('mahjong4.label', { name: seats.name(p), wind: seatName(p) }) : T('mahjong4.label.computer', { wind: seatName(p) }); }
+  function nameOf(p) { return person(p) ? seats.name(p) : seatName(p); }
+  function labelOf(p) { return person(p) ? T('mahjong4.label', { name: seats.name(p), wind: seatName(p) }) : T('mahjong4.label.computer', { wind: seatName(p) }); }
   // A sentence about a player: its "you" form when the player is the person at the screen (verbs agree).
-  function about(key, p, vars) { return T(key + (seats.isYou(p) ? '.you' : ''), Object.assign({ name: nameOf(p) }, vars)); }
-  function ownerOf(p) { return T(seats.isYou(p) ? 'mahjong4.owner.you' : 'mahjong4.owner', { name: nameOf(p) }); }
+  function about(key, p, vars) { return T(key + (you(p) ? '.you' : ''), Object.assign({ name: nameOf(p) }, vars)); }
+  function ownerOf(p) { return T(you(p) ? 'mahjong4.owner.you' : 'mahjong4.owner', { name: nameOf(p) }); }
   function meldName(type) { return T('mahjong4.meld.' + type); }
   function tileHtml(k, cls, extra) { return '<span class="m4-t' + (cls ? ' ' + cls : '') + '"' + (extra || '') + ' title="' + esc(MT.faceName(k)) + '">' + MT.faceMarkup(k) + '</span>'; }
   function backHtml(cls) { return '<span class="m4-t back ' + (cls || 'xs') + '" aria-hidden="true"></span>'; }
@@ -51,7 +54,7 @@
   }
   function later(fn, ms) { var my = epoch; setTimeout(function () { if (my === epoch) fn(); }, ms); }
   function say(text, busy) { G.say(text, busy); }
-  function human() { return t.phase === 'discard' && t.turn === me() && seats.person(t.turn) && !seats.covering && !t.result; }
+  function human() { return t.phase === 'discard' && t.turn === me() && person(t.turn) && !seats.covering && !t.result; }
 
   // ── drawing the table ──
   function render() {
@@ -262,6 +265,71 @@
     G.finish(T('janggi.noted', { note: finalLine, line: verdict }), hot ? null : place === 1 ? 'w' : 'l', hot ? nameOf(order[0]) : undefined);
   }
 
+  // A table put back from its snapshot (the computers' random source does not travel in it).
+  function restoreTable(d) {
+    epoch++; hideClaims(); picked = -1; tip = -1; t = d.t; game = d.game; event = d.event || ''; restoredEnded = !!d.ended; snap = UI.pack(d);
+    if (!t.rnd) t.rnd = Math.random;
+    render();
+  }
+  function resumeTable() {
+    if (restoredEnded) { restoredEnded = false; if (game.last) gameOver(); else startHand(); }
+    else beginTurn();
+  }
+
+  // ── Watch and learn: four computers, one hand to its end; each discard and each claim is offered with its reason (explain-tiles.js) ──
+  var DEMO_MIN_FAAN = 1;   // the demo needs one faan to win, so a hand ends in a win and not in a drawn wall
+  function watchTurn(ctl) {
+    if (watch !== ctl) return;
+    var who = t.turn, X = root.ZimiExplain.tiles, w = X.mahjong4(E, t, who, level(), MT.faceName, nameOf(who));
+    ctl.offer(w.text, function () {
+      if (watch !== ctl) return;
+      if (w.kind === 'win') { E.declareWin(t, who, false); render(); watchEnd(ctl); return; }
+      if (w.kind === 'kong') { E.declareKong(t, who, w.tile); render(); if (t.result) watchEnd(ctl); else watchTurn(ctl); return; }
+      E.discard(t, who, w.tile); render();
+      watchClaims(ctl);
+    });
+  }
+  function watchClaims(ctl) {
+    var picks = {}, q, c, from = t.lastDiscard.from, X = root.ZimiExplain.tiles;
+    for (q = 0; q < SEATS; q++) if (q !== from && (c = E.aiClaim(t, q, level()))) picks[q] = c;
+    var w = X.mahjong4Claim(E, t, picks, MT.faceName, nameOf, meldName);
+    function settleIt() {
+      if (watch !== ctl) return;
+      var res = E.resolve(t, picks); render();
+      if (res === 'win' || res === 'draw') watchEnd(ctl); else watchTurn(ctl);
+    }
+    if (w) ctl.offer(w.text, settleIt); else settleIt();
+  }
+  function watchEnd(ctl) {
+    var r = t.result, text;
+    if (r.type === 'win') text = T(r.from === null ? 'explain.mj4.wonDrawn' : 'explain.mj4.won', { name: nameOf(r.winner), faan: r.faan, points: E.pointsFor(r.faan), from: nameOf(r.from === null ? 0 : r.from) });
+    else text = T('explain.mj4.drawn');
+    ctl.finish(text);
+  }
+  if (root.ZimiShell) root.ZimiShell.game({
+    watch: {
+      script: 'explain-tiles.js', unit: 'step',
+      start: function (ctl) {
+        epoch++; hideClaims();
+        parked = snap; watch = ctl; G.watching = ctl;
+        game = { dealer: 0, rotations: 0, repeats: 0, points: [0, 0, 0, 0], last: false };
+        t = E.newHand({ dealer: 0, min: DEMO_MIN_FAAN }); picked = -1; tip = -1; event = '';
+        render(); ctl.say(T('explain.mj4.intro')); watchTurn(ctl);
+      },
+      // takeover: the demo's hand goes on as yours; stop: your own table comes back; new: the New game pane follows
+      stop: function (kind) {
+        var cur = t; watch = null; G.watching = null; epoch++;
+        if (kind === 'takeover') {
+          seats = newSeats(); t.min = +G.settings.min; picked = -1; tip = -1;
+          if (cur.result) { render(); return; }
+          if (cur.phase === 'claim') { var picks = {}, q; for (q = 0; q < SEATS; q++) if (q !== cur.lastDiscard.from) { var c = E.aiClaim(cur, q, level()); if (c) picks[q] = c; } settle(picks); } else beginTurn();
+          return;
+        }
+        if (parked) { var d = parked; parked = null; restoreTable(d); resumeTable(); } else if (kind === 'stop') G.newGame();
+      }
+    }
+  });
+
   // ── hint, rules, new game ──
   function hint() {
     if (!human()) return;
@@ -302,11 +370,8 @@
   G.newGame();
   G.persist({
     save: function () { return snap && (snap.ended || snap.game.rotations || snap.game.repeats || snap.t.discards.some(function (d) { return d.length; })) ? snap : null; },
-    load: function (d) { epoch++; hideClaims(); picked = -1; tip = -1; t = d.t; game = d.game; event = d.event || ''; restoredEnded = !!d.ended; snap = UI.pack(d); render(); },
-    resume: function () {
-      if (restoredEnded) { restoredEnded = false; if (game.last) gameOver(); else startHand(); }
-      else beginTurn();
-    }
+    load: restoreTable,
+    resume: resumeTable
   });
 
   if (new URLSearchParams(location.search).has('debug')) {

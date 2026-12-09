@@ -106,6 +106,7 @@
   function play(m) {
     var who = nameOf(turnIdx()), text = E.san(pos, m);
     played.push(m);
+    if (pos.sq[E.to(m)]) G.cue('capture');
     var was = root.ZimiPieceIcons.snap(cells, sqAt, pos.sq);
     E.make(pos, m); keys.push(E.key(pos)); lastMove = m;
     afterMove(T(G.vsComputer() ? 'makruk.played' : 'makruk.playedTwo', { name: who, move: text + (E.isPromo(m) ? T('makruk.promoted') : '') }));
@@ -114,11 +115,15 @@
 
   // The level our own engine plays at: the one chosen, or its best when Strong or Master were chosen and Fairy-Stockfish is not there.
   function jsLevel() { return F.wants(G.settings.level) ? 'hard' : G.settings.level; }
+  // The computer's move; in Watch and learn it says why first and waits to be played.
+  function answer(token, move) {
+    if (!G.done(token)) return;
+    G.computerMove(function () { return root.ZimiExplain.captures(E, pos, move, { game: 'makruk', side: sideName(turnIdx()) }).text; }, function () { play(move); });
+  }
   function askLocal(token) {
     brain.ask({ cmd: 'move', fen: E.toFen(pos), level: jsLevel() }, function (r) {
-      if (!G.done(token)) return;
       var legal = E.legalMoves(pos);
-      play(r && legal.indexOf(r.move) >= 0 ? r.move : legal[0]);
+      answer(token, r && legal.indexOf(r.move) >= 0 ? r.move : legal[0]);
     });
   }
 
@@ -130,7 +135,7 @@
     if (!F.wants(G.settings.level)) { askLocal(token); return; }
     F.ask('makruk', E, pos, played, G.settings.level, function (move, why) {
       if (!G.current(token)) return;
-      if (move !== null) { G.done(token); play(move); return; }
+      if (move !== null) { answer(token, move); return; }
       if (why === 'unavailable') G.say(T('board.fairyNote', { thinking: T('shell.thinking') }), true);
       askLocal(token);
     });
@@ -186,6 +191,11 @@
     root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && played.length > 0; },
       help: function () { return { extra: [root.ZimiPieceIcons.key(T('shell.help.pieces'), [6, 4, 5, 3, 2, 1].map(function (t) { return { html: pieceSvg(t), name: T('makruk.piece.' + t) }; }))] }; } });
   }
+  G.registerWatch({
+    script: 'explain-captures.js', unit: 'move', level: 'medium', intro: 'makruk.watch.intro',
+    whoseTurn: turnIdx,
+    resume: function () { manualFlip = false; afterMove(); }   // takeover: play on from here as the side to move
+  });
   buildBoard();
   G.newGame();
   G.persist({

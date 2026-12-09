@@ -32,7 +32,7 @@
 .ld-token.can:focus-visible { outline: none; }
 .ld-token.can:focus-visible .ld-halo { stroke-width: 0.22px; stroke-dasharray: none; animation: none; }
 .ld-disc { stroke: rgba(0, 0, 0, 0.6); stroke-width: 0.06px; filter: drop-shadow(0 0.04px 0.05px rgba(0, 0, 0, 0.5)); }
-.ld-disc-in { fill: rgba(255, 255, 255, 0.22); }
+.ld-mark { fill: #fff; stroke: rgba(0, 0, 0, 0.6); stroke-width: 1.4px; stroke-linejoin: round; pointer-events: none; }
 .ld-num { text-anchor: middle; dominant-baseline: central; font-family: var(--font); font-weight: 800; fill: var(--disc-w); pointer-events: none; paint-order: stroke; stroke: rgba(0, 0, 0, 0.55); stroke-width: 0.07px; }
 .ld-num.c2 { fill: #2a1d00; stroke: none; }
 @keyframes ld-spin { to { transform: rotate(360deg); } }
@@ -57,7 +57,7 @@ html[data-anim="off"] :is(.ld-halo, .ld-die.ready) { animation: none; }
 :root.gs.night-red .ld-svg { filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.22)); }
 :root.gs.night-red .ld-spot { stroke: rgba(0, 0, 0, 0.25); }
 :root.gs.night-red .ld-disc { stroke: rgba(0, 0, 0, 0.6); filter: drop-shadow(0 0.04px 0.05px rgba(0, 0, 0, 0.5)); }
-:root.gs.night-red .ld-disc-in { fill: rgba(255, 32, 16, 0.22); }
+:root.gs.night-red .ld-mark { fill: #ff2010; stroke: rgba(0, 0, 0, 0.6); }
 :root.gs.night-red .ld-num { stroke: rgba(0, 0, 0, 0.55); }
 :root.gs.night-red .ld-num.c2 { fill: #1e0402; }
 :root.gs.night-red .ld-die svg { filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.3)); }

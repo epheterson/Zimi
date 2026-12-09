@@ -241,9 +241,29 @@
     newRun: function () { st = createState(); banner = ''; bannerT = 0; fx = []; return T('pinball.launch'); },
     release: function () { keys.left = keys.right = false; touches = {}; st.charging = false; st.charge = 0; },
     snapshot: function () { return Play.plain(st); },
-    restore: function (saved) { st = Play.overlay(createState(), saved); st.events = []; }
+    restore: function (saved) { st = Play.overlay(createState(), saved); st.events = []; },
+    demo: { think: demoThink, over: function () { return T('pinball.watch.over', { score: Play.num(st.score) }); } }
   });
   var status = page.status;
+
+  // ── Watch and learn: the autopilot ──
+  // It pulls the plunger back most of the way, then works each flipper when a ball is low on that side and not rising.
+  var PLUNGE_TO = 0.9, FLIP_ZONE_Y = 535, MID_X = 170, LEFT_X = 80, RIGHT_X = 255, RISING_VY = -150;
+  function lowOnSide(from, to) {
+    return st.balls.some(function (b) { return b.y > FLIP_ZONE_Y && b.x > from && b.x < to && b.vy > RISING_VY; });
+  }
+  function demoThink() {
+    if (st.status === 'ready') {
+      keys.left = keys.right = false;
+      st.charging = true;
+      if (st.charge >= PLUNGE_TO) { launch(st); st.charging = false; }
+      return { key: 'plunge', text: T('pinball.watch.plunge') };
+    }
+    keys.left = lowOnSide(LEFT_X, MID_X); keys.right = lowOnSide(MID_X, RIGHT_X);
+    if (keys.left || keys.right) return { key: keys.left ? 'left' : 'right', text: T(keys.left ? 'pinball.watch.left' : 'pinball.watch.right') };
+    if (st.balls.length > 1) return { key: 'multi', text: T('pinball.watch.multi', { n: st.balls.length }) };
+    return { key: 'wait', text: T('pinball.watch.wait') };
+  }
 
   function say(text) { banner = text; bannerT = MSG_S; status.say(text); }
   function hud() {

@@ -10,7 +10,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.phonekit import phone_args  # noqa: E402
 
 REACH = """() => { const c = [...document.querySelectorAll('.sh-chip')].filter(e => e.getBoundingClientRect().height)[1], r = c.getBoundingClientRect(), x = r.left + r.width / 2;
   const hits = y => { const e = document.elementFromPoint(x, y); return !!(e && e.closest('.sh-chip') === c); };
@@ -18,7 +19,7 @@ REACH = """() => { const c = [...document.querySelectorAll('.sh-chip')].filter(e
 
 
 def test_a_chip_answers_a_finger_44px_tall(served, browser):
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(VIEW))
     page = ctx.new_page()
     page.goto("%s/index.html" % served)
     page.wait_for_selector(".sh-chip")

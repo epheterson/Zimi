@@ -20,9 +20,7 @@ pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 GAMES = os.environ.get("ZIMI_GAMES_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zimi", "builtin", "games")
-VIEW = {"width": 390, "height": 844}
-
-
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 @pytest.fixture(scope="module")
 def served():
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=GAMES)
@@ -115,7 +113,7 @@ def test_a_matched_memory_card_keeps_the_arrow_keys_working(open_game):
 def test_changing_the_mode_in_the_menu_mid_race_does_not_change_the_race(open_game):
     page = open_game("kart")
     game_ready(page, "__kart.g")
-    page.evaluate("document.querySelector('.ar-sheet-actions .gs-primary').click()")
+    page.evaluate("document.querySelector('.gs-splash .gs-sp-play').click()")
     page.wait_for_function(truthy("__kart.g.race"))
     page.evaluate("__kart.prefs.mode = 'trial'")   # what the in-game Menu does when Mode is changed
     page.evaluate("__kart.g.race.over = true")

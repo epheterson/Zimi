@@ -24,9 +24,7 @@ GAMES = os.environ.get("ZIMI_GAMES_DIR") or os.path.join(
     "builtin",
     "games",
 )
-VIEW = {"width": 390, "height": 844}
-
-
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 @pytest.fixture(scope="module")
 def site():
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=GAMES)
