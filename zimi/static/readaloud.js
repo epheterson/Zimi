@@ -168,8 +168,8 @@ function _ttsTooSlow(engine) {
   return k === null ? _ttsSlowEngines().indexOf(engine) >= 0 : !k;
 }
 function _ttsSpeakUrl(text, lang, engine) {
-  return '/dictionary/speak?kind=sentence&lang=' + encodeURIComponent(_normLang(_langPrimary(lang))) +
-    '&engine=' + encodeURIComponent(engine) + '&text=' + encodeURIComponent(text);
+  return _voicesUrl('/dictionary/speak?kind=sentence&lang=' + encodeURIComponent(_normLang(_langPrimary(lang))) +
+    '&engine=' + encodeURIComponent(engine) + '&text=' + encodeURIComponent(text));
 }
 
 // ``first`` caps the first chunk alone: a voice says nothing until a whole
@@ -251,6 +251,22 @@ function _ttsSentenceSpans(text, from, to, lang) {
   }
   return out;
 }
+// How many of the words ``ws`` ({t, ...}, joined by spaces) go in the part
+// that ends before the line passes ``maxLen``: up to the last word that ends in
+// a comma, semicolon, colon or dash (past a third of the line, so a part is not
+// a scrap), else the last word boundary that does not split a number from the
+// word after it. At least one word.
+function _ttsCutAfter(ws, maxLen) {
+  var len = 0, fit = 0, brk = 0, soft = 0;
+  for (var i = 0; i < ws.length; i++) {
+    len += (i ? 1 : 0) + ws[i].t.length;
+    if (len > maxLen) break;
+    fit = i + 1;
+    if (/[,;:–—-]$/.test(ws[i].t) && len >= maxLen / 3) brk = i + 1;
+    if (!/^[\p{Sc}(]?\d[\d.,]*$/u.test(ws[i].t)) soft = i + 1; // a bare number goes with the word after it
+  }
+  return Math.max(1, brk || soft || fit);
+}
 // text[from, to) as chunks: {text, spans}, the text a voice says and the
 // spans {s, e, n} of the sentences in it (n: characters said, whitespace
 // collapsed), so a chunk can be followed back to where it is in ``text``.
@@ -278,17 +294,24 @@ function _ttsPlanChunks(text, maxLen, first, from, to, lang) {
     if (s.length > maxLen) {
       flush();
       // Cut on the page's words, so each part marks its own words, leaving out the words of an aside; each part is
-      // then said as the whole would be.
-      var line = null, re = /\S+/g, w, mask = _ttsAsideMask(piece, lang);
+      // then said as the whole would be. A part ends at the last comma, semicolon, colon or dash that fits, else at a
+      // word boundary, and never between a number and the word after it ("27 | BC").
+      var ws = [], re = /\S+/g, w, mask = _ttsAsideMask(piece, lang);
       var said = function(l) { if (!l) return null; l.text = _ttsSpoken(l.text, lang); l.spans[0].n = l.text.length; return /[\p{L}\p{N}]/u.test(l.text) ? l : null; };
+      var part = function(a) { return a.length ? { text: a.map(function(x) { return x.t; }).join(' '), spans: [{ s: sp[0] + a[0].s, e: sp[0] + a[a.length - 1].e, n: 0 }] } : null; };
+      var textLen = function(a) { return a.reduce(function(n, x) { return n + x.t.length; }, a.length - 1); };
       while ((w = re.exec(piece))) {
         var m = mask.slice(w.index, re.lastIndex);
         if (m.indexOf(_TTS_ASIDE) >= 0 && !/[\p{L}\p{N}]/u.test(m)) continue; // all aside
-        if (line && line.text.length + 1 + w[0].length > maxLen) { if (said(line)) out.push(line); line = null; }
-        if (line) { line.text += ' ' + w[0]; line.spans[0].e = sp[0] + re.lastIndex; }
-        else line = { text: w[0], spans: [{ s: sp[0] + w.index, e: sp[0] + re.lastIndex, n: 0 }] };
+        while (ws.length && textLen(ws) + 1 + w[0].length > maxLen) {
+          var k = _ttsCutAfter(ws, maxLen);
+          var l = said(part(ws.slice(0, k)));
+          if (l) out.push(l);
+          ws = ws.slice(k);
+        }
+        ws.push({ t: w[0], s: w.index, e: re.lastIndex });
       }
-      buf = said(line); // carry remainder to pack with the next sentence
+      buf = said(part(ws)); // carry remainder to pack with the next sentence
       return;
     }
     if (buf && buf.text.length + 1 + s.length > cap()) flush();
@@ -320,6 +343,8 @@ var _TTS_SKIP_SEL = 'sup.reference,.mw-ref,.mw-editsection,.hatnote,.metadata,.a
   'table,figure,.thumb,.mw-references-wrap,ol.references,.reflist,.catlinks,.zim-footer,' +
   // Zimipedia's own: the folded Quick facts (its infobox) and its bars and sheets.
   '.zw-facts,.zb-bar,.zb-sheet,' +
+  // The Dictionary's pronunciation: IPA lines, hyphenation and rhymes, and its Say row (a key to a sound, not words).
+  '.ipas,.facts,.say,' +
   // Page chrome and what only a screen reader is given: menus, buttons, a
   // tooltip's glossary text, "Show" and "Panel - Collapsed" (Eric, 2026-10-25:
   // the Factbook "is very rough").

@@ -1,0 +1,193 @@
+# The names people know each game by, per language (games_like.py writes them into text/<lang>.json as game.<stem>.aka).
+# A concept line:  @key<TAB>English Wikipedia title   (resolved once to a Q-ID; the Q-ID rides with the name as "Name|Q123")
+# A game line:     stem<TAB>en<TAB>es<TAB>fr<TAB>de<TAB>pt<TAB>ru<TAB>zh<TAB>ar<TAB>he<TAB>hi
+# A cell is "Name@concept, Name@concept" (a name without @ has no article), "=" the English cell, "-" no other name in that language.
+@klondike	Klondike (solitaire)	Q1191033
+@patience	Patience (game)	Q2056928
+@uno	Uno (card game)	Q17267
+@maumau	Mau-Mau (card game)	Q1089982
+@othello	Reversi	Q748139
+@draughts	Draughts	Q1293
+@weiqi	Go (game)	Q11413
+@xiangqi	Xiangqi	Q191448
+@shogi	Shogi	Q131375
+@janggi	Janggi	Q715883
+@gomoku	Gomoku	Q908381
+@connect4	Connect Four	Q17254
+@tavli	Tavli	Q114494296
+@nard	Backgammon	Q11411
+@oware	Oware	Q575620
+@kalah	Kalah	Q1721933
+@bao	Bao (game)	Q807050
+@parcheesi	Parcheesi	Q1511387
+@pachisi	Pachisi	Q796171
+@halma	Halma	Q980091
+@mahjongsol	Mahjong solitaire	Q953673
+@shanghai	Shanghai (video game)	Q15036769
+@wordle	Wordle	Q110367996
+@wikiracing	Wikiracing	Q7999881
+@hangman	Hangman (game)	Q460875
+@nokia	Snake (video game genre)	Q125177944
+@breakout	Breakout (video game)	Q177491
+@arkanoid	Arkanoid	Q91282
+@gem15	15 puzzle	Q191024
+@pegsol	Peg solitaire	Q1411087
+@nonogram	Nonogram	Q835894
+@picross	Picross	Q11331440
+@akari	Light Up (puzzle)	Q815412
+@slitherlink	Slitherlink	Q2120242
+@hashi	Hashiwokakero	Q673276
+@tentai	Tentai Show	Q108795440
+@shikaku	Shikaku	Q478093
+@kenken	KenKen	Q372499
+@futoshiki	Futoshiki	Q1402407
+@masyu	Masyu	Q477458
+@kuromasu	Kuromasu	Q570944
+@hitori	Hitori	Q971467
+@fillomino	Fillomino	Q1414219
+@lightsout	Lights Out (game)	Q1765175
+@takuzu	Takuzu	Q1950892
+@skyscraper	Skyscraper (puzzle)
+@fillapix	Fill-a-Pix
+@planarity	Planarity	Q7200966
+@yahtzee	Yahtzee	Q696920
+@perudo	Liar's dice	Q20825977
+@battleship	Battleship (game)	Q953491
+@mastermind	Mastermind (board game)	Q17286
+@bullscows	Bulls and cows	Q6498850
+@asteroids	Asteroids (video game)	Q748890
+@invaders	Space Invaders	Q220665
+@lunarlander	Lunar Lander (1979 video game)	Q2590391
+@pong	Pong	Q216293
+@concentration	Concentration (card game)	Q20825866
+@simon	Simon (game)	Q813197
+@hanafuda	Hanafuda	Q697641
+@poker	Poker	Q80131
+@blackjack	Blackjack	Q228044
+@pontoon	Pontoon (card game)	Q96399745
+@bigtwo	Big two	Q2334025
+@chinesepoker	Chinese poker	Q1073718
+@tafl	Tafl games	Q750693
+@snakesladders	Snakes and ladders	Q697302
+@platform	Platform game	Q828322
+@mario	Super Mario Bros.	Q11168
+@pacman	Pac-Man	Q173626
+@frogger	Frogger	Q524267
+@bomberman	Bomberman	Q3444160
+@zelda	The Legend of Zelda	Q12393
+@mariokart	Mario Kart	Q188196
+@sokoban	Sokoban	Q605445
+@tetris	Tetris	Q71910
+@farkle	Farkle	Q5435387
+@zilch	Farkle	Q5435387
+@candyland	Candy Land	Q5032102
+@blackpeter	Black Peter (card game)	Q76888168
+@slapjack	Slapjack	Q7538723
+@quoridor	Quoridor	Q959189
+@quarto	Quarto (board game)	Q527125
+@blokus	Blokus	Q540081
+@loveletter	Love Letter (card game)	Q18456969
+@guesswho	Guess Who?	Q2610927
+@whispers	Telephone game	Q151939
+@balderdash	Balderdash	Q1792503
+@geoguessr	GeoGuessr	Q13576160
+@trivia	Trivia	Q1521451
+@simcity	SimCity	Q249854
+@micropolis	Micropolis (video game)	Q7798922
+@outrun	Out Run	Q1142287
+@poleposition	Pole Position	Q1337036
+@brag	Three card brag	Q897195
+@thirteen	Tiến lên	Q7801040
+@twentysquares	Royal Game of Ur	Q937315
+@thaichess	Makruk	Q631557
+@tamagotchi	Tamagotchi	Q207786
+@virtualpet	Virtual pet	Q1187635
+@idoubtit	Cheat (game)	Q1004599
+solitaire	Klondike@klondike, Patience@patience	Solitario@patience, Klondike@klondike	Patience@patience, Klondike@klondike	Patience@patience, Klondike@klondike	Paciência@patience, Klondike@klondike	Пасьянс@patience, Косынка@klondike	纸牌接龙@patience, 克朗代克@klondike	سوليتير@patience, كلوندايك@klondike	סוליטר@patience, קלונדייק@klondike	सॉलिटेयर@patience, क्लोंडाइक@klondike
+crazyeights	Uno@uno, Mau-Mau@maumau	=	=	=	=	Уно@uno, Мау-мау@maumau	优诺牌@uno	أونو@uno, ماو ماو@maumau	אונו@uno, מאו מאו@maumau	ऊनो@uno
+reversi	Othello@othello	=	=	=	=	Отелло@othello	黑白棋@othello	أوثيلو@othello	אותלו@othello	ओथेलो@othello
+checkers	Draughts@draughts	Damas inglesas@draughts	Dames anglaises@draughts	Englisches Damespiel@draughts	Damas inglesas@draughts	Шашки@draughts	英国跳棋@draughts	الداما الإنجليزية@draughts	דמקה אנגלית@draughts	ड्राफ़्ट्स@draughts
+draughts	Checkers@draughts	Damas@draughts	Jeu de dames@draughts	Dame@draughts	Damas@draughts	Шашки@draughts	百格跳棋@draughts	الداما@draughts	דמקה@draughts	ड्राफ़्ट्स@draughts
+go	Weiqi@weiqi, Baduk@weiqi	=	=	=	=	Вэйци@weiqi, Падук@weiqi	围棋@weiqi	ويتشي@weiqi, بادوك@weiqi	ווייצ'י@weiqi, באדוק@weiqi	वेइकी@weiqi, बादुक@weiqi
+xiangqi	Chinese chess@xiangqi	Ajedrez chino@xiangqi	Échecs chinois@xiangqi	Chinesisches Schach@xiangqi	Xadrez chinês@xiangqi	Китайские шахматы@xiangqi	中国象棋@xiangqi	الشطرنج الصيني@xiangqi	שחמט סיני@xiangqi	चीनी शतरंज@xiangqi
+shogi	Japanese chess@shogi	Ajedrez japonés@shogi	Échecs japonais@shogi	Japanisches Schach@shogi	Xadrez japonês@shogi	Японские шахматы@shogi	日本将棋@shogi	الشطرنج الياباني@shogi	שחמט יפני@shogi	जापानी शतरंज@shogi
+janggi	Korean chess@janggi	Ajedrez coreano@janggi	Échecs coréens@janggi	Koreanisches Schach@janggi	Xadrez coreano@janggi	Корейские шахматы@janggi	韩国象棋@janggi	الشطرنج الكوري@janggi	שחמט קוריאני@janggi	कोरियाई शतरंज@janggi
+gomoku	Five in a row@gomoku, Gobang@gomoku	Cinco en línea@gomoku, Gobang@gomoku	Cinq en ligne@gomoku, Gobang@gomoku	Fünf gewinnt@gomoku, Gobang@gomoku	Cinco em linha@gomoku, Gobang@gomoku	Гомоку@gomoku, Гобанг@gomoku	五子棋@gomoku	غوموكو@gomoku	גומוקו@gomoku	गोमोकू@gomoku
+fourinarow	Connect Four@connect4	Conecta 4@connect4	Puissance 4@connect4	Vier gewinnt@connect4	Quatro em linha@connect4	Четыре в ряд@connect4	四子棋@connect4	رابط أربعة@connect4	ארבע בשורה@connect4	कनेक्ट फ़ोर@connect4
+backgammon	Tavli@tavli, Nard@nard	Tavli@tavli, Nard@nard	Tavli@tavli, Nard@nard	Tavli@tavli, Nard@nard	Gamão@backgammon, Tavli@tavli	Нарды@nard, Тавли@tavli	双陆棋@nard	الطاولة@nard, النرد@nard	שש בש@nard, טבלה@tavli	नर्द@nard
+mancala	Oware@oware, Kalah@kalah, Bao@bao	=	=	=	=	Овари@oware, Калах@kalah	阿瓦雷@oware, 卡拉哈@kalah	أوري@oware, كالاه@kalah	אוורה@oware, קלה@kalah	ओवारे@oware, कलाह@kalah
+ludo	Parcheesi@parcheesi, Pachisi@pachisi	Parchís@parcheesi, Pachisi@pachisi	Parcheesi@parcheesi, Pachisi@pachisi	Mensch ärgere Dich nicht@parcheesi, Pachisi@pachisi	Ludo@parcheesi, Pachisi@pachisi	Парчиси@parcheesi, Пачиси@pachisi	飞行棋@parcheesi, 巴棋@pachisi	بارشيزي@parcheesi, باتشيسي@pachisi	פרצ'יסי@parcheesi, פאצ'יסי@pachisi	पचीसी@pachisi, पारचीसी@parcheesi
+chinesecheckers	Halma@halma	=	=	=	=	Халма@halma	跳棋@halma	هالما@halma	הלמה@halma	हाल्मा@halma
+mahjong	Mahjong solitaire@mahjongsol, Shanghai@shanghai	Solitario mahjong@mahjongsol, Shanghái@shanghai	Mahjong solitaire@mahjongsol, Shanghai@shanghai	Mahjong Solitaire@mahjongsol, Shanghai@shanghai	Mahjong solitaire@mahjongsol, Shanghai@shanghai	Маджонг-солитёр@mahjongsol, Шанхай@shanghai	对对碰@mahjongsol, 上海@shanghai	ماجونج سوليتير@mahjongsol, شنغهاي@shanghai	מאג'ונג סוליטר@mahjongsol, שנחאי@shanghai	माहजोंग सॉलिटेयर@mahjongsol, शंघाई@shanghai
+fiveletters	Wordle@wordle	=	Wordle@wordle, Motus@wordle	=	Termo@wordle, Wordle@wordle	Вордли@wordle	=	ووردل@wordle	וורדל@wordle	वर्डल@wordle
+wikirace	Wikiracing@wikiracing	=	=	=	=	Википедия-гонка@wikiracing	维基竞速@wikiracing	سباق ويكيبيديا@wikiracing	מרוץ ויקיפדיה@wikiracing	विकिरेस@wikiracing
+letterbyletter	Hangman@hangman	El ahorcado@hangman	Le pendu@hangman	Galgenmännchen@hangman	Jogo da forca@hangman	Виселица@hangman	猜单词@hangman	المشنقة@hangman	איש תלוי@hangman	हैंगमैन@hangman
+snake	Nokia Snake@nokia	La serpiente de Nokia@nokia	Snake de Nokia@nokia	Snake von Nokia@nokia	Cobrinha do Nokia@nokia	Змейка@nokia	贪吃蛇@nokia	ثعبان نوكيا@nokia	נחש של נוקיה@nokia	नोकिया स्नेक@nokia
+bricks	Breakout@breakout, Arkanoid@arkanoid	=	=	=	=	Арканоид@arkanoid, Брейкаут@breakout	打砖块@breakout, 阿卡诺德@arkanoid	أركانويد@arkanoid, بريك أوت@breakout	ארקנויד@arkanoid, בריקאאוט@breakout	आर्कानॉइड@arkanoid, ब्रेकआउट@breakout
+puzzles.fifteen	15 puzzle@gem15, Gem Puzzle@gem15	Juego del 15@gem15	Taquin@gem15	15-Puzzle@gem15	Jogo do 15@gem15	Пятнашки@gem15	数字华容道@gem15	لعبة الخمسة عشر@gem15	חידת ה-15@gem15	15 पज़ल@gem15
+puzzles.pegs	Peg solitaire@pegsol	Solitario@pegsol	Solitaire@pegsol	Steckhalma@pegsol	Resta um@pegsol	Солитёр@pegsol	独立钻石棋@pegsol	سوليتير الأوتاد@pegsol	סוליטר יתדות@pegsol	पेग सॉलिटेयर@pegsol
+puzzles.pattern	Nonogram@nonogram, Picross@picross	Nonograma@nonogram, Picross@picross	Nonogramme@nonogram, Picross@picross	Nonogramm@nonogram, Picross@picross	Nonograma@nonogram, Picross@picross	Нонограмма@nonogram, Пикросс@picross	数织@nonogram, 绘图方块@picross	نونوغرام@nonogram, بيكروس@picross	נונוגרם@nonogram, פיקרוס@picross	नोनोग्राम@nonogram, पिक्रॉस@picross
+puzzles.slant	Gokigen Naname@slant	=	=	=	=	Гокиген наканэ@slant	斜线@slant	غوكيغن نانامي@slant	גוקיגן נאנאמה@slant	गोकिगेन नानामे@slant
+puzzles.lightup	Akari@akari	=	=	=	=	Акари@akari	点灯@akari	أكاري@akari	אקארי@akari	अकारी@akari
+puzzles.loopy	Slitherlink@slitherlink	=	=	=	=	Слитерлинк@slitherlink	数回@slitherlink	سليذرلينك@slitherlink	סליטרלינק@slitherlink	स्लिदरलिंक@slitherlink
+puzzles.bridges	Hashi@hashi, Hashiwokakero@hashi	=	=	=	=	Хашивокакеро@hashi	桥@hashi	هاشيوكاكيرو@hashi	האשיווקאקרו@hashi	हाशिवोकाकेरो@hashi
+puzzles.galaxies	Tentai Show@tentai	=	=	=	=	Тентай-шоу@tentai	星系@tentai	تينتاي شو@tentai	טנטאי שואו@tentai	तेंताई शो@tentai
+puzzles.rect	Shikaku@shikaku	=	=	=	=	Сикаку@shikaku	四角切割@shikaku	شيكاكو@shikaku	שיקאקו@shikaku	शिकाकू@shikaku
+puzzles.keen	KenKen@kenken	=	=	=	=	КенКен@kenken	肯肯@kenken	كنكن@kenken	קנקן@kenken	केनकेन@kenken
+puzzles.unequal	Futoshiki@futoshiki	=	=	=	=	Футошики@futoshiki	不等式@futoshiki	فوتوشيكي@futoshiki	פוטושיקי@futoshiki	फुतोशिकी@futoshiki
+puzzles.pearl	Masyu@masyu	=	=	=	=	Масю@masyu	珍珠@masyu	ماسيو@masyu	מאסיו@masyu	मासु@masyu
+puzzles.range	Kuromasu@kuromasu	=	=	=	=	Куромасу@kuromasu	黑白块@kuromasu	كوروماسو@kuromasu	קורומאסו@kuromasu	कुरोमासु@kuromasu
+puzzles.singles	Hitori@hitori	=	=	=	=	Хитори@hitori	孤独@hitori	هيتوري@hitori	היטורי@hitori	हितोरी@hitori
+puzzles.filling	Fillomino@fillomino	=	=	=	=	Филломино@fillomino	填数@fillomino	فيلومينو@fillomino	פילומינו@fillomino	फ़िलोमिनो@fillomino
+puzzles.flip	Lights Out@lightsout	Apaga las luces@lightsout	Lights Out@lightsout	Lights Out@lightsout	Lights Out@lightsout	Погаси свет@lightsout	关灯游戏@lightsout	أطفئ الأضواء@lightsout	כבה את האורות@lightsout	लाइट्स आउट@lightsout
+puzzles.unruly	Takuzu@takuzu, Binairo@takuzu	=	=	=	=	Таккузу@takuzu, Бинарио@takuzu	二进制数独@takuzu	تاكوزو@takuzu	טאקוזו@takuzu	ताकुज़ू@takuzu
+puzzles.towers	Skyscrapers@skyscraper	Rascacielos@skyscraper	Gratte-ciel@skyscraper	Wolkenkratzer@skyscraper	Arranha-céus@skyscraper	Небоскрёбы@skyscraper	摩天楼@skyscraper	ناطحات السحاب@skyscraper	גורדי שחקים@skyscraper	गगनचुंबी इमारतें@skyscraper
+puzzles.mosaic	Fill-a-Pix@fillapix	=	=	=	=	Филлапикс@fillapix	填图@fillapix	فيل-أ-بيكس@fillapix	פיל-א-פיקס@fillapix	फ़िल-अ-पिक्स@fillapix
+puzzles.untangle	Planarity@planarity	=	=	=	=	Планарность@planarity	平面图@planarity	بلانارتي@planarity	פלנריטי@planarity	प्लैनैरिटी@planarity
+yacht	Yahtzee@yahtzee	Yahtzee@yahtzee, Generala@yahtzee	Yams@yahtzee	Kniffel@yahtzee	Yahtzee@yahtzee	Покер на костях@yahtzee	快艇骰子@yahtzee	ياتزي@yahtzee	יאהצי@yahtzee	याहत्ज़ी@yahtzee
+liarsdice	Perudo@perudo, Dudo@perudo	Dudo@perudo, Perudo@perudo	Perudo@perudo, Dudo@perudo	Perudo@perudo, Dudo@perudo	Perudo@perudo, Dudo@perudo	Перудо@perudo, Дудо@perudo	吹牛骰子@perudo	بيرودو@perudo	פרודו@perudo	पेरुडो@perudo
+fleet	Battleship@battleship	Hundir la flota@battleship	Bataille navale@battleship	Schiffe versenken@battleship	Batalha naval@battleship	Морской бой@battleship	海战棋@battleship	المعركة البحرية@battleship	צוללות@battleship	बैटलशिप@battleship
+codebreaker	Mastermind@mastermind, Bulls and cows@bullscows	=	=	=	=	Мастермайнд@mastermind, Быки и коровы@bullscows	珠玑妙算@mastermind, 猜数字@bullscows	ماستر مايند@mastermind, ثيران وأبقار@bullscows	מאסטרמיינד@mastermind, פרות ושוורים@bullscows	मास्टरमाइंड@mastermind, बुल्स एंड काउज़@bullscows
+rocks	Asteroids@asteroids	Asteroids@asteroids	Asteroids@asteroids	Asteroids@asteroids	Asteroids@asteroids	Астероиды@asteroids	小行星@asteroids	الكويكبات@asteroids	אסטרואידס@asteroids	एस्टेरॉइड्स@asteroids
+lastline	Space Invaders@invaders	Marcianitos@invaders, Space Invaders@invaders	Space Invaders@invaders	Space Invaders@invaders	Space Invaders@invaders	Космические захватчики@invaders	太空侵略者@invaders	غزاة الفضاء@invaders	פולשי החלל@invaders	स्पेस इनवेडर्स@invaders
+lander	Lunar Lander@lunarlander	=	=	=	=	Лунный посадочный модуль@lunarlander	月球登陆者@lunarlander	لونار لاندر@lunarlander	לונאר לנדר@lunarlander	ल्यूनर लैंडर@lunarlander
+paddles	Pong@pong	=	=	=	=	Понг@pong	乒乓@pong	بونغ@pong	פונג@pong	पोंग@pong
+memory	Concentration@concentration, Pairs@concentration, Pelmanism@concentration	Memoria@concentration, Parejas@concentration	Memory@concentration, Paires@concentration	Memory@concentration, Paarsuche@concentration	Jogo da memória@concentration, Pares@concentration	Мемори@concentration, Найди пару@concentration	翻牌配对@concentration, 记忆配对@concentration	لعبة الذاكرة@concentration, ازواج@concentration	משחק הזיכרון@concentration, זוגות@concentration	मेमोरी@concentration, जोड़ियाँ@concentration
+echo	Simon@simon	Simón dice@simon	Simon@simon	Senso@simon, Simon@simon	Genius@simon, Simon@simon	Саймон@simon	西蒙游戏@simon	سيمون@simon	סיימון@simon	साइमन@simon
+koikoi	Hanafuda@hanafuda	=	=	=	=	Ханафуда@hanafuda	花札@hanafuda	هانافودا@hanafuda	האנאפודה@hanafuda	हानाफुदा@hanafuda
+holdem	Poker@poker	Póker@poker	Poker@poker	Poker@poker	Pôquer@poker	Покер@poker	德州扑克@poker	بوكر@poker	פוקר@poker	पोकर@poker
+blackjack	Twenty-one@blackjack, Pontoon@pontoon	Veintiuna@blackjack, Pontoon@pontoon	Vingt-et-un@blackjack, Pontoon@pontoon	Siebzehn und vier@blackjack, Pontoon@pontoon	Vinte e um@blackjack, Pontoon@pontoon	Двадцать одно@blackjack, Очко@blackjack	二十一点@blackjack	واحد وعشرين@blackjack	עשרים ואחת@blackjack	इक्कीस@blackjack
+bigtwo	Big Deuce@bigtwo, Chinese poker@chinesepoker	=	=	=	=	Китайский покер@chinesepoker	锄大地@bigtwo, 大老二@bigtwo	بوكر صيني@chinesepoker	פוקר סיני@chinesepoker	चीनी पोकर@chinesepoker
+hnefatafl	Tafl@tafl, Viking chess@tafl	Tafl@tafl, Ajedrez vikingo@tafl	Tafl@tafl, Échecs vikings@tafl	Tafl@tafl, Wikingerschach@tafl	Tafl@tafl, Xadrez viking@tafl	Тафл@tafl, Викингские шахматы@tafl	塔夫棋@tafl, 维京棋@tafl	تافل@tafl, شطرنج الفايكنغ@tafl	טאפל@tafl, שחמט ויקינגי@tafl	टाफ़्ल@tafl, वाइकिंग शतरंज@tafl
+snakesandladders	Chutes and Ladders@snakesladders	Serpientes y escaleras@snakesladders	Jeu de l'oie@snakesladders	Leiterspiel@snakesladders	Escadas e serpentes@snakesladders	Лесенки и змеи@snakesladders	飞行棋梯子@snakesladders	سلم وثعبان@snakesladders	סולמות ונחשים@snakesladders	साँप सीढ़ी@snakesladders
+hopper	Super Mario@mario, Platformer@platform	Super Mario@mario, Plataformas@platform	Super Mario@mario, Jeu de plateforme@platform	Super Mario@mario, Jump 'n' Run@platform	Super Mario@mario, Plataforma@platform	Супер Марио@mario, Платформер@platform	超级马里奥@mario, 平台游戏@platform	سوبر ماريو@mario, لعبة منصات@platform	סופר מריו@mario, משחק פלטפורמה@platform	सुपर मारियो@mario, प्लेटफ़ॉर्मर@platform
+muncher	Pac-Man@pacman	=	=	=	=	Пакман@pacman	吃豆人@pacman	باك مان@pacman	פאק-מן@pacman	पैक-मैन@pacman
+crossing	Frogger@frogger	=	=	=	=	Фроггер@frogger	青蛙过河@frogger	فروغر@frogger	פרוגר@frogger	फ्रॉगर@frogger
+blast	Bomberman@bomberman	=	=	=	=	Бомбермен@bomberman	炸弹人@bomberman	بومبرمان@bomberman	בומברמן@bomberman	बॉम्बरमैन@bomberman
+quest	Zelda@zelda	=	=	=	=	Зельда@zelda	塞尔达传说@zelda	زيلدا@zelda	זלדה@zelda	ज़ेल्डा@zelda
+kart	Mario Kart@mariokart	=	=	=	=	Марио Карт@mariokart	马里奥赛车@mariokart	ماريو كارت@mariokart	מריו קארט@mariokart	मारियो कार्ट@mariokart
+sokoban	Box pusher@sokoban	Empujacajas@sokoban	Pousse-caisse@sokoban	Kistenschieber@sokoban	Empurra-caixas@sokoban	Кладовщик@sokoban	推箱子@sokoban	دافع الصناديق@sokoban	דוחף הארגזים@sokoban	बॉक्स पुशर@sokoban
+stacker	Tetris@tetris	=	=	=	=	Тетрис@tetris	俄罗斯方块@tetris	تتريس@tetris	טטריס@tetris	टेट्रिस@tetris
+tenthousand	Farkle@farkle, Zilch@zilch	=	=	=	=	Фаркл@farkle	法克尔@farkle	فاركل@farkle	פארקל@farkle	फ़ार्कल@farkle
+colortrail	Candy Land@candyland	Candy Land@candyland, Caminos de colores@candyland	Candy Land@candyland	Candy Land@candyland	Candy Land@candyland	Кэнди Лэнд@candyland	糖果乐园@candyland	كاندي لاند@candyland	קנדי לנד@candyland	कैंडी लैंड@candyland
+oldmaid	Black Peter@blackpeter	Mono@blackpeter	Pouilleux@blackpeter	Schwarzer Peter@blackpeter	Burro@blackpeter	Старая дева@blackpeter	抽乌龟@blackpeter	الشايب@blackpeter	פיט השחור@blackpeter	काला पीटर@blackpeter
+snap	Slapjack@slapjack	=	=	=	=	Хлопушка@slapjack	拍杰克@slapjack	سلاب جاك@slapjack	סלאפג'ק@slapjack	स्लैपजैक@slapjack
+cheat	I Doubt It@idoubtit	No lo creo@idoubtit, Mentiroso@idoubtit	Menteur@idoubtit	Mogeln@idoubtit	Duvido@idoubtit	Не верю@idoubtit	吹牛@idoubtit	أشك في ذلك@idoubtit	אני לא מאמין@idoubtit	मुझे शक है@idoubtit
+walls	Quoridor@quoridor	=	=	=	=	Коридор@quoridor	步步为营@quoridor	كوريدور@quoridor	קוריידור@quoridor	कॉरिडोर@quoridor
+fourfold	Quarto@quarto	=	=	=	=	Кварто@quarto	四连棋@quarto	كوارتو@quarto	קווארטו@quarto	क्वार्टो@quarto
+polyominoes	Blokus@blokus	=	=	=	=	Блокус@blokus	块方块@blokus	بلوكوس@blokus	בלוקוס@blokus	ब्लोकस@blokus
+courtier	Love Letter@loveletter	Love Letter@loveletter, Carta de amor@loveletter	Love Letter@loveletter, Lettre d'amour@loveletter	Love Letter@loveletter, Liebesbrief@loveletter	Love Letter@loveletter, Carta de amor@loveletter	Любовное письмо@loveletter	情书@loveletter	رسالة حب@loveletter	מכתב אהבה@loveletter	लव लेटर@loveletter
+whoisit	Guess Who?@guesswho	¿Quién es quién?@guesswho	Qui est-ce ?@guesswho	Wer ist es?@guesswho	Cara a cara@guesswho	Угадай кто@guesswho	猜猜我是谁@guesswho	من هو؟@guesswho	איפה פרנק@guesswho	गेस हू@guesswho
+telephone	Chinese whispers@whispers	Teléfono descompuesto@whispers	Téléphone arabe@whispers	Stille Post@whispers	Telefone sem fio@whispers	Испорченный телефон@whispers	传话游戏@whispers	الهاتف المكسور@whispers	טלפון שבור@whispers	टूटा फ़ोन@whispers
+bluff	Balderdash@balderdash	=	=	=	=	Балдердэш@balderdash	胡说八道@balderdash	بالدردش@balderdash	בלדרדאש@balderdash	बाल्डरडैश@balderdash
+droppin	GeoGuessr@geoguessr	=	=	=	=	ГеоГуессер@geoguessr	地理猜猜@geoguessr	جيو جيسر@geoguessr	ג'יאוגסר@geoguessr	जियोगेसर@geoguessr
+quizzical	Trivia@trivia	Preguntados@trivia, Trivia@trivia	Trivial@trivia	Quiz@trivia	Trivia@trivia	Викторина@trivia	知识问答@trivia	مسابقة معلومات@trivia	טריוויה@trivia	क्विज़@trivia
+zimcity	SimCity@simcity, Micropolis@micropolis	=	=	=	=	СимСити@simcity, Микрополис@micropolis	模拟城市@simcity, 微城@micropolis	سيم سيتي@simcity, ميكروبوليس@micropolis	סים סיטי@simcity, מיקרופוליס@micropolis	सिमसिटी@simcity, माइक्रोपोलिस@micropolis
+roadrush	OutRun@outrun	=	=	=	=	Аутран@outrun	极速赛车@outrun	آوت ران@outrun	אאוטראן@outrun	आउटरन@outrun
+circuit	Pole Position@poleposition	=	=	=	=	Поул-позишн@poleposition	杆位@poleposition	بول بوزيشن@poleposition	פול פוזישן@poleposition	पोल पोज़िशन@poleposition
+teenpatti	Three card brag@brag	Brag de tres cartas@brag	Brag@brag	Three Card Brag@brag	Brag@brag	Брэг@brag	三张牌@brag	براغ@brag	בראג@brag	ब्रैग@brag
+tienlen	Thirteen@thirteen	Trece@thirteen	Treize@thirteen	Dreizehn@thirteen	Treze@thirteen	Тринадцать@thirteen	十三张@thirteen	ثلاثة عشر@thirteen	שלוש עשרה@thirteen	तेरह@thirteen
+ur	Game of Twenty Squares@twentysquares	Juego de los veinte cuadros@twentysquares	Jeu des vingt cases@twentysquares	Spiel der zwanzig Felder@twentysquares	Jogo dos vinte quadrados@twentysquares	Игра двадцати клеток@twentysquares	二十格游戏@twentysquares	لعبة العشرين مربعا@twentysquares	משחק עשרים הריבועים@twentysquares	बीस वर्ग का खेल@twentysquares
+makruk	Thai chess@thaichess	Ajedrez tailandés@thaichess	Échecs thaïlandais@thaichess	Thai-Schach@thaichess	Xadrez tailandês@thaichess	Тайские шахматы@thaichess	泰国象棋@thaichess	الشطرنج التايلاندي@thaichess	שחמט תאילנדי@thaichess	थाई शतरंज@thaichess
+pet	Tamagotchi@tamagotchi, Virtual pet@virtualpet	Tamagotchi@tamagotchi, Mascota virtual@virtualpet	Tamagotchi@tamagotchi, Animal virtuel@virtualpet	Tamagotchi@tamagotchi, Virtuelles Haustier@virtualpet	Tamagotchi@tamagotchi, Bichinho virtual@virtualpet	Тамагочи@tamagotchi, Виртуальный питомец@virtualpet	电子宠物@tamagotchi	تاماغوتشي@tamagotchi, حيوان افتراضي@virtualpet	טמגוצ'י@tamagotchi, חיית מחמד וירטואלית@virtualpet	तमागोची@tamagotchi, वर्चुअल पालतू@virtualpet
+shutthebox	Canoga	=	=	=	=	Канога	卡诺加	كانوغا	קנוגה	कैनोगा

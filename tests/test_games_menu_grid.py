@@ -90,11 +90,11 @@ def test_a_games_own_button_is_a_tile_with_an_icon(browser, base):
 
 
 @pytest.mark.parametrize("name", ["chess.html", "sudoku.html", "minesweeper.html"])
-def test_the_menu_has_no_sound_setting_until_sounds_ship(browser, base, name):
+def test_every_game_offers_sound_in_its_settings(browser, base, name):
     c, page = open_menu(browser, base, name, 390)
     page.locator(".gs-sheet .gs-tile", has_text="Settings").click()
     page.wait_for_selector(".gs-sheet .gs-row")
     assert page.locator(".gs-sheet .gs-row").count() >= 2   # the pane is open, with its other rows
     text = page.locator(".gs-sheet").inner_text().lower()
-    assert "sound" not in text, text
+    assert "sound" in text, text   # every game has the Sound row now; only games built for sound start with it on
     c.close()

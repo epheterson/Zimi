@@ -758,9 +758,17 @@ async function hadAlmanac() {
 }
 
 // Only what this cache does not have yet is fetched; one that fails is skipped.
-async function keepAlmanac() {
-  const cache = await caches.open(CACHE_VERSION);
-  await Promise.allSettled(ALMANAC_URLS.map(async u => { if (!(await cache.match(u))) await cache.add(u); }));
+// One pass at a time: the page's ask and the keeping ahead of time can arrive together, and two passes that both found a
+// file missing would fetch it twice, the second put landing after anything that removed the first.
+let _almanacKeeping = null;
+function keepAlmanac() {
+  if (_almanacKeeping) return _almanacKeeping;
+  return (_almanacKeeping = (async () => {
+    try {
+      const cache = await caches.open(CACHE_VERSION);
+      await Promise.allSettled(ALMANAC_URLS.map(async u => { if (!(await cache.match(u))) await cache.add(u); }));
+    } finally { _almanacKeeping = null; }
+  })());
 }
 
 // The games (and the Almanac beside them) open with no signal once either has been used, or the phone keeps anything

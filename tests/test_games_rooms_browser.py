@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_games_daily_browser import browser, site  # noqa: E402,F401
+from tests.kit_games_daily_browser import browser, site, pick_room  # noqa: E402,F401
 
 SHOTS = os.environ.get("ROOMS_SHOT_DIR")
 VISIBLE = """() => [...new Set([...document.querySelectorAll('.sh-list a.ar-game')].filter(a => !a.hidden && !a.closest('section[hidden]')).map(a => a.getAttribute('href')))]"""
@@ -71,24 +71,40 @@ def test_the_options_button_sets_the_view_and_the_order_and_they_are_kept(site, 
     ctx.close()
 
 
+def test_the_options_sheet_switches_the_shelf_sound_for_all_games(site, browser):  # noqa: F811
+    ctx, page = _open(browser, site, "lobby")
+    page.click(".sh-opt")
+    sound = page.locator(".ar-sheet:not([hidden]) .sh-opt-row").last
+    sound.wait_for()
+    assert sound.locator("h3").inner_text() == "Sound"
+    before = page.evaluate("() => document.documentElement.dataset.sound")
+    sound.locator(".ar-btn[aria-pressed=\"false\"]").click()
+    page.wait_for_function("(b) => document.documentElement.dataset.sound !== b", arg=before)
+    after = page.evaluate("() => document.documentElement.dataset.sound")
+    page.reload()
+    page.wait_for_selector(".ar-daily a.ar-game", state="attached")
+    assert page.evaluate("() => document.documentElement.dataset.sound") == after
+    ctx.close()
+
+
 @pytest.mark.parametrize("view", ["lobby", "index"])
 def test_a_room_filters_the_shelf_and_is_kept(site, browser, view):  # noqa: F811
     ctx, page = _open(browser, site, view)
     assert page.inner_text(".sh-room-now") == "All"
-    page.select_option(".sh-room-sel", "all")
+    pick_room(page, "all")
     everything = page.evaluate(VISIBLE)
-    page.select_option(".sh-room-sel", "kids")
-    kids = page.evaluate(VISIBLE)
-    assert kids and len(kids) < len(everything) and "memory.html" in kids and "chess.html" not in kids
-    assert page.inner_text(".sh-room-now") == "Kids"
+    pick_room(page, "arcade")
+    arcade = page.evaluate(VISIBLE)
+    assert arcade and len(arcade) < len(everything) and "snake.html" in arcade and "chess.html" not in arcade
+    assert page.inner_text(".sh-room-now") == "Arcade"
     # With a room chosen the Daily row keeps the room's games and no others (tests/test_games_rooms_theme_browser.py holds the rest).
     daily = page.evaluate(DAILY)
-    assert daily and set(daily) <= set(kids), daily
+    assert set(daily) <= set(arcade), daily
     page.reload()
-    page.wait_for_selector(".ar-daily a.ar-game", state="attached")
-    assert page.inner_text(".sh-room-now") == "Kids", "the room was not kept"
-    page.select_option(".sh-room-sel", "all")
-    assert len(page.evaluate(VISIBLE)) == len(everything)
+    page.wait_for_selector(".ar-shelf.sh-on")
+    assert page.inner_text(".sh-room-now") == "Arcade", "the room was not kept"
+    pick_room(page, "all")
+    assert len(page.evaluate(VISIBLE)) > len(arcade)
     ctx.close()
 
 

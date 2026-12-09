@@ -6,7 +6,7 @@
     (one line), and neither line has a number in it;
   - a ring on the tile while it comes, with a tiny menu to pause or cancel;
     nothing on tiles that are not on the phone;
-  - the On this phone view: a storage bar (kept vs free), Manage with a remove
+  - the On this device view: a storage bar (kept vs free), Manage with a remove
     button on each tile, Almanac and Help now as tiles;
   - offline: a kept ZIM opens from its tile, one that is not says why in a line,
     Discover shows only cards whose ZIM is kept, and the status is a small pill.
@@ -25,76 +25,32 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import test_keep_phone_live as kp  # noqa: E402
+import tests.kit_keep_phone_live as kp  # noqa: E402
 from waiting import until  # noqa: E402
-import test_keep_resume_live as rs  # noqa: E402
-from test_keep_phone_live import (
+import tests.kit_keep_resume_live as rs  # noqa: E402
+from tests.kit_keep_phone_live import (
     _device,
     poll,
     pw,
     shot,
     wait_shell_kept,
 )  # noqa: E402,F401
-from test_offline_truth_live import Server, _free_port  # noqa: E402
+from tests.kit_offline_truth_live import Server, _free_port  # noqa: E402
+from tests.kit_keep_flow_live import library, menu_labels, open_menu, phone, world  # noqa: E402,F401
 
 ZIM = "wikipedia"
 OTHER = "wikiquote"
 NUMBER = re.compile(r"\d")
 
 
-@pytest.fixture
-def world(tmp_path):
-    zims, data = tmp_path / "zims", tmp_path / "data"
-    zims.mkdir()
-    data.mkdir()
-    kp.wf.build_library(str(zims))
-    if os.path.exists(rs.REAL):
-        shutil.copy(rs.REAL, zims)
-    srv = Server(str(zims), str(data), _free_port())
-    srv.start()
-    proxy = rs.SlowProxy(srv.port, _free_port())
-    yield srv, proxy
-    proxy.stop()
-    srv.stop()
 
 
-def phone(pw):
-    dev = _device(pw)
-    dev["viewport"] = {"width": 390, "height": 844}
-    br = pw.chromium.launch()
-    return br, br.new_context(**dev)
 
 
-def open_menu(pg, zim):
-    pg.evaluate(
-        "(z) => document.querySelector(`.stat-card[data-zim='${z}']`).scrollIntoView({block: 'center'})",
-        zim,
-    )
-    pg.wait_for_timeout(300)
-    x, y = pg.evaluate(
-        "(z) => { const r = document.querySelector(`.stat-card[data-zim='${z}']`).getBoundingClientRect(); return [r.left + 80, r.top + r.height / 2]; }",
-        zim,
-    )
-    pg.mouse.click(x, y, button="right")
-    pg.wait_for_selector("#zim-ctx-menu.visible", timeout=5000)
 
 
-def library(pw, world):
-    srv, proxy = world
-    br, ctx = phone(pw)
-    pg = ctx.new_page()
-    pg.goto(proxy.base + "/", wait_until="load")
-    pg.wait_for_selector(".stat-card", timeout=30000)
-    wait_shell_kept(pg)
-    pg.wait_for_function("() => typeof _keepStart === 'function'")
-    pg.evaluate("() => _keepLoad()")
-    return br, ctx, pg
 
 
-def menu_labels(pg):
-    return pg.evaluate(
-        "() => [...document.querySelectorAll('#zim-ctx-menu .ctx-item')].map(e => e.innerText.trim())"
-    )
 
 
 def test_one_tap_from_the_menu_then_remove(pw, world):
@@ -133,7 +89,7 @@ def test_one_tap_from_the_menu_then_remove(pw, world):
     assert not pg.query_selector(".pw-overlay.open")
     pg.wait_for_selector(".stat-card[data-zim='%s'] .keep-ico.kept" % OTHER, timeout=30000)
     open_menu(pg, ZIM)
-    assert "Remove from this phone" in menu_labels(
+    assert "Remove from this device" in menu_labels(
         pg
     ) and "Keep offline" not in menu_labels(pg)
     pg.click("[data-action='keep-remove']")
@@ -142,7 +98,6 @@ def test_one_tap_from_the_menu_then_remove(pw, world):
     pg.wait_for_function("(z) => !_keepNames.has(z)", arg=ZIM, timeout=15000)
     pg.wait_for_timeout(500)   # the home redraws once the phone's list has changed
     # The other goes the same way, from its ⋯: the last kept ZIM leaves no mark anywhere.
-    pg.evaluate("(z) => document.querySelector(`.stat-card[data-zim='${z}']`).scrollIntoView({block: 'center'})", OTHER)
     pg.click(".stat-card[data-zim='%s'] .card-more" % OTHER)
     pg.click("#zim-ctx-menu [data-action='keep-remove']")
     pg.click("#ac-ok")
@@ -204,7 +159,7 @@ def test_ring_while_it_comes_the_view_and_manage(pw, world):
     )
     pg.wait_for_timeout(2500)
     pg.evaluate(
-        "() => { const h = [...document.querySelectorAll('.cat-heading')].find(e => /On this phone/i.test(e.innerText)); h.scrollIntoView({block: 'start'}); window.scrollBy(0, -70); }"
+        "() => { const h = [...document.querySelectorAll('.cat-heading')].find(e => /On this device/i.test(e.innerText)); h.scrollIntoView({block: 'start'}); window.scrollBy(0, -70); }"
     )
     shot(pg, "f3-library-kept-coming-plain")
     arc = pg.evaluate(
@@ -290,7 +245,7 @@ def test_offline_a_kept_zim_opens_the_others_say_why_discover_is_only_what_opens
     order = pg.evaluate(
         """() => { const kids = [...document.querySelectorAll('#output > *')];
           const d = kids.findIndex(e => e.id === 'discover-row');
-          const k = kids.findIndex(e => /this phone/i.test(e.innerText || '') && e.classList.contains('cat-heading'));
+          const k = kids.findIndex(e => /this device/i.test(e.innerText || '') && e.classList.contains('cat-heading'));
           return [d, k]; }"""
     )
     assert order[0] == 0 and order[1] > order[0], order
@@ -439,7 +394,7 @@ def test_too_big_says_so_in_labels_and_offers_a_smaller_version(pw, world):
     br.close()
 
 
-def test_the_menu_is_in_groups_open_file_random_delete(pw, world):
+def test_the_menu_is_in_groups_open_file_delete_about(pw, world):
     br, ctx, pg = library(pw, world)
     open_menu(pg, ZIM)
     groups = pg.evaluate(
@@ -448,8 +403,9 @@ def test_the_menu_is_in_groups_open_file_random_delete(pw, world):
           return out; }"""
     )
     # (No per-ZIM "Don't auto-update" item since a52963c1b.)
-    assert groups[-3:] == [["Download ZIM file", "Keep offline"], ["Random"], ["Delete"]], groups
-    assert groups[0][-2:] == ["Move to… ›", "About this ZIM"], groups
+    assert groups[-3:] == [["Download ZIM file", "Keep offline"], ["Delete"], ["About"]], groups
+    # Open and Random are their own group; favorites, collections and the sort come next, before the file's group.
+    assert "Random" in groups[0] and groups[-4][-1:] == ["Move to… ›"], groups
     shot(pg, "m-grouped-menu")
     ctx.close()
     br.close()

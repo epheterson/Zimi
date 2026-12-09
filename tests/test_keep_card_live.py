@@ -10,7 +10,7 @@
     no length; a failed pull says why on the ring, in a notice and in the menu,
     which offers Retry;
   - offline: Discover first, the pill's hint wraps inside its popover, and an
-    app's back arrow leads home; online: On this phone opens the categories;
+    app's back arrow leads home; online: On this device opens the categories;
   - storage the browser refuses, or a page without HTTPS, offers nothing.
 
 Run: pytest tests/test_keep_card_live.py -v
@@ -29,11 +29,11 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import test_keep_phone_live as kp  # noqa: E402
-from test_keep_flow_live import library  # noqa: E402
-from test_keep_flow_live import phone as kp_phone  # noqa: E402
-from test_keep_phone_live import _device, pw, wait_shell_kept  # noqa: E402,F401
-from test_offline_truth_live import Server, _free_port  # noqa: E402
+import tests.kit_keep_phone_live as kp  # noqa: E402
+from tests.kit_keep_flow_live import library  # noqa: E402
+from tests.kit_keep_flow_live import phone as kp_phone  # noqa: E402
+from tests.kit_keep_phone_live import _device, pw, wait_shell_kept  # noqa: E402,F401
+from tests.kit_offline_truth_live import Server, _free_port  # noqa: E402
 import wiki_fixture as wf  # noqa: E402
 
 BIG_NAME = "wikipedia_en_simple"
@@ -249,7 +249,7 @@ def test_a_card_marks_its_state_in_its_foot_beside_its_one_control(pw, world):
     assert (
         "Keep offline" in lines
         and "Add to favorites" in lines
-        and "About this ZIM" in lines
+        and "About" in lines
     ), lines
     assert pg.evaluate("() => location.pathname") == "/"
     ctx.close()
@@ -320,7 +320,7 @@ def test_removing_a_kept_zim_asks_first(pw, world):
     br, ctx, pg = library(pw, world)
     keep_one(pg)
     lines = more(pg, "wikipedia")
-    assert "Remove from this phone" in lines, lines
+    assert "Remove from this device" in lines, lines
     pick(pg, "keep-remove")
     pg.wait_for_selector(".pw-overlay.open", timeout=5000)
     assert "wikipedia" in pg.evaluate(
@@ -494,7 +494,7 @@ def test_offline_the_pill_hint_wraps_and_an_apps_back_arrow_goes_home(pw, world)
     br.close()
 
 
-def test_online_on_this_phone_opens_the_categories(pw, world):
+def test_online_on_this_device_is_the_last_row(pw, world):
     br, ctx, pg = library(pw, world)
     keep_one(pg)
     pg.evaluate(
@@ -504,12 +504,9 @@ def test_online_on_this_phone_opens_the_categories(pw, world):
     heads = pg.evaluate(
         "() => [...document.querySelectorAll('#output .cat-heading')].map(e => { const c = e.cloneNode(true); c.querySelectorAll('.lib-controls').forEach(x => x.remove()); return c.innerText.trim().toLowerCase(); })"
     )
-    # Directly below the collections, before the big library flow.
-    assert (
-        heads.index("mine") + 1
-        == heads.index("on this phone")
-        < heads.index("encyclopedias")
-    ), heads
+    # Downloaded is the last row of Home until the person moves it (Settings > Home).
+    assert heads.index("mine") < heads.index("encyclopedias") < heads.index("on this device"), heads
+    assert heads[-1] == "on this device", heads
     ctx.close()
     br.close()
 

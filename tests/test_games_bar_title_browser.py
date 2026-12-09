@@ -1,6 +1,7 @@
 """A game's name in Zimi's bar on a phone: the longest game name in each of the ten languages either shows whole, or ends in an
 ellipsis with the full name as its tooltip; the bar's buttons stay on screen, 40px wide at least, and never overlap the name.
-Polyominoes (the English name that was cut to "Polyomin...") shows whole.
+Polyominoes (the English name that was cut to "Polyomin...") shows whole at 390 px; at 360 px, beside Undo, Hint, Help and
+Menu (the bar carries Hint and Help for every game that has them), it may end in the ellipsis like any other name.
 
 Run: ZIMI_TORRENT=0 ZIMI_OFFLINE=1 pytest tests/test_games_bar_title_browser.py -v
 """
@@ -13,7 +14,7 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from test_games_home_isolation import browser, zimi  # noqa: E402,F401
+from tests.kit_games_home_isolation import browser, zimi  # noqa: E402,F401
 
 TEXT = os.path.join(os.path.dirname(HERE), "zimi", "builtin", "games", "text")
 LANGS = ["ar", "de", "en", "es", "fr", "he", "hi", "pt", "ru", "zh"]
@@ -41,7 +42,7 @@ FIT = """([name, dir]) => {
   document.body.classList.add('game-page');
   const head = document.getElementById('game-head'), title = document.getElementById('game-title');
   head.hidden = false;
-  for (const id of ['game-act-btn', 'game-menu-btn']) { const b = document.getElementById(id); b.hidden = false; }
+  for (const id of ['game-act-btn', 'game-hint-btn', 'game-help-btn', 'game-menu-btn']) { const b = document.getElementById(id); b.hidden = false; }   // the fullest bar a game has
   document.getElementById('game-act-btn').innerHTML = _GAME_ACT_SVG.undo;
   title.textContent = name;
   _fitGameTitle(title);
@@ -71,6 +72,6 @@ def test_the_name_fits_or_ends_in_an_ellipsis(zimi, browser, width, lang, name):
         name,
         got,
     )
-    if name == "Polyominoes":
+    if name == "Polyominoes" and width >= 390:
         assert got["whole"], got
     ctx.close()

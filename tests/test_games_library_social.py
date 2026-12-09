@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from games_wait import frames, seen, shows, truthy, visible, watch  # noqa: E402
-from test_games_library_more import (
+from tests.kit_games_library_more import (
     MODES,
     browser,
     leave_and_return,

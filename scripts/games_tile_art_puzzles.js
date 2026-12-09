@@ -185,13 +185,15 @@ add('galaxies', 'felt', () => {
 
 // Group: fill a table so every row and column is a permutation (a group's Cayley table).
 add('group', 'felt', () => {
-  const g = grid(4, 4, 32, 0, 0), cols = [RED, BLUE, GREEN, AMBER];
-  let out = paperGrid(g, 9);
-  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
-    if ((i * 3 + j * 5) % 4 === 1) continue;
-    const c = cols[(i + j) % 4];
-    out += circ(g.mx(i) + 1, g.my(j) + 2, 10.5, 'rgba(0,0,0,0.22)') + circ(g.mx(i), g.my(j), 10.5, c) + circ(g.mx(i) - 3, g.my(j) - 3.5, 3, '#fff', 'fill-opacity="0.45"');
+  // The game's own look: a letter on each row and column heading, the grid of letters under them, the diagonal shaded.
+  const g = grid(4, 4, 30, 14, 8), letters = 'abcd', hide = { '1,0': 1, '3,1': 1, '0,2': 1, '2,2': 1, '1,3': 1, '3,3': 1, '2,0': 1 };
+  let out = board(g, 22) + rules(g, '#b3aca0', 1) + frame(g);
+  for (let j = 0; j < 4; j++) {
+    out += rect(g.X(j), g.Y(j), g.c, g.c, '#d9d9d4');
+    out += num(g.mx(j), g.y0 - 11, 14, '#6b7385', letters[j]) + num(g.x0 - 12, g.my(j), 14, '#6b7385', letters[j]);
   }
+  out += rules(g, '#b3aca0', 1) + frame(g);
+  for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) if (!hide[i + ',' + j]) out += num(g.mx(i), g.my(j), 17, INK, letters[(i + j) % 4]);
   return out;
 });
 

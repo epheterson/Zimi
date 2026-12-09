@@ -620,6 +620,19 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const firsts = new Set(); for (let s = 1; s <= 40; s++) firsts.add(N.bestMove(N.emptyBoard(), 'X', 'perfect', N.mulberry(s)));
   check(firsts.size > 1, 'noughts: it varies among equally good moves');
 
+  // Hard slips now and then: a perfect player beats it in some games, far fewer than against easy, and it never plays an illegal move.
+  function beatsCount(level, seeds) {
+    let won = 0;
+    for (let seed = 1; seed <= seeds; seed++) {
+      const bd = N.emptyBoard(), r = N.mulberry(seed * 7); let t = 'X';
+      while (!N.winner(bd) && !N.full(bd)) { const m = N.bestMove(bd, t, t === 'X' ? 'perfect' : level, r); if (m < 0 || bd[m] !== null) return -1; N.play(bd, m, t); t = N.other(t); }
+      if (N.winner(bd) === 'X') won++;
+    }
+    return won;
+  }
+  const hardLost = beatsCount('hard', 300), easyLost = beatsCount('easy', 300);
+  check(hardLost > 0 && hardLost < easyLost, 'noughts: hard can be beaten, less often than easy (' + hardLost + ' vs ' + easyLost + ' of 300)');
+
   // The easy computer is legal and can be beaten; a perfect player beats it often.
   let illegal = 0, wins = 0, total = 200;
   for (let seed = 1; seed <= total; seed++) {

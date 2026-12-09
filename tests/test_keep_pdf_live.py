@@ -15,9 +15,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import books_sources_fixture as fx  # noqa: E402
 from pdf_fixture import multipage_pdf  # noqa: E402
-from test_keep_flow_live import phone  # noqa: E402
-from test_keep_phone_live import pw, wait_shell_kept  # noqa: E402,F401
-from test_offline_truth_live import Server, _free_port, poll  # noqa: E402
+from tests.kit_keep_flow_live import phone  # noqa: E402
+from tests.kit_keep_phone_live import pw, wait_shell_kept  # noqa: E402,F401
+from tests.kit_offline_truth_live import Server, _free_port, poll  # noqa: E402
 import wiki_fixture as wf  # noqa: E402
 
 NAME = "zimgit-water"

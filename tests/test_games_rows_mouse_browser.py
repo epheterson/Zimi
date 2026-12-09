@@ -9,7 +9,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import browser, served  # noqa: E402,F401
+from tests.phonekit import phone_context  # noqa: E402
+from tests.kit_games_persist_browser import browser, served  # noqa: E402,F401
 
 ROW = ".ar-world"
 # Where the row's last tile is against the row's visible box, and what the chevrons show.
@@ -81,9 +82,7 @@ def test_the_wheel_turns_sideways_over_a_row(browser, served):
 
 
 def test_touch_keeps_its_swipe_and_no_chevrons(browser, served):
-    ctx = browser.new_context(
-        viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
-    )
+    ctx = phone_context(browser)
     page = ctx.new_page()
     page.goto("%s/index.html" % served)
     page.wait_for_selector(ROW + " .ar-game")

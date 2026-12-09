@@ -285,6 +285,30 @@ A room is a place with its own light: Kids (paper and crayon), Arcade (neon), Ga
 - Every row over the shelf (the table, World favorites, Daily, New) keeps the room's games, and a row with none is not drawn.
 - Entering a room: the light changes over 360 ms and the table's boxes are dealt in turn; the Animation setting shortens or ends both.
 
+### Room policy (shell.js `policy`, `presetOnce`, `presetLevel`)
+
+A room may carry a `policy` (`level`, `sound`, `exits`): the starting point for the games opened from it, never a lock. A setting's value is the first of: the game's own choice, the global (All games) choice, the room's policy, the default. So the room's Sound on yields to a parent's global Sound off, and a choice made in Settings is saved where its scope says, in a room too.
+- A game reads the policy through `Shell.policy(key)`. For its level it calls `Shell.presetLevel(settings, save, allowed)` once at load; `presetOnce(key, apply)` is the general form. It writes the game's own storage the first time it opens from the room and never again, so the player's later choice stands.
+- A game with no level choice calls neither. A game whose default is already the easy one need not, but should, so a later default change does not leave the room behind.
+
+## The splash's Resume (shell.js `persist`, `game`)
+
+The splash offers Resume when there is a kept game the player has played. A game with `ZimiShell.persist({ save, load, started })` says whether the kept state has a move in it through `started(data)`; a board that was only dealt offers New game. A game that keeps its own state outside `persist` says so with `ZimiShell.game({ resumable: fn })`. Nothing else decides Resume.
+
+## Red (games.css, scripts/games_red.py)
+
+Red is one hue on black, with no white or blue light. The rules, in the order to reach for them:
+1. Use tokens. `tokens.css` `:root.night-red` and games.css give every neutral a red value, so a game that draws from the names has nothing to do.
+2. A colour literal in a rule (a material, a piece): write it once in the rule, then run `scripts/games_red.py`, which generates the Red twin under a "generated, do not edit" comment at the file's end.
+3. A game's own tokens (a board with two sides told apart by lightness): one `:root.gs.night-red { ... }` block in that game's css, mapped by luminance so the sides stay apart, and `--red-board: none` there so the shared board filter leaves it alone.
+4. A drawn picture (art, an icon set, swatches, a sprite sheet): give it the class `.red-pic`, which games.css filters once with `--red-picture`. Art that sits on black rather than a card uses `--red-picture-lift`. Existing per-game classes (kidkit's `.kid-pic`, colorpics' `.cp-pic`) and the central selector list in games.css are the same rule written early; fold them into `.red-pic` when touched. Never copy the filter chain.
+5. A canvas that paints its own Red opts out with `data-red`; every other canvas takes the filter. A canvas drawn from JS reads Red once (`classList.contains('night-red')`) and picks its own palette; this is the only JS check, and only for canvases.
+Every new picture or swatch set gets a case in `tests/test_games_red_rendered_browser.py`, which reads what the browser paints.
+
+## kidkit (kidkit.js, kidkit.css)
+
+What the learning games share (Word Search, Guess the Word, Number Games, Letters, Dot to Dot): the alphabets and word folding, the shared pictures and wordlists, the level ladder, the big answer buttons with their number keys, the mode row, the round dots and the device's own voice. Its classes carry the `kid-` prefix, which no game outside the kit may use (tests/test_games_kit_prefix.py). It builds elements with `ZimiUtil.el` and plays right and wrong through `Shell.cue('right')` / `Shell.cue('wrong')`, so a sound is one table in the shell.
+
 ## Leading out of a game (librarykit.js, almanac-gamesky.js, one hook in app.js)
 
 A game that draws on the player's library may point at the real thing Zimi already has. The rules:
