@@ -7,7 +7,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
 
 GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "zimi", "builtin", "games")
 SEEDED = """

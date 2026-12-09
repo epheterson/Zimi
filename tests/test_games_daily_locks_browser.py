@@ -18,9 +18,7 @@ GAMES = os.path.join(
     "games",
 )
 DAY = "2026-11-04"
-PHONE = {"width": 390, "height": 844}
-
-
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 class _Quiet(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a, **k):
         pass

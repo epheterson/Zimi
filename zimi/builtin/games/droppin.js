@@ -194,7 +194,7 @@
   }
   function finish() {
     done = true; var best = Play.load(BEST_KEY, {}), key = g.mode, mine = best[key] || 0, max = g.qs.length * MAX_POINTS;
-    if (g.total > mine) { best[key] = g.total; Play.save(BEST_KEY, best); }
+    Play.keepBest(BEST_KEY, best, key, g.total);
     var line = Lib.verdictLine(T, 'round.verdict.', Lib.verdict(g.total, max));
     status.say(line);
     ZimiShell.endSheet({ result: 'over', text: line, stats: [[T('play.score'), T('round.of', { n: g.total, total: max })], [T('play.best'), Play.num(Math.max(g.total, mine))]] });
@@ -206,7 +206,7 @@
     function lane() {
       if (out.length >= QUESTIONS || asked >= QUESTIONS * 4 || failed > 6) return Promise.resolve();
       asked++;
-      return Lib.json('/random?zim=' + encodeURIComponent(mapZim), ASK_MS).then(function (r) {
+      return Lib.json('/random?notable=1&zim=' + encodeURIComponent(mapZim), ASK_MS).then(function (r) {
         var p = placeFromMap(r);
         if (p && !seen[p.name] && out.length < QUESTIONS) { seen[p.name] = true; out.push(p); }
       }, function () { failed++; }).then(lane);
@@ -221,10 +221,47 @@
     work.then(function (places) {
       var mode = places.length >= 3 ? 'map' : 'world';
       if (mode === 'world') { mapZim = ''; places = builtInRound(root.DROPPIN_PLACES, QUESTIONS, Math.random); }
-      g = { mode: mode, zim: mapZim, scale: scaleFor(mapBounds), qs: places, at: 0, total: 0, ans: null };
-      building = false; ask();
+      var fresh = { mode: mode, zim: mapZim, scale: scaleFor(mapBounds), qs: places, at: 0, total: 0, ans: null };
+      building = false;
+      if (ZimiShell.defer(fresh)) return;   // the demo has the page: this game waits for it to end
+      g = fresh; ask();
     });
   }
+
+  // Watch and learn: one place found on the world outline (the demo needs no map in the library and no frame), the player's own
+  // game set aside. The pin lands a few hundred kilometres off so the score and the line to the right place can be shown.
+  var PIN_OFF_LAT = 3, PIN_OFF_LON = 4;
+  function tourSteps() {
+    var Tour = root.ZimiTour, place = q(), out = [];
+    var off = { lat: Math.max(-85, Math.min(85, place.lat + (place.lat > 0 ? -PIN_OFF_LAT : PIN_OFF_LAT))), lon: Math.max(-175, Math.min(175, place.lon + (place.lon > 0 ? -PIN_OFF_LON : PIN_OFF_LON))) };
+    var km = haversine(off, place), pts = pointsFor(km, WORLD_SCALE_KM);
+    function add(text, run) { out.push({ text: text, run: run }); }
+    add(T('explain.dp.intro', { name: Lib.iso(place.name), max: MAX_POINTS }), function () { Tour.mark(els.ask); });
+    add(T('explain.dp.zoom'), function () { zoomBy(ZOOM_STEP); zoomBy(ZOOM_STEP); centreOn(project(place.lat, place.lon)); Tour.mark(els.zoom); });
+    add(T('explain.dp.pin'), function () { pin = off; paintPins(); els.drop.removeAttribute('aria-disabled'); Tour.mark(els.world); });
+    add(T('explain.dp.drop', { distance: kmText(km), points: pts }), function () { drop(); Tour.mark(els.world); });
+    add(T('explain.dp.next', { n: QUESTIONS }), function () { Tour.mark(els.next); });
+    return out;
+  }
+  var watchApi = {
+    script: 'tour.js', unit: 'step',
+    tour: function () {
+      return root.ZimiTour.session({
+        main: function () { return els.stage.parentNode; }, steps: tourSteps, done: T('explain.dp.done'),
+        park: function () { return { g: g, done: done }; },
+        demo: function () {
+          g = { mode: 'world', zim: '', scale: WORLD_SCALE_KM, qs: builtInRound(root.DROPPIN_PLACES, QUESTIONS, Math.random), at: 0, total: 0, ans: null }; done = false;
+          ask();
+        },
+        restore: function (back, got) {
+          g = back.g || got; done = back.done;
+          if (!g) { if (!building) start(); return; }
+          mapZim = g.mode === 'map' ? g.zim : '';   // the round's own map: a fallback while the demo ran may have cleared it
+          ask();
+        }
+      });
+    }
+  };
 
   els.drop.addEventListener('click', drop);
   els.next.addEventListener('click', advance);
@@ -234,8 +271,9 @@
     if ((e.key === 'Enter' || e.key === ' ') && g.ans && document.activeElement === document.body) { e.preventDefault(); advance(); }
   });
   ZimiShell.game({
+    watch: watchApi,
     about: function () { return Lib.note(T, 'places', mapZim); },
-    inProgress: function () { return !!g && !done && (g.at > 0 || !!g.ans); },
+    inProgress: function () { return !ZimiShell.isWatching() && !!g && !done && (g.at > 0 || !!g.ans); },
     stats: function () { var b = Play.load(BEST_KEY, {}); return Object.keys(b).map(function (k) { return [T(k === 'map' ? 'drop.bestMap' : 'drop.bestWorld'), Play.num(b[k])]; }); }
   });
 
@@ -244,7 +282,11 @@
     var m = (list || []).filter(function (z) { return z.kind === 'map' && z.map_search; })[0];
     mapZim = m ? m.name : ''; mapBounds = m && m.map_bounds ? m.map_bounds : null;
     var kept = ZimiShell.saved();
-    if (kept && kept.g && kept.g.qs && kept.g.qs.length) { g = kept.g; mapZim = g.mode === 'map' ? g.zim : ''; ask(); }
+    if (kept && kept.g && kept.g.qs && kept.g.qs.length) {
+      mapZim = kept.g.mode === 'map' ? kept.g.zim : '';
+      if (ZimiShell.defer(kept.g)) return;   // a demo already has the page: the kept round comes back when it ends
+      g = kept.g; ask();
+    }
     else { if (kept) ZimiShell.forget(); start(); }
   });
   ZimiShell.persist({ save: function () { return g && !done ? { g: g } : null; } });

@@ -180,7 +180,7 @@
   }
 
   // ── Layout ──────────────────────────────────────────────────────────────
-  var PAIR_STEP_SHARE = 1.25, DEFENCE_DX = 0.3, DEFENCE_DY = 0.2, STOCK_PEEK = 0.55, STOCK_DROP = 0.85;
+  var PAIR_STEP_SHARE = 1.25, DEFENCE_DX = 0.3, DEFENCE_DY = 0.2, STOCK_PEEK = 0.72, STOCK_DROP = 0.85;
   function geo(m, st) { return T.geometry(m, T.rowsFor(m, st.hands[0].length)); }
   var PANEL_HALF_PX = 260, SHORT_PAIR_STEP_SHARE = 0.3;   // the tray of choices is 520 px wide across the middle
   function tableSpots(g, count) {
@@ -274,8 +274,20 @@
     function drive() {
       var st = session.state;
       if (st.phase === 'over') { gameOver(); return; }
+      if (watch) { watchTurn(st); return; }
       if (st.phase === 'clear') { session.later(clearOut, HOLD_MS); return; }
       if (seats.person(st.turn)) seats.ensure(st.turn, repaint); else session.later(aiTurn, AI_MS);
+    }
+    // Watch and learn: every seat is a computer; each move and each bout's end is offered with its sentence.
+    var watch = null, words = function () { return root.ZimiExplain.shedding; };
+    var wordsOf = { name: function (seat) { return seats.name(seat); }, cardName: Z.cardName, isTrump: isTrump };
+    function watchStep(text, fn) {
+      watch.offer(text, fn);
+    }
+    function watchTurn(st) {
+      if (st.phase === 'clear') { watchStep(words().durakBout(wordsOf, st).text, clearOut); return; }
+      var next = aiStep(st);
+      watchStep(words().durak(wordsOf, st, next).text, function () { session.follow(next); drive(); });
     }
     function clearOut() {
       var st = session.state;
@@ -292,6 +304,7 @@
     }
     function gameOver() {
       var st = session.state, fool = st.durak, hot = seats.hotseat();
+      if (watch) { watch.finish((fool < 0 ? TX('durak.nobodyLeft') : TX('durak.lastHolding', { name: nm(st, fool) })) + ' ' + TX('explain.tricks.wholeGame')); return; }
       if (hot || fool < 0) {
         session.lose(fool < 0 ? 'draw' : '', [fool < 0 ? TX('durak.nobodyLeft') : TX('durak.lastHolding', { name: nm(st, fool) })], undefined);
         return;
@@ -333,9 +346,23 @@
       menuExtra: function () {
         return [T.choiceRow(TX('cards.seatsAtTable'), PLAYERS_KEY, [{ value: 2, label: '2' }, { value: 3, label: '3' }, { value: 4, label: '4' }], DEFAULT_PLAYERS, function () { newGame(); })];
       },
-      rules: TX('durak.rules')
+      rules: TX('durak.rules'), saveOff: function () { return !!watch; }, undoOff: function () { return !!watch; }
     });
     board = t.board; session = t.session;
+    if (root.ZimiShell) root.ZimiShell.game({
+      watch: {
+        script: 'explain-shedding.js', unit: 'step',
+        start: function (ctl) {
+          watch = ctl; buildSeats(savedPlayers()); seats.demo(true);
+          view.sweep = null; view.flash = ''; session.reset(newGameState()); startDeal(); ctl.say(TX('explain.durak.intro'));
+        },
+        // takeover: you play South from here; stop: a fresh game; new: the game's own New game follows.
+        stop: function (kind, pending) {
+          watch = null; seats.demo(false);
+          if (kind === 'stop') newGame(); else if (kind === 'takeover') { repaint(); if (pending) drive(); }
+        }
+      }
+    });
     api.session = session; api.board = board;
     newGame();
   }

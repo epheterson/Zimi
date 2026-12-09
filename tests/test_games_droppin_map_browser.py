@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import frames  # noqa: E402
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
 
 VIEWER = """<!doctype html><body style="margin:0">
 <div id="app">

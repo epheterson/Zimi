@@ -193,7 +193,11 @@
     if (building) return; building = true; at = 0; order = []; checked = false; score = 0; done = false; sets = [];
     els.how.textContent = T('timeline.choosing'); els.list.innerHTML = ''; els.n.textContent = ''; status.say('');
     els.how.classList.add('gl-loading'); els.clear.hidden = els.check.hidden = els.next.hidden = true;
-    buildSets().then(function (got) { building = false; els.how.classList.remove('gl-loading'); sets = got; show(); });
+    buildSets().then(function (got) {
+      building = false; els.how.classList.remove('gl-loading');
+      if (ZimiShell.defer(got)) return;   // the demo has the page: this game waits for it to end
+      sets = got; show();
+    });
   }
 
   els.list.addEventListener('click', function (e) { var b = e.target.closest('.tl-item'); if (b) tap(+b.dataset.i); });
@@ -201,9 +205,49 @@
   els.check.addEventListener('click', check);
   els.next.addEventListener('click', advance);
   els.newBtn.addEventListener('click', newGame);
+  // Watch and learn: one set of five events put in order on the real page (the last two the wrong way round, to show a partial score),
+  // the player's own game set aside. The set is the one on screen, or the built-in set when there is none, so it works with no library.
+  var EVENT_CHARS = 70;
+  function eventName(e) {
+    var t = e.text.length > EVENT_CHARS ? e.text.slice(0, EVENT_CHARS).replace(/\s\S*$/, '') + '…' : e.text;
+    return t.replace(/[.\s]+$/, '');   // the sentence it is quoted in supplies its own full stop
+  }
+  function tourSteps() {
+    var Tour = root.ZimiTour, set = sets[0], truth = truthOrder(set), mine = truth.slice(0, SIZE - 2).concat([truth[SIZE - 1], truth[SIZE - 2]]), out = [];
+    function add(text, run) { out.push({ text: text, run: run }); }
+    function press(i) { var b = els.list.children[mine[i]]; tap(mine[i]); Tour.mark(els.list.children[mine[i]] || b); }
+    add(T('explain.tl.intro', { n: SIZE }), function () { Tour.mark(els.list); });
+    add(T('explain.tl.first', { event: eventName(set[truth[0]]) }), function () { press(0); });
+    add(T('explain.tl.more'), function () { press(1); press(2); });
+    add(T('explain.tl.last'), function () { press(3); press(4); Tour.mark(els.check); });
+    add(T('explain.tl.check', { n: scoreOrder(set, mine), total: SIZE }), function () { Tour.mark(els.list); check(); });
+    add(T('explain.tl.next'), function () { Tour.mark(els.next); });
+    return out;
+  }
+  var watchApi = {
+    script: 'tour.js', unit: 'step',
+    tour: function () {
+      return root.ZimiTour.session({
+        main: function () { return els.list.parentNode; }, steps: tourSteps, done: T('explain.tl.done'),
+        park: function () { return { sets: sets, at: at, order: order, checked: checked, score: score, done: done }; },
+        demo: function (ctl, was) {
+          // (Watch can start mid-game: the demo plays the set on screen, not the first one, which may already be done)
+          sets = [was.sets.length ? was.sets[Math.min(was.at, was.sets.length - 1)] : makeSets(miniEvents(root.TIMELINE_MINI || []), 1, SIZE, Math.random)[0]]; at = 0; order = []; checked = false; score = 0; done = false;
+          show();
+        },
+        restore: function (back, got) {
+          sets = back.sets; at = back.at; order = back.order; checked = back.checked; score = back.score; done = back.done;
+          if (got && !sets.length) sets = got;
+          if (!sets.length) { if (!building) newGame(); return; }
+          show();
+        }
+      });
+    }
+  };
   ZimiShell.game({
+    watch: watchApi,
     about: function () { return Lib.note(T, 'events', zim); },
-    inProgress: function () { return !done && !building && sets.length > 0 && (at > 0 || order.length > 0 || checked); },
+    inProgress: function () { return !ZimiShell.isWatching() && !done && !building && sets.length > 0 && (at > 0 || order.length > 0 || checked); },
     stats: function () {
       var best = Play.load(BEST_KEY, {}), keys = Object.keys(best);
       return keys.length ? [[T('play.best'), Play.num(Math.max.apply(null, keys.map(function (k) { return best[k]; })))]] : [];
@@ -227,7 +271,9 @@
     } else { if (kept) ZimiShell.forget(); newGame(); }
   });
   ZimiShell.persist({
-    save: function () { return sets.length && (at > 0 || order.length || checked) ? { zim: zim, sets: sets, at: at, order: order, checked: checked, score: score, done: done } : null; }
+    save: function () {
+      return sets.length && (at > 0 || order.length || checked) ? { zim: zim, sets: sets, at: at, order: order, checked: checked, score: score, done: done } : null;
+    }
   });
   root.__timeline = { get sets() { return sets; }, get zim() { return zim; }, get order() { return order; }, get checked() { return checked; }, get score() { return score; }, get at() { return at; } };
 })(this);

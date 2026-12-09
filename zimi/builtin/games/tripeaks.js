@@ -104,8 +104,9 @@
     var unit = (m.W - 2 * m.pad - cw) / (BOARD_WIDTH_CARDS - 1), x0 = Math.floor((m.W - (unit * (BOARD_WIDTH_CARDS - 1) + cw)) / 2);
     // Stock and waste are one row right under the bar; the peaks under it, their rows stepping down to fill the height:
     // the more of a covered card shows, the easier the peaks read.
-    var rows = Z.solitaireRows(m), y2 = rows.top, y1 = rows.cols, slots = [], cards = [];
+    var rows = Z.solitaireRows(m), slots = [], cards = [];
     var rowStep = Math.max(ch * ROW_STEP_SHARE, Math.min(ch * ROW_STEP_MAX, (rows.room - ch) / 3));
+    var lift = Z.centerLift(m, rows.top, rows.cols + rowStep * 3 + ch), y2 = rows.top + lift, y1 = rows.cols + lift;   // the whole block sits in the middle of the felt
     var height = Math.max(m.H, y1 + rowStep * 3 + ch + m.pad);
     var sx = m.left, wx = m.left + m.step;   // the pile's row is left-aligned: the fact pill sits over its middle
 
@@ -131,8 +132,9 @@
 
   // ── The page ────────────────────────────────────────────────────────────
   function boot() {
-    var page;
+    var page, watch = Z.solitaireWatch({ script: 'explain-clearing.js', intro: 'tripeaks.watch.intro', won: isWon, plan: function (st) { return root.ZimiExplain.clearing.tripeaks(api, Z, st); } });
     page = Z.solitairePage({
+      saveOff: watch.active, blocked: watch.active,
       why: function (st, pile) { return TX(isFree(st, pile) ? 'sol.why.neighbor' : 'tri.why.covered'); },
       refuse: function () { page.note(TX('sol.why.stockEmpty')); },
       rules: api, id: 'tripeaks', fact: true, place: place, cols: FIT_COLS, heightShare: HEIGHT_SHARE, enterTaps: true, stock: drawStock, index: 'col',   // the open row overlaps sideways: suit under the rank
@@ -150,6 +152,7 @@
       winLines: function (sec, st) { return [TX('tri.win', { score: st.score, stock: Z.plural(st.piles.stock.length, 'card'), each: SCORE.stockLeft }), Z.winTime(sec, st)]; },
       openMenu: function () { page.menu('TriPeaks', [Z.h('p', { class: 'zc-note', text: TX('tri.rules', { per: SCORE.perStreak, peak: SCORE.peak }) })]); }
     });
+    watch.attach(page);
     page.start();
   }
 

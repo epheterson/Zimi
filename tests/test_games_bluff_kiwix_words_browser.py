@@ -20,7 +20,7 @@ import time
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import GAMES, browser  # noqa: E402,F401
+from tests.kit_games_persist_browser import GAMES, browser  # noqa: E402,F401
 
 BOOK = "wiktionary_en_all_nopic_2026-02"
 CATALOG = (

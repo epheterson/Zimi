@@ -79,7 +79,7 @@
   root.ZimiScorpion = api;
 
   function boot() {
-    K.page({ rules: R, id: 'scorpion', title: 'Scorpion', cols: COLS, place: place, refuse: 'sol.why.noSpare', cascade: cascade,
+    K.page({ rules: R, id: 'scorpion', watch: 'scorpion.watch.intro', watchWords: { deal: 'explain.scorpion.deal' }, title: 'Scorpion', cols: COLS, place: place, refuse: 'sol.why.noSpare', cascade: cascade,
       deal: function () { return newState(Z.shuffled(Z.random())); }, almostWon: almostWon });
   }
   if (root.document && root.document.getElementById('zc-table')) boot();

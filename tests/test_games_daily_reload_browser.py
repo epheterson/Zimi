@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_games_daily_reader_live import PHONE, _game_frame, zimi  # noqa: E402,F401
+from tests.kit_games_daily_reader_live import PHONE, _game_frame, zimi  # noqa: E402,F401
 
 DAY = "2026-11-04"
 # One of each kind of daily: seeded cards, a Tatham puzzle, and the games with their own daily (a word, a crossword, a puzzle set).

@@ -23,7 +23,7 @@ import pytest
 pytest.importorskip("playwright")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_trick_fixtures import FIXTURES, GAMES, INIT, STEP_MS, VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_trick_fixtures import FIXTURES, GAMES, INIT, STEP_MS, VIEW, browser, served  # noqa: E402,F401
 
 SHEET = ".ar-sheet:not([hidden])"
 MAX_STEPS = int(os.environ.get("ZIMI_TRICK_STEPS", 12000))
@@ -135,7 +135,7 @@ DRIVER = """
       return null;
     }
     const status = doc.querySelector('.ct-status .ar-btn');
-    if (status && !status.hidden && !status.disabled) { status.click(); return 'pass'; }
+    if (status && !status.hidden && status.getAttribute('aria-disabled') !== 'true') { status.click(); return 'pass'; }
     return null;
   }
   if (st.phase !== 'play' || st.turn !== viewer || st.trick.length === 4) return null;

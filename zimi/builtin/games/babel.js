@@ -141,7 +141,7 @@
   }
   function finish() {
     done = true; var best = Play.load(BEST_KEY, {}), key = dict ? 'library' : 'built-in', mine = best[key] || 0, score = total(), max = g.words.length * pointsFor(START_CLUES);
-    if (score > mine) { best[key] = score; Play.save(BEST_KEY, best); }
+    Play.keepBest(BEST_KEY, best, key, score);
     var line = Lib.verdictLine(T, 'round.verdict.', Lib.verdict(score, max));
     status.say(line);
     ZimiShell.endSheet({ result: 'over', text: line, stats: [[T('play.score'), T('round.of', { n: score, total: max })], [T('play.best'), Play.num(Math.max(score, mine))]] });
@@ -164,8 +164,10 @@
     work.then(function (found) {
       var words = rows.map(function (row, i) { return found[i] || { answer: row[0], clues: pickClues(builtInEntries(row), CLUES, Math.random), path: '' }; });
       if (dict && !found.some(Boolean)) dict = '';   // the Wiktionary had no translations for any of them: the built-in languages
-      g = { zim: dict, words: words, round: 0, shown: START_CLUES, phase: 'play', points: [], won: false };
-      building = false; status.say(''); show(true); els.field.focus();
+      var fresh = { zim: dict, words: words, round: 0, shown: START_CLUES, phase: 'play', points: [], won: false };
+      building = false; status.say('');
+      if (ZimiShell.defer(fresh)) return;   // the demo has the page: this game waits for it to end
+      g = fresh; show(true); els.field.focus();
     });
   }
 
@@ -176,9 +178,48 @@
   els.more.addEventListener('click', function () { if (g.phase === 'play' && g.shown < g.words[g.round].clues.length) { g.shown++; show(true); els.field.focus(); } });
   els.next.addEventListener('click', next);
   els.newBtn.addEventListener('click', newGame);
+  // Watch and learn: one word on the real page, the player's own game set aside. The word is the one on screen, or a built-in one when
+  // there is none, so it works with no library. A tap on Another clue, a wrong guess, the right one, then the reveal.
+  function demoWord() {
+    var w = g && g.words[g.round];
+    return w ? { answer: w.answer, clues: w.clues, path: '' } : miniRound(root.BABEL_WORDS, 1, Math.random)[0];
+  }
+  function tourSteps() {
+    var Tour = root.ZimiTour, w = g.words[0], out = [];
+    var wrong = root.BABEL_WORDS.map(function (r) { return r[0]; }).filter(function (a) { return Lib.fold(a) !== Lib.fold(w.answer); })[0];
+    function add(text, run) { out.push({ text: text, run: run }); }
+    function tell(i) { return langName(w.clues[i]); }
+    add(T('explain.bb.intro', { first: tell(0), second: tell(1) }), function () { Tour.mark(els.clues); });
+    add(T('explain.bb.more', { n: pointsFor(START_CLUES + 1) }), function () { g.shown++; show(true); Tour.mark(els.more); });
+    add(T('explain.bb.wrong', { word: wrong }), function () { els.field.value = wrong; Tour.mark(els.field); guess(wrong); });
+    add(T('explain.bb.right', { word: w.answer, n: pointsFor(START_CLUES + 2) }), function () { els.field.value = w.answer; Tour.mark(els.field); guess(w.answer); });
+    add(T('explain.bb.next', { rounds: ROUNDS }), function () { Tour.mark(els.next); });
+    return out;
+  }
+  var watchApi = {
+    script: 'tour.js', unit: 'step',
+    tour: function () {
+      return root.ZimiTour.session({
+        main: '.bb-main', steps: tourSteps, done: T('explain.bb.done'),
+        park: function () { return { g: g, done: done }; },
+        demo: function () {
+          var one = demoWord();
+          g = { zim: '', words: [one].concat(miniRound(root.BABEL_WORDS, ROUNDS - 1, Math.random)), round: 0, shown: START_CLUES, phase: 'play', points: [], won: false }; done = false;
+          status.say(''); els.field.value = ''; show(false);
+        },
+        restore: function (back, got) {
+          g = back.g || got; done = back.done; status.say(''); els.field.value = '';
+          if (!g) { if (!building) newGame(); return; }
+          show(false);
+          if (g.phase === 'reveal') status.say(g.won ? T('babel.right', { word: Lib.iso(g.words[g.round].answer), points: g.points[g.round] }) : T('babel.itWas', { word: Lib.iso(g.words[g.round].answer) }));
+        }
+      });
+    }
+  };
   ZimiShell.game({
+    watch: watchApi,
     about: function () { return Lib.note(T, 'words', dict); },
-    inProgress: function () { return !!g && !done && (g.round > 0 || g.phase !== 'play' || g.shown > START_CLUES); },
+    inProgress: function () { return !ZimiShell.isWatching() && !!g && !done && (g.round > 0 || g.phase !== 'play' || g.shown > START_CLUES); },
     stats: function () { var b = Play.load(BEST_KEY, {}); return Object.keys(b).map(function (k) { return [k === 'library' ? T('babel.bestLibrary') : T('babel.bestBuiltIn'), Play.num(b[k])]; }); }
   });
   document.addEventListener('keydown', function (e) {

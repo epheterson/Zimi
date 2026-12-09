@@ -275,8 +275,15 @@
     function drive() {
       var st = session.state;
       if (st.phase === 'redeal') { session.later(function () { view.note = ''; session.follow(nextHand(st, Z.shuffled(Math.random))); tg.deal(); }, 1100); return; }
-      if (st.phase === 'bid1' || st.phase === 'bid2') { if (seats.person(st.turn)) seats.ensure(st.turn, tg.repaint); else session.later(aiBidTurn, AI_MS); return; }
+      if (st.phase === 'bid1' || st.phase === 'bid2') { if (tg.watching) watchBid(st); else if (seats.person(st.turn)) seats.ensure(st.turn, tg.repaint); else session.later(aiBidTurn, AI_MS); return; }
       tg.turn(st);
+    }
+    // Watch and learn: each take and pass is offered with its reason (the bid sentences are explain-tricks.js's).
+    function watchBid(st) {
+      var seat = st.turn, d1 = st.phase === 'bid1', b = aiBid(st, seat);
+      var kind = !b.take ? (d1 ? 'euchrePass1' : 'euchrePass2') : d1 ? 'beloteTake' : 'euchreName';
+      var text = root.ZimiExplain.tricks.bid(kind, { who: who(seat), suit: suitWord(d1 ? suitOf(st.upcard) : b.suit || 0) }).text;
+      tg.watchStep(text, function () { session.follow(b.take ? take(st, seat, b.suit) : pass(st, seat)); drive(); });
     }
     function aiBidTurn() {
       var st = session.state, seat = st.turn;
@@ -301,7 +308,11 @@
       id: 'belote', n: SEATS, view: view, ms: { ai: AI_MS, hold: HOLD_MS, sweep: SWEEP_MS }, drive: drive, handEnd: 'handEnd',
       winner: function (st) { return currentWinner(st.trick, st.trump).seat; }, resolve: resolveTrick, nextHand: nextHand, handOver: handOver, gameOver: gameOver,
       legal: isLegal, why: function (st) { return whyNot(st, st.turn); }, play: playCard, aiPlay: aiPick, clear: function () { view.note = ''; },
-      before: say, after: function (human) { if (human) view.note = ''; }
+      before: say, after: function (human) { if (human) view.note = ''; },
+      watch: {
+        intro: 'explain.tricks.intro.belote', lines: handLines,
+        R: { name: function (seat) { return who(seat); }, legal: legalPlays, trump: function (st) { return st.trump === null ? -1 : st.trump; }, suit: function (id) { return suitOf(id); }, power: function (id, st) { return power(id, st.trump); }, winner: function (tr, st) { return currentWinner(tr, st.trump).seat; }, partner: partnerOf }
+      }
     });
     seats = tg.seats; mine = tg.mine; viewTeam = tg.viewTeam; teamLabel = tg.teamLabel; who = seats.name;
     t = tg.create({

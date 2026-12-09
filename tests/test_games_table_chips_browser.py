@@ -12,8 +12,9 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
 from games_wait import game_ready, quiet  # noqa: E402
+from tests.phonekit import phone_args  # noqa: E402
 
 GAP = """() => { const chips = document.querySelector('.ct-scores').getBoundingClientRect();
   const top = Math.min(...[...document.querySelectorAll('.zc-card:not(.zc-off)')].map(c => c.getBoundingClientRect()).filter(r => r.width).map(r => r.top));
@@ -22,7 +23,7 @@ GAP = """() => { const chips = document.querySelector('.ct-scores').getBoundingC
 
 @pytest.mark.parametrize("game", ["hearts", "spades", "canasta", "gin", "bridge", "euchre"])
 def test_the_north_hand_starts_below_the_chips(served, browser, game):
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(VIEW))
     page = ctx.new_page()
     page.goto("%s/%s.html" % (served, game))
     page.wait_for_function("() => document.querySelector('.ct-scores .ct-chip') && document.querySelectorAll('.zc-card:not(.zc-off)').length > 4")

@@ -263,8 +263,13 @@
 
     function drive() {
       var st = session.state;
-      if (st.phase === 'bid') { if (seats.person(st.turn)) seats.ensure(st.turn, tg.repaint); else session.later(aiBidTurn, AI_MS); return; }
+      if (st.phase === 'bid') { if (tg.watching) watchBid(st); else if (seats.person(st.turn)) seats.ensure(st.turn, tg.repaint); else session.later(aiBidTurn, AI_MS); return; }
       tg.turn(st);
+    }
+    // Watch and learn: a bid is offered with its reason, the estimate the computer bids by.
+    function watchBid(st) {
+      var seat = st.turn, n = aiBid(st, seat), X = root.ZimiExplain.tricks;
+      tg.watchStep(X.bid(n === 0 ? 'nil' : 'spades', { who: seats.name(seat), n: n, est: Math.round(estimate(st.hands[seat])) }).text, function () { session.follow(placeBid(st, seat, n)); drive(); });
     }
     function aiBidTurn() {
       var st = session.state;
@@ -291,7 +296,11 @@
     tg = T.trickGame({
       id: 'spades', n: SEATS, view: view, ms: { ai: AI_MS, hold: HOLD_MS, sweep: SWEEP_MS }, drive: drive, handEnd: 'handEnd',
       winner: function (st) { return trickWinner(st.trick); }, resolve: resolveTrick, nextHand: nextHand, handOver: handOver, gameOver: gameOver,
-      legal: isLegal, why: function (st) { return whyNot(st, st.turn); }, play: playCard, aiPlay: aiPick
+      legal: isLegal, why: function (st) { return whyNot(st, st.turn); }, play: playCard, aiPlay: aiPick,
+      watch: {
+        intro: 'explain.tricks.intro.spades', lines: handLines,
+        R: { name: function (s) { return seats.name(s); }, legal: legalPlays, trump: function () { return SPADES; }, suit: Z.suit, power: high, winner: function (tr) { return trickWinner(tr); }, partner: partnerOf }
+      }
     });
     seats = tg.seats; viewTeam = tg.viewTeam; teamLabel = tg.teamLabel;
     t = tg.create({

@@ -43,7 +43,7 @@
   root.ZimiFortyThieves = api;
 
   function boot() {
-    K.page({ rules: R, id: 'fortythieves', title: 'Forty Thieves', cols: COLS, place: place, refuse: 'sol.why.stockEmpty',
+    K.page({ rules: R, id: 'fortythieves', watch: 'fortythieves.watch.intro', title: 'Forty Thieves', cols: COLS, place: place, refuse: 'sol.why.stockEmpty',
       deal: function () { return newState(K.shuffledDecks(DECKS, Z.random())); }, almostWon: api.almostWon });
   }
   if (root.document && root.document.getElementById('zc-table')) boot();

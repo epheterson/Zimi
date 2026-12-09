@@ -66,6 +66,25 @@
     paths.forEach(function (n) { if (n.nodeType === 1) visit(n); });
   }
 
+  // Whether a layer's filter is written as an expression (["==", ["get", "class"], "city"]) rather than in the older form
+  // (["==", "class", "city"]). The map library tells them apart the way this does, and a filter that mixes the two is refused.
+  function isExpressionFilter(f) {
+    if (!Array.isArray(f) || !f.length) return typeof f === 'boolean';
+    var op = f[0];
+    if (op === 'has') return true;   // ["has", "name"] reads the same in both forms
+    if (op === 'in') return f.length >= 3 && (typeof f[1] !== 'string' || Array.isArray(f[2]));
+    if (op === '!in' || op === '!has' || op === 'none') return false;
+    if (op === '==' || op === '!=' || op === '>' || op === '>=' || op === '<' || op === '<=') return f.length === 3 && (Array.isArray(f[1]) || Array.isArray(f[2]));
+    if (op === 'any' || op === 'all') return f.slice(1).every(isExpressionFilter);
+    return true;
+  }
+  // The clauses that take `name` off a layer, written in the form its own filter uses.
+  function withoutName(base, name) {
+    var expression = !base || isExpressionFilter(base);
+    var clauses = NAME_KEYS.map(function (k) { return expression ? ['!=', ['get', k], name] : ['!=', k, name]; });
+    return ['all'].concat(base ? [base] : [], clauses);
+  }
+
   // The name asked for comes off every label layer of the map; `name` null puts the labels back (the answer is shown).
   function labels(map, name) {
     var style;
@@ -75,10 +94,7 @@
     style.layers.forEach(function (l) {
       if (l.type !== 'symbol') return;
       if (!(l.id in map.__dpBase)) map.__dpBase[l.id] = l.filter || null;
-      var base = map.__dpBase[l.id], f = base;
-      if (name) {
-        f = ['all'].concat(base ? [base] : [], NAME_KEYS.map(function (k) { return ['!=', ['get', k], name]; }));
-      }
+      var base = map.__dpBase[l.id], f = name ? withoutName(base, name) : base;
       try { map.setFilter(l.id, f); } catch (e) { /* a layer a filter cannot be set on keeps its labels */ }
     });
     return true;
@@ -127,5 +143,5 @@
     };
   }
 
-  root.DropPinFrame = { centre: centre, mode: mode, parseHash: parseHash, handle: handle };
+  root.DropPinFrame = { centre: centre, mode: mode, parseHash: parseHash, handle: handle, labels: labels };
 })(this);

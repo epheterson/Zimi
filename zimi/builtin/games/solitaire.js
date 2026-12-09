@@ -258,15 +258,13 @@
     var page, session, drawN = Z.store.get(DRAW_KEY, 1) === 3 && !Z.daily() ? 3 : 1;   // a daily is draw one
 
     // Watch and learn: the computer plays the hand by explain-solitaire.js's rules, one step at a time.
-    var watch = null, watchWaiting = false, watchCtx = null, watchDraw = 0;
-    function watchDrive() {
-      var st = session.state, mine = watch;
-      if (isWon(st)) { mine.finish(TX('sol.watchWon')); return; }
-      var step = root.ZimiExplain.solitaire(api, Z, st, watchCtx);
-      if (!step) { mine.finish(TX('sol.watchStuck')); return; }
-      watchWaiting = true;
-      mine.offer(step.text, function () { watchWaiting = false; if (watch !== mine) return; session.follow(step.next); watchDrive(); });
-    }
+    var watchDraw = 0;   // the draw setting a demo set aside (a demo draws one)
+    var watch = Z.solitaireWatch({
+      script: 'explain-solitaire.js', intro: 'sol.watchIntro', wonText: 'sol.watchWon', stuckText: 'sol.watchStuck', won: isWon,
+      plan: function (st, ctx) { return root.ZimiExplain.solitaire(api, Z, st, ctx); },
+      enter: function () { watchDraw = drawN; drawN = 1; },
+      leave: function () { drawN = watchDraw; }
+    });
     function autoFinish() {
       var step = autoFinishStep(session.state);
       if (!step) return;
@@ -283,7 +281,7 @@
     }
 
     page = Z.solitairePage({
-      rules: api, id: 'solitaire', saveOff: function () { return !!watch; }, blocked: function () { return !!watch; },
+      rules: api, id: 'solitaire', saveOff: watch.active, blocked: watch.active,
       place: place, cols: COLS, wide: WIDE, newGame: newGame, stock: drawStock, afterStock: false, why: why,
       refuse: function () { page.note(TX('sol.why.stockEmpty')); },
       drew: function (before, after) {
@@ -309,21 +307,7 @@
       }
     });
     session = page.session;
-    if (root.ZimiShell) root.ZimiShell.game({
-      watch: {
-        script: 'explain-solitaire.js', unit: 'step',
-        start: function (ctl) {
-          watchDraw = drawN; drawN = 1; watch = ctl; watchCtx = {}; newGame();
-          ctl.say(TX('sol.watchIntro'));
-          watchDrive();
-        },
-        stop: function (kind) {
-          var waiting = watchWaiting; watch = null; watchWaiting = false; drawN = watchDraw;
-          if (kind === 'takeover') { if (!waiting) return; }
-          else if (kind === 'stop') newGame();
-        }
-      }
-    });
+    watch.attach(page);
     page.start(null, function () { return almostWon(drawN); });
   }
 

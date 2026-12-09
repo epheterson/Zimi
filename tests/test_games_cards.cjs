@@ -296,5 +296,21 @@ check(Z.shuffled(() => 0.5).length === 52 && new Set(Z.shuffled(Math.random)).si
   check(Math.abs(step - phone.ch * Z.FAN_UP_SHARE) < 0.5 && Math.abs(Z.FAN_UP_SHARE * 140 - 39.5) < 1e-9, 'a face-up card in a roomy fan shows its index and clean paper: ' + step);
 }
 
+{ // the win cascade: every card of a full deck launches before the cascade is cut, and one at a time at a pace to follow
+  const C = Z.CASCADE, launchAll = 52 * C.LAUNCH_FRAMES * C.FRAME_MS;
+  check(Z.cascadeMaxMs(52) > launchAll + 5000, 'the cascade lasts past the last of 52 launches with time for it to fly: ' + Z.cascadeMaxMs(52));
+  check(C.LAUNCH_FRAMES * C.FRAME_MS >= 300, 'cards leave at least 0.3 s apart');
+  check(C.GRAVITY <= 0.35 && C.VX_MIN + C.VX_SPAN <= 5, 'a card falls and crosses slowly enough to follow its bounces');
+}
+
+{ // the cascade's trail fades: a card's trail reads for about a second, and is gone by two, so 52 cards never bury the table
+  const C = Z.CASCADE, perSecond = 1000 / C.FRAME_MS;
+  check(typeof Z.trailKeep === 'function', 'the trail has a fade');
+  check(Z.trailKeep(perSecond) >= 0.1, 'a trail one second old still shows: ' + Z.trailKeep(perSecond));
+  check(Z.trailKeep(2 * perSecond) <= 0.05, 'a trail two seconds old is gone: ' + Z.trailKeep(2 * perSecond));
+  // One fade step must take at least 1/255 off a faint pixel (alpha 10/255), or rounding leaves a haze that never clears.
+  check(10 * (1 - Z.trailKeep(C.FADE_EVERY)) >= 1, 'one fade step is big enough to clear faint pixels: ' + (1 - Z.trailKeep(C.FADE_EVERY)));
+}
+
 console.log(failures ? failures + ' failure(s)' : 'all passed');
 process.exit(failures ? 1 : 0);

@@ -191,14 +191,30 @@
       return out;
     }
 
+    // Watch and learn: every seat is a computer; each play, draw and pass is offered with its sentence (explain-shedding.js).
+    var watch = null;
+    var wordsOf = { name: function (seat) { return seats.name(seat); }, cardName: Z.cardName, suitName: function (s) { return TX('cards.suit.' + SUIT_NAMES[s]); }, isEight: function (id) { return rankOf(id) === EIGHT; }, top: top };
+    function watchStep(text, fn) {
+      watch.offer(text, fn);
+    }
+    function watchTurn(st) {
+      var seat = st.turn, mv = aiPlay(st, seat), text = root.ZimiExplain.shedding.crazy(wordsOf, st, seat, mv, canDraw(st)).text;
+      watchStep(text, function () {
+        if (mv) { session.follow(playCard(st, seat, mv.id, mv.suit)); finish(); return; }
+        session.follow(canDraw(st) ? draw(st, seat) : pass(st, seat));
+        drive();
+      });
+    }
     function drive() {
       var st = session.state;
       if (st.phase !== 'play') return;
+      if (watch) { watchTurn(st); return; }
       if (!seats.person(st.turn)) session.later(aiTurn, AI_MS);
       else seats.ensure(st.turn, function () { repaint(); if (mustPass(st, st.turn)) session.later(passNow, PASS_MS); });
     }
     function finish() {
       var st = session.state;
+      if (watch && st.phase !== 'play') { watch.finish(resultLines(st).slice(0, 1).join(' ')); return; }
       if (st.phase === 'handEnd') handOver(); else if (st.phase === 'over') gameOver(); else drive();
     }
     function aiTurn() {
@@ -294,9 +310,24 @@
         return [T.choiceRow(TX('cards.seatsAtTable'), PLAYERS_KEY, [{ value: 2, label: '2' }, { value: 3, label: '3' }, { value: 4, label: '4' }], DEFAULT_PLAYERS, function () {}),
           Z.h('p', { class: 'zc-note', text: TX('ce.seatsNote') })];
       },
-      rules: TX('ce.rules')
+      rules: TX('ce.rules'), saveOff: function () { return !!watch; }, undoOff: function () { return !!watch; }
     });
     board = t.board; session = t.session;
+    if (root.ZimiShell) root.ZimiShell.game({
+      watch: {
+        script: 'explain-shedding.js', unit: 'step',
+        start: function (ctl) {
+          watch = ctl; buildSeats(players); seats.demo(true); view.flash = ''; view.pending = null; view.note = '';
+          session.reset(freshGame(Z.shuffled(Math.random), players, Math.floor(Math.random() * players)));
+          repaint(); drive(); ctl.say(TX('explain.crazy.intro'));
+        },
+        // takeover: you play South from here; stop: a fresh game; new: the game's own New game follows.
+        stop: function (kind, pending) {
+          watch = null; seats.demo(false);
+          if (kind === 'stop') newGame(); else if (kind === 'takeover') { repaint(); if (pending) drive(); }
+        }
+      }
+    });
     api.session = session; api.board = board;
     newGame();
   }

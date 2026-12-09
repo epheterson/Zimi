@@ -10,7 +10,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import browser, served  # noqa: E402,F401
 
 FOOT = """inset => { document.documentElement.style.setProperty('--safe-b', inset);
   return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() =>

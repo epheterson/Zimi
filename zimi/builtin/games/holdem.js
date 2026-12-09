@@ -17,7 +17,7 @@
   'use strict';
   var Z = root.ZimiCards, T = root.ZimiTable, Seats = root.ZimiSeats, TX = root.ZimiCards.T;
 
-  var START_CHIPS = 1000, HANDS_PER_LEVEL = 8, SIM_COUNT = 160, CHIP_UNIT = 5;
+  var START_CHIPS = 1000, HANDS_PER_LEVEL = 8, SIM_COUNT = 160, CHIP_UNIT = 5, WATCH_SEATS = 4, WATCH_HANDS = 3;
   var BLIND_LEVELS = [[10, 20], [15, 30], [25, 50], [50, 100], [100, 200], [200, 400], [400, 800]];
   var catName = function (c) { return TX('holdem.cat.' + c); };
   var STYLES = {
@@ -396,20 +396,23 @@
       if (totalPot(st) > 0) pile.appendChild(T.chipStack(totalPot(st)));
       d.getElementById('zc-table').appendChild(pile); tags.push(pile);
     }
+    // What the hand came to, one sentence a pot and one for each hand that lost at the showdown.
+    function handLines(st) {
+      var r = st.result, lines = [];
+      if (!r) return lines;
+      r.pots.forEach(function (pot) {
+        lines.push(TX(pot.winners.length > 1 ? 'holdem.potSplit' : 'holdem.potWins', { pot: pot.name, amount: pot.amount, who: pot.winners.map(function (i) { return r.showdown && r.hands[i] ? TX('holdem.withHand', { name: nm(i), hand: r.hands[i].name }) : nm(i); }).join(' ' + TX('crib.and') + ' ') }));
+      });
+      if (r.showdown) st.players.forEach(function (p, i) { if (r.hands[i] && r.winners.indexOf(i) < 0) lines.push(TX('holdem.loser', { name: nm(i), hand: r.hands[i].name })); });
+      return lines;
+    }
     function hud(st) {
       var m = board.metrics(), out = { chips: [], text: '' };
       layTags(st, m);
       var V = seats.view(), hot = seats.hotseat(), mine = options(st, V), name = yourHand(st);
       out.fact = TX('holdem.fact', { n: st.players[V].chips });
       if (handDone(st)) {
-        var r = st.result, lines = [];
-        if (r) {
-          r.pots.forEach(function (pot) {
-            lines.push({ text: TX(pot.winners.length > 1 ? 'holdem.potSplit' : 'holdem.potWins', { pot: pot.name, amount: pot.amount, who: pot.winners.map(function (i) { return r.showdown && r.hands[i] ? TX('holdem.withHand', { name: nm(i), hand: r.hands[i].name }) : nm(i); }).join(' ' + TX('crib.and') + ' ') }) });
-          });
-          if (r.showdown) st.players.forEach(function (p, i) { if (r.hands[i] && r.winners.indexOf(i) < 0) lines.push({ text: TX('holdem.loser', { name: nm(i), hand: r.hands[i].name }) }); });
-        }
-        out.lines = lines;
+        out.lines = handLines(st).map(function (text) { return { text: text }; });
         if (st.phase === 'over') { out.text = overText(st); out.label = TX('shell.menu.new'); out.action = newGame; }
         else { out.text = st.started ? '' : TX('holdem.tapDeal'); if (st.started) out.fact = ''; out.choices = [{ label: st.started ? TX('cards.nextHand') : TX('holdem.deal'), primary: true, onclick: nextHand }]; }
         return out;
@@ -442,8 +445,27 @@
       if (seats.hotseat()) return gameState(st) === 'won' ? TX('holdem.hasAll', { name: nm(w) }) : TX('holdem.nobody');
       return TX(gameState(st) === 'won' ? 'holdem.youAll' : 'holdem.youOut');
     }
+    // Watch and learn: four computers at the table for a few hands, every action offered with its sentence (explain-poker.js).
+    var watch = null, watchHands = 0;
+    var wordsOf = { name: nm, handName: function (cards) { return evaluate(cards).name.toLocaleLowerCase(); } };
+    function watchTurn(st) {
+      var E = root.ZimiExplain.poker, seat, act2, o;
+      if (st.phase === 'over' || (st.phase === 'between' && watchHands >= WATCH_HANDS)) {
+        watch.on.finish(T.sayLines(handLines(st)) + ' ' + TX('explain.holdem.end')); return;
+      }
+      if (st.phase === 'between') {
+        watch.step((st.result ? T.sayLines(handLines(st)) + ' ' : '') + TX('explain.holdem.deal', { who: nm(st.handNo === 0 ? st.dealer : nextWhere(st, st.dealer, function (p) { return !p.out; })), small: st.blinds[0], big: st.blinds[1] }), function () {
+          watchHands++; session.follow(startHand(session.state, rng)); drive();
+        });
+      } else if (st.runout) watch.step(TX('explain.holdem.runout'), function () { session.follow(runStep(session.state)); drive(); });
+      else if (st.toAct >= 0) {
+        seat = st.toAct; act2 = aiAction(st, seat, rng); o = options(st, seat);
+        watch.step(E.holdem(wordsOf, st, seat, act2, o).text, function () { session.follow(act(session.state, seat, act2)); drive(); });
+      }
+    }
     function drive() {
       var st = session.state;
+      if (watch && watch.on) { watchTurn(st); return; }
       if (handDone(st)) { finish(st); return; }
       if (st.runout) { session.later(function () { session.follow(runStep(session.state)); drive(); }, STREET_MS); return; }
       if (st.toAct < 0) return;
@@ -493,9 +515,21 @@
         rows.push(Z.h('p', { class: 'zc-note', text: TX('holdem.computers', { list: OPPONENTS.map(function (o) { return TX('holdem.plays', { name: o[0], style: STYLES[o[1]].label }); }).join('; ') }) }));
         return rows;
       },
-      rules: TX('holdem.rules')
+      rules: TX('holdem.rules'), saveOff: function () { return !!(watch && watch.on); }
     });
     board = t.board; session = t.session;
+    watch = T.watcher({
+      seats: seats, script: 'explain-poker.js', intro: 'explain.holdem.intro',
+      setup: function () { buildSeats(WATCH_SEATS); },
+      begin: function () {
+        ended = false; view.flash = ''; watchHands = 0;
+        var fresh = freshGame(rng, WATCH_SEATS - 1);
+        fresh.people = fresh.players.map(function (p, i) { return i; });   // no person at this table: the game is over only when one player has every chip
+        session.reset(fresh); repaint(); drive();
+      },
+      // takeover: the hand on show goes on, with the person's seats as people again (the cards, chips and hand number stay)
+      fresh: newGame, resume: function () { ended = false; session.state.people = seats.people(); repaint(); drive(); }
+    });
     api.session = session; api.board = board;
     if (root.ResizeObserver) new root.ResizeObserver(function () { t.paint(); }).observe(d.getElementById('zc-table'));
     newGame();

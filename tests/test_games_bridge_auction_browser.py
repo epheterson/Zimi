@@ -12,7 +12,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import browser, served  # noqa: E402,F401
 from games_wait import game_ready, quiet  # noqa: E402
 
 OVER = """() => { const a = document.querySelector('.br-auction').getBoundingClientRect();

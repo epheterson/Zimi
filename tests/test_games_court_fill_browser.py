@@ -19,9 +19,10 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import settled  # noqa: E402
-from test_games_persist_browser import GAMES, browser  # noqa: E402,F401
+from tests.kit_games_persist_browser import GAMES, browser  # noqa: E402,F401
 
 pytest.importorskip("playwright")
+from tests.kit_games_court_fill_browser import LAYOUT, NOT_DEALING, served  # noqa: E402,F401
 
 FACE_W, FACE_H, INDEX_ROW = (
     100,
@@ -37,20 +38,8 @@ def cid(rank, suit):
     return suit * 13 + rank - 1
 
 
-class _Quiet(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *args):
-        pass
 
 
-@pytest.fixture(scope="module")
-def served():
-    handler = functools.partial(
-        _Quiet, directory=os.environ.get("ZIMI_GAMES_DIR", GAMES)
-    )
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % srv.server_address[1]
-    srv.shutdown()
 
 
 SET_TABLE = """(spec) => {
@@ -61,13 +50,8 @@ SET_TABLE = """(spec) => {
 }"""
 
 
-LAYOUT = (
-    "[...document.querySelectorAll('.zc-card:not(.zc-off)')].map(c => { const r = c.getBoundingClientRect(); "
-    "const f = c.querySelector('.zc-ct-row .zc-rule'); return [c.dataset.id, r.x, r.y, r.width, f ? f.getBoundingClientRect().height : 0, document.fonts.status].join(); }).join('|')"
-)
 
 
-NOT_DEALING = "() => !document.querySelector('.zc-dealing')"
 
 
 def open_table(browser, served, width, height, spec):

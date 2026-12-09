@@ -50,6 +50,8 @@ button.cr-card[aria-pressed="true"] { transform: translateY(-14px); box-shadow: 
 .cr-backcard::before { display: none; }
 .cr-backcard { justify-content: center; padding: 0; }
 .cr-z { font: 800 34px var(--font); color: rgba(255, 255, 255, 0.85); }
+.cr-held { display: inline-flex; gap: 4px; margin-inline-start: 6px; padding-inline-start: 8px; border-inline-start: 2px solid var(--line, currentColor); }
+.cr-group { font-size: var(--fs-caption); color: var(--ink2); margin-inline-end: 2px; }
 .cr-miniback { width: 18px; height: 26px; border-radius: 4px; border-width: 1px; }
 .cr-miniback .cr-z { font-size: 12px; }
 .cr-hand { margin-top: auto; display: flex; justify-content: center; gap: var(--sp-3); min-height: 160px; align-items: flex-end; padding-top: 14px; }

@@ -392,8 +392,29 @@
       return out;
     }
 
+    // Watch and learn: both seats computers; every stage of a hand is offered with its sentence (explain-cribbage.js).
+    var watch = null;
+    var wordsOf = { name: who, then: then, card: T.short, itemText: itemText, heelsRank: HEELS_RANK };
+    function watchGo(text, next) { watch.step(text, function () { session.follow(next); drive(); }); }
+    function watchTurn(st) {
+      var E = root.ZimiExplain.cribbage, nx, seat;
+      if (st.phase === 'over') { watch.on.finish(who(0) + ' ' + st.scores[0] + ', ' + who(1) + ' ' + st.scores[1] + '. ' + TX('explain.tricks.wholeGame')); return; }
+      if (st.phase === 'discard') {
+        watch.step(E.discard(wordsOf, st).text, function () {
+          [0, 1].forEach(function (c) { session.follow(discard(session.state, c, aiDiscard(session.state.hands[c], st.dealer === c))); });
+          drive();
+        });
+      } else if (st.phase === 'cut') { nx = cutStarter(st); watchGo(E.cut(wordsOf, st, nx).text, nx); }
+      else if (st.phase === 'peg' && st.roundOver) {
+        nx = nextRound(st);
+        if (nx.phase === 'show') { nx = enterShow(nx, 0); watchGo(E.show(wordsOf, nx).text, nx); } else watchGo(E.newCount().text, nx);
+      } else if (st.phase === 'peg') { seat = st.turn; nx = playPeg(st, seat, aiPeg(st, seat)); watchGo(E.peg(wordsOf, st, nx).text, nx); }
+      else if (st.showStep < 2) { nx = enterShow(st, st.showStep + 1); watchGo(E.show(wordsOf, nx).text, nx); }
+      else watch.step(TX('explain.tricks.nextFollows'), startNextHand);
+    }
     function drive() {
       var st = session.state;
+      if (watch && watch.on) { watchTurn(st); return; }
       if (st.phase === 'over') { if (st.showStep < 0) session.later(gameOver, OVER_MS); return; }
       if (st.phase === 'cut') { session.later(doCut, CUT_MS); return; }
       if (st.phase === 'discard') { seats.ensure(view.chooser, refresh); return; }
@@ -438,11 +459,16 @@
       // The next person chooses behind a handoff; the computer discards once the people have.
       var more = seats.people().filter(function (p) { return p > view.chooser; })[0];
       if (more !== undefined) { view.chooser = more; refresh(); drive(); return; }
-      [0, 1].forEach(function (c) {
-        if (!seats.person(c) && session.state.phase === 'discard') session.follow(discard(session.state, c, aiDiscard(session.state.hands[c], st.dealer === c)));
-      });
+      computersDiscard();
       view.chooser = seats.people()[0];
       drive();
+    }
+    // The computer's seats lay their two once the people have.
+    function computersDiscard() {
+      [0, 1].forEach(function (c) {
+        var st = session.state;
+        if (!seats.person(c) && st.phase === 'discard' && st.hands[c].length > KEPT) session.follow(discard(st, c, aiDiscard(st.hands[c], st.dealer === c)));
+      });
     }
     function gameOver() {
       var st = session.state, won = seats.isYou(st.winner), lines = [who(0) + ' ' + st.scores[0] + ', ' + who(1) + ' ' + st.scores[1] + '.'];
@@ -480,7 +506,7 @@
       deal();
     }
     // A fresh deal: nobody has seen it, so two people start at a handoff.
-    function deal() { view.chooser = seats.people()[0]; seats.begin(function () { refresh(); drive(); }, view.chooser); }
+    function deal() { view.chooser = seats.people()[0] || 0; seats.begin(function () { refresh(); drive(); }, view.chooser); }
 
     t = T.create({
       id: 'cribbage', name: 'Cribbage', liftPlay: function (st) { return st.phase === 'peg'; }, seats: seats, view: view, geo: geo, place: function (st, m, v) { syncView(st); return place(st, m, v); }, hud: hud, newGame: startGame, tap: tap, heightShare: 0.11,
@@ -489,9 +515,30 @@
       // The scores are on the table; a clock that only counts a match has no place in the bar.
       stat: function () { return ''; },
       winLines: function (sec, st) { return [TX('crib.finalScore', { a: who(0), pa: st.scores[0], b: who(1), pb: st.scores[1], hands: Z.plural(st.handNo + 1, 'hand') })].concat(st.scores[1] < SKUNK ? [TX('crib.skunkNorth', { n: SKUNK })] : []); },
-      rules: TX('crib.rules')
+      rules: TX('crib.rules'), saveOff: function () { return !!(watch && watch.on); }, undoOff: function () { return !!(watch && watch.on); }
     });
     board = t.board; session = t.session;
+    watch = T.watcher({
+      seats: seats, script: 'explain-cribbage.js', intro: 'explain.crib.intro',
+      begin: function () {
+        view.chosen = []; view.flash = ''; nameSeats();
+        session.reset(api.newGame(Z.shuffled(Math.random), Math.floor(Math.random() * 2)));
+        deal();
+      },
+      fresh: startGame,
+      resume: function (again) {
+        nameSeats();
+        // Taken over while the crib is chosen: the chooser is the first person still holding a full hand (the demo had none).
+        var st = session.state;
+        if (st.phase === 'discard') {
+          var left = seats.people().filter(function (p) { return st.hands[p].length > KEPT; });
+          view.chosen = [];
+          if (left.length) view.chooser = left[0];
+          else { computersDiscard(); view.chooser = seats.people()[0] || 0; }
+        }
+        refresh(); if (again) drive();
+      }
+    });
     api.session = session; api.board = board;
     startGame();
   }

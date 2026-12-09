@@ -187,6 +187,9 @@
     bestMove: bestMove, safeAutoMove: safeAutoMove, isWon: isWon, hasMove: hasMove, why: why, almostWon: almostWon, place: place
   };
   root.ZimiFreeCell = api;
+  // What Watch and learn words its moves by (explain-tableau.js): the solver picks them, the planner is the fallback.
+  var WATCH = { rules: api, tableau: COLUMNS, foundation: FOUNDATION, cells: CELLS, joins: Z.stacksOn };
+  var WATCH_NODES = 60000, WATCH_MS = 6000;
 
   // ── The page ────────────────────────────────────────────────────────────
   var AUTO_STEP_MS = 140;
@@ -254,7 +257,19 @@
       }, AUTO_STEP_MS);
     }
 
+    // Watch and learn: the solver finds a way through the deal once, and each of its moves is worded as it is played. A deal it
+    // cannot solve in time is played by the planner's rules instead.
+    var watch = Z.solitaireWatch({
+      script: 'explain-tableau.js', intro: 'freecell.watch.intro', won: isWon,
+      plan: function (st, ctx) {
+        var E = root.ZimiExplain;
+        if (ctx.line === undefined) { var r = root.ZimiFreeCellSolver.solve(st, { maxNodes: WATCH_NODES, maxMs: WATCH_MS }); ctx.line = r.moves ? r.moves.slice() : null; }
+        if (!ctx.line) return E.tableau(WATCH, Z, st, ctx);
+        return ctx.line.length ? E.tableauMove(WATCH, Z, st, ctx.line.shift()) : null;
+      }
+    });
     page = Z.solitairePage({
+      saveOff: watch.active, blocked: watch.active,
       rules: api, id: 'freecell', place: placeWithHint, cols: COLS, wide: WIDE, newGame: randomDeal, after: autoRun, why: why,
       stuck: Z.stuckWhen(api, hasMove),
       statText: function (sec, st) { return Z.fmtTime(sec) + ' · ' + st.moves; },
@@ -286,8 +301,9 @@
       }
     });
     session = page.session; board = page.board;
+    watch.attach(page);
 
-    var nameHint = function () { hintEl.setAttribute('aria-label', TX('cards.hint')); };   // the Menu names this tile by it
+    var nameHint = function () { hintEl.setAttribute('aria-label', TX('cards.hint')); hintEl.title = TX('fc.hintTitle'); };   // the Menu names this tile by the label
     nameHint();
     if (root.ZimiText && root.ZimiText.onChange) root.ZimiText.onChange(nameHint);
     hintEl.addEventListener('click', showHint);

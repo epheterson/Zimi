@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import frames, game_ready  # noqa: E402
-from test_games_persist_browser import browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import browser, served  # noqa: E402,F401
 
 MY_CALL = "() => ZimiBridge.session.state.phase === 'auction' && ZimiBridge.session.state.turn === 0 && document.querySelector('.br-box:not([hidden])')"
 # Bids that rise one step at a time, round the table, until it is our turn again after at least `n` calls.
