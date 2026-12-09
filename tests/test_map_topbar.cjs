@@ -42,11 +42,11 @@ ctx._createOpen = false;
 // ── what the bar hides on a map ──────────────────────────────────────────
 const topbar = fn('updateTopbar');
 ok('type size and read-aloud follow the reading-text rule', /_readingText = _readingArticle && !_isMapPage\(\)/.test(topbar) &&
-  /fontBtn\.style\.display = \(_readingText/.test(topbar) && /ttsBtn\.style\.display = \(_readingText/.test(topbar));
+  /fontBtn\.style\.display = \(_readingText/.test(topbar) && /_readingAloud = _readingArticle && _ttsPageReadable\(\)/.test(topbar) && /ttsBtn\.style\.display = \(_readingAloud/.test(topbar));
 ok('Reader View is never offered on a map', /_readerViewAvailable\(\) && !_createOpen && !_isMapPage\(\)/.test(fn('_syncReaderViewBtn')));
 const menu = fn('_buildTopbarMenuHtml');
 ok('the ⋯ menu drops Reader View and Read aloud on a map', /rvAvail = _readerViewAvailable\(\) && !_isMapPage\(\)/.test(menu) &&
-  /_ttsOffered\(\) && !_isMapPage\(\)/.test(menu));
+  /_ttsOffered\(\) && _ttsPageReadable\(\)/.test(menu));
 ok('Open in browser stays', /_openInBrowser\(\)/.test(menu));
 ok('the bookmarks panel and the map switcher stay in the bar', /getElementById\('bm-panel-btn'\)\.style\.display = libraryChromeOff \? 'none' : 'flex'/.test(topbar) &&
   /showMapSrc = !!\(_readingArticle && currentArticle && _isMapZim/.test(topbar));
