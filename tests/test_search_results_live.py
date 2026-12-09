@@ -17,7 +17,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-PHONE = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 DESKTOP = {"width": 1280, "height": 900}
 SOURCES = ["alpha", "bravo", "charlie", "delta"]
 
@@ -225,6 +225,28 @@ def test_chip_back_and_recent_searches(served):
             "JSON.parse(localStorage.getItem('zimi_history') || '[]').map(e => e.type)"
         )
         assert "search" not in kinds
+        assert errors == [], errors
+        br.close()
+
+
+def test_back_from_an_article_returns_to_a_results_page_opened_by_its_address(served):
+    """A results page reached by its address (a link, a bookmark): Back from
+    an article opened there lands on those results, not on Home."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        br, pg, errors = _page(pw, served, "en", False)
+        pg.goto(served + "/?q=water")
+        pg.wait_for_function(
+            "() => allResults && allResults._query === 'water' && !allResults.partial",
+            timeout=30000,
+        )
+        pg.locator("#output a.result").first.click()
+        pg.wait_for_function("() => readerOpen")
+        pg.go_back()
+        pg.wait_for_function("() => !readerOpen && mode === 'search'", timeout=15000)
+        assert pg.evaluate("document.getElementById('q').value") == "water"
+        assert pg.locator("#output a.result").count() > 0
         assert errors == [], errors
         br.close()
 

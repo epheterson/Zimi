@@ -46,6 +46,7 @@ window.addEventListener('unhandledrejection', function(e) {
 // ── Config (injected by server via inline script) ──
 var _cfg = window.__ZIMI_CONFIG || {};
 var _i18nVer = _cfg.i18nHash || '0';
+var _almI18nVer = _cfg.almI18nHash || '0';
 // A /static data file's address with the version of the file: the server sends /static as immutable for a year, so a file whose
 // content changed under the same name (the 3D view's models and maps did, from 1.15 to 1.16) is only fetched afresh when its address
 // changes. The server gives the page each data file's content hash (__ZIMI_CONFIG.assets, by path under static/); a file it does not
@@ -61,6 +62,10 @@ function _almAsset(path) {
 var SK = {
   UI_LANG: 'zimi_ui_lang',
   HIDE_DISCOVER: 'zimi_hide_discover',
+  HOME_RAIL: 'zimi_home_rail',
+  HOME_RAIL_PICKS: 'zimi_home_rail_picks',
+  HOME_RAIL_HIDDEN: 'zimi_home_rail_hidden',
+  HOME_ROW_ANCHORS: 'zimi_home_row_anchors',
   // The Almanac's chosen place, kept on this device (read with
   // _almChosenPlace); ALMANAC_LOC is the session key older builds used.
   ALMANAC_PLACE: 'zimi_almanac_place',
@@ -123,6 +128,9 @@ var SK = {
   // The person's voices ({voice: Say's last pick, off: [engines]}):
   // Settings > Voices; dictionary.html reads it under this same name.
   VOICE_PREFS: 'zimi_voice_prefs',
+  // The voice picked for each language, {tag: voice id}, by a window with no
+  // account (an account's are in its settings): sent as ?picks=.
+  VOICE_PICKS: 'zimi_voice_picks',
   // Hear's sample words, {lang: [words]}: SESSION-scoped, the same all session.
   VOICE_SAMPLE: 'zimi_voice_sample',
   // Read aloud: server engines that could not keep up with reading on this
@@ -179,6 +187,11 @@ var SK = {
   // 'dark' | 'light' | 'red' (night vision: deep red on black everywhere). Default auto. Read/written via _appTheme/_setAppTheme;
   // the head bootstrap in index.html stamps the resolved value pre-paint.
   APP_THEME: 'zimi_app_theme',
+  // This device has asked who is signed in and taken their theme, so its first paint is already the right one
+  // (index.html holds the page unseen until then, once). Per device, never synced.
+  THEME_KNOWN: 'zimi_theme_known',
+  // The room Settings > Voices' answer adds to its pane, as it was last time (this device), held so what is below does not move.
+  VOICES_ROOM: 'zimi_voices_room',
   // What Red replaced, so switching Red off (the sky's and the Field Guide's
   // switches do) puts the person back where they were rather than on Auto.
   APP_THEME_BEFORE_RED: 'zimi_app_theme_before_red',
@@ -198,10 +211,14 @@ var SK = {
   // 'all'|'saved'; units: 'ft'|'m'; sky: {skin, lines, size, dial}; orbits:
   // 'always' (on) or absent (off); landmarks and HD-later: '1'; spin faces: '1'|'0' (absent: on in full screen only); tried: {hint: 1}.
   ALM_CLOCKS: 'zimi_almanac_clocks',
+  ALM_MOMENTS: 'zimi_almanac_moments',   // the person's own Moments: [{id, name, place, lat, lon, t}], newest first
   ALM_CLOCKS_VIEW: 'zimi_almanac_clocks_view',
   ALM_UNITS: 'zimi_almanac_units',
+  ALM_BODY: 'zimi_almanac_body',   // the walker's own weight and height: {kg, cm} (almanac-weight.js)
   ALM_SKY: 'zimi_sky_settings',
   ALM_ORBITS: 'zimi_ae_orbits',
+  ALM_CRAFT_LIGHT: 'zimi_ae_craft_light',   // a spacecraft close up: true | balanced (the default) | flood (almanac-craft.js)
+  ALM_SMALL: 'zimi_ae_small',   // the 3D view's small-body layers that are on (almanac-small.js), comma-separated
   ALM_SATS_ALL: 'zimi_ae_sats_all',
   ALM_SATS_GPS: 'zimi_ae_sats_gps',
   ALM_LANDMARKS: 'zimi_alm_landmarks',
@@ -239,16 +256,18 @@ var SK = {
 // kept by the account and followed in every browser (Eric, 2026-10-21:
 // "Things a user changes while signed in should sync to all sessions all
 // browsers"). Not here: what belongs to this device or this server (timed
-// voices, a highlight's colour, window sizes, caches), or to this tab.
+// voices, a highlight's colour, window sizes, caches, the Almanac's place), or
+// to this tab. A place an account once synced is ignored here, never pulled
+// down and never sent, so it cannot overwrite a device's own.
 var _PREF_KEYS = [
-  SK.UI_LANG, SK.HIDE_DISCOVER, SK.HIDE_LANG_CHOOSER, SK.HIDE_XZIM_LINKS,
+  SK.UI_LANG, SK.HIDE_DISCOVER, SK.HOME_RAIL, SK.HOME_RAIL_PICKS, SK.HOME_RAIL_HIDDEN, SK.HOME_ROW_ANCHORS, SK.HIDE_LANG_CHOOSER, SK.HIDE_XZIM_LINKS,
   SK.LIBRARY_VIEW, SK.PREF_LANGUAGES, SK.VOICE_PREFS, SK.PREF_FLAVOR,
   SK.READER_FONT, SK.READER_FAMILY, SK.READER_THEME, SK.READER_AUTO,
   SK.EXT_LINKS, SK.OPEN_IN_APPS,
   SK.APP_THEME, SK.APP_THEME_BEFORE_RED, SK.ARTICLE_THEME, SK.DARKEN_ARTICLES,
   SK.LIBRARY_SORT, SK.TTS_RATE, SK.BOOK_PREFS, SK.WIKI_PREFS,
   SK.READER_COACH, SK.TTS_SUGGESTED, SK.WELCOME_DISMISSED, SK.MAPS_SOURCE,
-  SK.ALMANAC_PLACE, SK.ALM_CLOCKS, SK.ALM_CLOCKS_VIEW, SK.ALM_UNITS, SK.ALM_SKY, SK.ALM_ORBITS, SK.ALM_SATS_ALL, SK.ALM_SATS_GPS, SK.ALM_LANDMARKS, SK.ALM_SPIN_FACES,
+  SK.ALM_CLOCKS, SK.ALM_MOMENTS, SK.ALM_CLOCKS_VIEW, SK.ALM_UNITS, SK.ALM_BODY, SK.ALM_SKY, SK.ALM_ORBITS, SK.ALM_CRAFT_LIGHT, SK.ALM_SMALL, SK.ALM_SATS_ALL, SK.ALM_SATS_GPS, SK.ALM_LANDMARKS, SK.ALM_SPIN_FACES,
   SK.ALM_HD_LATER, SK.ALM_ORRERY_TRIED,
   SK.WIKI_VIEW, SK.WIKI_LANG, SK.PDF_DARK, SK.PDF_SPREAD, SK.PDF_VIEW,
   SK.TUBE_SORT, SK.TUBE_AUTOPLAY, SK.TUBE_THEATER, SK.REDDOT_FOLLOW,
@@ -783,11 +802,17 @@ function _dropArticleDarken(doc) {
   var existing = doc.getElementById(_ARTICLE_DARKEN_STYLE_ID);
   if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
 }
+// A page of Zimi's own ZIMs (the games, the Almanac) is part of the app, not an
+// article: it wears the app's theme whatever articles were pinned to.
+function _ownZimPage(loc) {
+  var m = /^\/w\/([^/]+)\//.exec(loc || '');
+  return !!m && Object.prototype.hasOwnProperty.call(_OWN_ZIM_APP, decodeURIComponent(m[1]));
+}
 function _applyArticleDarken(doc) {
   if (!doc || !doc.documentElement) return;
   var loc = '';
   try { loc = doc.defaultView.location.pathname; } catch (e) {}
-  var dark = _articlesAreDark();
+  var dark = _ownZimPage(loc) ? _appThemeIsDark() : _articlesAreDark();
   var scheme = _articleScheme(_readerViewOn, loc, dark);
   // Our own invert would answer the question we are about to ask, so it comes
   // off first. Nothing repaints between here and the end of this function —
@@ -907,8 +932,10 @@ function _retuneRuleList(rules, mode, budget, depth) {
     }
     // Grouping rules carry their own list. Reading it can throw on a rule type
     // the browser exposes without children, so it is asked for, not assumed.
+    // An @import carries a whole sheet: a page whose colours sit in an imported
+    // file answered half the question (its own sheet one face, the import the other).
     var inner = null;
-    try { inner = rule.cssRules; } catch (e) {}
+    try { inner = rule.cssRules || (rule.styleSheet && rule.styleSheet.cssRules); } catch (e) {}
     if (inner && inner.length) _retuneRuleList(inner, mode, budget, depth + 1);
   }
 }
@@ -1066,7 +1093,7 @@ function _keepUiLangChecked(lang) {
 // its own name and Zimi's name for it. Zimi's own is checked and locked.
 var _LANG_LIST_ID = 'ms-lang-list';
 var _WIKTIONARY_LANG_RE = /^wiktionary_([a-z]{2,3})(?:_|$)/;
-var _CHECK_ICON = '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M2.5 6.2l2.4 2.4 4.6-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+var _BOX_TICK = '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12"><path d="M2.5 6.2l2.4 2.4 4.6-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 function _langsShown() { return !_getStorageFlag(SK.HIDE_LANG_CHOOSER); }
 function _langListOpen() { return _getStorageFlag(SK.LANG_LIST_OPEN); }
@@ -1111,9 +1138,10 @@ function _langRowHtml(l) {
   var c = l.code, on = _langChecked(c), cur = c === _uiLangPrimary(), named = _langDisplayName(c) || c;
   return '<button type="button" class="share-row lang-row lang-pick' + (on ? ' mine' : '') + '" role="checkbox" data-lang="' + c + '"' +
     ' aria-checked="' + on + '"' + (cur ? ' aria-disabled="true"' : '') + ' onclick="_togglePrefLanguage(\'' + c + '\')">' +
-    '<span class="lang-check">' + (on ? _CHECK_ICON : '') + '</span>' +
+    '<span class="zk-check' + (on ? ' on' : '') + '">' + (on ? _BOX_TICK : '') + '</span>' +
     '<span class="share-row-text"><span class="share-row-title">' + esc(named) + '</span>' +
-    (named !== l.name ? '<span class="share-row-desc" lang="' + c + '">' + esc(l.name) + '</span>' : '') + '</span></button>';
+    (named !== l.name ? '<span class="share-row-desc" lang="' + c + '">' + esc(l.name) + '</span>' : '') +
+    (cur ? '<span class="share-row-desc lang-why">' + tH('lang_zimi_own') + '</span>' : '') + '</span></button>';
 }
 // The fold's line, and the list under it while it is open; nothing of
 // either while languages are not shown.
@@ -1128,7 +1156,18 @@ function _paintLangPrefs() {
   var el = document.getElementById(_LANG_LIST_ID);
   if (!el) return;
   el.hidden = !open;
-  el.innerHTML = open ? _AVAILABLE_LANGS.map(_langRowHtml).join('') : '';
+  el.innerHTML = open ? _AVAILABLE_LANGS.map(_langRowHtml).join('') + _langHeadHtml() : '';
+}
+// All and None, as the Apps chooser has them, under the list. None keeps the one Zimi is in.
+function _langHeadHtml() {
+  return '<div class="lang-head" id="ms-lang-all">' +
+    '<button type="button" class="set-head-btn" onclick="_setPrefLanguagesAll(true)">' + tH('filter_all') + '</button>' +
+    '<button type="button" class="set-head-btn" onclick="_setPrefLanguagesAll(false)">' + tH('apps_none') + '</button></div>';
+}
+function _setPrefLanguagesAll(on) {
+  _setPrefLanguages(on ? [] : [_uiLangPrimary()]);
+  _paintLangPrefs();
+  _paintVoices();
 }
 function _languagesCardHtml() {
   // No heading: the tab already says Language. The empty anchor keeps #languages.
@@ -1215,19 +1254,35 @@ function _setVoicePrefs(change) {
 }
 // 1.13.0's first builds kept {remember: false} to stop Say's menu from
 // remembering. Remembering is all there is now: the old switch is dropped.
+// Engines are no longer switched off one by one (a voice is picked for each
+// language instead): an engine an earlier version turned off is on again.
 (function() {
   var p = _getStorageJSON(SK.VOICE_PREFS, null);
-  if (p && typeof p === 'object' && 'remember' in p) _setStorageJSON(SK.VOICE_PREFS, _voicePrefs());
+  if (!p || typeof p !== 'object' || !('remember' in p || (Array.isArray(p.off) && p.off.length))) return;
+  var q = _voicePrefs();
+  q.off = [];
+  if (!q.voice && !q.quiet && !q.read && !q.wait) _prefWrite(SK.VOICE_PREFS, null);
+  else _setStorageJSON(SK.VOICE_PREFS, q);
 })();
-function _setVoiceEngineOn(engine, on) {
-  var off = _voicePrefs().off.filter(function(e) { return e !== engine; });
-  if (!on) off.push(engine);
-  _setVoicePrefs({ off: off });
-}
 function _voiceEngineName(e) {
   return e === _DEVICE_VOICE ? t('dictionary_voice_device') : t('voices_engine_' + e);
 }
 function _voicesDl() { return (_voicesHere && _voicesHere.downloading) || {}; }
+// A voice's name for a toast: the language it says, or Natural for the shared one.
+function _voiceTagName(tag) {
+  var nat = _voiceNatural();
+  return nat && nat.tag === tag ? _voiceEngineName('kokoro') : (_langDisplayName(_langPrimary(tag)) || tag);
+}
+// Said once when a download ends where it was started: ready, or not.
+var _voicesWas = '';
+function _voicesSayEnded() {
+  var dl = _voicesDl(), was = _voicesWas;
+  _voicesWas = dl.tag || '';
+  if (!was || dl.tag === was) return;
+  var v = ((_voicesHere && _voicesHere.voices) || []).filter(function(x) { return x.tag === was; })[0];
+  if (dl.error === was) _showToast(t('voices_failed_for', { voice: _voiceTagName(was) }));
+  else if (v && v.installed) _showToast(t('voices_ready', { voice: _voiceTagName(was) }));
+}
 function _voiceRowFor(lang) {
   return ((_voicesHere && _voicesHere.langs) || []).filter(function(r) { return r.lang === lang; })[0] || null;
 }
@@ -1255,11 +1310,6 @@ function _deviceVoiceLangs() {
 function _voiceNatural() {
   return ((_voicesHere && _voicesHere.voices) || []).filter(function(v) { return v.langs; })[0] || null;
 }
-function _naturalLangs(v) {
-  var out = [];
-  (v ? v.langs : []).forEach(function(tag) { var p = _langPrimary(tag); if (out.indexOf(p) < 0) out.push(p); });
-  return out;
-}
 // May this viewer fetch a voice now: an admin, and the setting not Never
 // (ZIMI_OFFLINE is Never).
 function _voicesMayFetch() {
@@ -1284,112 +1334,288 @@ function _voiceAction(path, tag, label, extra) {
 function _voiceRemoveHtml(tag, extra) {
   return _voiceAction('/manage/voices/remove', tag, tH('voices_remove'), ' data-confirm="' + escAttr(t('voices_remove_confirm')) + '"' + (extra || ''));
 }
-// A download's bar; _paintKept fills in how far it is, in place.
-function _voiceBarHtml() {
-  return '<div class="voice-dl"><span class="share-row-desc voice-progress"></span>' +
-    '<div class="dl-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="dl-progress-bar"></div></div></div>';
+// ── A voice for each language ─────────────────────────────────────────
+// One row per language: its name, the voice that says it now, a chevron when
+// there is more to choose; one open at a time. Open, the language lists its
+// voices under their engine (Clear, Natural, System), each with a hear
+// button (a clip shipped inside Zimi, so nothing is fetched and a voice not
+// downloaded yet can be heard), a name, its accent and, at the end, a check
+// (the voice saying it), a size to download (an admin's) or a ring while it
+// comes. The pick is the person's own: their account's settings, or this
+// browser's when there is no account (sent as ?picks=).
+var _VOICE_KINDS = ['piper', 'kokoro', 'say']; // the order of the engines' groups: Clear, Natural, System
+var _VOICE_HOME_REGION = { en: 'US', pt: 'BR' }; // the accent plain Say uses where an admin chose none
+var _VOICE_PICKS_MAX = 64; // as many languages as the server reads picks for
+var _voiceOpen = ''; // the language that is open
+var _voiceAccent = {}; // language -> the tag its accent segment shows
+var _voiceWanted = {}; // voice id -> {tag}: asked for, to be the pick once it is here
+var _DOWNLOAD_ICON = '<svg class="vp-get" aria-hidden="true" width="16" height="16" viewBox="0 0 12 12"><path d="M6 1.5v7M2.8 5.6L6 8.8l3.2-3.2M2 10.8h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+var _CHECK_ICON = '<svg class="vp-check" aria-hidden="true" width="18" height="18" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+var _REMOVE_ICON = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+
+// This browser's own picks, {tag: voice id}, for a window with no account.
+function _voicePicksLocal() {
+  var p = _getStorageJSON(SK.VOICE_PICKS, {});
+  return p && typeof p === 'object' && !Array.isArray(p) ? p : {};
 }
-// Languages by their own names, in their alphabet.
-function _langNamesSorted(codes) {
-  return codes.map(_langOwnName).sort(cmpText);
+function _voicePicksSetLocal(picks) {
+  if (Object.keys(picks).length) _setStorageJSON(SK.VOICE_PICKS, picks);
+  else _prefWrite(SK.VOICE_PICKS, null);
 }
-// An engine's "N languages" lists them: in its title (a hover), and on a
-// tap as a line under the row (a phone has no hover).
-var _voiceCountOpen = {};
-function _toggleVoiceCount(e) { _voiceCountOpen[e] = !_voiceCountOpen[e]; _paintVoices(); }
-function _voiceRowHtml(x, isOn, last) {
-  var e = x.engine, js = JSON.stringify(e), nat = e === 'kokoro' ? _voiceNatural() : null;
-  var dl = _voicesDl(), admin = !!(_voicesHere && _voicesHere.can_change);
-  var busy = !!nat && dl.tag === nat.tag, here = !x.absent, open = !!_voiceCountOpen[e];
-  var v = _voicesHere && _voicesHere.versions && _voicesHere.versions[e];
-  var names = _langNamesSorted(x.langs).join(', ');
-  var meta = '<button type="button" class="voice-count" title="' + escAttr(names) + '" aria-expanded="' + open + '"' +
-    ' onclick="' + escAttr('_toggleVoiceCount(' + js + ')') + '">' + esc(tPlural('n_languages', x.langs.length, { n: x.langs.length })) + '</button>' +
-    (v ? ' · ' + esc(v) : '');
-  // What each is, and how quick against how natural, in plain words (Eric,
-  // 2026-10-05: "gently suggest which are faster or slower for their quality").
-  // One word for speed (Eric: "one word each ... instant fast slow"); System
-  // and Device add what tells them apart.
-  var what = '<span class="share-row-desc voice-what">' + tH(_voicePaceKey(e)) +
-    (e === 'say' || e === _DEVICE_VOICE ? ' · ' + tH('voices_desc_' + e) : '') +
-    // iOS mutes a page's speech under the ring switch, as no page can undo;
-    // the server's voices are audio, and play.
-    (e === _DEVICE_VOICE && _isAppleTouch() ? ' · ' + tH('voices_desc_device_ios') : '') + '</span>';
-  // Natural, an admin's: Remove (a second tap) when it is here, Get when it
-  // is not (or a newer one is out), Cancel while it comes.
-  var act = '';
-  if (nat && admin && here && !dl.tag) meta += ' · ' + _voiceRemoveHtml(nat.tag, ' data-quiet');
-  if (busy && admin) act += _voiceAction('/manage/voices/cancel', nat.tag, tH('cancel'));
-  else if (nat && (!here || nat.newer) && _voicesMayFetch() && nat.runnable) {
-    act += _voiceAction('/manage/voices/download', nat.tag,
-      !dl.tag && dl.error === nat.tag ? tH('retry') : tH(nat.needs_setup ? 'voices_set_up_mb' : 'voices_get_mb', { mb: _voiceMb(nat.bytes) }),
-      ' data-primary' + (dl.tag ? ' disabled' : ''));
-  }
-  // Clear: Get for the language Zimi is in, and a ▾ for any other checked
-  // one, or all of them (Eric, 2026-10-06: "default to current language
-  // there with dropdown showing all enabled languages, footer row All N
-  // languages"). Fetched one after another.
-  var pick = '';
-  // Once a Clear voice is here and on, the grid below gets the rest (Eric,
-  // 2026-10-06: "No get other button after one is there and it's on").
-  if (e === 'piper' && admin && _voicesMayFetch() && !(here && isOn)) {
-    var offers = _clearOffers(), clearBusy = _clearQueue.length || offers.some(function(o) { return o.tag === dl.tag; });
-    if (clearBusy) act += _voiceAction('/manage/voices/cancel', dl.tag || '', tH('cancel'), ' data-clear-cancel');
-    else if (offers.length) {
-      var dis = dl.tag ? ' disabled' : '';
-      var first = offers.filter(function(o) { return o.lang === _uiLangPrimary(); })[0] || offers[0];
-      // One line, as Natural's Get: the language a quieter word beside the size.
-      var split = '<span class="voice-split"><button type="button" class="set-btn" data-primary' + dis +
-        ' onclick="' + escAttr('_clearGet(this, ' + JSON.stringify([first.tag]) + ')') + '">' +
-        '<span>' + tH('voices_get_mb', { mb: _voiceMb(first.bytes) }) + '</span><span class="set-btn-sub">' +
-        esc(_langDisplayName(first.lang) || first.lang) + '</span></button>' +
-        (offers.length > 1 ? '<button type="button" class="set-btn voice-split-more" aria-expanded="' + _clearPickOpen + '"' +
-          ' aria-label="' + escAttr(t('voices_get_other')) + '" onclick="_toggleClearPick()">▾</button>' : '') + '</span>';
-      // Where Natural's sits; its own line only beside Hear and the switch, where it would wrap.
-      if (here) pick += '<div class="voice-get-line">' + split + '</div>';
-      else act += split;
-      if (_clearPickOpen && offers.length > 1) {
-        var all = offers.map(function(o) { return o.tag; });
-        pick += '<div class="voice-pick">' + offers.filter(function(o) { return o !== first; }).map(function(o) {
-          return '<button type="button" class="voice-pick-row"' + dis + ' onclick="' + escAttr('_clearGet(this, ' + JSON.stringify([o.tag]) + ')') + '">' +
-            '<span>' + esc(_langDisplayName(o.lang) || o.lang) + '</span><span class="voice-pick-mb">' + esc(_voiceMb(o.bytes)) + ' MB</span></button>';
-        }).join('') +
-          '<button type="button" class="voice-pick-row voice-pick-all"' + dis + ' onclick="' + escAttr('_clearGet(this, ' + JSON.stringify(all) + ')') + '">' +
-          '<span>' + tH('voices_get_all', { n: offers.length }) + '</span><span class="voice-pick-mb">' +
-          esc(_voiceMb(offers.reduce(function(n, o) { return n + (o.bytes || 0); }, 0))) + ' MB</span></button></div>';
-      }
-    }
-  }
-  if (here) {
-    act += '<button type="button" class="set-btn voice-hear" aria-label="' + escAttr(t('voices_hear') + ': ' + _voiceEngineName(e)) + '"' +
-      (isOn ? '' : ' disabled') + ' onclick="' + escAttr('_hearVoice(' + js + ', this)') + '">' +
-      '<span class="voice-hear-icon">' + _HEAR_ICON + '</span><span>' + tH('voices_hear') + '</span></button>' +
-      '<label class="switch"><input type="checkbox" role="switch" aria-label="' + escAttr(_voiceEngineName(e)) + '"' +
-      (isOn ? ' checked' : '') + (isOn && last ? ' disabled' : '') +
-      ' onchange="' + escAttr('_setVoiceEngineOn(' + js + ', this.checked)') + '"><span class="switch-slider"></span></label>';
-  }
-  return '<div class="share-row set-row voice-engine' + (isOn ? '' : ' voice-off') + '" data-engine="' + escAttr(e) + '">' +
-    '<span class="share-row-text"><span class="share-row-title">' + esc(_voiceEngineName(e)) + '</span>' +
-      what + '<span class="share-row-desc voice-meta">' + meta + '</span></span>' + act +
-    (open ? '<div class="voice-langs share-row-desc">' + esc(names) + '</div>' : '') + pick +
-    (busy ? '<div class="lang-dl">' + _voiceBarHtml() + '</div>' : '') + '</div>';
+// The request parameter that carries them (an account's own are the server's: it ignores these).
+function _voicePicksParam() {
+  var p = _voicePicksLocal();
+  return Object.keys(p).length ? 'picks=' + encodeURIComponent(JSON.stringify(p)) : '';
 }
+function _voicesUrl(path) {
+  var q = _voicePicksParam();
+  return path + (q ? (path.indexOf('?') < 0 ? '?' : '&') + q : '');
+}
+
+function _voiceTagRows() { return (_voicesHere && _voicesHere.tags) || []; }
+// A language's tags: its accents. A bare tag goes where the language also has
+// regional ones (plain Spanish yields to Spain's and Mexico's).
+function _voiceLangTags(lang) {
+  var all = _voiceTagRows().filter(function(r) { return r.lang === lang; });
+  var regional = all.filter(function(r) { return r.region; });
+  return regional.length > 1 ? regional : all;
+}
+// The tag a language shows: the accent chosen in its segment, else the one an
+// admin set (or the home one) that plain Say speaks.
+function _voiceCurrentTag(lang) {
+  var tags = _voiceLangTags(lang), row = _voiceRowFor(lang);
+  var named = function(region) { return tags.filter(function(r) { return r.region === region; })[0]; };
+  var chosen = tags.filter(function(r) { return r.tag === _voiceAccent[lang]; })[0];
+  return chosen || (row && row.region && named(row.region)) || named(_VOICE_HOME_REGION[lang] || lang.toUpperCase()) || tags[0];
+}
+// Is this voice here or one this viewer may fetch (or is it coming now)?
+function _voiceShown(v) { return v.here || _voicesMayFetch() || !!_voiceBusy(v); }
+// Natural's voices share one download: the voice asked for shows it (all of them, to a window that did not ask).
+function _voiceBusy(v) {
+  var dl = _voicesDl(), asked = Object.keys(_voiceWanted);
+  if (v.here || !dl.tag) return false;
+  if (v.kind === 'kokoro') return dl.tag === 'kokoro' && (!asked.length || !!_voiceWanted[v.id]);
+  return v.kind === 'piper' && v.id === 'piper:' + dl.voice;
+}
+function _voiceOf(row, id) { return (row && row.voices || []).filter(function(v) { return v.id === id; })[0] || null; }
+function _voiceExpands(row) {
+  var shown = row.voices.filter(_voiceShown);
+  return shown.length > 1 || shown.some(function(v) { return !v.here; });
+}
+// The languages with a voice to show, Zimi's first (those checked under Show languages), the rest by name.
+function _voiceLangs() {
+  var seen = {}, out = [];
+  _voiceTagRows().forEach(function(r) {
+    if (!seen[r.lang] && r.voices.some(_voiceShown)) { seen[r.lang] = 1; out.push(r.lang); }
+  });
+  return out;
+}
+function _voiceMainLangs(all) {
+  var zimi = [_uiLangPrimary()];
+  if (_langsShown()) _offeredUiLangs().forEach(function(l) { if (zimi.indexOf(l.code) < 0) zimi.push(l.code); });
+  return zimi.filter(function(c) { return all.indexOf(c) >= 0; });
+}
+function _voiceByName(codes) {
+  return codes.slice().sort(function(a, b) { return cmpText(_langDisplayName(a) || a, _langDisplayName(b) || b); });
+}
+var _vgAllOpen = false; // All languages, open until the pane is drawn again
+function _toggleVgAll() { _vgAllOpen = !_vgAllOpen; _paintVoices(); }
+// A region's name, in the page's language (an accent's tooltip).
+function _regionName(r) {
+  try { return new Intl.DisplayNames([_currentLang || 'en'], { type: 'region' }).of(r) || r; } catch (e) { return r; }
+}
+function _voiceAccentLabel(row) { return row.region || row.lang.toUpperCase(); }
+
+function _voiceSegHtml(lang, tags, cur) {
+  var label = escAttr(t('voices_region'));
+  return '<div class="app-theme-seg vp-accent" role="radiogroup" aria-label="' + label + '">' + tags.map(function(r) {
+    var on = r.tag === cur.tag, title = escAttr(r.region ? _regionName(r.region) : (_langDisplayName(lang) || lang));
+    return '<button type="button" class="app-theme-btn zk-hit' + (on ? ' active' : '') + '" role="radio" aria-checked="' + on + '"' +
+      ' aria-label="' + title + '" title="' + title + '" onclick="' + escAttr('_voiceAccentPick(' + JSON.stringify(lang) + ', ' + JSON.stringify(r.tag) + ')') + '"><span>' +
+      esc(_voiceAccentLabel(r)) + '</span></button>';
+  }).join('') + '</div>';
+}
+// The segment shows that accent's voices; an admin's tap also makes it the
+// accent plain Say uses.
+function _voiceAccentPick(lang, tag) {
+  _voiceAccent[lang] = tag;
+  var row = _voiceTagRows().filter(function(r) { return r.tag === tag; })[0], cur = _voiceRowFor(lang);
+  if (row && row.region && _voicesHere.can_change && cur && cur.region !== row.region) {
+    _voicesSend('/manage/voices/choose', { lang: lang, region: row.region }, t('voices_failed'));
+  } else _paintVoices();
+}
+
+// One voice: hear, its name and accent, and the end of the row.
+function _voiceRowOf(row, v) {
+  var on = v.id === row.saying, busy = !!_voiceBusy(v), admin = !!(_voicesHere && _voicesHere.can_change);
+  var name = esc(v.name), sub = v.accent ? esc(t(v.accent)) : '';
+  var end;
+  if (busy) end = '<span class="vp-ring" role="img" aria-label="' + escAttr(t('voices_cancel_voice', { voice: v.name })) + '"></span><span class="vp-pct"></span>';
+  else if (on) end = _CHECK_ICON;
+  else if (!v.here) end = '<span>' + esc(_voiceMb(v.bytes)) + ' MB</span>' + _DOWNLOAD_ICON;
+  else end = '';
+  var action = busy ? '_voiceCancel()' : '_voicePick(' + JSON.stringify(row.tag) + ', ' + JSON.stringify(v.id) + ')';
+  var aria = busy ? t('voices_cancel_voice', { voice: v.name })
+    : !v.here ? t('voices_get_voice', { voice: v.name, mb: _voiceMb(v.bytes) }) : v.name;
+  // A voice with no shipped clip is heard through the server once it is here (System's, Natural's); a Natural voice not here has no slot at all.
+  var spoken = !v.sample && v.here && (v.kind === 'say' || v.kind === 'kokoro');
+  var hear = v.sample || spoken
+    ? '<button type="button" class="vp-hear" aria-label="' + escAttr(t('voices_hear_voice', { voice: v.name })) + '" onclick="' +
+      escAttr('_voiceHear(this, ' + JSON.stringify(v.sample || '') + ', ' + JSON.stringify(row.lang) + ', ' +
+        JSON.stringify(v.kind) + ', ' + JSON.stringify(v.id) + ', ' + JSON.stringify(row.tag) + ')') + '">' + _HEAR_ICON + '</button>'
+    : v.kind === 'kokoro' ? '' : '<span class="vp-hear-gap"></span>';
+  // A Clear voice that is here goes away on its own tap, asked first; Natural's one download has its Remove in its header.
+  var rm = admin && v.here && v.kind === 'piper' && !_voicesDl().tag
+    ? '<button type="button" class="vp-rm" aria-label="' + escAttr(t('voices_remove_voice', { voice: v.name })) + '" onclick="' +
+      escAttr('_voiceRemove(' + JSON.stringify(v.id) + ', ' + JSON.stringify(v.name) + ', ' + JSON.stringify(row.lang) + ')') + '">' + _REMOVE_ICON + '</button>' : '';
+  return '<div class="vp-voice' + (on ? ' vp-on' : '') + '" data-voice="' + escAttr(v.id) + '">' + hear +
+    '<button type="button" class="vp-pick" role="radio" aria-checked="' + on + '" aria-label="' + escAttr(aria) + '" onclick="' + escAttr(action) + '">' +
+    '<span class="vp-txt"><span class="vp-name">' + name + '</span>' + (sub ? '<span class="vp-sub">' + sub + '</span>' : '') + '</span>' +
+    '<span class="vp-end">' + end + '</span></button>' + rm + '</div>';
+}
+// An engine's group inside an open language: its name as the header; Natural's
+// carries what is shared by all its voices (one download, and its Remove).
+function _voiceGroupHtml(row, kind) {
+  var voices = row.voices.filter(function(v) { return v.kind === kind && _voiceShown(v); });
+  if (!voices.length) return '';
+  var nat = kind === 'kokoro' ? _voiceNatural() : null, admin = !!(_voicesHere && _voicesHere.can_change);
+  // The engine's name, and in one word how quick it is (what this server measured, else what it usually is).
+  var head = '<span class="vp-head-name">' + tH('voices_engine_' + kind) + ' <span class="vp-head-note">' + tH(_voicePaceKey(kind)) + '</span></span>';
+  if (nat && admin && voices.some(function(v) { return v.here; }) && !_voicesDl().tag) {
+    var ver = _voicesHere.versions && _voicesHere.versions.kokoro;
+    head += (ver ? '<span class="vp-head-note">' + esc(ver) + '</span>' : '') + _voiceRemoveHtml(nat.tag, ' data-quiet');
+  } else if (nat && voices.some(function(v) { return !v.here; })) {
+    head += '<span class="vp-head-note">' + tH('voices_shared_download') + '</span>';
+  }
+  return '<div class="vp-group" role="group" aria-label="' + escAttr(t('voices_engine_' + kind)) + '"><div class="vp-head">' + head + '</div>' +
+    voices.map(function(v) { return _voiceRowOf(row, v); }).join('') + '</div>';
+}
+function _voiceCreditHtml(row) {
+  var v = _voiceOf(row, row.saying);
+  if (!v || !v.credit_required) return '';
+  return '<div class="vp-credit">' + esc(v.name + ': ' + [v.license, v.credit].filter(Boolean).join(', ')) + '</div>';
+}
+function _voiceLangRowHtml(lang) {
+  var row = _voiceCurrentTag(lang), tags = _voiceLangTags(lang);
+  var open = _voiceOpen === lang && _voiceExpands(row), many = _voiceExpands(row);
+  var own = _langOwnName(lang), named = _langDisplayName(lang) || lang;
+  var said = _voiceOf(row, row.saying);
+  var val = said ? said.name + (tags.length > 1 ? ' · ' + _voiceAccentLabel(row) : '') : '';
+  var inner = '<span class="vp-txt"><span class="vp-name">' + esc(named) + '</span>' +
+    (named !== own ? '<span class="vp-sub" lang="' + escAttr(lang) + '">' + esc(own) + '</span>' : '') + '</span>' +
+    '<span class="vp-val">' + esc(val) + '</span><span class="vp-chev" aria-hidden="true">' + (many ? '›' : '') + '</span>';
+  var head = many
+    ? '<button type="button" class="vp-lang" aria-expanded="' + open + '" onclick="' + escAttr('_voiceToggle(' + JSON.stringify(lang) + ')') + '">' + inner + '</button>'
+    : '<div class="vp-lang">' + inner + '</div>';
+  if (!open) return '<div class="vp-item" data-lang="' + escAttr(lang) + '">' + head + '</div>';
+  return '<div class="vp-item vp-open" data-lang="' + escAttr(lang) + '">' + head + '<div class="vp-body">' +
+    (tags.length > 1 ? _voiceSegHtml(lang, tags, row) : '') +
+    '<div role="radiogroup" aria-label="' + escAttr(named) + '">' + _VOICE_KINDS.map(function(k) { return _voiceGroupHtml(row, k); }).join('') + '</div>' +
+    _voiceCreditHtml(row) + '</div></div>';
+}
+function _voiceToggle(lang) {
+  _voiceOpen = _voiceOpen === lang ? '' : lang;
+  _paintVoices();
+}
+function _voiceListHtml() {
+  var all = _voiceLangs();
+  if (!all.length) return '';
+  var main = _voiceMainLangs(all), rest = _voiceByName(all.filter(function(c) { return main.indexOf(c) < 0; }));
+  var rows = function(codes) { return codes.map(_voiceLangRowHtml).join(''); };
+  var h = '<div class="share-rows vp" aria-label="' + escAttr(t('voices_section')) + '">' + rows(main) +
+    (rest.length ? '<button type="button" class="share-row lang-fold vp-all" aria-expanded="' + _vgAllOpen + '" onclick="_toggleVgAll()">' +
+      '<span class="lang-chev" aria-hidden="true">›</span><span class="share-row-text"><span class="share-row-title">' +
+      tH('languages_all', { n: rest.length }) + '</span></span></button>' + (_vgAllOpen ? rows(rest) : '') : '') + '</div>';
+  // What a viewer who may not fetch is not shown, said once.
+  if (!(_voicesHere && _voicesHere.can_change) && _voiceTagRows().some(function(r) { return r.voices.some(function(v) { return !v.here; }); })) {
+    h += '<div class="ms-hint">' + tH('voices_admin_downloads') + '</div>';
+  }
+  return h;
+}
+
+// Hear: the clip shipped for the voice, or (a System or Natural voice may have none) the sample sentence in its language, said by that voice.
+function _voiceHear(btn, clip, lang, kind, id, tag) {
+  if (clip) _playVoiceClip(btn, clip);
+  else _playSample(btn, kind === 'kokoro' ? 'kokoro' : 'say', lang, kind === 'kokoro' ? { voice: id, tag: tag } : null);
+}
+// The voice is the person's pick for the accent shown: here, at once; not here, fetched first (an admin's), and the one saying it now keeps on until it is ready.
+function _voicePick(tag, id) {
+  var row = _voiceTagRows().filter(function(r) { return r.tag === tag; })[0], v = _voiceOf(row, id);
+  if (!v) return;
+  if (!v.here) {
+    if (!_voicesMayFetch()) return;
+    _voiceWanted[id] = { tag: tag };
+    // As the server will say it: Natural's one download is the tag "kokoro", a Clear voice's its model.
+    _voicesMarkStarted(v.kind === 'kokoro' ? 'kokoro' : tag, v.kind === 'piper' ? v.id.slice('piper:'.length) : '');
+    _voicesSend('/manage/voices/download', { lang: id }, t('voices_failed'));
+    return;
+  }
+  if (id === row.saying) return;
+  _voiceChoose(tag, id);
+}
+function _voiceChoose(tag, id) {
+  return manageFetch('/manage/voices/choose', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ lang: tag, voice: id, client: _liveClient })
+  }).then(function(r) { return r.json(); }).then(function(d) {
+    if (d && d.error) { _showToast(d.detail || d.error); return; }
+    // A window with an account keeps its pick there; one without keeps it here.
+    var local = _voicePicksLocal();
+    if (d && d.picks === null) local[tag] = id; else local = {};
+    _voicePicksSetLocal(local);
+    _voicesTellDictionary();
+    _renderVoicePrefs();
+  }).catch(function() { _showToast(t('voices_failed')); });
+}
+function _voiceCancel() {
+  _voiceWanted = {};
+  _voicesPost('/manage/voices/cancel', '');
+}
+// A download that ended where it was asked for: the voice is the pick now.
+// One that is not here and has had no download going for a moment was
+// cancelled or failed: forgotten (the moment covers a download that has ended
+// and an answer that has not yet said so).
+var _VOICE_WANT_GRACE_MS = 5000;
+function _voicesWantedHere() {
+  var coming = !!_voicesDl().tag;
+  Object.keys(_voiceWanted).forEach(function(id) {
+    var w = _voiceWanted[id], row = _voiceTagRows().filter(function(r) { return r.tag === w.tag; })[0], v = _voiceOf(row, id);
+    if (v && v.here) { delete _voiceWanted[id]; _voiceChoose(w.tag, id); return; }
+    if (coming) w.idle = 0;
+    else if (!w.idle) w.idle = Date.now();
+    else if (Date.now() - w.idle > _VOICE_WANT_GRACE_MS) delete _voiceWanted[id];
+  });
+}
+function _voiceRemove(id, name, lang) {
+  _appConfirm(t('voices_remove_lang', { voice: name, lang: _langDisplayName(lang) || lang }), t('voices_remove')).then(function(ok) {
+    if (ok) _voicesSend('/manage/voices/remove', { lang: id }, t('voices_remove_failed'));
+  });
+}
+
 // The downloads setting, an admin's, one quiet line under the voices.
 // A foot row of Settings > Voices: its label, then a few short choices (the segmented selector, not a menu).
 // opts: [{ v, label }]; `call` is the JS each button runs with its value.
 function _voiceFootSegHtml(id, labelKey, opts, cur, call, disabled) {
-  return '<div class="voice-foot"><span>' + tH(labelKey) + '</span><div class="app-theme-seg voice-foot-seg" id="' + id + '" role="radiogroup" aria-label="' + escAttr(t(labelKey)) + '">' +
+  return '<div class="voice-foot"><span>' + tH(labelKey) + '</span>' + _footSegHtml(id, labelKey, opts, cur, call, disabled) + '</div>';
+}
+function _footSegHtml(id, labelKey, opts, cur, call, disabled) {
+  return '<div class="app-theme-seg voice-foot-seg" id="' + id + '" role="radiogroup" aria-label="' + escAttr(t(labelKey)) + '">' +
     opts.map(function(o) {
       var on = o.v === cur;
-      return '<button type="button" class="app-theme-btn' + (on ? ' active' : '') + '" role="radio" aria-checked="' + on + '"' + (disabled ? ' disabled' : '') +
+      return '<button type="button" class="app-theme-btn zk-hit' + (on ? ' active' : '') + '" role="radio" aria-checked="' + on + '"' + (disabled ? ' disabled' : '') +
         ' onclick="' + escAttr(call + '(' + JSON.stringify(o.v) + ')') + '"><span>' + esc(o.label) + '</span></button>';
-    }).join('') + '</div></div>';
+    }).join('') + '</div>';
+}
+// Why a download setting cannot be changed: Zimi is offline, or the named variable decides it. '' when it is free.
+function _lockedNote(s, envName) {
+  return s.locked ? (s.locked === 'offline' ? t('net_offline') : t('env_controlled', { v: s.env || envName })) : '';
 }
 function _voicesModeHtml(s) {
   var opts = (s.choices || ['ask', 'auto', 'never']).map(function(m) { return { v: m, label: t('alm_earth_sat_' + m) }; });
-  var note = s.locked ? (s.locked === 'offline' ? t('net_offline') : t('env_controlled', { v: s.env || 'ZIMI_VOICE_DOWNLOADS' })) : '';
+  var note = _lockedNote(s, 'ZIMI_VOICE_DOWNLOADS');
   return _voiceFootSegHtml(_VOICES_MODE_ID, 'voices_mode', opts, s.mode, '_voicesSetMode', !!s.locked) +
-    (note ? '<div class="ms-hint">' + esc(note) + '</div>' : '');
+    '<div class="ms-hint">' + esc(note || t('voices_mode_never_clears')) + '</div>';
 }
 
 // Cache voices for faster playback: how much said audio is kept; Off keeps
@@ -1401,143 +1627,6 @@ function _voiceCacheHtml(c) {
     '<div class="ms-hint">' + esc(c.env ? t('env_controlled', { v: 'ZIMI_VOICE_CACHE_DIR' }) : t('voices_cache_desc')) + '</div>';
 }
 
-// Under the engines, which flavor says which language here (Eric,
-// 2026-10-05: "a languages list with like dots representing the coverage
-// for each language across all four voice flavors"). A row per language, a
-// column per flavor here. A cell is one of: on (it says it now: downloaded,
-// or built in), rm (on, and a Clear voice downloaded for this language
-// alone: ✕ removes it), get (an admin may download it here), busy (coming)
-// or none. Natural is one shared download: removed on its engine row only.
-var _VG_GET_ICON = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 12 12"><path d="M6 1.5v7M2.8 5.6L6 8.8l3.2-3.2M2 10.8h8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-var _HOVER_MQ = '(hover: hover)';
-var _vgAllOpen = false; // All languages, open until the pane is drawn again
-function _toggleVgAll() { _vgAllOpen = !_vgAllOpen; _paintVoices(); }
-function _voiceCell(lang, e) {
-  if (e === _DEVICE_VOICE) return { s: _deviceVoiceLangs().indexOf(lang) >= 0 ? 'on' : 'none' };
-  var dl = _voicesDl(), row = _voiceRowFor(lang);
-  if (row && (row.engines || []).indexOf(e) >= 0) {
-    if (e === 'piper' && row.remove && _voicesHere.can_change && !dl.tag) return { s: 'rm', tag: row.remove };
-    // Natural, one shared download, goes the same way (Eric, 2026-10-05:
-    // "Maybe we allow also removing natural the same way"); its question
-    // says every language goes with it.
-    var shared = e === 'kokoro' && _voiceNatural();
-    if (shared && shared.installed && _voicesHere.can_change && !dl.tag) return { s: 'rm', tag: shared.tag, shared: true };
-    return { s: 'on' };
-  }
-  var offer = null, nat = e === 'kokoro' && _voiceNatural();
-  if (nat && nat.runnable && (!nat.installed || nat.needs_setup) && _naturalLangs(nat).indexOf(lang) >= 0) offer = nat;
-  if (e === 'piper' && row && row.piper && !row.piper.newer) offer = row.piper;
-  if (offer && dl.tag === offer.tag) return { s: 'busy', tag: offer.tag };
-  if (offer && _voicesMayFetch()) return { s: 'get', tag: offer.tag, bytes: offer.bytes };
-  return { s: 'none' };
-}
-function _vgCovered(lang, flavors) {
-  return flavors.some(function(e) { return _voiceCell(lang, e).s !== 'none'; });
-}
-// Every language a flavor here says (or could, downloaded).
-function _vgAllLangs() {
-  var out = [];
-  var add = function(c) { if (c && out.indexOf(c) < 0) out.push(c); };
-  ((_voicesHere && _voicesHere.langs) || []).forEach(function(r) { add(r.lang); });
-  _naturalLangs(_voiceNatural()).forEach(add);
-  _deviceVoiceLangs().forEach(add);
-  return out;
-}
-// The rows shown first: Zimi's language and the others checked under Show
-// languages, any language with a Clear voice downloaded for it, and the
-// library's languages (its Wiktionaries' among them) that a voice here says.
-// Eric, 2026-10-05: "Filter the voices list to the checked list above."
-function _vgMainLangs(flavors) {
-  var zimi = [_uiLangPrimary()];
-  if (_langsShown()) _offeredUiLangs().forEach(function(l) { if (zimi.indexOf(l.code) < 0) zimi.push(l.code); });
-  return zimi;
-}
-function _vgByName(codes) {
-  return codes.slice().sort(function(a, b) { return cmpText(_langDisplayName(a) || a, _langDisplayName(b) || b); });
-}
-function _vgCellHtml(lang, e, name) {
-  var x = _voiceCell(lang, e), off = _voicePrefs().off.indexOf(e) >= 0;
-  var label = escAttr(t('voices_cell_' + x.s, { lang: name, voice: _voiceEngineName(e), mb: x.bytes ? _voiceMb(x.bytes) : '' }));
-  var a = ' aria-label="' + label + '" title="' + label + '"', inner;
-  if (x.s === 'get') {
-    inner = '<button type="button" class="vg-btn vg-get" data-s="get"' + a + (_voicesDl().tag ? ' disabled' : '') +
-      ' onclick="' + escAttr('_voicesPost("/manage/voices/download", ' + JSON.stringify(x.tag) + ', this)') + '">' + _VG_GET_ICON + '</button>';
-  } else if (x.s === 'rm') {
-    inner = '<button type="button" class="vg-btn vg-rm" data-s="rm"' + a +
-      ' oncontextmenu="event.preventDefault();this.classList.add(\'show-x\')"' +
-      ' onclick="' + escAttr('_vgRemove(this, ' + JSON.stringify(x.tag) + ', ' + JSON.stringify(x.shared
-        ? t('voices_remove_natural', { langs: _naturalLangs(_voiceNatural()).map(function(c) { return _langDisplayName(c) || c; }).join(', ') })
-        : t('voices_remove_lang', { voice: _voiceEngineName(e), lang: name })) + ')') + '">' +
-      '<span class="vg-dot"></span><span class="vg-x" aria-hidden="true">✕</span></button>';
-  } else {
-    inner = '<span class="vg-dot" data-s="' + x.s + '" role="img"' + a + '></span>';
-  }
-  return '<span class="vg-cell' + (off ? ' off' : '') + '" role="cell">' + inner + '</span>';
-}
-// A language with more than one accent (English: United States, United
-// Kingdom) lets an admin pick which says it; one not here is fetched on the pick.
-function _regionName(r) {
-  try { return new Intl.DisplayNames([_currentLang || 'en'], { type: 'region' }).of(r) || r; } catch (e) { return r; }
-}
-function _vgRegionHtml(lang) {
-  var row = _voiceRowFor(lang), opts = (row && row.regions) || [];
-  if (opts.length < 2 || !_voicesHere.can_change) return '';
-  var cur = row.region || opts[0].region, busy = _voicesDl().tag, label = escAttr(t('voices_region'));
-  var curOpt = opts.filter(function(o) { return o.region === cur; })[0];
-  // The region's two letters, its name and what it costs on hover; each says only the voices that have it.
-  var seg = '<div class="app-theme-seg vg-accent" role="radiogroup" aria-label="' + label + '">' + opts.map(function(o) {
-    var mb = o.tag && _voicesMayFetch() ? ' (' + _voiceMb(o.bytes) + ' MB)' : '';
-    var on = o.region === cur, title = escAttr(_regionName(o.region) + mb);
-    return '<button type="button" class="app-theme-btn' + (on ? ' active' : '') + '" role="radio" aria-checked="' + on + '"' +
-      ' aria-label="' + title + '" title="' + title + '"' + (busy || (o.tag && !_voicesMayFetch()) ? ' disabled' : '') +
-      ' onclick="' + escAttr('_voiceRegionPick(' + JSON.stringify(lang) + ', ' + JSON.stringify(o.region) + ')') + '"><span>' + esc(o.region) + '</span></button>';
-  }).join('') + '</div>';
-  // Which voices the accent reaches, when more than one says this language: the rest keep their own.
-  var by = curOpt && curOpt.engines || [];
-  var note = (row.engines || []).length > 1 && by.length
-    ? '<span class="vg-accent-note">' + esc(t('voices_accent_in', { voices: by.map(_voiceEngineName).join(', ') })) + '</span>' : '';
-  return '<span class="vg-accent-wrap">' + seg + note + '</span>';
-}
-function _voiceRegionPick(lang, region) {
-  var o = (((_voiceRowFor(lang) || {}).regions) || []).filter(function(x) { return x.region === region; })[0];
-  _voicesSend('/manage/voices/choose', { lang: lang, region: region }, t('voices_failed')).then(function() {
-    if (o && o.tag) _voicesSend('/manage/voices/download', { lang: o.tag }, t('voices_failed'));
-  });
-}
-// A row; the first row with a download coming carries its bar and Cancel.
-function _vgRowHtml(lang, flavors, state) {
-  var own = _langOwnName(lang), named = _langDisplayName(lang) || lang, dl = _voicesDl();
-  var busy = !state.bar && dl.tag && flavors.some(function(e) { return _voiceCell(lang, e).s === 'busy'; });
-  if (busy) state.bar = true;
-  return '<div class="vg-row" role="row" data-lang="' + escAttr(lang) + '">' +
-    // In Zimi's language, the language's own name small after it (Eric,
-    // 2026-10-05: "You know my language").
-    '<span class="vg-name" role="rowheader"><span class="vg-own">' + esc(named) + '</span>' +
-    (named !== own ? '<span class="vg-zimi" lang="' + escAttr(lang) + '">' + esc(own) + '</span>' : '') + _vgRegionHtml(lang) + '</span>' +
-    flavors.map(function(e) { return _vgCellHtml(lang, e, named); }).join('') + '</div>' +
-    (busy ? '<div class="lang-dl vg-dl">' + _voiceBarHtml() +
-      (_voicesHere && _voicesHere.can_change ? _voiceAction('/manage/voices/cancel', dl.tag, tH('cancel')) : '') + '</div>' : '');
-}
-function _voiceGridHtml() {
-  var all = _vgAllLangs();
-  var flavors = _VOICE_ENGINES.filter(function(e) { return all.some(function(c) { return _voiceCell(c, e).s !== 'none'; }); });
-  if (!flavors.length) return '';
-  var main = _vgMainLangs(flavors);
-  var rest = _vgByName(all.filter(function(c) { return main.indexOf(c) < 0 && _vgCovered(c, flavors); }));
-  var state = {};
-  var head = '<div class="vg-row vg-head" role="row"><span class="vg-name" role="columnheader"></span>' +
-    flavors.map(function(e) {
-      var n = escAttr(_voiceEngineName(e));
-      return '<span class="vg-h" role="columnheader" title="' + n + '">' + n + '</span>';
-    }).join('') + '</div>';
-  var rows = function(codes) { return codes.map(function(c) { return _vgRowHtml(c, flavors, state); }).join(''); };
-  return '<div class="share-rows vg" role="table" aria-label="' + escAttr(t('voices_section')) + '" style="--vg-n:' + flavors.length + '">' +
-    head + _vgTimingRowsHtml(flavors) + rows(main) +
-    (rest.length ? '<button type="button" class="share-row lang-fold vg-all" aria-expanded="' + _vgAllOpen + '" onclick="_toggleVgAll()">' +
-      '<span class="lang-chev" aria-hidden="true">›</span><span class="share-row-text"><span class="share-row-title">' +
-      tH('languages_all', { n: rest.length }) + '</span></span></button>' + (_vgAllOpen ? rows(rest) : '') : '') +
-    '</div>' + _voiceTestHtml();
-}
 // How quick each voice is on this server, under its name in the table (Eric,
 // 2026-10-19: "show time to first word and all that? Set expectations but
 // also understand ourselves based on the hardware"; "add to the table"):
@@ -1572,6 +1661,17 @@ function _vgTimingRowsHtml(flavors) {
       var top = _TTS_GAP_RATES.filter(function(r) { return r >= 1 && _ttsKeepsUp(e, r, tm); }).pop();
       return top ? _ttsRateLabel(top) : '<' + _ttsRateLabel(1);
     });
+}
+// What Test voice speed found, a column per engine, under its button; nothing before a first test.
+function _voiceTimingsHtml() {
+  var flavors = _voiceEnginesHere().map(function(x) { return x.engine; }), rows = _vgTimingRowsHtml(flavors);
+  if (!rows) return '';
+  var head = '<div class="vg-row vg-head" role="row"><span class="vg-name" role="columnheader"></span>' +
+    flavors.map(function(e) {
+      var n = escAttr(_voiceEngineName(e));
+      return '<span class="vg-h" role="columnheader" title="' + n + '">' + n + '</span>';
+    }).join('') + '</div>';
+  return '<div class="share-rows vg" role="table" aria-label="' + escAttr(t('voices_test_all')) + '" style="--vg-n:' + flavors.length + '">' + head + rows + '</div>';
 }
 function _voiceSecs(s) {
   if (s < _VOICE_SECS_MIN) return '<' + _voiceSecs(_VOICE_SECS_MIN);
@@ -1610,10 +1710,13 @@ function _voiceTestedDate(sec) {
 // A reading's paragraph, with what makes speech slow (numbers, units, a
 // name, an abbreviation), cut as Read aloud cuts an article (readaloud.js).
 function _voiceTestAll() {
+  // The device's two words are spoken inside this tap: a browser lets speech start only from a gesture, and one asked
+  // after the reading's code has loaded is refused (Safari), which left the Device column empty.
+  var joins = _voiceTestDevice();
   _ttsLoad().then(function(ok) {
-    if (!ok) { _showToast(t('tts_unavailable_offline')); return; }
+    if (!ok) { joins.cancel(); _showToast(t('tts_unavailable_offline')); return; }
     var chunks = _ttsChunkText(t('voices_test_reading'), _TTS_CHUNK_MAX, _TTS_FIRST_CHUNK_MAX, _currentLang || 'en');
-    _voiceTestDevice(chunks.length - 1);
+    joins.set(chunks.length - 1);
     _voicesSend('/manage/voices/test', { lang: _langPrimary(_currentLang || 'en'), chunks: chunks },
       t('voices_test_failed'));
   });
@@ -1625,18 +1728,31 @@ var _VOICE_DEVICE_TEST_MS = 10000; // two words take a second or two; past this 
 // voices: one word, then another queued behind it, at no volume (iOS may say
 // them anyway). The first is after a rest; the wait between the two is both
 // its first words warm and each pause a reading's chunks would have. It
-// speaks as it goes, so those pauses (``joins`` of them, where the Test's
-// reading meets its next chunk) are all that could slow it, at any speed.
-function _voiceTestDevice(joins) {
+// speaks as it goes, so those pauses (the reading's joins, known once it is
+// cut, which may come after the words) are all that could slow it, at any
+// speed. Returns {set(joins), cancel()} for the caller to finish it with.
+function _voiceTestDevice() {
   var synth = _TTS_AVAILABLE && window.speechSynthesis;
-  if (!synth) return;
+  var handle = { set: function() {}, cancel: function() {} };
+  if (!synth) return handle;
   synth.cancel();
   _voiceDeviceTesting = true;
-  var asked = performance.now(), ended = 0, cold = 0;
+  var asked = performance.now(), ended = 0, cold = 0, warm = null, joins = null;
   // No voice for the language, or the browser refusing to speak: the column
   // stops spinning instead of spinning until a reload.
   function giveUp() { if (!_voiceDeviceTesting) return; _voiceDeviceTesting = false; synth.cancel(); _paintVoices(); }
   var limit = setTimeout(giveUp, _VOICE_DEVICE_TEST_MS);
+  function finish() {
+    if (warm === null || joins === null || !_voiceDeviceTesting) return;
+    var gaps = {};
+    _TTS_GAP_RATES.forEach(function(r) { gaps[String(r)] = Math.round(warm * joins * 10) / 10; });
+    _setStorageJSON(SK.TTS_DEVICE_TIMES, { first_s: warm, cold_s: cold, gaps: gaps, tested: Math.round(Date.now() / 1000) });
+    clearTimeout(limit);
+    _voiceDeviceTesting = false;
+    _paintVoices();
+  }
+  handle.set = function(n) { joins = n; finish(); };
+  handle.cancel = function() { clearTimeout(limit); giveUp(); };
   [0, 1].forEach(function(i) {
     var u = new SpeechSynthesisUtterance('Zimi');
     u.lang = _langPrimary(_currentLang || 'en');
@@ -1644,55 +1760,20 @@ function _voiceTestDevice(joins) {
     u.onstart = function() {
       var now = performance.now();
       if (!i) { cold = (now - asked) / 1000; return; }
-      var warm = Math.max(0, (now - ended) / 1000), gaps = {};
-      _TTS_GAP_RATES.forEach(function(r) { gaps[String(r)] = Math.round(warm * joins * 10) / 10; });
-      _setStorageJSON(SK.TTS_DEVICE_TIMES, { first_s: warm, cold_s: cold, gaps: gaps, tested: Math.round(Date.now() / 1000) });
-      clearTimeout(limit);
-      _voiceDeviceTesting = false;
-      _paintVoices();
+      warm = Math.max(0, (now - ended) / 1000);
+      finish();
     };
     if (!i) u.onend = function() { ended = performance.now(); };
     u.onerror = function() { clearTimeout(limit); giveUp(); };
     synth.speak(u);
   });
+  return handle;
 }
 // The server's timings, with this device's own voice as this browser timed it.
 function _voiceTimings(server) {
   var tm = Object.assign({}, server || {}), own = _getStorageJSON(SK.TTS_DEVICE_TIMES, null);
   if (own && own.first_s !== undefined) tm[_DEVICE_VOICE] = own;
   return tm;
-}
-// ✕ on a Clear voice: a pointer's hover showed it, a touch's first tap (or a
-// long press) shows it; then once asked, it goes.
-function _vgRemove(btn, tag, question) {
-  if (!btn.classList.contains('show-x') && !window.matchMedia(_HOVER_MQ).matches) { btn.classList.add('show-x'); return; }
-  _appConfirm(question, t('voices_remove')).then(function(ok) {
-    btn.classList.remove('show-x');
-    if (ok) _voicesSend('/manage/voices/remove', { lang: tag }, t('voices_remove_failed'));
-  });
-}
-// Clear voices to fetch for your languages: each checked language whose Clear
-// cell offers one. A queue, since the server fetches one at a time.
-var _clearQueue = [];
-function _clearOffers() {
-  var out = [];
-  _vgMainLangs().forEach(function(lang) {
-    var c = _voiceCell(lang, 'piper');
-    if ((c.s === 'get' || c.s === 'busy') && c.tag && !out.some(function(o) { return o.tag === c.tag; })) out.push({ tag: c.tag, bytes: c.bytes || 0, lang: lang });
-  });
-  return out;
-}
-function _clearNext() {
-  if (_voicesDl().tag || !_clearQueue.length) return;
-  _voicesSend('/manage/voices/download', { lang: _clearQueue.shift() }, t('voices_failed'));
-}
-var _clearPickOpen = false;
-function _toggleClearPick() { _clearPickOpen = !_clearPickOpen; _paintVoices(); }
-function _clearGet(btn, tags) {
-  if (btn) btn.disabled = true;
-  _clearPickOpen = false;
-  _clearQueue = tags.slice();
-  _clearNext();
 }
 // The voice Zimi says things in first, wherever there is no menu to pick
 // one (a Discover card) and wherever Say has not been told otherwise (Eric,
@@ -1757,32 +1838,16 @@ function _speakingHtml() {
 }
 function _voicePrefsHtml() {
   if (!_speakingOn()) return _speakingHtml();
-  var off = _voicePrefs().off, here = _voiceEnginesHere(), nat = _voiceNatural(), dl = _voicesDl();
-  // Clear not here yet but fetchable for your languages: its row, with Get.
-  if (!here.some(function(x) { return x.engine === 'piper'; }) && _voicesHere && _voicesHere.can_change && _voicesMayFetch()) {
-    var offers = _clearOffers();
-    if (offers.length || _clearQueue.length) {
-      here.push({ engine: 'piper', absent: true, langs: _vgMainLangs().filter(function(c) { var x = _voiceCell(c, 'piper').s; return x === 'get' || x === 'busy'; }) });
-    }
-  }
-  // Natural not here yet: its row, for an admin to Get it from (or to watch
-  // it come).
-  if (nat && !here.some(function(x) { return x.engine === 'kokoro'; }) &&
-      ((nat.runnable && _voicesMayFetch()) || dl.tag === nat.tag)) {
-    here.unshift({ engine: 'kokoro', langs: _naturalLangs(nat), absent: true });
-  }
-  here.sort(function(a, b) { return _VOICE_ENGINES.indexOf(a.engine) - _VOICE_ENGINES.indexOf(b.engine); });
-  var on = here.filter(function(x) { return !x.absent && off.indexOf(x.engine) < 0; });
-  // One row per engine here; the last one on stays on.
-  var h = _speakingHtml() + '<div class="share-rows set-rows voice-prefs">' + _voiceDefaultHtml(on) + _voiceReadHtml(on) + '</div><div class="share-rows set-rows voice-prefs">' + here.map(function(x) {
-    return _voiceRowHtml(x, !x.absent && off.indexOf(x.engine) < 0, on.length === 1);
-  }).join('') + '</div>' + _voiceGridHtml();
+  var on = _voiceEnginesHere();
+  // An engine is no switch of its own: each voice sits under its engine, in its language.
+  var h = _speakingHtml() + '<div class="share-rows set-rows voice-prefs">' + _voiceDefaultHtml(on) + _voiceReadHtml(on) + '</div>' +
+    _voiceListHtml() + _voiceTimingsHtml() + _voiceTestHtml();
   // Why a voice is not offered, or why the last download failed, in the server's words.
   var why = _voicesHere && (_voicesHere.problem || (_voicesHere.downloading && _voicesHere.downloading.reason));
   if (why) h += '<div class="ms-hint voice-problem" role="alert">' + esc(why) + '</div>';
   if (_voicesHere && _voicesHere.can_change && _voicesHere.setting) h += _voicesModeHtml(_voicesHere.setting);
   if (_voicesHere && _voicesHere.can_change && _voicesHere.cache) h += _voiceCacheHtml(_voicesHere.cache);
-  return h + '<div class="ms-hint">' + tH('voices_say_remembers') + '</div>';
+  return h + (_voicesHere ? '' : _voicesRoomHtml()) + '<div class="ms-hint">' + tH('voices_say_remembers') + '</div>';
 }
 // Drawn again only when something in it changed: the browser names its voices
 // (voiceschanged) when it pleases, a download's poll comes every second, and
@@ -1795,24 +1860,39 @@ function _paintKept(el, html) {
     el.innerHTML = el._painted = html;
   }
   var dl = _voicesDl(), p = Math.floor(100 * (dl.done || 0) / (dl.total || 1));
-  el.querySelectorAll('.voice-dl').forEach(function(b) {
-    // The first voice on a Python install sets the engines up before it
-    // downloads: no measure of that, so the bar sweeps.
-    var bar = b.querySelector('.dl-progress');
-    b.querySelector('.voice-progress').textContent = dl.setup ? t('voices_setup') : t('voices_downloading', { p: p });
-    bar.classList.toggle('dl-indeterminate', !!dl.setup);
-    b.querySelector('.dl-progress-bar').style.width = dl.setup ? '' : p + '%';
-    if (dl.setup) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', p);
+  // The voice that is coming fills as a ring where its size was. The first
+  // voice on a Python install sets the engines up before it downloads: no
+  // measure of that, so the ring pulses.
+  el.querySelectorAll('.vp-ring').forEach(function(d) {
+    d.style.setProperty('--p', dl.setup ? '0%' : p + '%');
+    d.setAttribute('data-pct', dl.setup ? '' : p);
+    if (d.nextElementSibling) d.nextElementSibling.textContent = dl.setup ? t('voices_setup') : p + '%';
   });
 }
+// What the answer adds to the pane, as it was the last time (this device). Until the answer comes, the pane
+// holds that much room before its last line, so what is under the voices does not move when the list arrives.
+function _voicesRoomHtml() {
+  var px = parseInt(_getStorageJSON(SK.VOICES_ROOM, 0), 10) || 0;
+  return px > 0 ? '<div class="vp-space" aria-hidden="true" style="height:' + px + 'px"></div>' : '';
+}
+var _voicesBareH = 0;  // the pane's height before the answer, without that room
+function _voicesPaneHeight(wrap) {
+  var room = wrap.querySelector('.vp-space');
+  return wrap.offsetHeight - (room ? room.offsetHeight : 0);
+}
 function _paintVoices() {
-  // The next Clear voice in line, once the last one is done.
-  if (_clearQueue.length && !_voicesDl().tag) _clearNext();
-  _paintKept(document.getElementById(_VOICES_WRAP_ID), _voicePrefsHtml());
+  _voicesWantedHere();
+  var wrap = document.getElementById(_VOICES_WRAP_ID);
+  _paintKept(wrap, _voicePrefsHtml());
+  if (wrap && !_voicesHere) _voicesBareH = _voicesPaneHeight(wrap);
+  else if (wrap && _voicesBareH && !_voiceOpen && !_vgAllOpen) {
+    _setStorageJSON(SK.VOICES_ROOM, Math.max(0, wrap.offsetHeight - _voicesBareH));
+  }
   // A download in flight: ask how it is going until it is done.
+  _voicesSayEnded();
   clearTimeout(_voicesTimer);
   var testing = _voicesHere && _voicesHere.testing && _voicesHere.testing.engine;
-  if ((_voicesDl().tag || testing) && document.getElementById(_VOICES_WRAP_ID)) _voicesTimer = setTimeout(_renderVoicePrefs, _VOICES_POLL_MS);
+  if ((_voicesDl().tag || testing || Object.keys(_voiceWanted).length) && document.getElementById(_VOICES_WRAP_ID)) _voicesTimer = setTimeout(_renderVoicePrefs, _VOICES_POLL_MS);
 }
 var _voicesHeard = false;
 function _renderVoicePrefs() {
@@ -1822,7 +1902,7 @@ function _renderVoicePrefs() {
     _voicesHeard = true;
     try { window.speechSynthesis.addEventListener('voiceschanged', _paintVoices); } catch (e) {}
   }
-  authedFetch('/dictionary/voices?all=1').then(function(r) { return r.ok ? r.json() : null; }).catch(function() { return null; }).then(function(d) {
+  authedFetch(_voicesUrl('/dictionary/voices?all=1')).then(function(r) { return r.ok ? r.json() : null; }).catch(function() { return null; }).then(function(d) {
     _voicesHere = d;
     _paintVoices();
   });
@@ -1833,8 +1913,23 @@ function _voicesTellDictionary() {
   var f = document.getElementById('reader-frame');
   try { if (f && f.contentWindow) f.contentWindow.postMessage({ zimi: 'voices-changed' }, location.origin); } catch (e) {}
 }
+// A pick, a download or a setting changed in another window: this one's pane
+// (when it is open), Read aloud's list and the Dictionary read them again.
+function _voicesChanged() {
+  _ttsVoicesAt = 0;
+  _renderVoicePrefs();
+  _voicesTellDictionary();
+}
+// A window with no account keeps its picks in this browser: another tab's pick is heard through the storage.
+window.addEventListener('storage', function(e) { if (e.key === SK.VOICE_PICKS) _voicesChanged(); });
 // Every answer is painted from the server's truth; a refusal says so in the
 // words the caller names.
+function _voicesMarkStarted(tag, voice) {
+  if (!_voicesHere || _voicesDl().tag) return;
+  _voicesHere.downloading = { tag: tag, voice: voice || '', done: 0, total: 0 };
+  _voicesWas = tag;
+  _paintVoices();
+}
 function _voicesSend(path, body, failText) {
   return manageFetch(path, {
     method: 'POST',
@@ -1842,8 +1937,8 @@ function _voicesSend(path, body, failText) {
     body: JSON.stringify(body)
   }).then(function(r) { return r.json(); }).then(function(d) {
     if (d && d.error) _showToast(d.detail || failText);
-    if (d && d.voices) { d.can_change = !!(_voicesHere && _voicesHere.can_change); _voicesHere = d; _paintVoices(); }
-    else _renderVoicePrefs();
+    // The answer is the server's, not this person's: their picks are read again with it.
+    _renderVoicePrefs();
     _voicesTellDictionary();
   }).catch(function() { _showToast(failText); _renderVoicePrefs(); });
 }
@@ -1861,9 +1956,10 @@ function _voicesArm(btn) {
   }, _VOICE_CONFIRM_MS);
 }
 function _voicesPost(path, tag, btn) {
-  if (btn && btn.hasAttribute('data-clear-cancel')) _clearQueue = [];
   if (btn && btn.getAttribute('data-confirm') && !btn.classList.contains('confirming')) { _voicesArm(btn); return; }
   if (btn) { btn.disabled = true; btn.classList.remove('confirming'); }
+  // A download shows as begun at the tap; the server's answer then takes over.
+  if (/download$/.test(path)) _voicesMarkStarted(tag);
   // Several tags, space-separated (Speaking off removes every voice here): one after another.
   var fail = t(/remove$/.test(path) ? 'voices_remove_failed' : 'voices_failed');
   return String(tag).split(' ').reduce(function(done, one) {
@@ -1933,6 +2029,13 @@ function _voiceHearState(btn, state) {
   if (!btn) return;
   btn.classList.toggle('working', state === 'working');
   btn.classList.toggle('playing', state === 'playing');
+  var spin = btn.querySelector('.vp-spin');
+  if (state === 'working' && !spin) {
+    spin = document.createElement('span');
+    spin.className = 'vp-spin';
+    spin.setAttribute('aria-hidden', 'true');
+    btn.appendChild(spin);
+  } else if (state !== 'working' && spin) spin.remove();
   if (state) btn.setAttribute('aria-busy', state === 'working' ? 'true' : 'false');
   else btn.removeAttribute('aria-busy');
 }
@@ -1941,19 +2044,14 @@ function _stopVoiceSample() {
   _voiceSample = null;
   if (!s) return;
   if (s.audio) { try { s.audio.onplaying = s.audio.onended = s.audio.onerror = null; s.audio.pause(); } catch (e) {} }
-  if (s.device) { try { window.speechSynthesis.cancel(); } catch (e) {} }
   _voiceHearState(s.btn, '');
 }
-// An engine's row: Zimi's language when it says it, else the first it says.
-function _hearVoice(engine, btn) {
-  var x = _voiceEnginesHere().filter(function(r) { return r.engine === engine; })[0];
-  var langs = x ? x.langs : [], ui = _uiLangPrimary();
-  _playSample(btn, engine, !langs.length || langs.indexOf(ui) >= 0 ? ui : langs[0]);
-}
-function _playSample(btn, engine, lang) {
+// Plays ``src`` for a hear button: it works from the tap until the audio
+// starts, plays until it ends, and a second tap stops it.
+function _hearAudio(btn, src) {
   var again = _voiceSample && _voiceSample.btn === btn;
   _stopVoiceSample();
-  if (again || !engine) return;
+  if (again) return;
   var mine = _voiceSample = { btn: btn };
   _voiceHearState(btn, 'working');
   var done = function(failed) {
@@ -1962,28 +2060,22 @@ function _playSample(btn, engine, lang) {
     _voiceHearState(btn, '');
     if (failed) _showToast(t('voices_hear_failed'));
   };
+  var a = mine.audio = new Audio(src());
+  a.onplaying = function() { if (_voiceSample === mine) _voiceHearState(btn, 'playing'); };
+  a.onended = function() { done(false); };
+  a.onerror = function() { done(true); };
+  var pr = a.play();
+  if (pr && pr.catch) pr.catch(function(x) { if (!(x && x.name === 'AbortError')) done(true); });
+}
+// A voice's own clip, shipped with Zimi.
+function _playVoiceClip(btn, url) { _hearAudio(btn, function() { return url; }); }
+// A voice with no clip: the sample sentence, said by its engine in the language (``as``: one speaker of it, {voice, tag}).
+function _playSample(btn, engine, lang, as) {
   _voiceSampleIn(lang).then(function(s) {
-    if (_voiceSample !== mine) return;
-    if (engine === _DEVICE_VOICE) {
-      try {
-        var u = new SpeechSynthesisUtterance(s.text);
-        u.lang = s.lang;
-        u.onstart = function() { if (_voiceSample === mine) _voiceHearState(btn, 'playing'); };
-        u.onend = function() { done(false); };
-        u.onerror = function() { done(true); };
-        mine.device = true;
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(u);
-      } catch (x) { done(true); }
-      return;
-    }
-    var a = mine.audio = new Audio('/dictionary/speak?sample=1&text=' + encodeURIComponent(s.text) +
-      '&lang=' + encodeURIComponent(s.lang) + '&engine=' + encodeURIComponent(engine));
-    a.onplaying = function() { if (_voiceSample === mine) _voiceHearState(btn, 'playing'); };
-    a.onended = function() { done(false); };
-    a.onerror = function() { done(true); };
-    var pr = a.play();
-    if (pr && pr.catch) pr.catch(function(x) { if (!(x && x.name === 'AbortError')) done(true); });
+    _hearAudio(btn, function() {
+      return _voicesUrl('/dictionary/speak?sample=1&text=' + encodeURIComponent(s.text) + '&lang=' + encodeURIComponent(as ? as.tag : s.lang) +
+        '&engine=' + encodeURIComponent(engine) + (as ? '&voice=' + encodeURIComponent(as.voice) : ''));
+    });
   });
 }
 
@@ -2266,13 +2358,14 @@ function _loadingHtml(key) { return '<div class="loading"><span class="spinner-i
 // it themes correctly on both palettes. Resolves true only on the primary
 // button; overlay tap, Cancel, and Escape all resolve false.
 // A third button (altLabel) answers 'alt'; Cancel and Escape answer false.
-function _appConfirm(message, okLabel, altLabel) {
+// focusCancel puts the focus on Cancel, for an action too big to confirm with a stray Enter.
+function _appConfirm(message, okLabel, altLabel, focusCancel, detailHtml) {
   return new Promise(function(resolve) {
     var overlay = document.createElement('div');
     overlay.className = 'pw-overlay open pw-confirm';
     overlay.innerHTML =
       '<div class="pw-box" role="alertdialog" aria-modal="true">' +
-        '<h3>' + esc(message) + '</h3>' +
+        '<h3>' + esc(message) + '</h3>' + (detailHtml || '') +
         '<div class="pw-actions">' +
           '<button type="button" id="ac-cancel">' + tH('cancel') + '</button>' +
           (altLabel ? '<button type="button" id="ac-alt">' + esc(altLabel) + '</button>' : '') +
@@ -2295,7 +2388,7 @@ function _appConfirm(message, okLabel, altLabel) {
     if (alt) alt.onclick = function() { done('alt'); };
     var ok = overlay.querySelector('#ac-ok');
     ok.onclick = function() { done(true); };
-    ok.focus();
+    (focusCancel ? overlay.querySelector('#ac-cancel') : ok).focus();
   });
 }
 
@@ -2310,7 +2403,7 @@ var I18N_ALMANAC_DIR = 'almanac/';
 async function _i18nFetch(lang, dir) {
   dir = dir || '';
   try {
-    var res = await fetch('/static/i18n/' + dir + lang + '.json?v=' + _i18nVer);
+    var res = await fetch('/static/i18n/' + dir + lang + '.json?v=' + (dir ? _almI18nVer : _i18nVer));
     if (res.ok) {
       var words = await res.json();
       if (words && typeof words === 'object' && Object.keys(words).length) {
@@ -2584,6 +2677,7 @@ function _updateSearchPlaceholder() {
 var BYTES_PER_KB = 1000;
 var BYTES_PER_MB = 1000 * 1000;
 var BYTES_PER_GB = 1000 * 1000 * 1000;
+var BYTES_PER_TB = 1000 * BYTES_PER_GB;
 // Where GB stops carrying a decimal: below ten a tenth says something about a
 // ZIM, above it "115 GB" reads better than "115.5 GB" down a list.
 var GB_WHOLE_FROM = 10;
@@ -2593,7 +2687,7 @@ var MB_WHOLE_FROM = 100;
 // Biggest unit first. English keeps the units Finder and the server print
 // (KB, not CLDR's kB); every other language takes its own (1,5 Go, 1,5 ГБ).
 var _SIZE_UNITS = [
-  { per: BYTES_PER_GB, unit: 'gigabyte', en: 'GB' }, { per: BYTES_PER_MB, unit: 'megabyte', en: 'MB' },
+  { per: BYTES_PER_TB, unit: 'terabyte', en: 'TB' }, { per: BYTES_PER_GB, unit: 'gigabyte', en: 'GB' }, { per: BYTES_PER_MB, unit: 'megabyte', en: 'MB' },
   { per: BYTES_PER_KB, unit: 'kilobyte', en: 'KB' }, { per: 1, unit: 'byte', en: 'B' }];
 var _SIZE_NUMBER_PART = /^(integer|decimal|fraction|minusSign)$/;
 
@@ -2815,6 +2909,20 @@ function _fetchWhoami() {
     headers: _manageToken ? _authHeaders() : {},
   }).then(function(r) { return r.json(); });
 }
+// A device with nothing stored held the page unseen (index.html, html.theme-pending) until the account's theme was
+// known: who is asking is known, and a signed-in person's settings come down before anything is drawn (bounded, so a
+// slow server never holds the page). Then the page appears in the right theme and the device remembers it.
+function _themeSettled() {
+  try { localStorage.setItem(SK.THEME_KNOWN, '1'); } catch (e) {}
+  document.documentElement.classList.remove('theme-pending');
+}
+async function _themeSettle() {
+  if (!document.documentElement.classList.contains('theme-pending')) return;
+  if (_accountId) {
+    try { await Promise.race([_prefStore().pull(), new Promise(function (r) { setTimeout(r, window.__THEME_HOLD_MS); })]); } catch (e) {}
+  }
+  _themeSettled();
+}
 // Boot-time auth probe + gate. Runs BEFORE the library renders so a private
 // instance paints the login form as its FIRST frame (no empty-chrome flash),
 // and a token-authed admin is recognised without a spurious re-gate on reload.
@@ -2834,6 +2942,7 @@ async function _bootAuthGate() {
     // Unreachable server: we cannot know whether this instance is private, so
     // we do NOT gate. Fall through to the normal boot, where /list will fail
     // the same way and the offline state (not a fake empty library) paints.
+    document.documentElement.classList.remove('theme-pending');
     return false;
   }
   // The apps the server offers now: the shell's stamp can be older than the
@@ -2849,6 +2958,7 @@ async function _bootAuthGate() {
   // (the account's arrives in the background once the page is up: _savedStart).
   _accountSet(j && j.account, true);
   _gamesWhoami(j, true);
+  await _themeSettle();
   if (j && j.role === 'user') {
     _userSession = { name: j.name, restricted: !!j.restricted, canCreate: !!j.can_create };
     if (manageBtnEl) manageBtnEl.style.display = 'none';
@@ -3386,6 +3496,7 @@ function updateTopbar() {
   // A map is read with the eyes and the hands: no type size, no read-aloud,
   // no Reader View. _syncReaderViewBtn and the ⋯ menu know the same rule.
   var _readingText = _readingArticle && !_isMapPage() && !_isAppPage() && !_isPdfPage() && !_isGamePage();
+  var _readingAloud = _readingArticle && _ttsPageReadable();
   var fontBtn = document.getElementById('font-btn');
   if (fontBtn) fontBtn.style.display = (_readingText && !_foldReaderExtras) ? 'flex' : 'none';
   // Places and maps: the places kept, and the same place on another map.
@@ -3405,7 +3516,7 @@ function updateTopbar() {
     if (!showMapSrc) _closeMapSourceDropdown();
   }
   var ttsBtn = document.getElementById('tts-btn');
-  if (ttsBtn) ttsBtn.style.display = (_readingText && _ttsOffered() && !_foldReaderExtras) ? 'flex' : 'none';
+  if (ttsBtn) ttsBtn.style.display = (_readingAloud && _ttsOffered() && !_foldReaderExtras) ? 'flex' : 'none';
   // The dice on a map roll a place, and say so.
   var randomLabel = t(_isMapPage() ? 'random_place' : 'random_article');
   randomBtn.title = randomLabel;
@@ -3673,6 +3784,7 @@ function _renderConnBanner() {
   // offers a manual check. It leaves, quietly, when the server is back.
   const away = _connState !== CONN_OK || !_libraryKnown;
   document.documentElement.classList.toggle('conn-away', _connState !== CONN_OK);
+  document.documentElement.classList.toggle('conn-down', _connState === CONN_OFFLINE);
   document.documentElement.style.setProperty('--conn-h', '0px');
   if (_isAppPage()) updateTopbar();   // an app's back arrow depends on the connection
   const el = document.getElementById('conn-pill');
@@ -3696,6 +3808,14 @@ function _connPillTap(e) {
 
 // The banner's height was content-dependent; the pill takes no room.
 function _syncConnBannerHeight() { document.documentElement.style.setProperty('--conn-h', '0px'); }
+
+// The one gate for what only the server can do (Manage, downloads): while it
+// is unreachable the action says so and does not start.
+function _serverUnreachable() {
+  if (_connState !== CONN_OFFLINE) return false;
+  _showToast(t('conn_offline_msg'));
+  return true;
+}
 
 function _connRetryClick(btn) {
   if (btn) { btn.disabled = true; btn.textContent = t('conn_retrying'); }
@@ -3912,6 +4032,9 @@ async function init() {
     _renderConnBanner();
   }
   _rebuildZimsMap();
+  // An Almanac that opened before the list landed asked for its links with no encyclopedia known, so it has none:
+  // ask again now (the page redraws when the answer lands).
+  if (bootAlmanac && window.AlmanacLinks) AlmanacLinks.reset();
   _keepProbeStorage();
   _keepRefreshNames().then(function() { if (_keepNames.size) _keepPrimeOffline(); });
   // A new deploy's worker takes over with an empty cache (the Almanac it
@@ -3933,7 +4056,12 @@ async function init() {
     Promise.resolve(_almanacModulesLoading).catch(function() {}).then(function() {
       setTimeout(function() { if (mode === 'home') renderHome(); }, 0);   // drawn, not entered: the person may be in the 3D view by now
     });
-  } else if (mode === 'home' && !_almanacOpen && !_almanacModulesLoading) route(false);
+  } else if (mode === 'home' && !_almanacOpen && !_almanacModulesLoading) {
+    // Words typed while the list was still on its way: drawing the address's page empties the box, and the person's Enter would search nothing.
+    var typedMeanwhile = q.value;
+    route(false);
+    if (typedMeanwhile && mode === 'home' && !q.value) { q.value = typedMeanwhile; renderHome(typedMeanwhile.trim()); }
+  }
   _desktopCheckOnboarding();
   // Register service worker
   if ('serviceWorker' in navigator) {
@@ -4194,8 +4322,7 @@ function route(push) {
       const qParam = params.get('q');
       if (qParam) {
         enterSource(name, false);
-        q.value = qParam;
-        doSearch(qParam, false);
+        _bootSearch(qParam, name);
         return;
       }
       // If URL has an article path, open the article directly.
@@ -4238,8 +4365,7 @@ function route(push) {
   const qParam = params.get('q');
   if (qParam) {
     enterHome(false);
-    q.value = qParam;
-    doSearch(qParam, false);
+    _bootSearch(qParam, null);
     return;
   }
   if (zimsCache && zimsCache.length === 1) {
@@ -4248,6 +4374,16 @@ function route(push) {
     return;
   }
   enterHome(push);
+}
+
+// Boot onto a results page (/?q= or /w/<zim>?q=). The boot entry becomes the
+// search's own, so Back from an article opened from it lands on these
+// results; left as the home entry enterHome wrote, Back went to Home with
+// the address still saying ?q=.
+function _bootSearch(query, scope) {
+  history.replaceState({ mode: 'search', query: query, source: scope || null }, '', location.href);
+  q.value = query;
+  doSearch(query, false);
 }
 
 // Boot straight into a shared article deep link (/?a=<zim>/<path>). The history
@@ -4879,6 +5015,32 @@ function _orderSections(sections) {
   return out;
 }
 
+// Home's one order. The library's sections (collections, categories, Other) are saved for the library; the
+// viewer's own rows (Favorites, Saved, Downloaded) stand among them, each in front of the
+// section it was left before: HOME_ROW_TOP is the head of the list, HOME_ROW_END the tail.
+var HOME_ROW_TOP = '^', HOME_ROW_END = '$';
+var HOME_ROW_KEY = 'rail:';
+var _HOME_ROW_DEFAULT_ANCHOR = { favorites: HOME_ROW_TOP, saved: HOME_ROW_TOP, keep: HOME_ROW_END };
+function _homeRowAnchors() {
+  var a = _getStorageJSON(SK.HOME_ROW_ANCHORS, {});
+  return a && typeof a === 'object' && !Array.isArray(a) ? a : {};
+}
+function _setHomeRowAnchors(a) { _setStorageJSON(SK.HOME_ROW_ANCHORS, a); }
+// sectionKeys in the library's order, ids the viewer's rows that are on (in the order they were put); the keys of
+// both, interleaved: a row whose section is gone falls to the end.
+function _mergeHomeRows(sectionKeys, ids, anchors) {
+  var top = [], end = [], before = {};
+  ids.forEach(function(id) {
+    var at = (anchors && anchors[id]) || _HOME_ROW_DEFAULT_ANCHOR[id] || HOME_ROW_END, key = HOME_ROW_KEY + id;
+    if (at === HOME_ROW_TOP) top.push(key);
+    else if (at !== HOME_ROW_END && sectionKeys.indexOf(at) >= 0) (before[at] = before[at] || []).push(key);
+    else end.push(key);
+  });
+  var out = top;
+  sectionKeys.forEach(function(k) { out = out.concat(before[k] || [], [k]); });
+  return out.concat(end);
+}
+
 // The bucket a ZIM Zimi itself made files under when nobody filed it anywhere
 // else. The literal matches what the created/ subfolder derives ('Created' via
 // _folder_category server-side), so folder-filed and loose creations share ONE
@@ -4902,38 +5064,6 @@ function _zimCat(z) {
   if (z.category && z.category !== OTHER_CAT) return z.category;
   if (!z.category && _zimKinds && z.name && _zimKinds[z.name]) return CREATED_CAT;
   return OTHER_CAT;
-}
-
-// The unified {key,label} list of reorderable home sections — collections
-// (non-empty) + categories in use + user-declared empty sections + the Other
-// catch-all (when anything is uncategorized) — in effective order. Shared by the
-// manage reorder panel. `empty` marks a declared section with no ZIM yet (so it
-// can be removed); `other` marks the uncategorized catch-all row.
-function _currentReorderSections() {
-  var sections = [];
-  var colls = (collectionsCache && collectionsCache.collections) || {};
-  for (var cname in colls) {
-    if ((colls[cname].zims || []).some(function(n) { return _zimInfo(n); })) {
-      sections.push({ key: 'col:' + cname, label: colls[cname].label || cname });
-    }
-  }
-  var inUse = new Set(), canon = new Set(), cats = [], hasOther = false;
-  (zimsCache || []).forEach(function(z) {
-    var c = _zimCat(z);
-    if (c === OTHER_CAT) { hasOther = true; return; }
-    if (!inUse.has(c)) { inUse.add(c); canon.add(_catCanonKey(c)); cats.push(c); }
-  });
-  cats.sort().forEach(function(c) { sections.push({ key: 'cat:' + c, label: _catDisplayName(c) }); });
-  // Declared empty sections: shown so they can be ordered / removed / targeted
-  // before any ZIM lives in them. Skip any whose ZIMs have since arrived (now
-  // in `cats`) so a section never appears twice.
-  (_declaredSections || []).forEach(function(name) {
-    if (canon.has(_catCanonKey(name))) return;
-    canon.add(_catCanonKey(name));
-    sections.push({ key: 'cat:' + name, label: _catDisplayName(name), empty: true });
-  });
-  if (hasOther) sections.push({ key: OTHER_KEY, label: t('cat_other'), other: true });
-  return _orderSections(sections);
 }
 
 // Take a ZIM's .zim file with you (the card menu's Download and the Created table's).
@@ -4961,68 +5091,6 @@ function _ciGearClick(btn) {
   _openZimMenu(btn.dataset.zim, r.left, r.bottom + 2, true);
 }
 
-// Tag glyph marking a category reorder row, so collections (layers glyph) and
-// categories read as different kinds of section at a glance while sharing one list.
-var _CATEGORY_GLYPH = '<svg class="reorder-type-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>';
-
-// The Other catch-all row's glyph (a tray) — distinct from the category tag and
-// collection layers so the three kinds of section read apart at a glance.
-var _OTHER_GLYPH = '<svg class="reorder-type-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>';
-
-// One draggable reorder row (keyboard fallback via the ▲▼ buttons). `first`/
-// `last` pre-disable the buttons at the ends of the list; drag/keyboard moves
-// keep them in sync via _reorderRefreshDisabled. Collections, categories and the
-// Other catch-all share one list, told apart by a per-type icon. A declared-empty
-// category (`s.empty`) also carries a ✕ to remove it before any ZIM lives there.
-function _reorderRowHtml(s, first, last) {
-  var isCol = s.key.indexOf('col:') === 0;
-  var glyph = s.other ? _OTHER_GLYPH : (isCol ? _COLLECTION_GLYPH : _CATEGORY_GLYPH);
-  var cls = 'reorder-row' + (isCol ? ' reorder-row-col' : '') +
-    (s.other ? ' reorder-row-other' : '') + (s.empty ? ' reorder-row-empty' : '');
-  var removeBtn = s.empty
-    ? '<button class="reorder-remove" data-remove="' + escAttr(s.key.slice(4)) +
-        '" title="' + escAttr(t('remove_section')) + '" aria-label="' + escAttr(t('remove_section')) + '">×</button>'
-    : '';
-  return '<div class="' + cls + '" data-key="' + escAttr(s.key) + '" draggable="true">' +
-    '<span class="reorder-grip" aria-hidden="true">' +
-      '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="5" r="1.6"/><circle cx="15" cy="5" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="19" r="1.6"/><circle cx="15" cy="19" r="1.6"/></svg>' +
-    '</span>' +
-    '<span class="reorder-type">' + glyph + '</span>' +
-    '<span class="reorder-label">' + esc(s.label) + '</span>' +
-    removeBtn +
-    '<span class="reorder-btns">' +
-      '<button class="reorder-btn" data-dir="up"' + (first ? ' disabled' : '') + ' aria-label="' + escAttr(t('move_up')) + '">▲</button>' +
-      '<button class="reorder-btn" data-dir="down"' + (last ? ' disabled' : '') + ' aria-label="' + escAttr(t('move_down')) + '">▼</button>' +
-    '</span>' +
-  '</div>';
-}
-
-function _reorderListHtml(items, group) {
-  var rows = items.map(function(s, i) {
-    return _reorderRowHtml(s, i === 0, i === items.length - 1);
-  }).join('');
-  return '<div class="reorder-list" data-group="' + group + '">' + rows + '</div>';
-}
-
-// Collections and categories reorder together in one flat, draggable list, in
-// the saved order — a per-type icon (layers vs tag) tells them apart, and a row
-// can move freely anywhere in the list. The persisted order is every row
-// top-to-bottom, so what you drag is exactly what home renders.
-function _reorderSectionsHtml() {
-  var sections = _currentReorderSections();
-  var list = sections.length
-    ? _reorderListHtml(sections, 'all')
-    : '<div class="ms-hint">' + tH('reorder_empty') + '</div>';
-  // "Add section" creates an empty category up front, so a user can build the
-  // shelf before moving ZIMs onto it. Lives inside #ms-reorder so its click is
-  // caught by the same delegated handler as the row controls.
-  return list +
-    '<button type="button" class="pill reorder-add" data-add="1">' +
-      '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
-      esc(t('add_section')) +
-    '</button>';
-}
-
 // Order category names by the saved section order (cat: keys), unlisted A-Z.
 // Shared by the installed-tab filter pills so they mirror the home page.
 function _orderCatsBySaved(cats) {
@@ -5043,265 +5111,6 @@ function _orderCatsBySaved(cats) {
     return pa - pb;
   });
 }
-
-// Single writer for the home section order. The reorder panel (drag + up/down)
-// funnels through here so the optimistic local update, the POST, the failure
-// toast, and — the fix for stale-home — the post-save resync all live in one
-// place. The server validates/normalizes the order
-// (drops unknown keys via _SECTION_KEY_RE), so we adopt its echoed order as
-// authoritative and, when home is the visible view, re-render it immediately so
-// the list matches the pills without waiting for the next navigation.
-function _persistSectionOrder(order) {
-  _sectionOrder = order;
-  return _saveLibraryLayout({ section_order: order }).then(function(res) {
-    if (!res.ok) { _showToast(res.status === 403 ? t('layout_locked') : t('error')); return; }
-    return res.json().then(function(body) {
-      if (body && Array.isArray(body.section_order)) _sectionOrder = body.section_order;
-      if (mode === 'home' && !readerOpen && !currentSource) renderHome();
-    }).catch(function() {});
-  }).catch(function() { _showToast(t('error')); });
-}
-
-// Refresh ▲▼ disabled state at the ends of every group in the reorder panel.
-function _reorderRefreshDisabled() {
-  var cont = document.getElementById('ms-reorder');
-  if (!cont) return;
-  cont.querySelectorAll('.reorder-list').forEach(function(list) {
-    var rows = list.querySelectorAll('.reorder-row');
-    rows.forEach(function(r, i) {
-      var up = r.querySelector('[data-dir="up"]'), dn = r.querySelector('[data-dir="down"]');
-      if (up) up.disabled = (i === 0);
-      if (dn) dn.disabled = (i === rows.length - 1);
-    });
-  });
-}
-
-// Per-move POST (not debounced): reorders are discrete, infrequent, and each
-// leaves a complete valid order — immediate durability beats coalescing here.
-// The order is every row in the single list, top-to-bottom.
-function _persistReorder() {
-  var cont = document.getElementById('ms-reorder');
-  if (!cont) return;
-  var order = Array.prototype.map.call(cont.querySelectorAll('.reorder-row'), function(r) { return r.dataset.key; });
-  _persistSectionOrder(order);
-}
-
-// Re-render the reorder panel in place (after add/remove) so the new row set and
-// the ▲▼ end-state stay correct without a full manage repaint.
-function _rerenderReorderPanel() {
-  var cont = document.getElementById('ms-reorder');
-  if (cont) cont.innerHTML = _reorderSectionsHtml();
-}
-
-// Swap the "+ Add category" pill for an inline input row (no prompt() dialog):
-// autofocus, Enter commits, Esc/blank cancels. Lives inside #ms-reorder so the
-// delegated drag/click handlers still see it, but the input's own key/blur
-// listeners own the commit/cancel flow.
-function _showAddSectionInput() {
-  var cont = document.getElementById('ms-reorder');
-  if (!cont) return;
-  var addBtn = cont.querySelector('.reorder-add');
-  if (!addBtn) return;
-  var row = document.createElement('div');
-  row.className = 'reorder-add-row';
-  var input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'reorder-add-input';
-  input.maxLength = 60;
-  input.placeholder = t('add_section_prompt');
-  input.setAttribute('aria-label', t('add_section_prompt'));
-  var ok = document.createElement('button');
-  ok.type = 'button'; ok.className = 'reorder-add-ok';
-  ok.setAttribute('aria-label', t('add_section'));
-  ok.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
-  var cancel = document.createElement('button');
-  cancel.type = 'button'; cancel.className = 'reorder-add-cancel';
-  cancel.setAttribute('aria-label', t('cancel'));
-  cancel.textContent = '×';
-  row.appendChild(input); row.appendChild(ok); row.appendChild(cancel);
-  addBtn.replaceWith(row);
-  input.focus();
-  var closed = false;
-  function restore() { if (!closed) { closed = true; _rerenderReorderPanel(); } }
-  function commit() {
-    if (closed) return;
-    var name = input.value.trim();
-    if (!name) { restore(); return; }
-    var canon = _catCanonKey(name);
-    var dup = _currentReorderSections().some(function(s) {
-      return s.key.indexOf('cat:') === 0 && _catCanonKey(s.key.slice(4)) === canon;
-    });
-    if (dup) { _showToast(t('section_exists')); input.focus(); input.select(); return; }
-    closed = true;
-    _commitAddSection(name);
-  }
-  input.addEventListener('keydown', function(e) {
-    // stopPropagation so Enter/Esc commit or cancel the add only — they must not
-    // bubble to the global keydown handler and close the whole manage overlay.
-    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); restore(); }
-  });
-  ok.addEventListener('click', commit);
-  cancel.addEventListener('click', restore);
-  input.addEventListener('blur', function() {
-    // A blur onto the ✓/× buttons is handled by their click; otherwise a blank
-    // blur just tidies the row away. Defer so the button click lands first.
-    setTimeout(function() {
-      if (closed) return;
-      var a = document.activeElement;
-      if (a === ok || a === cancel) return;
-      if (!input.value.trim()) restore();
-    }, 120);
-  });
-}
-
-// Persist a new empty section (a declared category): append to `sections`, then
-// re-render the panel. Validation (blank/duplicate) happens in the inline input
-// flow above before we get here.
-function _commitAddSection(name) {
-  _declaredSections = (_declaredSections || []).concat([name]);
-  _rerenderReorderPanel();
-  _saveLibraryLayout({ sections: _declaredSections }).then(function(res) {
-    if (!res.ok) {
-      _declaredSections = _declaredSections.filter(function(n) { return n !== name; });
-      _rerenderReorderPanel();
-      _showToast(res.status === 403 ? t('layout_locked') : t('error'));
-    } else { _showToast(t('saved')); }
-  }).catch(function() {
-    _declaredSections = _declaredSections.filter(function(n) { return n !== name; });
-    _rerenderReorderPanel(); _showToast(t('error'));
-  });
-}
-
-// Remove an empty declared section (only offered on rows with no ZIM yet). Drops
-// it from both `sections` and any lingering section_order slot, then persists.
-function _removeSection(name) {
-  var prev = (_declaredSections || []).slice();
-  _declaredSections = prev.filter(function(n) { return _catCanonKey(n) !== _catCanonKey(name); });
-  _sectionOrder = (_sectionOrder || []).filter(function(k) {
-    return !(k.indexOf('cat:') === 0 && _catCanonKey(k.slice(4)) === _catCanonKey(name));
-  });
-  _rerenderReorderPanel();
-  _saveLibraryLayout({ sections: _declaredSections, section_order: _sectionOrder }).then(function(res) {
-    if (!res.ok) {
-      _declaredSections = prev; _rerenderReorderPanel();
-      _showToast(res.status === 403 ? t('layout_locked') : t('error'));
-    }
-  }).catch(function() { _declaredSections = prev; _rerenderReorderPanel(); _showToast(t('error')); });
-}
-
-// Delegated clicks inside #ms-reorder: Add section, remove an empty section, and
-// the ▲▼ keyboard fallback for drag (move a row up/down within the list).
-function _reorderClick(e) {
-  if (e.target.closest('[data-add]')) { _showAddSectionInput(); return; }
-  var rm = e.target.closest('[data-remove]');
-  if (rm) { _removeSection(rm.dataset.remove); return; }
-  var btn = e.target.closest('.reorder-btn');
-  if (!btn || btn.disabled) return;
-  var row = btn.closest('.reorder-row');
-  var list = row.parentNode;
-  if (btn.dataset.dir === 'up' && row.previousElementSibling) {
-    list.insertBefore(row, row.previousElementSibling);
-  } else if (btn.dataset.dir === 'down' && row.nextElementSibling) {
-    list.insertBefore(row.nextElementSibling, row);
-  } else { return; }
-  _reorderRefreshDisabled();
-  _persistReorder();
-}
-
-// HTML5 drag reordering of the section rows, delegated from the #ms-reorder
-// container (drag events bubble). Collections and categories share one list, so
-// a row can move anywhere in it. Live insert on dragover makes the move feel
-// direct; dragend persists.
-var _reDrag = null;
-function _reorderDragStart(e) {
-  var row = e.target.closest('.reorder-row');
-  if (!row) return;
-  _reDrag = row; row.classList.add('dragging');
-  e.dataTransfer.effectAllowed = 'move';
-  try { e.dataTransfer.setData('text/plain', row.dataset.key); } catch (_) {}
-}
-function _reorderDragOver(e) {
-  var row = e.target.closest('.reorder-row');
-  if (!_reDrag || !row || row === _reDrag) return;
-  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
-  var rect = row.getBoundingClientRect();
-  var after = (e.clientY - rect.top) > rect.height / 2;
-  row.parentNode.insertBefore(_reDrag, after ? row.nextSibling : row);
-}
-function _reorderDrop(e) { if (_reDrag) e.preventDefault(); }
-function _reorderDragEnd() {
-  if (!_reDrag) return;
-  _reDrag.classList.remove('dragging');
-  _reDrag = null;
-  _reorderRefreshDisabled();
-  _persistReorder();
-}
-
-// ── Touch reordering (mobile) ──
-// HTML5 drag doesn't fire on touch, so the reorder rows also support a
-// long-press-drag started on the row's grip (touch-action:none in CSS lets us
-// own the gesture there instead of the list scrolling). A short hold arms the
-// drag (haptic confirm); after that, touchmove reorders the DOM live and locks
-// page scroll (preventDefault), and touchend persists. The ▲▼ keyboard fallback
-// is untouched. Delegated on document so it survives every panel re-render.
-var _reTouch = null;  // {row, startY, dragging, timer, onGrip}
-var _RE_TOUCH_HOLD_MS = 160;
-function _reorderTouchStart(e) {
-  if (e.touches.length !== 1) return;
-  var grip = e.target.closest && e.target.closest('.reorder-grip');
-  if (!grip) return;
-  var row = grip.closest('.reorder-row');
-  if (!row || !row.parentNode || !document.getElementById('ms-reorder')) return;
-  var t = e.touches[0];
-  _reTouch = { row: row, startY: t.clientY, dragging: false, timer: null };
-  _reTouch.timer = setTimeout(function() {
-    if (!_reTouch) return;
-    _reTouch.timer = null;
-    _reTouch.dragging = true;
-    row.classList.add('dragging');
-    if (navigator.vibrate) { try { navigator.vibrate(8); } catch (_) {} }
-  }, _RE_TOUCH_HOLD_MS);
-}
-function _reorderTouchMove(e) {
-  if (!_reTouch) return;
-  var t = e.touches[0];
-  if (!t) return;
-  if (!_reTouch.dragging) {
-    // Moving from the grip before the hold arms is still drag intent — start now.
-    if (Math.abs(t.clientY - _reTouch.startY) > 6) {
-      if (_reTouch.timer) { clearTimeout(_reTouch.timer); _reTouch.timer = null; }
-      _reTouch.dragging = true;
-      _reTouch.row.classList.add('dragging');
-    } else return;
-  }
-  e.preventDefault();  // scroll lock while dragging
-  var row = _reTouch.row;
-  var list = row.parentNode;
-  var rows = list.querySelectorAll('.reorder-row');
-  for (var i = 0; i < rows.length; i++) {
-    var other = rows[i];
-    if (other === row) continue;
-    var rect = other.getBoundingClientRect();
-    if (t.clientY >= rect.top && t.clientY <= rect.bottom) {
-      var after = (t.clientY - rect.top) > rect.height / 2;
-      list.insertBefore(row, after ? other.nextSibling : other);
-      break;
-    }
-  }
-}
-function _reorderTouchEnd() {
-  if (!_reTouch) return;
-  if (_reTouch.timer) clearTimeout(_reTouch.timer);
-  var wasDragging = _reTouch.dragging;
-  _reTouch.row.classList.remove('dragging');
-  _reTouch = null;
-  if (wasDragging) { _reorderRefreshDisabled(); _persistReorder(); }
-}
-document.addEventListener('touchstart', _reorderTouchStart, { passive: true });
-document.addEventListener('touchmove', _reorderTouchMove, { passive: false });
-document.addEventListener('touchend', _reorderTouchEnd);
-document.addEventListener('touchcancel', _reorderTouchEnd);
 
 // ── Render: Home ──
 // A section's name that opens its page (the Apps page, a language, a
@@ -5463,6 +5272,10 @@ function renderHome(filter) {
   }
 
   let h = '';
+  // The side rail: the unscoped home only, when it is on and the window is wide enough to hold it.
+  var _rail = !homeScope && !filter && _homeRailShown() ? _homeRailHtml() : '';
+  output.classList.toggle('has-rail', !!_rail);
+  h += _rail;
   if (!homeScope && !filter) h += _libFoldersNoteHtml();
   // Help now sits first in the Apps row; where that row is not drawn (a filter is narrowing home) it stands alone.
   if (!homeScope && !filter && homeLangFilter.size) h += _helpNowHtml();
@@ -5539,24 +5352,17 @@ function renderHome(filter) {
     h += _appsRowHtml(true);
   }
 
-  // Favorites section at top (only on unscoped home)
-  if (!homeScope) {
+  // Favorites is one of the viewer's own rows, drawn among the sections below (the star order is the order they were
+  // starred in; the library's own order is what the person chose, so it wins here too). Only what the filters let
+  // through: "Recently added" or a language left every favourite on screen.
+  var _favoritesRowHtml = function() {
     const favNames = (collectionsCache && collectionsCache.favorites) || [];
-    if (!filter && favNames.length > 0) {
-      // The star order is the order they were starred in; the library's own
-      // order is what the person chose, so it wins here too.
-      // Only what the filters let through: "Recently added" or a language
-      // left every favourite on screen (23 cards against the 15 it matched).
-      const favZims = _sortLibrary(favNames.map(n => _zimInfo(n)).filter(z => z && _homeShown.has(z.name)));
-      if (favZims.length > 0) {
-        const favZimNames = favZims.map(z => z.name);
-        h += '<div class="cat-heading clickable"' + _CAT_HEAD_OPENS + ' onclick="enterScope(\'favorites\',\'\u2605 ' + escJs(t('favorites')) + '\',' + escJs(JSON.stringify(favZimNames)) + ',true)">\u2605 ' + tH('favorites') + '</div>';
-        h += renderCardGrid(favZims, true, true);
-      }
-    }
-    // Collections now render inside the unified, reorderable section list below
-    // (#37) \u2014 no longer pinned above categories.
-  }
+    const favZims = _sortLibrary(favNames.map(n => _zimInfo(n)).filter(z => z && _homeShown.has(z.name)));
+    if (!favZims.length) return '';
+    const favZimNames = favZims.map(z => z.name);
+    return '<div class="cat-heading clickable"' + _CAT_HEAD_OPENS + ' onclick="enterScope(\'favorites\',\'\u2605 ' + escJs(t('favorites')) + '\',' + escJs(JSON.stringify(favZimNames)) + ',true)">\u2605 ' + tH('favorites') + '</div>' +
+      renderCardGrid(favZims, true, true);
+  };
 
   // Language auto-collection: when UI is non-English, show matching-language ZIMs as their own section
   var _langSectionNames = new Set();
@@ -5624,12 +5430,22 @@ function renderHome(filter) {
         renderCardGrid(_otherItems, true) });
     }
     var _ordered = _orderSections(_sections);
-    // On this phone: the ZIMs kept offline, its heading the way into the view with the storage bar and Manage. Online it
-    // opens the categories: directly below the collections, before the big library flow.
-    if (!filter && _keepNames.size && _connState === CONN_OK) {
-      const keptZims = sorted.filter(z => _keepNames.has(z.name)).concat(_keepSyntheticZims());
-      var _keptAt = _ordered.findIndex(function(sec) { return sec.key.indexOf('col:') !== 0; });
-      if (keptZims.length) _ordered.splice(_keptAt < 0 ? _ordered.length : _keptAt, 0, { key: 'keep', html: _keepSectionHtml(keptZims) });
+    // The viewer's own rows stand among the sections where they were put (Settings > Home). On this phone, Downloaded:
+    // the ZIMs kept offline, its heading the way into the view with the storage bar and Manage.
+    if (!filter) {
+      var _rowHtml = {
+        favorites: _favoritesRowHtml,
+        keep: function() {
+          if (!_keepNames.size || _connState !== CONN_OK) return '';
+          const keptZims = sorted.filter(z => _keepNames.has(z.name)).concat(_keepSyntheticZims());
+          return keptZims.length ? _keepSectionHtml(keptZims) : '';
+        }
+      };
+      var _byKey = new Map(_ordered.map(function(sec) { return [sec.key, sec]; }));
+      _homeInlinePicks().forEach(function(id) {
+        _byKey.set(HOME_ROW_KEY + id, { key: HOME_ROW_KEY + id, html: _rowHtml[id]() });
+      });
+      _ordered = _mergeHomeRows(_ordered.map(function(sec) { return sec.key; }), _homeInlinePicks(), _homeRowAnchors()).map(function(k) { return _byKey.get(k); });
     }
     h += _ordered.map(function(sec) { return sec.html; }).join('');
   }
@@ -5647,9 +5463,10 @@ function renderHome(filter) {
   // card). Only a row drawn for this library and language: one drawn while the list was still loading holds only Today.
   var _keptDiscover = null, _prevDiscoverScroll = 0;
   if (_showDiscover) {
-    var _prevRow = document.getElementById('discover-row');
+    var _prevRow = document.getElementById('discover-row') || _discoverLeftRow();
     if (_prevRow && _prevRow.innerHTML && _prevRow.dataset.lang === _currentLang
-        && _prevRow.dataset.lib === _discoverLibKey()) {
+        && _prevRow.dataset.lib === _discoverLibKey()
+        && !_prevRow.querySelector('.dc-loading')) {
       _keptDiscover = _prevRow;
       // scrollLeft is not kept by a detached node in every browser: note it and give it back.
       var _prevScrollEl = _prevRow.querySelector('.discover-scroll');
@@ -6800,9 +6617,18 @@ function _keepAheadAllowed(conn, host, standalone) {
   if (conn && conn.type && conn.type !== 'unknown') return conn.type !== 'cellular';
   return !!standalone;
 }
+var _KEEP_AHEAD_RETRY_MS = 15000;   // how often a deferred ask looks again whether the Almanac is still in the way
+// The Almanac (open, opening, or its files on their way) is the one thing the keeping must not share the connection and the
+// server with: its 3D view fetches its maps and data while the keeper pulls ~1,400 files (~50 MB) from the same server.
+function _keepAheadBusy() {
+  return !!(_almanacOpen || _almanacOpenPending || (_almanacModulesLoading && !_almanacLoaded)
+    || document.documentElement.classList.contains('almanac-boot'));
+}
 function _keepOwnAheadWhenIdle() {
   var ask = function() {
-    if (_keepAheadAllowed(navigator.connection, location.hostname, _isStandalonePWA())) _swSay({ type: 'keep-own-ahead' });
+    if (!_keepAheadAllowed(navigator.connection, location.hostname, _isStandalonePWA())) return;
+    if (_keepAheadBusy()) { setTimeout(ask, _KEEP_AHEAD_RETRY_MS); return; }
+    _swSay({ type: 'keep-own-ahead' });
   };
   var settle = function() { setTimeout(function() { (window.requestIdleCallback || setTimeout)(ask); }, _KEEP_AHEAD_IDLE_MS); };
   if (document.readyState === 'complete') settle(); else window.addEventListener('load', settle, { once: true });
@@ -7481,6 +7307,11 @@ var _CARD_MORE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6"
 function _cardMoreHtml(cls) {
   return '<button type="button" class="' + (cls || 'card-more') + '" aria-label="' + escAttr(t('more_actions')) + '" title="' + escAttr(t('more_actions')) +
     '" onclick="event.preventDefault();event.stopPropagation();_cardMore(this)">' + _CARD_MORE_SVG + '</button>';
+}
+// A Discover card's article as Saved keeps it.
+function _discoverCardRef(card) {
+  var title = card.dataset.title || _titleFromPath(card.dataset.path);
+  return { kind: 'article', zim: card.dataset.zim, path: card.dataset.path, title: title };
 }
 // The card's ⋯: its menu, opened under the button.
 function _cardMore(btn) {
@@ -8792,7 +8623,7 @@ var _ALMANAC_REF_ASSETS = [
 
 // The 3D Earth's files, after the page: the ephemeris (the Sun, the Moon, the planets: no GL), then the view; loaded in
 // that order by almanac.js _almLoadEarth, when the first screen is up and the person is quiet, or at the first need.
-var _ALM_EARTH_SRCS = ['/static/almanac-vsop87.js?v=45', '/static/almanac-ephem.js?v=45', '/static/almanac-earth.js?v=45'];
+var _ALM_EARTH_SRCS = ['/static/almanac-3dmath.js?v=45', '/static/almanac-3dinput.js?v=45', '/static/almanac-earth.js?v=45'];
 
 // The Almanac's modules and stylesheet (_ALMANAC_MODULES, _ALMANAC_CSS) are listed in the page's head (index.html), which
 // starts their download when the page boots into the Almanac. One load, however many ask: the promise is kept, and
@@ -9009,15 +8840,26 @@ var _DISCOVER_CACHE_KEY_RE = /^zimi_[A-Za-z0-9.-]+_\d{4}-\d{2}-\d{2}$/;
 // the pill rows hide their scrollbars, so on a desktop with a mouse none of
 // these could be moved at all. A trackpad's sideways swipe (deltaX) is left to
 // the browser. At either end the wheel goes back to scrolling the page.
-var _SIDEWAYS_STRIPS = '.discover-scroll, .pills-row, .lang-pills, .catalog-lang-scroll';
+// Not Discover: it sits in the middle of Home, so a wheel or swipe going up or
+// down the page passed over it and moved it a card; it keeps its scrollbar,
+// and Shift+wheel and a sideways swipe move it.
+var _SIDEWAYS_STRIPS = '.pills-row, .lang-pills, .catalog-lang-scroll';
 var _WHEEL_LINE_PX = 16;       // deltaMode 1 (Firefox, some mice) counts lines
 var _WHEEL_STEP_REST_MS = 250; // one card per notch while a snap step animates
 document.addEventListener('wheel', function(e) {
   if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+  var dy = e.deltaMode === 1 ? e.deltaY * _WHEEL_LINE_PX : e.deltaY;
+  // A mostly-vertical wheel or trackpad swipe with a little sideways drift
+  // over Discover: the browser latches the gesture to the row (moving it, or
+  // freezing the page). The page takes the vertical part and the row stays.
+  if (e.deltaX && e.target.closest && e.target.closest('.discover-scroll')) {
+    e.preventDefault();
+    window.scrollBy(0, dy);
+    return;
+  }
   var strip = e.target.closest && e.target.closest(_SIDEWAYS_STRIPS);
   if (!strip) return;
   var max = strip.scrollWidth - strip.clientWidth;
-  var dy = e.deltaMode === 1 ? e.deltaY * _WHEEL_LINE_PX : e.deltaY;
   if (max <= 0 || (dy < 0 && strip.scrollLeft <= 0) || (dy > 0 && strip.scrollLeft >= max - 1)) return;
   e.preventDefault();
   // A mandatory snap pulls a small nudge back to the card it left, so a
@@ -9282,6 +9124,12 @@ function _loadDiscover() {
     if (el2 && !_getStorageFlag(SK.HIDE_DISCOVER)) _renderDiscover(el2, all);
   });
 }
+// The Discover row drawn before Home was left (a source, the reader or an app replaced the page), still whole
+// and for today: Back puts it again instead of drawing the cards and their pictures a second time.
+function _discoverLeftRow() {
+  var d = _discoverDrawn;
+  return d && !d.el.isConnected && _discoverDay === _localDay(new Date()) ? d.el : null;
+}
 // Which library a drawn Discover row was chosen from.
 function _discoverLibKey() {
   // Offline the row is drawn from what is on the phone: a change to that is a
@@ -9400,11 +9248,11 @@ function _renderDiscover(el, items) {
       var attrName = it.attribution || it.speaker || (/^[A-Z][a-z]+ [A-Z]/.test(displayTitle) ? displayTitle : '');
       var cleanQuote = it.blurb ? it.blurb.replace(/^[\u201c\u201d"]+\s*/, '').replace(/[\u201d"]+\s*$/, '') : displayTitle;
       var attrLine = (attrName && attrName !== cleanQuote)
-        ? '<div dir="auto" class="dc-attribution">\u2014 ' + esc(attrName) + '</div>'
-        : '';
+        ? '<div dir="auto" class="dc-attribution">\u2014 ' + esc(attrName) + _cardLangBadge(zimInfo) + '</div>'
+        : (_cardLangBadge(zimInfo) ? '<div class="dc-attribution">' + _cardLangBadge(zimInfo) + '</div>' : '');
       h += '<a class="discover-card dc-quote-card" href="' + escAttr(_articleDeepLinkPath(it.zim, it.path)) + '" data-zim="' + escAttr(it.zim) + '" data-path="' + escAttr(it.path) + '" data-title="' + escAttr(it.title || '') + '" onclick="return _spaCardClick(event, this)">' +
         '<div class="dc-body">' +
-          '<div class="dc-header">' + iconHtml + '<span>' + esc(sourceLabel || t('quote_of_day')) + '</span>' + _cardLangBadge(zimInfo) + '</div>' +
+          '<div class="dc-header">' + iconHtml + '<span>' + esc(sourceLabel || t('quote_of_day')) + '</span></div>' +
           '<div class="dc-quote-mark">\u201C</div>' +
           '<div dir="auto" class="dc-blurb dc-quote">' + esc(cleanQuote) + '</div>' +
           _discoverSayHtml(cleanQuote, it.zim, 'sentence', it.lang) +
@@ -9417,10 +9265,11 @@ function _renderDiscover(el, items) {
     } else if (/wiktionary/i.test(it.zim || '')) {
       h += '<a class="discover-card dc-quote-card dc-word-card" href="' + escAttr(_articleDeepLinkPath(it.zim, it.path)) + '" data-zim="' + escAttr(it.zim) + '" data-path="' + escAttr(it.path) + '" data-title="' + escAttr(it.title || '') + '" onclick="return _spaCardClick(event, this)">' +
         '<div class="dc-body">' +
-          '<div class="dc-header">' + iconHtml + '<span>' + esc(sourceLabel) + '</span>' + _cardLangBadge(zimInfo) + '</div>' +
+          '<div class="dc-header">' + iconHtml + '<span>' + esc(sourceLabel) + '</span></div>' +
           '<div dir="auto" class="dc-headword">' + esc(displayTitle) + '</div>' +
           _discoverSayHtml(displayTitle, it.zim, 'word', it.lang) +
-          (it.part_of_speech ? '<div class="dc-pos">' + esc(it.part_of_speech) + '</div>' : '') +
+          // The word's language sits with its part of speech, under the word, not in the title line.
+          ((it.part_of_speech || _cardLangBadge(zimInfo)) ? '<div class="dc-pos">' + esc(it.part_of_speech || '') + _cardLangBadge(zimInfo) + '</div>' : '') +
           (it.blurb ? '<div dir="auto" class="dc-def">' + esc(it.blurb) + '</div>' : '') +
         _cardMoreHtml('dc-more') + '</div></a>';
 
@@ -9940,22 +9789,38 @@ function _moveZimTo(zim, category) {
   // An Apps tile's menu: Open, About (its ZIM, where it has one), Hide from Home (an account's choice), Delete (Zimi's own).
   function showAppMenu() {
     var zim = _ctxZim, own = zim && _zimInfo(zim);
-    var h = '<div class="ctx-item" data-action="app-open">' + tH('open') + '</div>';
-    if (own && !IS_DESKTOP) h += '<div class="ctx-item" data-action="newtab">' + tH('open_new_tab') + '</div>';
-    h += '<div class="ctx-item" data-action="about-app">' + tH('about') + '</div>';
-    if (own && _keepAvailable()) h += '<div class="ctx-sep"></div>' + _keepMenuHtml(zim);
-    if (_userSession) h += '<div class="ctx-item" data-action="app-hide">' + tH('hide_from_home') + '</div>';
-    if (own && manageEnabled) h += '<div class="ctx-sep"></div><div class="ctx-item danger" data-action="delete">' + tH('delete') + '</div>';
-    menu.innerHTML = h;
+    // The one rule for every tile menu: open, the file, Delete, About last (Delete never sits last, where a thumb lands).
+    var sections = [];
+    var open = '<div class="ctx-item" data-action="app-open">' + tH('open') + '</div>';
+    if (own && !IS_DESKTOP) open += '<div class="ctx-item" data-action="newtab">' + tH('open_new_tab') + '</div>';
+    if (_userSession) open += '<div class="ctx-item" data-action="app-hide">' + tH('hide_from_home') + '</div>';
+    sections.push(open);
+    if (own && _keepAvailable()) sections.push(_keepMenuHtml(zim));
+    if (own && manageEnabled) sections.push('<div class="ctx-item danger" data-action="delete">' + tH('delete') + '</div>');
+    sections.push('<div class="ctx-item" data-action="about-app">' + tH('about') + '</div>');
+    menu.innerHTML = sections.join('<div class="ctx-sep"></div>');
+    posMenu(_ctxX, _ctxY);
+  }
+
+  // A Discover card that is an article: what you do with the article (open it, save it, share its link), and the source it comes from last.
+  function showArticleMenu() {
+    var card = _ctxCard, zim = _ctxZim, ref = _discoverCardRef(card);
+    var open = '<div class="ctx-item" data-action="art-open">' + tH('open') + '</div>';
+    if (!IS_DESKTOP) open += '<div class="ctx-item" data-action="art-newtab">' + tH('open_new_tab') + '</div>';
+    var keep = '<div class="ctx-item" data-action="art-save">' + tH(Saved.has(ref) ? 'saved_remove_item' : 'saved_save') + '</div>' +
+      '<div class="ctx-item" data-action="art-link">' + tH('copy_link') + '</div>';
+    var source = '<div class="ctx-item" data-action="about">' + tH('about_source') + '</div>';
+    menu.innerHTML = [open, keep, source].join('<div class="ctx-sep"></div>');
     posMenu(_ctxX, _ctxY);
   }
 
   function showMainMenu() {
     if (_ctxApp) return showAppMenu();
+    if (_ctxCard && _ctxCard.classList.contains('discover-card') && _ctxCard.dataset.path) return showArticleMenu();
     var zim = _ctxZim;
     // About belongs on EVERY library card, so both menu shapes carry it — the
     // compact gear menu (an Installed row) as much as the full card menu.
-    var aboutItem = '<div class="ctx-item" data-action="about">' + tH('about_zim') + '</div>';
+    var aboutItem = '<div class="ctx-item" data-action="about">' + tH('about') + '</div>';
     var keepItems = _keepAvailable() ? _keepMenuHtml(zim) : '';
     // Download the raw .zim — the plainest way to carry a made-here ZIM to
     // another machine. Admin-gated like delete: /dl/ answers the admin
@@ -9965,11 +9830,11 @@ function _moveZimTo(zim, category) {
       : '';
     // The file's own group: take it with you, as a file or as a copy on the phone.
     var fileGroup = dlItem + keepItems;
-    // Sections, each a thing the person does with it: Open / Favorite / sort it / About; the file itself; Random; Delete last.
+    // Sections, each a thing the person does with it: Open / Random / Favorite / sort it; the file itself; Delete; About last (never Delete last, where a thumb lands).
     var layout = _layoutItemsHtml(zim);
     var sections = function(list) { return list.filter(Boolean).join('<div class="ctx-sep"></div>'); };
     if (_ctxCompact) {
-      menu.innerHTML = sections([aboutItem + layout, fileGroup]);
+      menu.innerHTML = sections([layout, fileGroup, aboutItem]);
       posMenu(_ctxX, _ctxY);
       return;
     }
@@ -9978,6 +9843,8 @@ function _moveZimTo(zim, category) {
     var colls = (collectionsCache && collectionsCache.collections) || {};
     var open = '<div class="ctx-item" data-action="open">' + tH('open') + '</div>';
     if (!IS_DESKTOP) open += '<div class="ctx-item" data-action="newtab">' + tH('open_new_tab') + '</div>';
+    open += '<div class="ctx-item" data-action="random-zim">' + tH('random') + '</div>';
+    open += '<div class="ctx-sep"></div>';
     open += '<div class="ctx-item" data-action="favorite">' + (isFav ? tH('remove_from_favorites') : tH('add_to_favorites')) + '</div>';
     // Collections submenu (hover to expand)
     open += '<div class="ctx-item">' + tH('collections_tab') + ' \u203A<div class="ctx-sub">';
@@ -9989,10 +9856,9 @@ function _moveZimTo(zim, category) {
     }
     if (Object.keys(colls).length > 0) open += '<div class="ctx-sep"></div>';
     open += '<div class="ctx-item" data-action="new-collection">' + tH('new_collection') + '</div>';
-    open += '</div></div>' + layout + aboutItem;
-    var random = '<div class="ctx-item" data-action="random-zim">' + tH('random') + '</div>';
+    open += '</div></div>' + layout;
     var del = manageEnabled ? '<div class="ctx-item danger" data-action="delete">' + tH('delete') + '</div>' : '';
-    var h = sections([open, fileGroup, random, del]);
+    var h = sections([open, fileGroup, del, aboutItem]);
     menu.innerHTML = h;
     posMenu(_ctxX, _ctxY);
   }
@@ -10194,6 +10060,17 @@ function _moveZimTo(zim, category) {
       closeCtx(); _setUserApp(hidden, false);
     } else if (action === 'open') {
       closeCtx(); enterSource(zim, true);
+    } else if (action === 'art-open') {
+      closeCtx(); if (card) card.click();
+    } else if (action === 'art-newtab') {
+      closeCtx(); if (card) window.open(_articleDeepLinkPath(card.dataset.zim, card.dataset.path), '_blank');
+    } else if (action === 'art-save') {
+      var saveRef = _discoverCardRef(card);
+      closeCtx();
+      if (Saved.has(saveRef)) _savedRemoveUndoable(saveRef); else Saved.save(saveRef);
+    } else if (action === 'art-link') {
+      var linkCard = card;
+      closeCtx(); if (linkCard) _copyText(_articleDeepLink(linkCard.dataset.zim, linkCard.dataset.path), true);
     } else if (action === 'about') {
       var opener = _moreOpener;
       closeCtx(); _rememberMore(opener); _openZimAbout(zim);
@@ -11193,6 +11070,9 @@ function renderSearchResults(data, scope) {
     const guided = !!(!scope && data.fieldguide) || !!(_searchCard && _searchCard.el && _searchCard.el.dataset.card === 'fieldguide');
     // A near: whose place no installed map names says so (near_not_found), not "No results found".
     const nearOnly = data.near && !data.near.found;
+    // No title matched but the content search is still running: nothing is
+    // found yet, which is not "No results found" (its indicator says so).
+    const pending = !!data.partial;
     // Nothing found and a spelling that might: run it rather than argue with it.
     if (data.did_you_mean && !data.partial && !guided && !nearOnly && !ran && _dymKept !== data._query) {
       // After this answer's own handler has returned: the new search ends the request that brought it.
@@ -11200,7 +11080,7 @@ function renderSearchResults(data, scope) {
       setTimeout(function() { if (_currentSearchQuery === from) applyDidYouMean(sugg, from); }, 0);
       return;
     }
-    output.innerHTML = chipsHtml + _nearHtml(data.near) + (guided || nearOnly ? dymHtml : '<div class="empty">' + dymHtml + '<p>' + tH('no_results') + '</p><p class="hint">' + tH(asksNothing ? 'search_needs_word' : 'try_different') + '</p></div>');
+    output.innerHTML = chipsHtml + _nearHtml(data.near) + (guided || nearOnly || pending ? dymHtml : '<div class="empty">' + dymHtml + '<p>' + tH('no_results') + '</p><p class="hint">' + tH(asksNothing ? 'search_needs_word' : 'try_different') + '</p></div>');
     _searchCardMount();
     _gamesRowMount();
     return;
@@ -13160,6 +13040,9 @@ function _textSizeStepsHtml(cls, cur, onpick) {
 function _readerFontLevel() {
   return _nearestStep(READER_FONT_LEVELS, parseInt(localStorage.getItem(SK.READER_FONT), 10), READER_FONT_DEFAULT);
 }
+function _isSelfSizedDoc(doc) {
+  try { return _docIsApp(doc) || !!(doc.defaultView && doc.defaultView.__zimiAppPage); } catch (e) { return false; }
+}
 function _applyReaderFont(doc) {
   if (!doc || !doc.documentElement) return;
   var level = _readerFontLevel();
@@ -13173,7 +13056,8 @@ function _applyReaderFont(doc) {
     var body = doc.body || doc.documentElement;
     // A book sets its own type size (the book's reading settings); a zoom
     // would scale its pages and its header too.
-    if (_isBookDoc(doc) || doc.__zimiWikiLaid) { body.style.removeProperty('zoom'); return; }
+    // An app or game page sizes itself from its frame's width, which a zoom would not be counted in: it keeps its own size.
+    if (_isBookDoc(doc) || doc.__zimiWikiLaid || _isSelfSizedDoc(doc)) { body.style.removeProperty('zoom'); return; }
     if (level === READER_FONT_DEFAULT) {
       // Default (100%): REMOVE the override rather than pin zoom:1. Also strip any
       // leftover root font-size an older (pre-zoom) session may have pinned, so a
@@ -13233,7 +13117,7 @@ var _ttsVoicesBusy = null;
 function _ttsLoadVoices() {
   if (_ttsVoicesBusy) return _ttsVoicesBusy;
   if (_ttsVoices && Date.now() - _ttsVoicesAt < _TTS_VOICES_FRESH_MS) return Promise.resolve(_ttsVoices);
-  _ttsVoicesBusy = authedFetch('/dictionary/voices').then(function(r) { return r.ok ? r.json() : null; })
+  _ttsVoicesBusy = authedFetch(_voicesUrl('/dictionary/voices')).then(function(r) { return r.ok ? r.json() : null; })
     .catch(function() { return null; })
     .then(function(d) {
       _ttsVoices = d; _ttsVoicesAt = Date.now(); _ttsVoicesBusy = null;
@@ -13292,6 +13176,13 @@ function _ttsServerSays() {
 }
 // The Read aloud button shows when the server or this browser can speak.
 function _ttsCanSpeak() { return _TTS_AVAILABLE || _ttsServerSays(); }
+// The page on screen has prose to read: not a map, a PDF or a game, and of the
+// apps only the Dictionary on a word (a Wiktionary entry opens there, and is
+// the article to read; the front, the lists and the other apps are not).
+function _ttsPageReadable() {
+  if (_isMapPage() || _isPdfPage() || _isGamePage()) return false;
+  return !_isAppPage() || (_isDictPage() && !_appTop);
+}
 
 // Shared main-content locator for a ZIM article document. Returns the element
 // that holds the article body (dropping surrounding nav/chrome) or null when no
@@ -17300,7 +17191,7 @@ function _appPicksHtml(apps, checked, onchange, disabled, card, title, head) {
   return '<div class="share-rows set-rows apps-card' + (open ? ' open' : '') + '" data-card="' + card + '">' +
     '<button type="button" class="share-row set-row apps-sum" aria-expanded="' + open + '" onclick="_toggleAppsCard(this)">' +
       '<span class="share-row-title">' + title + '</span>' +
-      '<span class="apps-sum-count">' + tH('apps_on_summary', { n: on.length, total: sorted.length }) + '</span>' + _CHEVRON_SVG + '</button>' +
+      '<span class="apps-sum-count">' + tH('n_of_total', { n: on.length, total: sorted.length }) + '</span>' + _CHEVRON_SVG + '</button>' +
     rows + (head ? '<div class="apps-head" id="ms-apps-all">' + head + '</div>' : '') + '</div>';
 }
 
@@ -17543,11 +17434,10 @@ function _isMapPage() {
   return !!(readerOpen && !_almanacOpen && !_createOpen && currentArticle && _isMapZim(currentArticle.zim));
 }
 
-// A ZimiGames page has no bar of its own in the reader (Eric: "the game zim into zimi more like almanac
-// doesn't have two headers neither should we"): its name stands where the search box is, with its Undo or
-// Pause and its Menu beside it. The page says what it has ({zimi: 'game'}, builtin/games/shell.js) and Zimi
-// asks it to act ({zimi: 'game-do'}). A page that says nothing (a Tatham puzzle) keeps its bar and the box.
-var _gameHead = null;          // {title, act: {kind, label, disabled}, menu}, from the page on screen
+// A ZimiGames page has no bar of its own in the reader (one header, as the Almanac has, never two): its name stands
+// where the search box is, with its Undo or Pause, its Hint, its Help and its Menu beside it, always in that order. The page
+// says what it has ({zimi: 'game'}, builtin/games/shell.js) and Zimi asks it to act ({zimi: 'game-do'}). A page that says nothing (a Tatham puzzle) keeps its bar and the box.
+var _gameHead = null;          // {title, act: {kind, label, disabled}, hint: {disabled}, help, menu}, from the page on screen
 // A reload into a game paints its header once, as it was, instead of passing through Home's search box and the ZIM's
 // name while the page loads: the last header is kept for this tab, and until the game speaks the bar's middle waits.
 var GAME_HEAD_KEY = 'zimi.gameHead', GAME_BOOT_MS = 2500;
@@ -17647,13 +17537,14 @@ function _gameDo(what) {
   }
   try { f.contentWindow.postMessage({ zimi: 'game-do', what: what }, location.origin); } catch (e) {}
 }
-// What the page said, as much as can be trusted: a name, an Undo or a Pause, whether there is a Menu.
+// What the page said, as much as can be trusted: a name, an Undo or a Pause, a Hint, whether there are rules and a Menu.
 var GAMES_SHELF_TITLE = 'ZimiGames';   // the shelf page's own <title>: the bar says "Games" (in the reader's language), as the tile did
 function _gameHeadFrom(d) {
   var title = String(d.title || '').slice(0, 120);
   if (title === GAMES_SHELF_TITLE) title = t('app_games');
   var act = d.act && typeof d.act === 'object' && (d.act.kind === 'undo' || d.act.kind === 'pause') ? d.act : null;
-  return { title: title, menu: !!d.menu,
+  return { title: title, menu: !!d.menu, help: !!d.help,
+    hint: d.hint && typeof d.hint === 'object' ? { disabled: !!d.hint.disabled } : null,
     act: act && { kind: act.kind, label: String(act.label || ''), disabled: !!act.disabled } };
 }
 // A page iOS has zoomed stays zoomed (the bar clipped at the left) until the viewport is set again: say the same thing twice, once pinned.
@@ -17713,6 +17604,10 @@ function _syncGameHead() {
     act.setAttribute('aria-label', act.title);
     act.disabled = a.disabled;
   }
+  var hint = document.getElementById('game-hint-btn');
+  hint.hidden = !_gameHead.hint;
+  hint.disabled = !!(_gameHead.hint && _gameHead.hint.disabled);
+  document.getElementById('game-help-btn').hidden = !_gameHead.help;
   document.getElementById('game-menu-btn').hidden = !_gameHead.menu;
   _fitGameTitle(titleEl);
 }
@@ -17807,6 +17702,11 @@ function _mapSourceRowsHtml(maps, currentName, pos, extras) {
     (_mapCovers(maps[i], pos) === false ? elsewhere : here).push(maps[i]);
   }
   var row = function(z) { return _mpRow(z, z.name === currentName); };
+  if (extras && extras.order && extras.order.length) {
+    // The server's order for the spot (smallest region, newest, smallest file); maps it did not place keep their place, after.
+    var rank = function(z) { var i = extras.order.indexOf(z.name); return i < 0 ? extras.order.length : i; };
+    here.sort(function(a, b) { return rank(a) - rank(b); });
+  }
   var h = here.map(row).join('') + ((extras && extras.middle) || '');
   if (elsewhere.length && maps.length <= _MP_FOLD_FROM) {
     h += elsewhere.map(row).join('');
@@ -17852,71 +17752,37 @@ function _switchMapSource(name, path, title) {
 }
 
 // ── Get a map of here ──
-// Eric, 2026-09-18: "It should offer the one in their region if they share
-// it or worldwide for both or top few by language I guess with a punch out
-// to the full catalog?" Under the installed maps, the catalog's maps that
-// cover the spot on screen (the server stamps each catalog map with an
-// approximate box), then the maps of the whole world, then the way to all
-// of them. Both catalogs are read once per session, the first time the
-// list opens, and only for someone the library lets download.
-var _MAP_OFFERS_HERE = 3;
-var _MAP_OFFERS_WORLD = 2;
-var _mapOfferLoaded = false;
-var _mapOfferPending = null;
-var _kiwixOffers = [];
-var _streetzimOffers = [];
+// Under the installed maps, the maps worth downloading for the spot on
+// screen, then the planet, then the way to all of them. Which maps, and in
+// what order, is the server's (GET /map-for through mapflow.js: the one rule
+// the 3D view, an article and the Almanac use too), so the same place gets the
+// same first map in every view. The answer is asked for once per spot, the
+// first time the list opens there, and only offered to someone the library
+// lets download.
+var _mapPick = {k: '', answer: null};
 
-// Both catalogs, fetched once, keeping only the maps the server could place.
-// A fresh fetch, not the catalog view's cache: that may be a session copy
-// from before the boxes were stamped, and would then have none.
-function _mapOfferItems() {
-  if (_mapOfferLoaded) return Promise.resolve(_mapOfferAll());
-  if (_mapOfferPending) return _mapOfferPending;
-  // Someone who cannot download has no use for the catalog, and asking for it
-  // put an admin sign-in in front of a visitor who only opened the picker;
-  // Cancel then threw them to the home page.
-  // Marked loaded (with nothing): the dropdown re-renders when the offers
-  // arrive and asks again, so an answer that is never "loaded" loops.
-  if (_managePwRequired && !_manageToken) { _mapOfferLoaded = true; return Promise.resolve([]); }
-  var placed = function(items) { return (items || []).filter(function(it) { return it && it.bounds; }); };
-  _mapOfferPending = (async function() {
-    try {
-      var got = await _fetchCatalogItems();
-      try { _enrichCatalogItems(got.items); } catch (e) {}  // installed flags
-      _kiwixOffers = placed(got.items);
-    } catch (e) {}
-    try {
-      var d = await (await manageFetch('/manage/catalog-streetzim')).json();
-      _streetzimOffers = placed(d.items);
-    } catch (e) {}
-    _mapOfferLoaded = true;
-    _mapOfferPending = null;
-    return _mapOfferAll();
-  })();
-  return _mapOfferPending;
+// The point the picker asks about: the centre of the view (a map that merely
+// touches the edge of a wide view is not "a map of here"; the centre is).
+function _mapPickPoint(pos) {
+  if (!pos) return null;
+  if (pos.w !== undefined) return {lat: (pos.s + pos.n) / 2, lng: pos.w <= pos.e ? (pos.w + pos.e) / 2 : pos.w};
+  return pos;
 }
 
-function _mapOfferAll() {
-  return _kiwixOffers.concat(_streetzimOffers);
+function _mapPickKey(pt) { return pt.lat.toFixed(2) + ',' + pt.lng.toFixed(2); }
+
+// The server's answer for a point, kept for the picker: ``{k, answer}``.
+// A refusal or a failure is kept too (answer null), so the list does not ask again in a loop.
+function _mapPickAsk(pt) {
+  return _mapHere().then(function(h) { return h ? h.lookup(pt.lat, pt.lng) : null; }).then(function(answer) {
+    _mapPick = {k: _mapPickKey(pt), answer: answer};
+  });
 }
 
-function _mapOfferInstalled(it) {
-  return !!it.installed || (zimsCache || []).some(function(z) { return z.name === it.name; });
-}
-
-// The catalog maps worth a row at this spot: those that cover it, smallest
-// first (the one someone can actually fetch tonight), and the planet.
-function _mapOfferGroups(items, pos) {
-  var bySize = function(a, b) { return (a.size_bytes || 0) - (b.size_bytes || 0); };
-  var open = (items || []).filter(function(it) { return !_mapOfferInstalled(it); });
-  // A point, for the offers: a map that merely touches the edge of a wide
-  // view is not "a map of here"; the centre is.
-  if (pos && pos.w !== undefined) pos = {lat: (pos.s + pos.n) / 2, lng: pos.w <= pos.e ? (pos.w + pos.e) / 2 : pos.w};
-  return {
-    here: open.filter(function(it) { return !it.world && pos && _mapCovers({map_bounds: it.bounds}, pos) === true; })
-      .sort(bySize).slice(0, _MAP_OFFERS_HERE),
-    world: open.filter(function(it) { return it.world; }).sort(bySize).slice(0, _MAP_OFFERS_WORLD),
-  };
+// The offers of an answer, for someone who may take them: ``{here, world}``.
+function _mapOfferGroups(answer) {
+  var may = !!(answer && window.ZimiMapHere && ZimiMapHere.canDownload());
+  return {here: may ? answer.offers || [] : [], world: may ? answer.world || [] : []};
 }
 
 function _mapOfferRow(it) {
@@ -17970,12 +17836,15 @@ function _renderMapSourceDropdown(dd) {
   // before the map has answered (a cold load, the hash alone).
   var here = _currentMapPositionHash();
   var pos = _currentMapView() || (here ? parseMapHash('#' + here) : null);
-  var extras;
-  if (_mapOfferLoaded) {
-    extras = _mapOfferRowsHtml(_mapOfferGroups(_mapOfferAll(), pos));
+  var extras, pt = _mapPickPoint(pos);
+  if (!pt || _mapPick.k === _mapPickKey(pt)) {
+    var answer = pt ? _mapPick.answer : null;
+    extras = _mapOfferRowsHtml(_mapOfferGroups(answer));
+    // The installed maps of here go in the server's order too.
+    extras.order = answer ? (answer.installed || []).map(function(m) { return m.name; }) : [];
   } else {
     extras = {end: '<div class="mp-row mp-wait" aria-busy="true"><span class="mp-name">\u2026</span></div>'};
-    _mapOfferItems().then(function() {
+    _mapPickAsk(pt).then(function() {
       if (dd.classList.contains('visible')) _renderMapSourceDropdown(dd);
     });
   }
@@ -18570,8 +18439,14 @@ function openReader(url) {
         _isWebMirror = !!(frame.contentWindow._wb_wombat ||
           frame.contentDocument.querySelector('script[src*="wombat"]'));
       } catch(e) { _isWebMirror = false; }
+      // A ZIM page that is an app (a game, the Almanac) lays itself out as
+      // well: the article corset made its body a scroll box (so nothing in it
+      // could stay pinned while the page scrolled)
+      // and turned its tables into blocks, and the jump-to-top
+      // button has no place over a game.
+      var _isApp = _docIsApp(frame.contentDocument);
       var _rStyle = frame.contentDocument.createElement('style');
-      _rStyle.textContent = (_isWebMirror ? [] : [
+      _rStyle.textContent = (_isWebMirror || _isApp ? [] : [
         // Horizontal containment for raw mwoffliner pages: the whole viewport must
         // never scroll sideways on a phone (e.g. wikipedia/Caribbean's wide country
         // tables + locator map). Genuinely-wide content (tables, <pre>) keeps its
@@ -18628,19 +18503,22 @@ function openReader(url) {
         }
       } catch(e) {}
       frame.contentDocument.head.appendChild(_rStyle);
-      var _topBtn = frame.contentDocument.createElement('button');
-      _topBtn.id = 'zimi-top';
-      _topBtn.innerHTML = '\u2191';
-      _topBtn.onclick = function() { frame.contentWindow.scrollTo({top:0,behavior:'smooth'}); };
-      frame.contentDocument.body.appendChild(_topBtn);
-      _updateResumeApply(frame.contentWindow);
-      var _scrollTicking = false;
-      frame.contentWindow.addEventListener('scroll', function() {
-        if (!_scrollTicking) { _scrollTicking = true; requestAnimationFrame(function() {
-          _topBtn.style.display = frame.contentWindow.scrollY > 300 ? 'flex' : 'none';
-          _scrollTicking = false;
-        }); }
-      }, {passive: true});
+      // The jump-to-top button and the reading place are for something read.
+      if (!_isApp) {
+        var _topBtn = frame.contentDocument.createElement('button');
+        _topBtn.id = 'zimi-top';
+        _topBtn.innerHTML = '\u2191';
+        _topBtn.onclick = function() { frame.contentWindow.scrollTo({top:0,behavior:'smooth'}); };
+        frame.contentDocument.body.appendChild(_topBtn);
+        _updateResumeApply(frame.contentWindow);
+        var _scrollTicking = false;
+        frame.contentWindow.addEventListener('scroll', function() {
+          if (!_scrollTicking) { _scrollTicking = true; requestAnimationFrame(function() {
+            _topBtn.style.display = frame.contentWindow.scrollY > 300 ? 'flex' : 'none';
+            _scrollTicking = false;
+          }); }
+        }, {passive: true});
+      }
     } catch(e) {}
     // Only intercept clicks in ZIM content, not in static viewer pages (pdf.js)
     var _frameLoc = ''; try { _frameLoc = frame.contentWindow.location.pathname; } catch(e) {}
@@ -18708,8 +18586,10 @@ function openReader(url) {
           var linkZim = _decodeSafe(wMatch[1]);
           var linkPath = _decodeSafe(wMatch[2]).replace(/\?.*$/, ''); // strip query params, keep hash
           // A game's "About" link: the encyclopedia article when Zimi has one.
-          var aboutQid = linkPath.slice(-_GAMES_ABOUT_PAGE.length) === _GAMES_ABOUT_PAGE &&
-                         (fullUrl.match(/[?&]qid=(Q\d+)/) || [])[1];
+          // The game's sheet writes the Q-ID in the hash (about.html#qid=), its tile menu in the query.
+          var aboutPath = linkPath.replace(/#.*$/, '');
+          var aboutQid = aboutPath.slice(-_GAMES_ABOUT_PAGE.length) === _GAMES_ABOUT_PAGE &&
+                         (fullUrl.match(/[?&#]qid=(Q\d+)/) || [])[1];
           if (aboutQid) { _gamesAbout(aboutQid, linkZim, linkPath); return; }
           // Zimi's own apps read their address (a game's ?daily=, ?deal=): their links keep it.
           var linkQuery = _OWN_ZIM_APP[linkZim] && (fullUrl.match(/\?[^#]*/) || [''])[0];
@@ -19234,6 +19114,114 @@ function _continueHtml() {
   if (!_bmIsCollapsed(_BM_CONTINUE)) cont.forEach(function (p) { html += _bmItemRowHtml(p, _BM_CONTINUE, 1); });
   return html + '</div>';
 }
+// ── Home's side rail ──
+// A column beside the library on a wide window, holding what the viewer picks
+// from the lists they already have: where they were reading, favourites, what
+// they saved, what is kept offline. Off by default. Drawn from the stores that
+// exist (Saved, collectionsCache, _keepNames): no request of its own, and
+// nothing at all (no markup) while it is off or the window is narrow. Hiding a
+// position from Continue marks it; the position itself stays in History.
+var HOME_RAIL_MQ = '(min-width: 1600px)'; // the width at which the sidebar is drawn
+var HOME_RAIL_SHOWN = 5;
+var _HOME_RAIL_SECTIONS = ['continue', 'favorites', 'saved', 'keep'];
+// The sidebar offers pages (Continue reading, Saved); sources (Favorites, Downloaded) are rows of the main column only.
+// History and the bookmark button in the top bar are the way to the pages when the sidebar is not drawn.
+var _HOME_RAIL_SIDE_ONLY = ['continue', 'saved'];
+var _HOME_RAIL_DEFAULT = ['continue', 'saved', 'favorites', 'keep'];
+var _HOME_RAIL_LABELS = { 'continue': 'rail_continue', favorites: 'favorites', saved: 'saved_tab', keep: 'rail_keep' };
+function _homeRailWide() { return window.matchMedia(HOME_RAIL_MQ).matches; }
+function _homeRailShown() { return _getStorageFlag(SK.HOME_RAIL) && _homeRailWide(); }
+function _homeRailPicks() {
+  var v = _getStorageJSON(SK.HOME_RAIL_PICKS, null);
+  // The stored list is the picks in the order the viewer put them; an unknown id is dropped.
+  return Array.isArray(v) ? v.filter(function (k, i) { return _HOME_RAIL_SECTIONS.indexOf(k) >= 0 && v.indexOf(k) === i; }) : _HOME_RAIL_DEFAULT;
+}
+// The lists the sidebar draws, in the order picked; a stored pick of a main-column row is not one of them.
+function _homeRailSidePicks() {
+  return _homeRailPicks().filter(function (k) { return _HOME_RAIL_SIDE_ONLY.indexOf(k) >= 0; });
+}
+function _homeInlinePicks() {
+  return _homeRailPicks().filter(function (k) { return _HOME_RAIL_SIDE_ONLY.indexOf(k) < 0; });
+}
+function _setHomeRailOrder(ids) {
+  _setStorageJSON(SK.HOME_RAIL_PICKS, ids.filter(function (k) { return _HOME_RAIL_SECTIONS.indexOf(k) >= 0; }));
+  if (mode === 'home' && !readerOpen) renderHome();
+}
+function _setHomeRail(on) {
+  _setStorageFlag(SK.HOME_RAIL, on);
+  if (mode === 'home' && !readerOpen) renderHome();
+}
+// {position key: the position's time when it was hidden}: read again later it is a new place and returns.
+function _homeRailHidden() {
+  var h = _getStorageJSON(SK.HOME_RAIL_HIDDEN, {});
+  return h && typeof h === 'object' && !Array.isArray(h) ? h : {};
+}
+function _homeRailHide(key) {
+  var p = Saved.position(key), h = _homeRailHidden();
+  if (!p) return;
+  h[key] = p.ts || 0;
+  _setStorageJSON(SK.HOME_RAIL_HIDDEN, h);
+  _homeRailRefresh();
+}
+function _homeRailContinue() {
+  var hid = _homeRailHidden();
+  return Saved.continued({}).filter(function (p) {
+    var hidden = Object.prototype.hasOwnProperty.call(hid, p.key) && (p.ts || 0) <= hid[p.key];
+    return (p.kind === 'book' || p.kind === 'video') && !hidden;
+  });
+}
+function _homeRailRow(attrs, zimName, title, sub, hideKey) {
+  return '<div class="rail-row"><a class="rail-open" href="#" ' + attrs + '>' +
+    '<span class="rail-icon">' + _sourceIconHtml(zimName, 28) + '</span>' +
+    '<span class="rail-text"><span class="rail-name">' + esc(title) + '</span>' + (sub ? '<span class="rail-sub">' + esc(sub) + '</span>' : '') + '</span></a>' +
+    (hideKey ? '<button class="rail-x" data-rail-hide="' + escAttr(hideKey) + '" aria-label="' + escAttr(t('rail_hide')) + '" title="' + escAttr(t('rail_hide')) + '">✕</button>' : '') + '</div>';
+}
+function _homeRailSection(id, head, rows, total, allAttr) {
+  if (!total) return '';
+  return '<section class="rail-sec" data-rail="' + id + '"><h3 class="rail-head">' + esc(head) + '</h3>' + rows.join('') +
+    (total > HOME_RAIL_SHOWN ? '<a class="rail-all" href="#" ' + allAttr + '>' + tH('rail_show_all') + '</a>' : '') + '</section>';
+}
+function _homeRailSectionHtml(id) {
+  var top = function (a) { return a.slice(0, HOME_RAIL_SHOWN); };
+  if (id === 'continue') {
+    var c = _homeRailContinue();
+    return _homeRailSection(id, t('rail_continue'), top(c).map(function (p) {
+      return _homeRailRow('data-rail-pos="' + escAttr(p.key) + '"', p.zim, p.title || _titleFromPath(p.path), p.zim ? _zimTitleWithLang(p.zim) : '', p.key);
+    }), c.length, 'data-rail-all="history"');
+  }
+  if (id === 'saved') {
+    var sv = Saved.itemsFor({ list: Saved.LIKED });
+    return _homeRailSection(id, t('saved_tab'), top(sv).map(function (it) {
+      return _homeRailRow('data-rail-item="' + escAttr(it.key) + '"', it.zim, it.title || _titleFromPath(it.path), it.zim ? _zimTitleWithLang(it.zim) : '', '');
+    }), sv.length, 'data-rail-all="bookmarks"');
+  }
+  return '';
+}
+function _homeRailInner() { return _homeRailSidePicks().map(_homeRailSectionHtml).join(''); }
+function _homeRailHtml() { return '<aside class="home-rail" id="home-rail">' + _homeRailInner() + '</aside>'; }
+// A list changed: the rail catches up where it stands, nothing else is drawn again.
+function _homeRailRefresh() {
+  var el = document.getElementById('home-rail');
+  if (el) el.innerHTML = _homeRailInner();
+}
+output.addEventListener('click', function (e) {
+  var hide = e.target.closest && e.target.closest('[data-rail-hide]');
+  if (hide) { e.preventDefault(); _homeRailHide(hide.getAttribute('data-rail-hide')); return; }
+  var a = e.target.closest && e.target.closest('#home-rail a[href]');
+  if (!a) return;
+  e.preventDefault();
+  var d = a.dataset;
+  if (d.railPos) { var p = Saved.position(d.railPos); if (p) _savedOpen(p); }
+  else if (d.railItem) { var it = Saved.get(d.railItem); if (it) _savedOpen(it); }
+  else if (d.railAll) toggleLibraryPanel(d.railAll);
+});
+// The window crossed the rail's width: it appears or goes, the library keeps its own layout either way.
+try {
+  window.matchMedia(HOME_RAIL_MQ).addEventListener('change', function () {
+    if (_getStorageFlag(SK.HOME_RAIL)) _renderHomeSoon();
+  });
+} catch (e) {}
+
 function _renderBookmarksContent() {
   // Left the app with the panel open: its slice goes with it.
   if (_bmScope && _savedCurrentApp() !== _bmScope) _bmScope = '';
@@ -21086,6 +21074,7 @@ function _savedChanged(fromSync, often) {
   Promise.resolve().then(function () {
     _savedFlushQueued = false;
     _updateLibraryBtnIcon();
+    _homeRailRefresh();
     _savedRefreshPanel();
     _savedTellApp();
     if (typeof Highlights !== 'undefined') Highlights.changed();
@@ -21467,7 +21456,7 @@ function _prefApplied(keys) {
     var fl = document.getElementById('ms-flavor-seg');
     if (fl) fl.innerHTML = _flavorSegInner();
   }
-  var home = [SK.PREF_LANGUAGES, SK.HIDE_LANG_CHOOSER, SK.HIDE_DISCOVER, SK.LIBRARY_VIEW, SK.LIBRARY_SORT, SK.OPEN_IN_APPS, SK.WELCOME_DISMISSED];
+  var home = [SK.PREF_LANGUAGES, SK.HIDE_LANG_CHOOSER, SK.HIDE_DISCOVER, SK.HOME_RAIL, SK.HOME_RAIL_PICKS, SK.HOME_RAIL_HIDDEN, SK.HOME_ROW_ANCHORS, SK.LIBRARY_VIEW, SK.LIBRARY_SORT, SK.OPEN_IN_APPS, SK.WELCOME_DISMISSED];
   if (mode === 'home' && !readerOpen && home.some(has)) { try { renderHome(); } catch (e) {} }
 }
 // ── Games: what a person plays, theirs on every browser they sign in on ──
@@ -21677,10 +21666,10 @@ function _displayNameSheet(opts) {
   var el = document.createElement('div');
   el.id = 'name-sheet';
   el.className = 'name-sheet-wrap';
-  el.innerHTML = '<form class="name-sheet" role="dialog" aria-modal="true" aria-labelledby="name-sheet-title">' +
+  el.innerHTML = '<form class="name-sheet" autocomplete="off" role="dialog" aria-modal="true" aria-labelledby="name-sheet-title">' +
     '<h2 id="name-sheet-title">' + esc(opts.title || t('display_name_title')) + '</h2>' +
     '<p class="name-sheet-hint">' + tH('display_name_hint') + '</p>' +
-    '<input id="name-sheet-input" type="text" maxlength="32" autocomplete="nickname" value="' + esc(opts.current || '') + '">' +
+    '<input id="name-sheet-input" name="display-label" type="text" maxlength="32" autocomplete="off" autocapitalize="words" spellcheck="false" data-1p-ignore data-lpignore="true" data-bwignore="true" data-form-type="other" value="' + esc(opts.current || '') + '">' +
     '<p class="name-sheet-err" role="alert"></p>' +
     '<div class="name-sheet-actions"><button type="button" class="pill" data-name="cancel">' + tH('cancel') + '</button>' +
     '<button type="submit" class="pill active">' + tH('save') + '</button></div></form>';
@@ -21810,6 +21799,7 @@ function _liveOpen() {
     else if (c.topic === 'games') _gamesPull();
     else if (c.topic === 'library') _libraryHeard();
     else if (c.topic === 'debuglog') _debugLogAsk();
+    else if (c.topic === 'voices') _voicesChanged();
   });
   // Each write says where the stream is (lastEventId): kept for reopening,
   // and which build the server serves now.
@@ -21837,6 +21827,7 @@ function _debugLogHeard(on) {
   else if (typeof _dbl !== 'undefined') _dbl.stop();
 }
 function _debugLogAsk() {
+  document.dispatchEvent(new Event('zimi:debuglog'));   // Settings, when open, shows the new choice and its end (manage.js)
   fetch('/debuglog', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) { _debugLogHeard(!!d.on); }).catch(function () {});
 }
 function _liveClose() {
@@ -21881,6 +21872,9 @@ function _libraryHeard() {
     _gamesLinks = null; // the library changed: which articles are games' may have
     _almanacViews = {}; // ... and which the 3D Almanac shows (it may have come or gone)
     _gamesIndex = null; // ... and whether the games are here at all
+    _mapPick = {k: '', answer: null}; // the picker's per-spot answer and mapflow's cache hold the old library, with or without the 3D view
+    if (window.ZimiMapHere) ZimiMapHere.forget();
+    if (window.AlmanacMaps) AlmanacMaps.libraryChanged(); // a map downloaded lowers the 3D view's floor without a reload
     if (window.AlmanacLinks) { AlmanacLinks.reset(); if (_almanacOpen && typeof _renderAlmanacContent === 'function') _renderAlmanacContent(); } // its Q-ID links follow the library
     if (readerOpen) _gamePlayCheck();
     if (mode === 'manage') {
@@ -21925,6 +21919,21 @@ function _buildHeard(build) {
 function _buildCheck(share) {
   if (!_BUILD || _buildWaiting || typeof fetch !== 'function') return;
   _healthOnce(share).then(function (d) { if (d && d.asset_version) _buildHeard(d.asset_version); });
+}
+// A file this page asked for did not come (almanac.js _almPartFailed). With a newer build out, the server refuses this
+// page's addresses, so what was asked for can never come: the page reloads into that build now, in use or not (the Almanac comes back from its address).
+// Resolves whether a reload is on its way (false: no newer build, or the reload into it was tried already).
+var _buildBroken = false;
+function _buildBrokenReload() {
+  if (!_BUILD || typeof fetch !== 'function') return Promise.resolve(false);
+  if (_buildWaiting) { _buildBroken = true; return Promise.resolve(true); }
+  return _healthOnce().then(function (d) {
+    var build = d && d.asset_version;
+    if (!build || build === _BUILD) return false;
+    _buildHeard(build);
+    _buildBroken = !!_buildWaiting;
+    return _buildBroken;
+  });
 }
 // The build the worker in charge is (sw.js answers its CACHE_VERSION, the server's build): the new worker may have
 // claimed this page before the build was asked for, and its change was then fired with no one listening.
@@ -21996,6 +22005,7 @@ window.addEventListener('pageshow', function () { _buildShown(); _buildCheck(); 
 // Reloading loses nothing: the page is quiet, or hidden with nothing open over it.
 function _buildSafe() {
   // The Almanac comes back from its #almanac address, so hidden it does not hold the reload.
+  if (_buildBroken && !readerOpen && !_createOpen) return true;   // the view on screen cannot go on without it (an article or a game over it is still never lost)
   return _buildQuiet() || (document.hidden && !readerOpen && !_createOpen && !_ttsSpeaking) || (_buildFreshHeard && !_buildTouched && !_buildInHand());
 }
 // The first moments of a load or a return to the front, before any input:
@@ -22959,7 +22969,7 @@ function _openAlmanacThen(go) {
   var wait = setInterval(function() {
     if (_almanacOpen && typeof window.openAlmanacEarth === 'function') { clearInterval(wait); go(); }
     else if (Date.now() > until) clearInterval(wait);
-    else if (_almanacOpen && typeof _almLoadEarth === 'function') _almLoadEarth();
+    else if (_almanacOpen && typeof _almWarmEarth === 'function') _almWarmEarth();
   }, 100);
 }
 function _openAlmanacFor(key) {
@@ -23353,7 +23363,7 @@ function _buildTopbarMenuHtml() {
         ' <span class="tbm-label">' + tH('find_in_page') + '</span></button>';
     }
     // 4. Read aloud.
-    if (_ttsOffered() && !_isMapPage() && !_isAppPage() && !_isPdfPage() && !_isGamePage()) {
+    if (_ttsOffered() && _ttsPageReadable()) {
       readerGroup += '<button class="topbar-menu-item" id="tbm-tts" aria-pressed="' + (_ttsSpeaking ? 'true' : 'false') +
         '" onclick="_closeTopbarMenu();_ttsToggle()">' + _TBM_TTS_ICON +
         ' <span class="tbm-label">' + tH(_ttsSpeaking ? 'tts_stop' : 'tts_speak') + '</span></button>';
@@ -23409,7 +23419,7 @@ function _buildTopbarMenuHtml() {
   // An app's own page: its name, and About (what it is, what it is reading right now).
   var appId = _openAppId();
   if (appId) {
-    h = '<div class="topbar-menu-label">' + esc(_appAboutTitle(appId)) + '</div>' +
+    h = '<div class="topbar-menu-label tbm-app-name">' + esc(_appAboutTitle(appId)) + '</div>' +
       '<button class="topbar-menu-item" onclick="_closeTopbarMenu();_rememberMore(document.querySelector(\'.topbar-more\'));_openAppAbout(\'' + appId + '\')">' + _ABOUT_ICON + ' <span class="tbm-label">' + tH('about') + '</span></button>';
     if (readerGroup || navGroup) h += '<div class="topbar-menu-divider" role="separator"></div>';
   }
@@ -23432,7 +23442,8 @@ function _buildTopbarMenuHtml() {
 function _topbarMenuSoloItem() {
   var probe = document.createElement('div');
   probe.innerHTML = _buildTopbarMenuHtml();
-  if (probe.querySelector('.tbm-reader-settings, .topbar-menu-label, [role="switch"]')) return null;
+  // An app's name heading its About row is a title, not a row of its own.
+  if (probe.querySelector('.tbm-reader-settings, .topbar-menu-label:not(.tbm-app-name), [role="switch"]')) return null;
   var items = probe.querySelectorAll('.topbar-menu-item');
   return items.length === 1 ? items[0] : null;
 }
@@ -23920,7 +23931,7 @@ function _discoverSay(e, el) {
   var voice = _voicePrefs().voice;
   if (voice === _DEVICE_VOICE) { device(); return false; }
   var kind = el.getAttribute('data-kind') === 'sentence' ? '&kind=sentence' : '';
-  var url = '/dictionary/speak?text=' + encodeURIComponent(word) + '&lang=' + encodeURIComponent(lang) + kind;
+  var url = _voicesUrl('/dictionary/speak?text=' + encodeURIComponent(word) + '&lang=' + encodeURIComponent(lang) + kind);
   // The default voice when it says this language, else the server's choice,
   // else the device's. One element throughout: a phone lets an element the
   // tap started play again, not a new one.
@@ -25482,7 +25493,8 @@ async function _pollActivity() {
   // so when the probe doesn't exist yet, defer — never fetch unprobed.
   if (!_manageProbe) { _scheduleNextActivityPoll(false); return; }
   try { await _manageProbe; } catch (e) {}
-  if (!_canPollManage()) { _scheduleNextActivityPoll(true); return; }
+  // A server known to be unreachable is not asked: the connection probe finds it again, and a request now only fails.
+  if (!_canPollManage() || _connState === CONN_OFFLINE) { _scheduleNextActivityPoll(true); return; }
   try {
     // redirect: 'manual': behind a login gate (Cloudflare Access) the poll is answered by a redirect to another
     // origin, which a followed fetch turns into a blocked request ("access control checks") logged every few

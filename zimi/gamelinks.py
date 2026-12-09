@@ -55,7 +55,7 @@ _failed_at = None  # time.monotonic() of the last failed build, or None
 def _here(name):
     return (
         ownzims.enabled()
-        and any(z.get("name") == name for z in _srv._zim_list_cache or [])
+        and _srv.zim_record(name) is not None
         and _srv.zim_allowed(name)
     )
 
@@ -86,21 +86,26 @@ def almanac_qids():
                 _almanac_keys = {q: k for k, q in _ALMANAC_ENTRY.findall(f.read()) if k.split(":")[0] in _SKY_KINDS}
         except OSError as e:
             log.warning("almanac-links.js unreadable: %s", e)
-            _almanac_keys = {}
+            return {}
     return _almanac_keys
 
 
 _EARTH_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "earth")
 _ALMANAC_PLANET = re.compile(r"'planet:([a-z]+)':\s*\{\s*q:\s*'(Q\d+)'")
 _almanac_3d = None  # {qid: the 3D view's address for it}, read once
+_ALMANAC_3D_RETRY_SECONDS = 300  # a file that would not load is tried again no sooner than this
+_almanac_3d_partial = None  # (when, links) of the last read that lost a file: served until the retry
 
 
-def _earth_json(name):
+def _earth_json(name, failed=None):
+    """A view data file's JSON, or {} when it cannot be read (the name is then added to ``failed``)."""
     try:
         with open(os.path.join(_EARTH_DATA, name), encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError) as e:
         log.warning("%s unreadable: %s", name, e)
+        if failed is not None:
+            failed.append(name)
         return {}
 
 
@@ -110,13 +115,15 @@ def almanac_3d_links():
     are Wikidata's), so an article on any of them can offer the view, and nothing is built or probed per article.
     Where two name one Q-ID the first kind here wins: a mission's replay, then the craft, then the body, then the
     landmark."""
-    global _almanac_3d
+    global _almanac_3d, _almanac_3d_partial
     if _almanac_3d is not None:
         return _almanac_3d
-    out = {}
-    sent = _earth_json("sent-v1.json").get("objects", [])
+    if _almanac_3d_partial and time.monotonic() - _almanac_3d_partial[0] < _ALMANAC_3D_RETRY_SECONDS:
+        return _almanac_3d_partial[1]
+    out, failed = {}, []
+    sent = _earth_json("sent-v1.json", failed).get("objects", [])
     by_id = {o.get("id", "").replace("-", ""): o for o in sent}
-    for mid, m in (_earth_json("missions-v1.json").get("missions") or {}).items():
+    for mid, m in (_earth_json("missions-v1.json", failed).get("missions") or {}).items():
         o = by_id.get(mid)
         if o and o.get("qid"):
             body = (m.get("handoff") or {}).get("body") or (o.get("where") or {}).get("body") or "earth"
@@ -133,9 +140,9 @@ def almanac_3d_links():
             for body, qid in _ALMANAC_PLANET.findall(f.read()):
                 out.setdefault(qid, "v=%s" % body)
     except OSError:
-        pass
+        failed.append(_ALMANAC_LINKS_JS)
     for name in ("landmarks-v1.json", "landmarks-earth-v1.json"):
-        data = _earth_json(name)
+        data = _earth_json(name, failed)
         fields = data.get("fields") or []
         if "qid" not in fields:
             continue
@@ -146,7 +153,10 @@ def almanac_3d_links():
             for r in rows_:
                 if len(r) > qi and r[qi]:
                     out.setdefault(r[qi], "v=%s&x=lm:%s:%s" % (body, body, quote(str(r[0]), safe="")))
-    _almanac_3d = out
+    if failed:  # what loaded is served meanwhile; the files are read again after the retry wait, not on every article
+        _almanac_3d_partial = (time.monotonic(), out)
+    else:
+        _almanac_3d, _almanac_3d_partial = out, None
     return out
 
 
@@ -174,7 +184,7 @@ def rows():
                 _rows = json.load(f)
         except (OSError, ValueError) as e:
             log.warning("games.json unreadable: %s", e)
-            _rows = []
+            return []
     return _rows
 
 
@@ -188,10 +198,15 @@ _shelf = None  # [(page, stem, English name, section id, family name)], read onc
 _shelf_text = {}  # language -> {"game.x.title": ...}: only the keys the search and the card read
 
 
+def _games_archive():
+    """The games ZIM's archive, or None while it is not here or cannot be opened."""
+    return _srv.get_archive(_GAMES_ZIM) if games_here() else None
+
+
 def _games_file(rel):
     """A text file of the games ZIM (the shelf page, a language's words), or None. Read from the ZIM, not the source
     folder: only games.json and the tile pictures of the source ship in the packages."""
-    archive = _srv.get_archive(_GAMES_ZIM) if games_here() else None
+    archive = _games_archive()
     if archive is None:
         return None
     try:
@@ -229,16 +244,31 @@ def _shelf_words(lang):
     """The games' words in one language ({} for a language the games lack)."""
     if lang not in _shelf_text:
         words, text = {}, _games_file("text/" + lang + ".json")
-        if text is None and games_here():
-            text = "{}"   # a language the games lack (the ZIM answered)
+        if text is None and _games_archive() is not None:
+            text = "{}"   # a language the games lack (the ZIM answered; one that would not open is no answer to keep)
         if text is None:
             return {}
         try:
-            words = {k: v for k, v in json.loads(text).items() if k.endswith((".title", ".why", ".blurb")) or k.startswith("shelf.section.") or k.startswith("shelf.family.")}
+            words = {k: v for k, v in json.loads(text).items() if k.endswith((".title", ".why", ".blurb", ".aka")) or k.startswith("shelf.section.") or k.startswith("shelf.family.")}
         except ValueError:
             pass
         _shelf_text[lang] = words
     return _shelf_text[lang]
+
+
+_KNOWN_QID = re.compile(r"\|(Q\d+)")
+
+
+def known_names(text):
+    """The names a game is known by, as the words search reads: "Simon|Q813197, Genius" -> "Simon, Genius"."""
+    return _KNOWN_QID.sub("", text) if text else text
+
+
+def like_qids():
+    """The Q-IDs of the articles the games' known names link to (rides in the names, text/en.json), as a set. Empty while
+    the games ZIM is not in the library."""
+    words = _shelf_words("en") if games_here() else {}
+    return {q for k, v in words.items() if k.endswith(".aka") for q in _KNOWN_QID.findall(v)}
 
 
 def _family_key(name):
@@ -258,11 +288,11 @@ def search_index(lang):
     for path, stem, name, section, family in _shelf_tiles():
         key = "game." + stem + ".title"
         shown = own.get(key) or name
-        words = [name, shown]
+        words = [name, shown, known_names(en.get("game." + stem + ".aka")), known_names(own.get("game." + stem + ".aka"))]
         # "Library" is the shelf's drawer for games that read your library; as a word it would answer every search for one.
         for k in ("shelf.section." + section if section != "library" else "", _family_key(family) + ".name" if family else ""):
             words += [w for w in (own.get(k), en.get(k)) if w and k]
-        out.append({"p": path, "n": shown, "h": " ".join(dict.fromkeys(words))})
+        out.append({"p": path, "n": shown, "h": " ".join(dict.fromkeys(w for w in words if w))})
     return out
 
 
@@ -295,6 +325,7 @@ def build():
     zims = _wiki_zims()
     articles = {}
     probe = []  # (zim, row) an English ZIM's index did not answer
+    wanted = sorted(like_qids() | set(almanac_qids()))  # the Almanac's, and the articles the games' known names link to
     for z in zims:
         name, lang = z.get("name", ""), z.get("language", "")
         for r in games:
@@ -305,7 +336,7 @@ def build():
                 )
             elif lang == "en" and r.get("wiki"):
                 probe.append((name, r))
-        for qid in almanac_qids():
+        for qid in wanted:
             if qid in articles and any(a["zim"] == name for a in articles[qid]):
                 continue
             path = _qid_find_in_zim(name, int(qid[1:]))

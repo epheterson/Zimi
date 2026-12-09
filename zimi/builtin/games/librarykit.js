@@ -370,6 +370,32 @@
     } catch (e) { /* nothing to check against */ }
     return a;
   };
+  // The article a game drew on, as a card for an end sheet or Help: its title, lead picture and first lines, and a button that opens
+  // it in the library. The title and the button are there at once; the picture and the lines fill in from the start of the page.
+  // Null where there is no library to read from (a folder, Kiwix JS) or nothing to point at. A page that cannot be fetched leaves
+  // just the title and the button; a ZIM that goes away takes the button with it (articleLink).
+  var CARD_BYTES = 90000, CARD_MS = 8000;
+  Lib.articleCard = function (T, zim, path, title) {
+    if (!zim || !path || Lib.modeNow() === 'builtin') return null;
+    var doc = root.document, card = doc.createElement('div'), text = doc.createElement('div'), head = doc.createElement('b'), blurb = doc.createElement('p'), read = doc.createElement('a');
+    card.className = 'gl-article'; text.className = 'gl-article-text'; blurb.hidden = true;
+    head.textContent = title || Lib.titleOfPath(path.replace(/^A\//, '')); head.dir = 'auto'; blurb.dir = 'auto';
+    read.className = 'ar-btn gs-primary'; read.textContent = T('gl.card.read');
+    text.appendChild(head); text.appendChild(blurb); card.appendChild(text); card.appendChild(Lib.articleLink(read, zim, path));
+    Lib.pageHead(zim, [path], CARD_BYTES, CARD_MS).then(function (got) {
+      if (!got) return;
+      var lead = Lib.leadOf(got.html, root.location.origin + Lib.articleUrl(zim, got.path));
+      if (lead.title && !title) head.textContent = lead.title;
+      if (lead.blurb) { blurb.textContent = lead.blurb; blurb.hidden = false; }
+      if (lead.thumbnail) {
+        var img = doc.createElement('img');
+        img.alt = ''; img.decoding = 'async';
+        img.onload = function () { card.insertBefore(img, text); card.classList.add('gl-article-pic'); };
+        img.src = lead.thumbnail;
+      }
+    }, function () { /* the title and the button are enough */ });
+    return card;
+  };
   var linked = [], checkedAt = Date.now(), stream = null, FRESH_MS = 3000;
   function showLinks(list) {
     linked = linked.filter(function (a) { return a.isConnected !== false && a.dataset.lzim; });

@@ -1,7 +1,7 @@
 /* ZimiGames: what was played lately, and the game of the day.
 
    Every game page includes this file (scripts/games_recent.py writes the tag).
-   On a game it notes the page in localStorage ("zimi.games.recent"); on the
+   On a game it notes the page in localStorage ("zimi.games.recent") once it is played; on the
    shelf it draws two sections from the shelf's own tiles: the game table (the last
    six games lying on it, newest on top) and Game of the day. Nothing here leaves the device.
 
@@ -476,13 +476,9 @@
     return n;
   }
   // One small seeded shuffle (util.js mulberry32, the generator the daily deals use): the same day deals the same row everywhere.
+  var RECENT_REST_SALT = 0x9e3779b9;   // the second seed: the older games shuffle apart from the newest
   function shuffled(seed, arr) {
-    var rng = root.ZimiUtil.mulberry32(seed), out = arr.slice();
-    for (var i = out.length - 1; i > 0; i--) {
-      var j = Math.floor(rng() * (i + 1));
-      var t = out[i]; out[i] = out[j]; out[j] = t;
-    }
-    return out;
+    return root.ZimiUtil.shuffle(arr.slice(), root.ZimiUtil.mulberry32(seed));
   }
   // The day's row (".ar-featured"): a deterministic pick of `n` games seeded by the day (the Daily row's day, shell.js) so a
   // day is one row for everyone. Half the picks come from the newest third of games.json, half from the rest, so over time
@@ -497,7 +493,7 @@
     var third = Math.max(1, Math.floor(pool.length / 3)), newest = pool.slice(pool.length - third), rest = pool.slice(0, pool.length - third);
     var half = Math.ceil(n / 2);
     // Paths, not rows: featuredSection looks each pick's row up by it, so a pick is an address tileFor can load.
-    return shuffled(seed, newest).slice(0, half).concat(shuffled(seed ^ 0x9e3779b9, rest).slice(0, n - half)).slice(0, n).map(function (g) { return g.path; });
+    return shuffled(seed, newest).slice(0, half).concat(shuffled(seed ^ RECENT_REST_SALT, rest).slice(0, n - half)).slice(0, n).map(function (g) { return g.path; });
   }
   // Featured: the day's row, a held pick of the library that changes once a day. Absent when no game says which release added it.
   function featuredSection(rows) {
@@ -593,5 +589,18 @@
     doc.addEventListener('DOMContentLoaded', go);
     root.addEventListener('load', go);
   }
-  if (doc.querySelector('.ar-shelf')) afterScripts(shelf); else note();
+  // A game goes on the table once it is played: the first tap or key in the game itself. Opening the page, the Menu, the bar
+  // and a Watch and learn demo (and its strip) are not play, so a game only looked at or watched stays off the table.
+  var NOT_PLAY = '.gs-watch, .gs-sheet, .ar-bar';
+  function whenPlayed(fn) {
+    var kinds = ['pointerup', 'keyup'];
+    function heard(e) {
+      var t = e.target && e.target.closest ? e.target : doc.body;
+      if (doc.documentElement.classList.contains('gs-watching') || (t && t.closest(NOT_PLAY))) return;
+      kinds.forEach(function (k) { doc.removeEventListener(k, heard, true); });
+      fn();
+    }
+    kinds.forEach(function (k) { doc.addEventListener(k, heard, true); });
+  }
+  if (doc.querySelector('.ar-shelf')) afterScripts(shelf); else whenPlayed(note);
 })(typeof window !== 'undefined' ? window : globalThis);

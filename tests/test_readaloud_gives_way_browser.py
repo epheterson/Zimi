@@ -46,6 +46,7 @@ function _langPrimary(t) { return String(t || '').split('-')[0]; }
 function _normLang(c) { return c; }
 function _voiceTimings(server) { return Object.assign({}, server || {}); }
 function _ttsRate() { return 1; }
+function _voicesUrl(p) { return p; }
 function authedFetch(u, o) { return fetch(u, o); }
 function _ttsSetSpeaking() {}
 function _ttsAlongAudio() {}

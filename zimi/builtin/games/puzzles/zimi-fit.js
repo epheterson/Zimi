@@ -308,10 +308,12 @@
     "Random", "identity hidden", "multiplication only", "strip clues", "rows only", "free ends", "orientable", "Killer", "Adjacent", "Super", "Size",
     "trivial", "easy", "tricky", "normal", "hard", "extreme", "unreasonable", "basic", "advanced", "medium", "intermediate", "standard", "wrapping"];
   var PHRASE_RX = new RegExp("(^|[^A-Za-z])(" + PHRASES.slice().sort(function (a, b) { return b.length - a.length; }).map(function (w) { return w.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&"); }).join("|") + ")(?![A-Za-z])", "gi");
+  // A template's capture is a count ("12") or a size ("3x3", kept as written); a group the pattern lacks arrives as an offset or undefined.
+  function numberOrText(v) { return typeof v === "string" && /^\d+$/.test(v) ? num(v) : typeof v === "string" ? v : ""; }
   function typeLabel(text) {
     if (text === "Custom...") return T("pz.customSize", "Custom");
     TEMPLATES.forEach(function (t) {
-      text = text.replace(t[0], function (m, a, b) { return T(t[1], t[2], { a: num(a), b: num(b) }); });
+      text = text.replace(t[0], function (m, a, b) { return T(t[1], t[2], { a: numberOrText(a), b: numberOrText(b) }); });
     });
     return text.replace(PHRASE_RX, function (m, pre, w) { return pre + (phrase(w) || w); });
   }
@@ -824,6 +826,23 @@
       }, true);
     });
   }
+  // A move the puzzle accepted is heard: the board is a canvas, so the page is not what changes. The game's text (its moves and
+  // the place in them) is the same before and after a refused click or a cursor key, and different after a move or an undo.
+  var heardText = null;
+  function watchMoves(canvas) {
+    if (!root.ZimiShell || !root.ZimiShell.cue) return;
+    d.documentElement.setAttribute("data-gs-cues", "");
+    heardText = saveText();
+    ["pointerup", "keyup", "mouseup"].forEach(function (t) {
+      canvas.addEventListener(t, function () {
+        root.setTimeout(function () {
+          var text = saveText();
+          if (text !== heardText && heardText !== null && !host.demo) root.ZimiShell.cue("tick");
+          heardText = text;
+        }, READY_POLL_MS);
+      }, true);
+    });
+  }
   // A puzzle that can run out of moves (Same Game) says so the way the card games do: a sheet with the score and New game; Undo is
   // in the bar behind it. One sheet for each time the status turns to "Cannot move!".
   var stuck = false;
@@ -835,7 +854,7 @@
   }
   var freshLoad = true;      // the game that is there when the page opens (or comes back from a save) is not a win
   function declareWin() {
-    if (solved) return;
+    if (solved || host.demo) return;   // the board a demo finishes is not a win
     solved = true;
     if (!freshLoad && !solverUsed() && root.ZimiShell) root.ZimiShell.endSheet({ result: "win", after: SOLVED_SHEET_MS, stats: recordWin() });
   }
@@ -844,7 +863,7 @@
   var held = false, wasUnder = false;
   function tickClock() {
     var now = Date.now(), under = canMove("undo") || canMove("redo");
-    if (under && !solved && !held && d.visibilityState !== "hidden") elapsed += Math.min(now - ticked, 2 * CLOCK_TICK_MS);
+    if (under && !solved && !held && !host.demo && d.visibilityState !== "hidden") elapsed += Math.min(now - ticked, 2 * CLOCK_TICK_MS);
     if (!under) { if (solved) newGameStarted(); elapsed = 0; }
     ticked = now;
     if (wasUnder && !under) syncKeypad();   // a game of another size begins with no moves; the save is read only then (and when the Menu shuts), not every tick
@@ -1046,11 +1065,27 @@
     try { root.Module.cwrap("load_game", "void", [])(); } finally { root.savefile_read_callback = null; }
   }
   function canMove(id) { var b = $(id); return !!b && !b.disabled; }
+
+  // ── Watch to learn ───────────────────────────────────────────────────────
+  // The parser that reads Solve's answer into moves is explain-tatham.js, fetched when Watch is pressed (the shell loads
+  // game.watch.script); a puzzle's open does not carry it. WATCH_NAMES: the puzzles that have a reading of their answer.
+  var NO_SOLVER = { mines: 1, cube: 1, pegs: 1, samegame: 1 };   // their Show solution leaves no answer in the save text
+  var WATCH_NAMES = { blackbox: 1, bridges: 1, cube: 1, dominosa: 1, fifteen: 1, filling: 1, flip: 1, flood: 1, galaxies: 1, group: 1, inertia: 1, keen: 1, lightup: 1, loopy: 1, magnets: 1, map: 1, mosaic: 1, net: 1, netslide: 1, palisade: 1, pattern: 1, pearl: 1, pegs: 1, range: 1, rect: 1, samegame: 1, signpost: 1, singles: 1, sixteen: 1, slant: 1, solo: 1, tents: 1, towers: 1, tracks: 1, twiddle: 1, undead: 1, unequal: 1, unruly: 1, untangle: 1 };
+  var host = { T: T, num: num, get: $, loadText: loadText, saveText: saveText, name: NAME, noSolver: NO_SOLVER, demo: null,   // demo: while Watch runs, { parked: the player's game, head: the save's first lines, held: moves played so far }
+    elapsed: function () { return elapsed; }, setElapsed: function (t) { elapsed = t; } };
+  var tatham = null;
+  var WATCH = {
+    script: "puzzles/explain-tatham.js", unit: "step",
+    start: function (ctl) { tatham = tatham || root.ZimiTathamWatch(host); tatham.start(ctl); },
+    stop: function (kind) { if (tatham) tatham.stop(kind); }
+  };
+  function watchable() { var b = $("solve"); return !NO_SOLVER[NAME] && !!b && !b.disabled; }
   function persistGame() {
     root.ZimiShell.persist({
       // A game that was only dealt is kept too, so the puzzle that comes back is the one that was left; a solved one is not,
       // except the day's: a solved daily comes back solved (its own save, gone with the day).
-      save: function () { return solved && !DAILY ? null : { sav: saveText(), t: elapsed }; },
+      save: function () { return host.demo ? host.demo.parked : solved && !DAILY ? null : { sav: saveText(), t: elapsed, moved: canMove("undo") }; },   // a demo in view is never what is kept
+      started: function (data) { return data.moved !== false; },   // a board that was only dealt is kept, but it is not a game to resume
       load: function (data) {
         // A link to one particular game (#id) is that game, not the one left behind; a daily's own save is the day's game, and a
         // daily's own address is the day's game too (any other #id on it is that game).
@@ -1104,8 +1139,12 @@
         inProgress: function () { var u = $("undo"); return !!u && !u.disabled && !solved; },
         menu: newGameOptions, settings: prefsSettings, stats: puzzleStats
       });
+      if (WATCH_NAMES[NAME]) root.ZimiShell.game({ watch: WATCH });   // a puzzle that is cut into steps offers it from the first splash
       if (root.ZimiShell.onHold) root.ZimiShell.onHold(function (on) { held = on; if (!on) syncKeypad(); });
-      whenRunning(function () { watchFlash(); persistGame(); syncKeypad(); d.documentElement.classList.add("zf-running"); });   // zf-running: the saved game, if any, is back
+      whenRunning(function () {
+        watchFlash(); persistGame(); watchMoves(canvas); syncKeypad(); d.documentElement.classList.add("zf-running");
+        if (!WATCH_NAMES[NAME] && watchable()) root.ZimiShell.game({ watch: WATCH });
+      });   // zf-running: the saved game, if any, is back
     }
   }
   start();

@@ -22,9 +22,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 from games_wait import wait_for_server  # noqa: E402
+from tests.phonekit import phone_args, PHONE_VIEW  # noqa: E402
 
 
-@pytest.fixture(scope="module")
+# One server per language: the first run's language syncs to the open machine's account and would win over the next one's.
+@pytest.fixture
 def zimi(tmp_path_factory):
     base = tmp_path_factory.mktemp("gameslang")
     (base / "zims").mkdir()
@@ -57,7 +59,7 @@ def test_the_games_open_in_the_language_zimi_shows(zimi, lang, dir_):
     with sync_playwright() as pw:
         br = pw.chromium.launch()
         try:
-            ctx = br.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True, locale="en-US")
+            ctx = br.new_context(**phone_args(PHONE_VIEW), locale="en-US")
             ctx.add_init_script("try{localStorage.setItem('zimi_ui_lang','%s')}catch(e){}" % lang)
             pg = ctx.new_page()
             pg.goto(zimi + "?a=zimi_games%2Findex.html")

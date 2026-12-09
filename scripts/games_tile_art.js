@@ -378,19 +378,20 @@ ART.snake = () => {
     path_('M295 88C300 80 310 80 313 83C309 90 300 91 295 88Z', '#58b85f', 'stroke="#2f7a3d" stroke-width="1"') + ell(285, 105, 5, 3.4, '#fff', 'fill-opacity="0.5" transform="rotate(-30 285 105)"');
 };
 
-// Five Letters: raised keys, one row guessed with clues, one solved, one being typed.
+// Five Letters: raised keys, two rows guessed with true clues for ABODE, the answer being typed.
 ART.fiveletters = () => {
-  const KEY = { g: ['#4b5568', '#323a4a'], y: ['#e0b620', '#a97d0a'], v: ['#4cb05a', '#2a7a37'] };
-  const rows = [['CRANE', 'ggygy'], ['ABODE', 'vvvvv']];
+  const KEY = { g: ['#4b5568', '#323a4a'], y: ['#3a74c9', '#1f4f9a'], v: ['#e8891d', '#b05f08'] };
+  const rows = [['CRANE', 'ggygv'], ['BLADE', 'ygyvv']];
   let out = '';
-  const key = (x, y, ch, k) => rr(x, y + 4, 42, 42, 6, KEY[k][1]) + rr(x, y, 42, 42, 6, 'url(#k' + k + ')') + rr(x + 1.5, y + 1.5, 39, 4, 2, '#fff', 'fill-opacity="0.22"') + text(x + 21, y + 30, 25, '#fff', ch, 'style="text-shadow:none"');
+  const key = (x, y, ch, k) => rr(x, y + 4, 42, 42, 6, KEY[k][1]) + rr(x, y, 42, 42, 6, 'url(#k' + k + ')') + rr(x + 1.5, y + 1.5, 39, 4, 2, '#fff', 'fill-opacity="0.22"') + text(x + 21, y + 30, 25, k === 'v' ? '#1b1206' : '#fff', ch, 'style="text-shadow:none"') +
+    (k === 'v' ? rr(x + 10, y + 36, 22, 3, 1.5, '#1b1206') : k === 'y' ? circ(x + 34, y + 8, 3.2, 'none', 'stroke="#fff" stroke-width="1.6"') : '');
   rows.forEach(([w, c], j) => w.split('').forEach((ch, i) => { out += key(43 + i * 48, 14 + j * 52, ch, c[i]); }));
   for (let i = 0; i < 5; i++) {
     const x = 43 + i * 48, y = 118;
     out += rr(x, y, 42, 42, 6, i < 2 ? '#2c3548' : 'rgba(255,255,255,0.04)', 'stroke="' + (i < 2 ? '#8896ad' : '#4b5568') + '" stroke-width="2"');
     if (i < 2) out += text(x + 21, y + 30, 25, '#fff', 'AB'[i]);
   }
-  return defs(lin('bg', [[0, '#2d3e55'], [1, '#161d2b']], 0, 0, 0.5, 1), lin('kg', [[0, '#667189'], [1, '#434c5f']], 0, 0, 0, 1), lin('ky', [[0, '#f2cf4d'], [1, '#cf9b12']], 0, 0, 0, 1), lin('kv', [[0, '#6cc977'], [1, '#389947']], 0, 0, 0, 1)) +
+  return defs(lin('bg', [[0, '#2d3e55'], [1, '#161d2b']], 0, 0, 0.5, 1), lin('kg', [[0, '#667189'], [1, '#434c5f']], 0, 0, 0, 1), lin('ky', [[0, '#5b94e6'], [1, '#2a68c8']], 0, 0, 0, 1), lin('kv', [[0, '#f6a23c'], [1, '#e07c10']], 0, 0, 0, 1)) +
     rect(0, 0, 320, 180, 'url(#bg)') + out;
 };
 
@@ -472,6 +473,188 @@ ART.oddone = () => defs(lin('oddbg', [[0, '#2c3a5a'], [1, '#161c2c']], 0, 0, 0, 
       (odd ? text(x, y + 15, 42, AMBER, '?') :
         path_('M' + n1(x) + ' ' + n1(y - 17) + 'L' + n1(x + 5) + ' ' + n1(y - 5) + 'L' + n1(x + 17) + ' ' + n1(y - 4) + 'L' + n1(x + 8) + ' ' + n1(y + 4) + 'L' + n1(x + 11) + ' ' + n1(y + 16) + 'L' + n1(x) + ' ' + n1(y + 9) + 'L' + n1(x - 11) + ' ' + n1(y + 16) + 'L' + n1(x - 8) + ' ' + n1(y + 4) + 'L' + n1(x - 17) + ' ' + n1(y - 4) + 'L' + n1(x - 5) + ' ' + n1(y - 5) + 'Z', '#f2a516', 'stroke="#2b3340" stroke-width="1.6" stroke-linejoin="round"'));
   }).join('');
+
+// ── The learning games: paper, crayon colours, letters and numbers as the pictures ──
+const KID_BG = (id) => defs(lin(id, [[0, '#2f4a6a'], [1, '#141b29']], 0, 0, 0.5, 1)) + rect(0, 0, 320, 180, 'url(#' + id + ')');
+const kidSheet = (x, y, w, h, rot) => at(x, y, rot, rr(-w / 2 + 2, -h / 2 + 4, w, h, 10, 'rgba(0,0,0,0.35)') + rr(-w / 2, -h / 2, w, h, 10, PAPER, 'stroke="' + PAPER_EDGE + '"'));
+const STAR_PTS = [[0, -52], [14, -17], [50, -16], [22, 6], [31, 42], [0, 21], [-31, 42], [-22, 6], [-50, -16], [-14, -17]];
+
+// Word Search: a sheet of letters with one line of four marked by a band and struck through.
+ART.wordsearch = () => {
+  const rows = ['KZRAT', 'OIBEL', 'ZIMIS', 'PUDNA'], x0 = 86, y0 = 44, step = 37;
+  return KID_BG('wsbg') + kidSheet(160, 90, 216, 160, -2) +
+    at(160, 90, -2, grp('transform="translate(-160 -90)"',
+      line(x0, y0 + 2 * step - 9, x0 + 3 * step, y0 + 2 * step - 9, AMBER, 30, 'stroke-opacity="0.45"') + line(x0 - 6, y0 + 2 * step - 9, x0 + 3 * step + 6, y0 + 2 * step - 9, '#b45309', 3) +
+      rows.map((r, j) => r.split('').map((c, i) => text(x0 + i * step, y0 + j * step, 26, INK, c)).join('')).join('')));
+};
+// Guess the Word: a rocket on its pad beside a word with two letters still to find.
+ART.guessword = () => KID_BG('gwbg') +
+  rect(50, 150, 84, 8, '#8a8f98') + path_('M72 150l8-14h24l8 14z', '#6b7078') + rect(74, 62, 36, 76, '#dbe3ec', 'stroke="#4d5866" stroke-width="2"') +
+  path_('M74 63q0-30 18-43 18 13 18 43z', '#d9483b', 'stroke="#8f2c23" stroke-width="2" stroke-linejoin="round"') + path_('M74 106 54 138h20zM110 106l20 32h-20z', '#d9483b', 'stroke="#8f2c23" stroke-width="2" stroke-linejoin="round"') +
+  circ(92, 84, 11, '#3fa7d6', 'stroke="' + INK + '" stroke-width="3"') +
+  [['Z', 1], ['', 0], ['M', 1], ['', 0]].map(([c, on], i) => rr(160 + i * 37, 66, 31, 44, 6, PAPER, 'stroke="' + PAPER_EDGE + '"') + (on ? text(175.5 + i * 37, 99, 30, INK, c) : '') + line(164 + i * 37, 120, 187 + i * 37, 120, AMBER, 4)).join('');
+// Number Games: three apples and two apples on a sheet, and the sum as large numerals.
+ART.numbers = () => {
+  const apple = (x, y) => circ(x, y, 13, '#e0452f') + path_('M' + n1(x) + ' ' + n1(y - 12) + 'q2-8 8-9', 'none', 'stroke="#5b3a1e" stroke-width="2.6" stroke-linecap="round"') + ell(x - 5, y - 15, 5, 3, '#4fa35a');
+  return KID_BG('nmbg') + kidSheet(160, 62, 268, 76, 0) + [56, 90, 124].map((x) => apple(x, 66)).join('') + text(160, 79, 40, INK, '+') + [196, 230].map((x) => apple(x, 66)).join('') + text(268, 79, 40, INK, '=') +
+    [['3', 70], ['5', 160], ['4', 250]].map(([c, x]) => rr(x - 34, 112, 68, 52, 12, c === '5' ? AMBER : PAPER, 'stroke="' + (c === '5' ? '#b45309' : PAPER_EDGE) + '" stroke-width="2"') + text(x, 151, 38, INK, c)).join('');
+};
+// Letters: a large letter being traced along its dotted path, a finger dot on the stroke, two more letters waiting.
+ART.letters = () => KID_BG('ltbg') + kidSheet(118, 90, 150, 150, -3) +
+  at(118, 90, -3, path_('M-38 52L0 -52L38 52M-22 14H22', 'none', 'stroke="#c9c2ae" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"') +
+    path_('M-38 52L0 -52L38 52M-22 14H22', 'none', 'stroke="#fff" stroke-width="3" stroke-dasharray="1 9" stroke-linecap="round"') +
+    path_('M-38 52L-12 -19', 'none', 'stroke="' + AMBER + '" stroke-width="18" stroke-linecap="round"') + circ(-12, -19, 13, '#fff', 'stroke="#b45309" stroke-width="3"') + circ(-38, 52, 5, '#b45309')) +
+  [['B', 62], ['C', 124]].map(([c, y]) => rr(222, y - 28, 62, 54, 10, PAPER, 'stroke="' + PAPER_EDGE + '"') + text(253, y + 13, 40, INK, c)).join('');
+// Dot to Dot: a star of numbered dots, the first few joined.
+ART.dots = () => KID_BG('dtbg') + kidSheet(160, 90, 200, 160, 2) + at(160, 94, 2,
+  path_('M' + STAR_PTS.map((p) => p.join(' ')).join('L') + 'Z', 'none', 'stroke="#d9d2bf" stroke-width="2" stroke-dasharray="2 6" stroke-linecap="round"') +
+  path_('M' + STAR_PTS.slice(0, 6).map((p) => p.join(' ')).join('L'), 'none', 'stroke="' + AMBER + '" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"') +
+  STAR_PTS.map((p, i) => circ(p[0], p[1], 5.5, i < 6 ? '#b45309' : INK) + text(p[0] * 1.26, p[1] * 1.26 + 5, 13, INK, String(i + 1))).join(''));
+// Bubble Pop: a hex-packed field hanging from the ceiling, each kind with its own glyph, a dotted aim banking off the right wall to a
+// ringed landing cell, a pop bursting and two bubbles falling free, the launcher at the foot.
+let symbols = null;
+function glyphs() {   // the six shapes the games tell kinds apart by (util.js), read once
+  if (symbols) return symbols;
+  const sb = {};
+  vm.createContext(sb);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'zimi', 'builtin', 'games', 'util.js'), 'utf8'), sb);
+  symbols = vm.runInContext('this.ZimiUtil.SYMBOLS', sb);
+  return symbols;
+}
+ART.bubbles = () => {
+  const KIND = ['#e0564d', '#e2b51b', '#47b25a', '#3f7fd9', '#9a63d6', '#29b3d6'], R = 15, ROW = R * Math.sqrt(3);
+  const ball = (x, y, k, rot) => at(x, y, rot || 0, circ(1.5, 2.5, R, 'rgba(0,0,0,0.3)') + circ(0, 0, R, KIND[k]) + circ(0, 0, R, 'url(#shine)') +
+    grp('transform="translate(-8.4 -8.4) scale(0.7)" fill="#fff" stroke="rgba(0,0,0,0.5)" stroke-width="1.8" stroke-linejoin="round"', glyphs()[k]));
+  const FIELD = ['0011223', '512330', '5543'];
+  let out = '';
+  FIELD.forEach((row, r) => row.split('').forEach((ch, c) => { out += ball(52 + 2 * R * c + (r % 2 ? R : 0), 2 + R + r * ROW, +ch); }));
+  const aimPts = [[160, 132], [303, 77], [252, 57]];
+  let aim = '';
+  for (let i = 1; i < aimPts.length; i++) {
+    const [ax, ay] = aimPts[i - 1], [bx, by] = aimPts[i], n = Math.round(Math.hypot(bx - ax, by - ay) / 11);
+    for (let j = 0; j < n; j++) aim += circ(ax + (bx - ax) * j / n, ay + (by - ay) * j / n, 2.2, '#fff', 'fill-opacity="0.7"');
+  }
+  const ring = circ(247, 2 + R + ROW, R - 1, 'none', 'stroke="' + KIND[3] + '" stroke-width="3" stroke-dasharray="5 4"');
+  const burst = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const a = i * Math.PI / 4; return circ(97 + Math.cos(a) * 24, 64 + Math.sin(a) * 24, 3, KIND[1]); }).join('') +
+    circ(97, 64, 13, 'none', 'stroke="' + KIND[1] + '" stroke-width="2.5" stroke-opacity="0.7"');
+  return defs(lin('bg', [[0, '#3a2b6b'], [1, '#141029']], 0, 0, 0.3, 1), rad('shine', [[0, '#fff', 0.6], [0.45, '#fff', 0.08], [1, '#000', 0.25]], 0.38, 0.32, 0.7),
+    lin('base', [[0, '#cfd6e4'], [1, '#7d879b']], 0, 0, 0, 1)) +
+    rect(0, 0, 320, 180, 'url(#bg)') + rect(0, 0, 320, 4, '#000', 'fill-opacity="0.35"') + out + burst + ring + aim +
+    ball(48, 132, 4, 25) + ball(78, 158, 0, -40) +
+    path_('M128 180A32 26 0 0 1 192 180Z', 'url(#base)') + ball(160, 150, 3) +
+    path_('M0 120H320', 'none', 'stroke="#ff8f7c" stroke-opacity="0.45" stroke-width="2" stroke-dasharray="8 6"');
+};
+
+// Gem Swap: a velvet tray of cut gems, each kind its own shape, two of them trading places and a line of three flashing as it clears.
+const GEM_SHAPES = [
+  ['M50 8a42 42 0 1 0 0.01 0z', 'M50 30a20 20 0 1 0 0.01 0z', '#d93b3b'],
+  ['M22 10h56q12 0 12 12v56q0 12-12 12H22q-12 0-12-12V22q0-12 12-12z', 'M32 32h36v36H32z', '#e7a412'],
+  ['M50 6 94 88H6z', 'M50 40 66 70H34z', '#2f9a4c'],
+  ['M50 4 94 50 50 96 6 50z', 'M50 30 70 50 50 70 30 50z', '#2c6ed5'],
+  ['M28 8h44l22 42-22 42H28L6 50z', 'M40 32h20l10 18-10 18H40L30 50z', '#d9dde3'],
+  ['M50 92 12 54C-2 40 6 12 28 12c11 0 18 7 22 14 4-7 11-14 22-14 22 0 30 28 16 42z', 'M50 70 36 56c-6-6-3-16 5-16 4 0 7 3 9 6 2-3 5-6 9-6 8 0 11 10 5 16z', '#8c4fd2'],
+];
+const gemAt = (k, x, y, size, glow) => grp('transform="translate(' + n1(x) + ' ' + n1(y) + ') scale(' + Math.round(size * 10) / 1000 + ')"',
+  (glow ? circ(50, 50, 56, 'url(#gsglow)') : '') + ell(52, 96, 34, 6, 'rgba(0,0,0,0.35)') +
+  path_(GEM_SHAPES[k][0], GEM_SHAPES[k][2], 'stroke="rgba(20,16,10,0.6)" stroke-width="4" stroke-linejoin="round"') +
+  path_(GEM_SHAPES[k][1], 'rgba(255,255,255,0.34)', 'stroke="rgba(255,255,255,0.75)" stroke-width="3" stroke-linejoin="round"') + circ(34, 30, 6, 'rgba(255,255,255,0.9)'));
+ART.gemswap = () => {
+  const GRID = [[2, 0, 5, 3, 1], [4, 1, 3, 0, 2], [0, 3, 1, 1, 1], [5, 2, 4, 3, 0]];
+  const S = 34, X0 = 76, Y0 = 18;
+  let gems = '';
+  GRID.forEach((row, r) => row.forEach((k, c) => {
+    if (r === 1 && (c === 1 || c === 2)) return;   // the pair being swapped is drawn lifted, below
+    gems += gemAt(k, X0 + c * S + 3, Y0 + r * S + 3, S - 6, r === 2 && c >= 2);
+  }));
+  const arrow = 'stroke="#fff7e0" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"';
+  return defs(lin('gsbg', [[0, '#3b2350'], [1, '#170e22']], 0, 0, 0, 1), rad('gsglow', [[0, '#ffe9a8', 0.85], [1, '#ffd060', 0]]), rad('gsvel', [[0, '#4a2c63'], [1, '#22142f']])) +
+    rect(0, 0, 320, 180, 'url(#gsbg)') +
+    '<rect x="' + (X0 - 8) + '" y="' + (Y0 - 8) + '" width="' + (5 * S + 16) + '" height="' + (4 * S + 16) + '" rx="12" fill="url(#gsvel)" stroke="#6b4a86" stroke-width="2"/>' +
+    gems +
+    gemAt(3, X0 + 1 * S + 10, Y0 + 1 * S - 6, S - 2) + gemAt(1, X0 + 2 * S - 6, Y0 + 1 * S + 8, S - 2) +
+    '<path d="M' + (X0 + 1.5 * S + 2) + ' ' + (Y0 + S - 10) + 'q' + (S / 2) + ' -12 ' + S + ' 2" ' + arrow + '/>' +
+    '<path d="M' + (X0 + 2.5 * S + 6) + ' ' + (Y0 + 2 * S + 8) + 'q' + (-S / 2) + ' 12 ' + (-S) + ' -2" ' + arrow + '/>' +
+    [[64, 40, 5], [262, 30, 4], [250, 132, 6], [44, 140, 4]].map(([x, y, r]) => path_('M' + x + ' ' + (y - r * 2) + 'L' + (x + r / 2) + ' ' + (y - r / 2) + 'L' + (x + r * 2) + ' ' + y + 'L' + (x + r / 2) + ' ' + (y + r / 2) + 'L' + x + ' ' + (y + r * 2) + 'L' + (x - r / 2) + ' ' + (y + r / 2) + 'L' + (x - r * 2) + ' ' + y + 'L' + (x - r / 2) + ' ' + (y - r / 2) + 'Z', '#ffe9a8')).join('');
+};
+
+// Word Shake: a tray of lettered dice on dark wood, just shaken (a few still askew), a traced path lit amber through four of them.
+ART.wordshake = () => {
+  const N = 4, S = 34, GAP = 5, X0 = 96, Y0 = 13, LETTERS = 'RSTEOANLIPDEGUMC', PATH = [4, 5, 10, 11];
+  const TILT = { 2: 7, 7: -6, 8: 5, 13: -8, 15: 4 };
+  const mid = (i) => [X0 + 8 + (i % N) * (S + GAP) + S / 2, Y0 + 8 + Math.floor(i / N) * (S + GAP) + S / 2];
+  let dice = '';
+  LETTERS.split('').forEach((ch, i) => {
+    const [cx, cy] = mid(i), on = PATH.indexOf(i) >= 0;
+    dice += at(cx, cy, TILT[i] || 0, rr(-S / 2 + 1, -S / 2 + 3, S, S, 7, 'rgba(0,0,0,0.35)') + rr(-S / 2, -S / 2, S, S, 7, on ? 'url(#lit)' : 'url(#face)') +
+      rr(-S / 2, S / 2 - 5, S, 5, 3, on ? '#b06a06' : '#c9bea5', 'opacity="0.8"') + rr(-S / 2 + 2, -S / 2 + 1.5, S - 4, 4, 2, '#fff', 'fill-opacity="0.45"') +
+      text(0, 8, 21, '#26241f', ch === 'Q' ? 'Qu' : ch));
+  });
+  const trail = PATH.map((i) => mid(i).map(n1).join(',')).join(' ');
+  const W = N * S + (N - 1) * GAP + 16;
+  return defs(lin('wood', [[0, '#6b4a2c'], [1, '#2e1f12']], 0, 0, 0.4, 1), lin('tray', [[0, '#3a2a1a'], [1, '#1d140b']], 0, 0, 0, 1),
+    lin('face', [[0, '#fffaf0'], [1, '#e9dfc8']], 0, 0, 0, 1), lin('lit', [[0, '#ffd47e'], [1, '#f0a529']], 0, 0, 0, 1)) +
+    rect(0, 0, 320, 180, 'url(#wood)') +
+    rr(X0 + 3, Y0 + 5, W, W, 14, 'rgba(0,0,0,0.4)') + rr(X0, Y0, W, W, 14, 'url(#tray)', 'stroke="#000" stroke-opacity="0.4"') + dice +
+    '<polyline points="' + trail + '" fill="none" stroke="#9d4a08" stroke-opacity="0.55" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>' +
+    at(56, 128, -22, rr(-17, -14, S, S, 7, 'rgba(0,0,0,0.35)') + rr(-17, -17, S, S, 7, 'url(#face)') + text(0, 7, 21, '#26241f', 'K')) +
+    at(290, 46, 18, rr(-17, -14, S, S, 7, 'rgba(0,0,0,0.35)') + rr(-17, -17, S, S, 7, 'url(#face)') + text(0, 7, 21, '#26241f', 'Y'));
+};
+// Kakuro: a corner of a cross-sum grid on a sheet, dark clue squares split by their diagonal, the runs adding up, the last digit in amber.
+ART.kakuro = () => {
+  // '.' a plain dark square, a number a white square's digit, [down, across] a clue square
+  const G = [
+    ['.', [3, 0], [23, 0], '.', '.', '.'],
+    [[0, 10], 1, 9, [15, 0], '.', '.'],
+    [[0, 16], 2, 8, 6, [9, 0], '.'],
+    ['.', [0, 23], 6, 9, 8, '.'],
+    ['.', '.', '.', [0, 4], 1, 3]
+  ];
+  const C = 24, X0 = 10, Y0 = 10, LAST = '2,3';
+  let cells = '';
+  G.forEach((row, r) => row.forEach((v, c) => {
+    const x = X0 + c * C, y = Y0 + r * C;
+    if (typeof v === 'number') {
+      cells += rect(x, y, C, C, 'none', 'stroke="#8c826f" stroke-width="0.8"') + text(x + C / 2, y + C - 6, 14, r + ',' + c === LAST ? AMBER : INK, v);
+      return;
+    }
+    cells += rect(x, y, C, C, '#3a3731', 'stroke="#2b2925" stroke-width="0.8"');
+    if (v === '.') return;
+    cells += '<path d="M' + x + ' ' + y + 'L' + (x + C) + ' ' + (y + C) + '" stroke="#fbfaf6" stroke-opacity="0.5" stroke-width="0.9"/>';
+    if (v[1]) cells += text(x + C - 7, y + 9.5, 8, '#fbfaf6', v[1]);
+    if (v[0]) cells += text(x + 7, y + C - 3.5, 8, '#fbfaf6', v[0]);
+  }));
+  return defs(PAPER_DEF, rad('desk', [[0, '#34485e'], [1, '#1c2836']], 0.3, 0.25, 1)) +
+    rect(0, 0, 320, 180, 'url(#desk)') +
+    at(84, 14, -3, sheet(6 * C + 20, 5 * C + 20, '', 4) + cells) +
+    at(250, 118, 8, rr(-30, -18, 60, 36, 8, 'rgba(0,0,0,0.3)', 'transform="translate(2 3)"') + rr(-30, -18, 60, 36, 8, 'url(#paper)', 'stroke="#b8ad96" stroke-width="0.8"') +
+      text(0, 7, 17, INK, '1+2') ) +
+    at(46, 52, -10, rr(-22, -18, 44, 36, 8, 'rgba(0,0,0,0.3)', 'transform="translate(2 3)"') + rr(-22, -18, 44, 36, 8, 'url(#paper)', 'stroke="#b8ad96" stroke-width="0.8"') +
+      text(0, 7, 17, AMBER, '=3'));
+};
+
+// Light Trails: a dark arena floor seen from above, two glowing trails with right-angle turns, each stamped with its rider's mark
+// (circle and triangle), the orange rider cutting across in front of the blue one, and a spray of sparks where a third has crashed.
+ART.lighttrails = () => {
+  const C = ['#3fc1e8', '#f59a45', '#d58cf7'];
+  const trail = (pts, col) => '<polyline points="' + pts.map((p) => p.join(',')).join(' ') + '" fill="none" stroke="' + col + '" stroke-opacity="0.35" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>' +
+    '<polyline points="' + pts.map((p) => p.join(',')).join(' ') + '" fill="none" stroke="' + col + '" stroke-width="5" stroke-linejoin="round" stroke-linecap="square"/>';
+  const mark = (x, y, k, col, s) => grp('transform="translate(' + n1(x - 12 * s) + ' ' + n1(y - 12 * s) + ') scale(' + s + ')" fill="' + col + '" stroke="#0e0e10" stroke-width="' + n1(2.2 / s) + '" stroke-linejoin="round"', glyphs()[k]);
+  const head = (x, y, k, col) => circ(x, y, 22, 'url(#glow' + C.indexOf(col) + ')') + mark(x, y, k, col, 1.15);
+  let grid = '';
+  for (let x = 20; x < 320; x += 20) grid += path_('M' + x + ' 0V180', 'none', 'stroke="#fff" stroke-opacity="0.05"');
+  for (let y = 20; y < 180; y += 20) grid += path_('M0 ' + y + 'H320', 'none', 'stroke="#fff" stroke-opacity="0.05"');
+  const blue = [[30, 180], [30, 120], [120, 120], [120, 60], [196, 60]], orange = [[300, 0], [300, 40], [236, 40], [236, 100], [150, 100]];
+  const sparks = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => { const a = i * 0.63 + 0.3, r = 12 + (i % 3) * 7; return rect(262 + Math.cos(a) * r - 2, 150 + Math.sin(a) * r - 2, 4, 4, C[2], 'fill-opacity="' + (0.9 - (i % 3) * 0.25) + '"'); }).join('');
+  return defs(lin('floor', [[0, '#1a1a22'], [1, '#0b0b0e']], 0, 0, 0.3, 1),
+    rad('glow0', [[0, C[0], 0.8], [1, C[0], 0]]), rad('glow1', [[0, C[1], 0.8], [1, C[1], 0]])) +
+    rect(0, 0, 320, 180, 'url(#floor)') + grid +
+    trail([[180, 180], [180, 150], [250, 150], [258, 150]], C[2]) + sparks +
+    trail(blue, C[0]) + trail(orange, C[1]) +
+    mark(30, 150, 0, C[0], 0.6) + mark(75, 120, 0, C[0], 0.6) + mark(120, 90, 0, C[0], 0.6) + mark(160, 60, 0, C[0], 0.6) +
+    mark(300, 20, 2, C[1], 0.6) + mark(268, 40, 2, C[1], 0.6) + mark(236, 70, 2, C[1], 0.6) + mark(195, 100, 2, C[1], 0.6) +
+    mark(212, 150, 1, C[2], 0.6) +
+    head(196, 60, 0, C[0]) + head(150, 100, 2, C[1]);
+};
 
 // Every tile shares one page, so each tile's ids get its name in front of them.
 const scoped = (name, svg) => {

@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_games_daily_browser import GAMES, browser, site  # noqa: E402,F401
+from tests.kit_games_daily_browser import GAMES, browser, site, pick_room  # noqa: E402,F401
 
 ROOMS = ("kids", "arcade", "night", "solo")
 SHELF_PATHS = """() => [...new Set([...document.querySelectorAll('.sh-list a.ar-game')].filter(a => !a.hidden && !a.closest('section[hidden]')).map(a => a.getAttribute('href').split(/[?#]/)[0]))]"""
@@ -58,7 +58,7 @@ def test_world_favorites_and_new_are_there_after_leaving_a_room(
 
     ctx = _context(browser, store="kids")
     page = _shelf(ctx, site)
-    page.select_option(".sh-room-sel", "all")
+    pick_room(page, "all")
     world, featured = page.evaluate(ROW, ".ar-world"), page.evaluate(ROW, ".ar-featured")
     assert world["shown"] and len(world["tiles"]) == 13, world
     assert featured["shown"] and len(featured["tiles"]) >= 3, featured
@@ -72,12 +72,16 @@ def test_every_row_keeps_the_rooms_games_and_a_row_with_none_is_absent(
 ):  # noqa: F811
     ctx = _context(browser)
     page = _shelf(ctx, site)
-    page.select_option(".sh-room-sel", room)
+    pick_room(page, room)
     page.wait_for_function(
         "(r) => document.querySelector('.ar-shelf').dataset.room === r", arg=room
     )
     inside = set(page.evaluate(SHELF_PATHS))
     assert inside
+    if room == "kids":   # a closed room shows one grid and no rows (tests/test_games_kids_room_browser.py)
+        assert not any((page.evaluate(ROW, sel) or {}).get("shown") for sel in ROWS)
+        ctx.close()
+        return
     shown = 0
     for sel in ROWS:
         row = page.evaluate(ROW, sel)
@@ -100,7 +104,7 @@ def test_featured_row_follows_the_room_and_never_shows_empty(site, browser):  # 
     page = _shelf(ctx, site)
     assert page.evaluate(ROW, ".ar-featured")["shown"]
     for room in ROOMS:
-        page.select_option(".sh-room-sel", room)
+        pick_room(page, room)
         page.wait_for_function(
             "(r) => document.querySelector('.ar-shelf').dataset.room === r", arg=room
         )
@@ -115,7 +119,7 @@ def test_the_room_is_in_the_address_and_back_from_a_game_returns_to_it(
 ):  # noqa: F811
     ctx = _context(browser)
     page = _shelf(ctx, site)
-    page.select_option(".sh-room-sel", "night")
+    pick_room(page, "night")
     assert page.evaluate("() => location.hash") == "#room=night"
     page.locator(".sh-list a.ar-game[href='hearts.html']").first.click()
     page.wait_for_url("**/hearts.html#room=night")
@@ -146,7 +150,7 @@ def test_the_room_is_in_the_address_and_back_from_a_game_returns_to_it(
 def test_all_leaves_no_trace_in_the_address_or_the_page(site, browser):  # noqa: F811
     ctx = _context(browser, store="kids")
     page = _shelf(ctx, site)
-    page.select_option(".sh-room-sel", "all")
+    pick_room(page, "all")
     assert page.evaluate("() => location.hash") == ""
     assert (
         page.evaluate("() => document.documentElement.hasAttribute('data-room')")
@@ -165,7 +169,7 @@ def test_a_room_changes_the_light_by_its_own_tokens(
     neutral = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
     seen = {neutral}
     for room in ROOMS:
-        page.select_option(".sh-room-sel", room)
+        pick_room(page, room)
         page.wait_for_timeout(500)
         # The ground fades between rooms; a slow frame can leave it part-way, the last room's colour still showing. Read it once it holds still.
         for _ in range(40):
@@ -227,7 +231,7 @@ def test_a_room_is_entered_over_a_beat_and_not_at_all_when_motion_is_off(
 ):  # noqa: F811
     ctx = _context(browser)
     page = _shelf(ctx, site)
-    page.select_option(".sh-room-sel", "arcade")
+    pick_room(page, "arcade")
     assert page.evaluate(
         "() => document.documentElement.classList.contains('gs-room-fade')"
     )
@@ -246,7 +250,7 @@ def test_a_room_is_entered_over_a_beat_and_not_at_all_when_motion_is_off(
         viewport={"width": 390, "height": 844}, reduced_motion="reduce"
     )
     page = _shelf(calm, site)
-    page.select_option(".sh-room-sel", "arcade")
+    pick_room(page, "arcade")
     assert (
         float(
             page.evaluate(
@@ -265,7 +269,7 @@ def test_rooms_ask_nothing_of_a_server(site, browser):  # noqa: F811
     before = set()
     page.on("request", lambda r: before.add(r.url))
     for room in ROOMS + ("all",):
-        page.select_option(".sh-room-sel", room)
+        pick_room(page, room)
         page.wait_for_timeout(150)
     assert all("/thumbs/" in u for u in before), "a room fetched: %s" % sorted(before)   # a tile coming into view loads its own picture, as it always did
     ctx.close()
@@ -374,7 +378,7 @@ def test_every_game_on_the_shelf_is_red_in_red(site, browser, monkeypatch):  # n
     """Walks games.json: a game cannot ship with light that is not red (a canvas or wasm puzzle may take the red filter)."""
     import json
 
-    from test_games_daily_browser import _Handler
+    from tests.kit_games_daily_browser import _Handler
 
     # No /games-day answer: the fixed day the shared server gives has no UTC offset (Zimi's always has), so a word game
     # that opens "again on the server's day" would reload for ever against it, and never take Red.

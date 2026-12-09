@@ -190,7 +190,7 @@
 <body>
 <div class="page">
   <nav class="trail" id="trail" hidden></nav>
-  <div id="view"></div>
+  <div id="view" role="main"></div>
 </div>
 <!--@apps.js@-->
 <script>
@@ -955,7 +955,7 @@ var _voiceWaiting = true;
 // then says the word with the new voice.
 var _voicePoll = null;
 function loadVoices() {
-  return authed('/dictionary/voices').then(function(r) { return r.ok ? r.json() : null; })
+  return authed(voicesUrl('/dictionary/voices')).then(function(r) { return r.ok ? r.json() : null; })
     .catch(function() { return null; })
     .then(function(d) {
       _server = ownVoices(d || { langs: {}, offers: {} });
@@ -1069,9 +1069,9 @@ function speakUrl(b) {
 // A word's audio: its language, an accent's region, one engine when the
 // menu asks for one, and the server's voices (stamp): a change is a new address.
 function speakAddress(word, code, region, engine) {
-  return '/dictionary/speak?text=' + encodeURIComponent(word) + '&lang=' + encodeURIComponent(speechTag(code)) +
+  return voicesUrl('/dictionary/speak?text=' + encodeURIComponent(word) + '&lang=' + encodeURIComponent(speechTag(code)) +
     (region ? '&accent=' + encodeURIComponent(region) : '') + (engine ? '&engine=' + encodeURIComponent(engine) : '') +
-    '&v=' + encodeURIComponent((_server && _server.stamp) || '');
+    '&v=' + encodeURIComponent((_server && _server.stamp) || ''));
 }
 // Words the server could not say after all. The next tap goes straight to
 // this device, inside the tap, where iOS lets speech start; a fresh answer

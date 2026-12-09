@@ -28,7 +28,7 @@ function fn(name) { return extract(new RegExp('function ' + name + '\\([^)]*\\) 
 const store = {};
 let prefs = { voice: '', off: [] };
 const ctx = {
-  SK: { TTS_SLOW: 'zimi_tts_slow', TTS_DEVICE_TIMES: 'zimi_tts_device_times' },
+  SK: { TTS_SLOW: 'zimi_tts_slow', TTS_DEVICE_TIMES: 'zimi_tts_device_times', VOICE_PICKS: 'zimi_voice_picks' },
   _DEVICE_VOICE: 'device',
   _TTS_AVAILABLE: false,
   _ttsVoices: { langs: { en: { engine: 'kokoro', engines: ['kokoro', 'piper'] }, fr: { engine: 'kokoro', engines: ['kokoro'] } } },
@@ -46,7 +46,7 @@ const ctx = {
   _TTS_WAIT_MAX_S: 60, _TTS_WAIT_KEEP_S: 300, _TTS_CPS: 14, _TTS_WORK_MIN_S: 0.3, _TTS_WORK_MIN_CHARS: 200,
 };
 vm.createContext(ctx);
-vm.runInContext(['_ttsWaits', '_ttsPace', '_ttsLeadEnd', '_voiceTimings', '_ttsServerEngines', '_ttsChosenVoice', '_ttsRowOrder', '_ttsSlowEngines', '_ttsMarkSlow', '_ttsGapAt', '_ttsKeepsUp', '_ttsTooSlow', '_ttsServerSays', '_ttsCanSpeak', '_ttsSpeakUrl'].map(fn).join('\n'), ctx);
+vm.runInContext(['_ttsWaits', '_ttsPace', '_ttsLeadEnd', '_voiceTimings', '_ttsServerEngines', '_ttsChosenVoice', '_ttsRowOrder', '_ttsSlowEngines', '_ttsMarkSlow', '_ttsGapAt', '_ttsKeepsUp', '_ttsTooSlow', '_ttsServerSays', '_ttsCanSpeak', '_ttsSpeakUrl', '_voicePicksLocal', '_voicePicksParam', '_voicesUrl'].map(fn).join('\n'), ctx);
 const engines = lang => JSON.stringify(ctx._ttsServerEngines(lang));
 const slowOnes = () => JSON.stringify(Object.keys(JSON.parse(store.zimi_tts_slow || '{}')));
 
@@ -149,6 +149,13 @@ ok('...and when only the browser can', ctx._ttsCanSpeak() === true);
 
 const url = ctx._ttsSpeakUrl('A & B?', 'eng', 'piper');
 ok('a chunk is asked for as a sentence, in the voice\'s language code', url === '/dictionary/speak?kind=sentence&lang=en&engine=piper&text=A%20%26%20B%3F', url);
+
+// A window with no account keeps its picks here: the reading asks for them.
+store.zimi_voice_picks = JSON.stringify({ en: 'piper:en_GB-alba-medium' });
+const pickedUrl = ctx._ttsSpeakUrl('Hi', 'en', 'piper');
+ok('a signed-out window\'s pick rides on every chunk\'s address',
+  pickedUrl.endsWith('&picks=' + encodeURIComponent('{"en":"piper:en_GB-alba-medium"}')), pickedUrl);
+delete store.zimi_voice_picks;
 
 // ── a reading ─────────────────────────────────────────────────────────────
 // A fake <audio> and clock: the test plays, ends and times out by hand.
@@ -332,6 +339,7 @@ Object.assign(ctx, {
   _ttsLang: () => intent.lang,
   // readaloud.js, fetched: counted, never fetched here.
   _ttsLoad: () => { intent.loads++; return Promise.resolve(true); },
+  _voicesUrl: u => u,
   authedFetch: (u, o) => {
     if (o && o.method === 'POST') { intent.posts.push([u, JSON.parse(o.body)]); return Promise.resolve({ ok: true }); }
     intent.calls.push(u);
@@ -570,7 +578,7 @@ const tick = () => new Promise(r => setImmediate(r));
     vm.runInContext(extract(/var _TTS_BLOCK = [^\n]*\n/, '_TTS_BLOCK') + extract(/var _TTS_ABBREVS[\s\S]*?\nfunction _ttsSentenceSpans[\s\S]*?\n}\n/, 'the sentence splitter') +
       extract(/var _TTS_SKIP_TAGS[\s\S]*?var _ttsRead = null;/, 'the read-along constants'), ax);
     vm.runInContext(extract(/var _TTS_IDLE_FOLLOW_MS = [^\n]*/, 'the idle follow constant') + '\n' + extract(/var _TTS_HEAD_LOOK = [^\n]*/, 'the head look'), ax);
-    vm.runInContext(['_ttsPlanChunks', '_ttsReadModel', '_ttsPieceAt', '_ttsRange', '_ttsOffsetOf', '_ttsSelectedSpan', '_ttsSpanAtChar',
+    vm.runInContext(['_ttsCutAfter', '_ttsPlanChunks', '_ttsReadModel', '_ttsPieceAt', '_ttsRange', '_ttsOffsetOf', '_ttsSelectedSpan', '_ttsSpanAtChar',
       '_ttsSentenceAt', '_ttsScrollBy', '_ttsOnText', '_ttsMakePlan', '_ttsSentenceHead', '_ttsPlanFrom', '_ttsHlOk', '_ttsPaint', '_ttsAlongAt', '_ttsAlongAudio', '_ttsAlongChar',
       '_scrollerOf', '_ttsFollow', '_ttsLose', '_ttsFollowResume', '_ttsTap', '_ttsStep', '_ttsBack', '_ttsAlongBegin', '_ttsAlongEnd', '_ttsPauseToggle', '_ttsIdleBusy', '_ttsIdleArm'].map(fn).join('\n'), ax);
 
@@ -878,13 +886,13 @@ const tick = () => new Promise(r => setImmediate(r));
       }
     };
     const step = (from, dir) => { spoken = null; ax._ttsRead.key = from; ax._ttsStep(dir); return spoken && spoken.chunks[0].text; };
-    ok('on: the next sentence, from any piece of a long one', /^Next one\./.test(step(keyOf('Dr. Smith'), 1) || '') && /^Next one\./.test(step(keyOf('dollars'), 1) || ''), step(keyOf('dollars'), 1));
-    ok('back from a piece: the sentence before the whole sentence', /^Hello big world\./.test(step(keyOf('dollars'), -1) || ''), step(keyOf('dollars'), -1));
+    ok('on: the next sentence, from any piece of a long one', /^Next one\./.test(step(keyOf('Dr. Smith'), 1) || '') && /^Next one\./.test(step(keyOf('3.5'), 1) || ''), step(keyOf('3.5'), 1));
+    ok('back from a piece: the sentence before the whole sentence', /^Hello big world\./.test(step(keyOf('3.5'), -1) || ''), step(keyOf('3.5'), -1));
     ok('back: the sentence before', /^Hello big world\./.test(step(keyOf('Dr. Smith'), -1) || ''), step(keyOf('Dr. Smith'), -1));
     ok('back across a block: the heading before it', /^Tides\./.test(step(keyOf('Hello'), -1) || ''), step(keyOf('Hello'), -1));
     ok('on across a block: the list item after it', /^One\./.test(step(keyOf('Next one'), 1) || ''), step(keyOf('Next one'), 1));
     ok('before the voice says where it is, from the chunk\'s first sentence', /^Next one\./.test(step('2:null', 1) || ''), step('2:null', 1));
-    ok('0: this sentence again, from its start', /^Dr\. Smith/.test(step(keyOf('dollars'), 0) || ''), step(keyOf('dollars'), 0));
+    ok('0: this sentence again, from its start', /^Dr\. Smith/.test(step(keyOf('3.5'), 0) || ''), step(keyOf('3.5'), 0));
     // the bar's back: once, this sentence again; again soon after, the one before
     Object.assign(ax, { _TTS_BACK_AGAIN_MS: 3000, _ttsBackAt: 0 });
     spoken = null; ax._ttsRead.key = keyOf('Dr. Smith'); ax._ttsBack();

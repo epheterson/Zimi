@@ -100,8 +100,8 @@ def test_every_card_badges_text_in_another_language_and_only_that(served, pw, la
     try:
         got = pg.evaluate(
             """() => ({
-              quote: !!document.querySelector('.dc-quote-card:not(.dc-word-card) .dc-header .lang-badge'),
-              word: !!document.querySelector('.dc-word-card .dc-header .lang-badge'),
+              quote: !!document.querySelector('.dc-quote-card:not(.dc-word-card) .dc-attribution .lang-badge'),
+              word: !!document.querySelector('.dc-word-card .dc-pos .lang-badge'),
               game: !!document.querySelector('.discover-card[data-zim="zimi_games"] .lang-badge'),
             })"""
         )

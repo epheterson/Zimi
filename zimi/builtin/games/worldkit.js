@@ -7,6 +7,7 @@
   var BK = root.BoardKit, UI = root.BoardUI;
   function T(id, vars) { return UI.t(id, vars); }
   // A label is a string id when the table has it, else it is shown as written.
+  function cue(name) { if (root.ZimiShell && root.ZimiShell.cue) root.ZimiShell.cue(name); }
   function L(x) { return root.ZimiText && root.ZimiText.has(x) ? T(x) : x; }
   var COMPUTER_DELAY_MS = 420;
 
@@ -42,6 +43,9 @@
       if (!ok) settings[o.key] = o.def;
     });
     checks.forEach(function (c) { if (typeof settings[c.key] !== 'boolean') settings[c.key] = c.def; });
+    // The kids room starts on Easy, for a game that has that level.
+    var levelOpt = options.filter(function (o) { return o.key === 'level'; })[0];
+    if (root.ZimiShell && levelOpt) root.ZimiShell.presetLevel(settings, function () { BK.save(SETTINGS_KEY, settings); }, levelOpt.choices.map(function (c) { return c[0]; }));
 
     var G = { settings: settings, thinking: 0, over: false };
     var els = { status: $('wk-status'), stats: $('wk-stats'), undo: $('wk-undo'), hint: $('wk-hint') };
@@ -80,6 +84,13 @@
     G.vsComputer = function () { return settings.mode !== 'two'; };
     // Is the player to move (0 first, 1 second) a person at this screen?
     G.watching = null;   // Watch and learn: the driver's controller while a demo runs
+    // The computer's move: made at once, or in Watch and learn said first (explain() is only called then) and made when the
+    // driver says so. The driver never runs a move after the demo ends, so nothing here checks for that.
+    G.computerMove = function (explain, apply) {
+      var ctl = G.watching;
+      if (!ctl) { apply(); return; }
+      ctl.offer(explain(), function () { if (!G.over) apply(); });
+    };
     G.human = function (p) { if (G.watching) return false; return !G.vsComputer() || (settings.side === 'second' ? 1 : 0) === p; };
     var line = els.status ? UI.status(els.status) : { turn: function () {}, say: function () {}, reason: function () {}, thinking: function () {} };
     G.status = line;
@@ -91,7 +102,8 @@
       Array.prototype.forEach.call(document.querySelectorAll('.bg-score .wk-who'), function (c) { c.classList.toggle('thinking', !!busy && c.classList.contains('turn')); });
     };
     // An illegal move: the shake on `target` (an element) and the reason, which gives way to the line before it.
-    G.refuse = function (target, text) { UI.refuse(line, target, text); };
+    G.refuse = function (target, text) { cue('error'); UI.refuse(line, target, text); };
+    G.cue = cue;
     // The two sides' names on screen: "You" and "Zimi" against the machine.
     G.names = function (a, b) {
       if (G.watching || !G.vsComputer()) return [a, b];
@@ -107,7 +119,13 @@
       var s = stats[cfg.statKey ? cfg.statKey(settings) : settings.level];
       if (els.stats) UI.record(els.stats, levelName(), G.vsComputer() ? s : null);
     };
-    G.setUndo = function (on) { if (els.undo) els.undo.disabled = !on || !!G.thinking; };
+    // Every game calls this as a move lands (and as one is taken back): the piece set down is the sound of a move.
+    // The computer's reply lands here too, so the position is saved again with it (not only after the person's tap).
+    G.setUndo = function (on) {
+      if (els.undo) els.undo.disabled = !on || !!G.thinking;
+      if (on) cue('place');
+      if (root.ZimiShell && root.ZimiShell.saveSoon) root.ZimiShell.saveSoon();
+    };
     G.setHint = function (on) { if (els.hint) els.hint.disabled = !on || !!G.thinking || G.over; };
 
     // The computer's turn runs later, so the screen shows the person's move first. A new
@@ -159,7 +177,7 @@
     // api: { save() -> the page's state as plain data, or null when no move was made; load(data) -> false if it
     // no longer fits, rebuilds the position; resume() carries on (a computer turn) }. The options in force, the
     // result of a finished game and the typed arrays inside states are kept here, so a page keeps only its own.
-    var keeper = null;
+    var keeper = null, loads = 0;   // loads: how many kept games were taken up (a demo's late stop must not deal over one)
     function snapshot() {
       if (G.watching || !keeper) return null;
       var d = keeper.save();
@@ -173,7 +191,7 @@
         save: snapshot,
         load: function (data) {
           var saved = unpack(data.s);
-          G.cancel();
+          G.cancel(); loads++;
           Object.keys(saved).forEach(function (k) { settings[k] = saved[k]; });
           G.over = !!data.over; G.result = data.res || null;
           if (keep.load(unpack(data.d), saved) === false) return false;
@@ -208,9 +226,10 @@
           },
           // takeover: you play whoever is to move; stop: a fresh game; new: the New game sheet follows.
           stop: function (kind) {
-            var ctl = G.watching; G.watching = null;
+            var ctl = G.watching, at = loads; G.watching = null;
             function restore() { Object.keys(saved).forEach(function (k) { settings[k] = saved[k]; }); }
             function settle() {
+              if (loads !== at) return;   // the player's own game came back while the demo's move finished: it stays
               if (def.busy && def.busy()) { setTimeout(settle, 100); return; }
               G.cancel();
               var turn = def.whoseTurn();

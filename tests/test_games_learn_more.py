@@ -35,7 +35,8 @@ sys.path.insert(0, ROOT)
 from games_wait import wait_for_server, becomes, frames  # noqa: E402
 
 GAMES = os.path.join(ROOT, "zimi", "builtin", "games")
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+from tests.phonekit import phone_args  # noqa: E402
 SHOTS = os.environ.get("SHOTS", "")
 WAIT = 60000
 
@@ -117,7 +118,7 @@ SEEN_HOW = "localStorage.setItem('zimi.games.fiveletters.how', '{\"seen\":true}'
 
 
 def open_game(browser, zimi, name, ctx=None):
-    ctx = ctx or browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = ctx or browser.new_context(**phone_args(VIEW))
     ctx.add_init_script(SEEN_HOW)
     page = ctx.new_page()
     errors = []
@@ -245,7 +246,7 @@ MOTION_INIT = """
 
 
 def motion_ctx(browser, ios):
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(VIEW))
     ctx.add_init_script(MOTION_INIT % ("true" if ios else "false"))
     return ctx
 
@@ -442,7 +443,7 @@ def test_sky_detective_outside_zimi_studies_on_its_own_named_dome(browser):
     )
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+        ctx = browser.new_context(**phone_args(VIEW))
         page = ctx.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))

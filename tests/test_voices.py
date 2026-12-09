@@ -26,6 +26,8 @@ no test here reaches the network.
 Run: pytest tests/test_voices.py -v
 """
 
+from tests.kit_voices import RATE, REPO, _fake_build, bare, data, fake_piper, install  # noqa: E402,F401
+
 import io
 import json
 import os
@@ -39,71 +41,17 @@ import wave
 
 import pytest
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 import zimi.server as server  # noqa: E402
 from zimi import outbound, voices  # noqa: E402
 
-RATE = 16000
-FAKE_PIPER = """#!%s
-import sys, wave
-args = sys.argv[1:]
-out = args[args.index("-f") + 1]
-text = sys.stdin.read()
-with open(out + ".said", "w") as f:
-    f.write(text)
-w = wave.open(out, "wb")
-w.setnchannels(1); w.setsampwidth(2); w.setframerate(%d)
-w.writeframes(b"\\x10\\x00" * (%d // 4))
-w.close()
-"""
 
 
-def fake_piper(folder):
-    """A ``piper`` that writes a quarter second of WAV at RATE, and leaves
-    the text it was given beside it."""
-    if sys.platform == "win32":
-        # A script run by its #! line: Windows runs the desktop helper's
-        # zimi-voice.exe instead, which these stand-ins can't be.
-        pytest.skip("the stand-in engines are POSIX scripts")
-    path = os.path.join(str(folder), "piper")
-    with open(path, "w") as f:
-        f.write(FAKE_PIPER % (sys.executable, RATE, RATE))
-    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
-    return path
 
 
-def install(tag):
-    """A pinned voice on disk, as a download would leave it."""
-    pin = voices.VOICES[tag]
-    folder = voices._engine_dir(pin.engine)
-    os.makedirs(folder, exist_ok=True)
-    names = [name for name, _url, _size in pin.files]
-    for name in names:
-        open(os.path.join(folder, name), "wb").close()
-    voices._set_installed(
-        pin.engine,
-        tag,
-        {
-            "id": pin.id,
-            "revision": pin.revision,
-            "bytes": 1,
-            "files": names,
-            "voice": pin.voice,
-        },
-    )
 
 
-@pytest.fixture
-def data(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "ZIMI_DATA_DIR", str(tmp_path / "data"))
-    os.makedirs(str(tmp_path / "data"))
-    for name in ("ZIMI_OFFLINE", voices.DOWNLOADS_ENV, voices.PIPER_CMD_ENV):
-        monkeypatch.delenv(name, raising=False)
-    voices._reset_for_tests()
-    yield tmp_path
-    voices._reset_for_tests()
 
 
 @pytest.fixture
@@ -337,7 +285,7 @@ def test_voices_are_ask_first_by_default_and_listed(data):
 
 def test_never_and_offline_refuse_a_download(piper, monkeypatch):
     fetched = []
-    monkeypatch.setattr(voices, "_fetch_voice", lambda tag: fetched.append(tag))
+    monkeypatch.setattr(voices, "_fetch_voice", lambda tag, pin=None: fetched.append(tag))
     voices.POLICY.set("never")
     assert voices.start_download("fr") == (False, "never")
     voices.POLICY.set("ask")
@@ -402,7 +350,7 @@ def test_a_download_lands_only_at_the_pinned_size(piper, monkeypatch):
     monkeypatch.setitem(
         voices.VOICES,
         "fr",
-        voices._piper("fr_FR-siwis-medium", 10, 4, "CC BY 4.0", "SIWIS"),
+        (voices._piper("fr_FR-siwis-medium", 10, 4, "CC BY 4.0", "SIWIS"),),
     )
     bodies = {".onnx": b"0123456789", ".onnx.json": b"{}{}"}
 
@@ -422,15 +370,15 @@ def test_a_download_lands_only_at_the_pinned_size(piper, monkeypatch):
 
     monkeypatch.setattr(voices.urllib.request, "urlopen", fake_open)
     voices._download.update({"tag": "fr", "done": 0, "total": 14})
-    voices._fetch_voice("fr")
-    assert voices.installed()["fr"]["id"] == "fr_FR-siwis-medium"
+    voices._fetch_voice("fr", voices.VOICES["fr"][0])
+    assert voices.installed_tag("fr")["id"] == "fr_FR-siwis-medium"
     assert voices.downloading() == {}
     # Wrong size: nothing installed, nothing left behind.
     voices.remove("fr")
     bodies[".onnx"] = b"short"
     voices._download.update({"tag": "fr", "done": 0, "total": 14})
-    voices._fetch_voice("fr")
-    assert "fr" not in voices.installed()
+    voices._fetch_voice("fr", voices.VOICES["fr"][0])
+    assert voices.installed_tag("fr") is None
     assert voices.downloading()["error"] == "fr" and voices.downloading()["tag"] is None
     assert not [f for f in os.listdir(voices._piper_dir()) if f.endswith(".part")]
 
@@ -441,7 +389,7 @@ def test_a_cancelled_download_leaves_nothing_and_no_error(piper, monkeypatch):
     monkeypatch.setitem(
         voices.VOICES,
         "fr",
-        voices._piper("fr_FR-siwis-medium", 10, 4, "CC BY 4.0", "SIWIS"),
+        (voices._piper("fr_FR-siwis-medium", 10, 4, "CC BY 4.0", "SIWIS"),),
     )
     assert voices.cancel_download() is False, "nothing to cancel"
 
@@ -468,8 +416,8 @@ def test_a_cancelled_download_leaves_nothing_and_no_error(piper, monkeypatch):
         voices.urllib.request, "urlopen", lambda req, timeout, context=None: Resp()
     )
     voices._download.update({"tag": "fr", "done": 0, "total": 14})
-    voices._fetch_voice("fr")
-    assert "fr" not in voices.installed()
+    voices._fetch_voice("fr", voices.VOICES["fr"][0])
+    assert voices.installed_tag("fr") is None
     assert voices.downloading() == {}
     assert voices._download == {}, "free for the next download"
     assert not [f for f in os.listdir(voices._piper_dir()) if f.endswith(".part")]
@@ -480,7 +428,7 @@ def test_download_right_after_cancel_waits_for_the_old_one(piper, monkeypatch):
     between waits for it instead of being refused as busy."""
     import time
 
-    def fetch(tag):
+    def fetch(tag, pin=None):
         while True:
             time.sleep(0.05)
             with voices._lock:
@@ -516,7 +464,7 @@ def test_removing_a_voice_falls_back_and_clears_its_audio(piper, monkeypatch):
 def test_a_newer_pin_is_shown_never_fetched(piper, monkeypatch):
     install("fr")
     monkeypatch.setitem(
-        voices.VOICES, "fr", voices._piper("fr_FR-tom-medium", 1, 1, "CC0", "Tom")
+        voices.VOICES, "fr", (voices._piper("fr_FR-tom-medium", 1, 1, "CC0", "Tom"),)
     )
     row = {r["tag"]: r for r in voices.manage_payload()["voices"]}["fr"]
     assert row["installed"] and row["newer"]
@@ -542,8 +490,9 @@ def test_the_dictionary_line_follows_the_setting(piper, monkeypatch):
 
 
 def test_pinned_voices_are_well_formed():
-    for tag, pin in voices.VOICES.items():
+    for tag, pin in _all_pins():
         assert pin.engine in voices.DOWNLOADED, tag
+        assert pin.name, tag
         assert pin.files and all(
             url.startswith("https://") and url.endswith(name) is not None and size > 0
             for name, url, size in pin.files
@@ -565,25 +514,41 @@ def test_pinned_voices_are_well_formed():
 # ── licences ──────────────────────────────────────────────────────────────
 
 
+def _all_pins():
+    """(tag, pin) for every pinned download."""
+    return [(t, p) for t, pins in voices.VOICES.items() for p in pins]
+
+
 def test_every_voice_carries_its_licence_and_credit(piper):
     """Eric: "Can we sort the licensing to cover all platforms and languages
     in some way??" Every pinned voice says its licence and whom to credit,
     and Manage shows the credit where the licence asks for it."""
-    for tag, pin in voices.VOICES.items():
+    for tag, pin in _all_pins():
         assert pin.license and pin.credit, tag
         assert "NC" not in pin.license and "unknown" not in pin.license.lower(), tag
-    rows = {r["tag"]: r for r in voices.manage_payload()["voices"]}
-    assert set(rows) == set(voices.VOICES)
-    for tag, row in rows.items():
-        assert row["license"] == voices.VOICES[tag].license
-        assert row["credit"] == voices.VOICES[tag].credit
+    payload = voices.manage_payload()
+    rows = {r["tag"]: r for r in payload["voices"]}
+    assert set(rows) == set(voices.VOICES), "one row per tag: its default voice"
+    offered = {
+        v["id"]: v for t in payload["tags"] for v in t["voices"] if v["kind"] != "say"
+    }
+    for tag, pin in _all_pins():
+        got = rows[tag] if pin is voices.VOICES[tag][0] else None
+        if got:
+            assert got["voice"] == pin.id
+            assert got["license"] == pin.license and got["credit"] == pin.credit
+        if tag != voices.KOKORO_TAG:
+            row = offered["piper:" + pin.id]
+            assert row["license"] == pin.license and row["credit"] == pin.credit
+            assert row["credit_required"] == voices.needs_credit(pin.license)
+    for row in rows.values():
         assert row["credit_required"] == voices.needs_credit(row["license"])
     # The two voices Eric added, and Kokoro.
-    assert voices.VOICES["it"].id == "it_IT-paola-medium"
-    assert voices.VOICES["it"].license == "CC0" and not rows["it"]["credit_required"]
-    assert voices.VOICES["hi"].id == "hi_IN-rohan-medium"
+    assert voices.VOICES["it"][0].id == "it_IT-paola-medium"
+    assert voices.VOICES["it"][0].license == "CC0" and not rows["it"]["credit_required"]
+    assert voices.VOICES["hi"][0].id == "hi_IN-rohan-medium"
     assert rows["hi"]["credit_required"] and "IIT Madras" in rows["hi"]["credit"]
-    kokoro = voices.VOICES[voices.KOKORO_TAG]
+    kokoro = voices.VOICES[voices.KOKORO_TAG][0]
     assert kokoro.engine == voices.KOKORO and "hexgrad" in kokoro.credit
     assert kokoro.license == "Apache-2.0" and rows["kokoro"]["credit_required"]
     assert rows["fr"]["credit_required"] and rows["ca"]["credit_required"]
@@ -592,7 +557,7 @@ def test_every_voice_carries_its_licence_and_credit(piper):
 
 def test_excluded_voices_stay_out():
     """Non-commercial and unstated licences never become a pin."""
-    ids = {pin.id for pin in voices.VOICES.values()}
+    ids = {pin.id for _t, pin in _all_pins()}
     for vid in (
         "hi_IN-pratham-medium",
         "hi_IN-priyamvada-medium",
@@ -773,11 +738,12 @@ def test_kokoro_installed_for_chinese_alone_is_the_one_download(piper, monkeypat
     monkeypatch.setattr(voices, "kokoro_command", lambda: ["kokoro-runner"])
     install("kokoro")
     folder = voices._engine_dir(voices.KOKORO)
-    rec = voices._read_manifest(voices.KOKORO)["kokoro"]
+    rec = voices._read_manifest(voices.KOKORO)[voices.KOKORO_ID]
     with open(os.path.join(folder, voices.MANIFEST), "w") as f:
         json.dump({"zh": dict(rec, voice="zf_xiaoxiao")}, f)
     have = voices.installed()
-    assert list(have) == ["kokoro"] and have["kokoro"]["voice"] is None
+    assert list(have) == [voices.KOKORO_ID]
+    assert have[voices.KOKORO_ID]["tag"] == "kokoro" and have[voices.KOKORO_ID]["voice"] is None
     row = {r["tag"]: r for r in voices.manage_payload()["voices"]}["kokoro"]
     assert row["installed"] and not row["newer"]
     assert voices.choose("en") == ("kokoro", "en-US")
@@ -1030,6 +996,33 @@ def test_cancel_over_http_answers_the_list(served):
     code, got = post()
     assert code == 200 and got["downloading"] == {}
     assert voices._download.get("cancel") is True
+    voices._reset_for_tests()
+
+
+def test_the_servers_voice_switch_clears_the_cache_and_other_modes_keep_it(served, monkeypatch):
+    """Voices off for the server (the download setting at Never) clears what was said;
+    Ask first and Automatically leave it."""
+    monkeypatch.delenv(voices.DOWNLOADS_ENV, raising=False)
+
+    def post(mode):
+        req = urllib.request.Request(
+            served + "/manage/voices",
+            data=json.dumps({"mode": mode}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        return urllib.request.urlopen(req).status
+
+    def keep_one():
+        folder = voices._cache_dir("piper", "en_US-x")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "a.wav"), "wb") as f:
+            f.write(b"x" * 10)
+
+    keep_one()
+    assert post("auto") == 200 and voices.cache_info()["count"] == 1
+    assert post("ask") == 200 and voices.cache_info()["count"] == 1
+    assert post("never") == 200 and voices.cache_info()["count"] == 0
     voices._reset_for_tests()
 
 
@@ -1458,47 +1451,8 @@ def test_a_sample_sentence_is_said_under_its_own_cap(served):
 # ── a pip or uv install sets the engines up itself ─────────────────────────
 
 
-@pytest.fixture
-def bare(data, monkeypatch):
-    """A Python install with no engine: none in Zimi's Python, no piper on
-    PATH, no say, no espeak-ng; a small Piper voice to fetch."""
-    monkeypatch.setattr(voices, "_has_modules", lambda *names: False)
-    monkeypatch.setattr(voices.shutil, "which", lambda name: None)
-    monkeypatch.setattr(voices, "_kokoro_python", lambda: "/a/python3.13")
-    monkeypatch.setattr(voices, "_say_voices", lambda: {})
-    monkeypatch.setattr(voices, "_espeak_voices", lambda: {})
-    monkeypatch.setitem(
-        voices.VOICES,
-        "fr",
-        voices._piper("fr_FR-siwis-medium", 10, 4, "CC BY 4.0", "SIWIS"),
-    )
-    bodies = {".onnx": b"0123456789", ".onnx.json": b"{}{}"}
-
-    class Resp(io.BytesIO):
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    def fake_open(req, timeout, context=None):
-        return Resp(bodies[".onnx.json" if req.full_url.endswith(".json") else ".onnx"])
-
-    monkeypatch.setattr(voices.urllib.request, "urlopen", fake_open)
-    return data
 
 
-def _fake_build(calls, ok=True):
-    def build(venv, python, requirements, ready, say, run=None, uv=None):
-        calls.append(list(requirements))
-        build.uv, build.python = uv, python
-        if not ok:
-            return False
-        os.makedirs(os.path.dirname(ready), exist_ok=True)
-        os.symlink(sys.executable, ready)
-        return True
-
-    return build
 
 
 def test_a_python_install_without_engines_sets_them_up_on_the_first_download(
@@ -1515,7 +1469,7 @@ def test_a_python_install_without_engines_sets_them_up_on_the_first_download(
     assert voices.start_download("fr")[0]
     voices._fetcher.join(10)
     assert calls == [list(voices.ENGINE_REQUIREMENTS)]
-    assert voices.installed()["fr"]["id"] == "fr_FR-siwis-medium"
+    assert voices.installed_tag("fr")["id"] == "fr_FR-siwis-medium"
     assert voices.downloading() == {}
     venv = voices.engines_dir()
     assert voices.piper_command() == [
@@ -1586,7 +1540,7 @@ def test_engines_that_will_not_install_fail_the_download_and_leave_nothing(
     assert voices.start_download("fr")[0]
     voices._fetcher.join(10)
     assert voices.downloading()["error"] == "fr" and voices.downloading()["tag"] is None
-    assert "fr" not in voices.installed()
+    assert voices.installed_tag("fr") is None
     assert voices.piper_command() is None
 
 
@@ -1639,7 +1593,7 @@ def test_a_cancel_during_setup_stops_pip_and_leaves_nothing(bare, monkeypatch):
     voices._fetcher.join(10)
     assert len(ran) == 1, "the install command never started"
     assert not os.path.exists(voices.engines_dir())
-    assert voices.downloading() == {} and "fr" not in voices.installed()
+    assert voices.downloading() == {} and voices.installed_tag("fr") is None
     assert voices.piper_command() is None
 
 
@@ -1799,7 +1753,7 @@ def test_a_fast_voice_does_not_wait_for_a_slow_voices_synthesis_in_flight(
     gate = threading.Event()
     started = threading.Event()
 
-    def audio(text, lang, accent="", engine=None, limit=voices.TEXT_MAX):
+    def audio(text, lang, accent="", engine=None, limit=voices.TEXT_MAX, picks=None):
         return engine, "v", text, str(tmp_path / engine / (text + ".wav"))
 
     def synthesize(engine, voice, text, out):
@@ -2285,3 +2239,63 @@ def test_cache_off_clears_the_override_root_and_keeps_nothing_without_a_ram_disk
     assert voices._kept(path) is False, "off, and the temp folder is the disk: not kept"
     voices.set_cache_mb(16)
     assert voices._kept(os.path.join(voices._cache_dir("piper", "x"), "b.wav")) is True
+
+
+# ---- from test_voices_accent_once.py ----
+# Voices: a language row with more than one accent shows the chips and what they reach, not a spec sentence under every row.
+#
+# Run: pytest tests/test_voices_accent_once.py -v
+import glob
+import json
+import os
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "zimi", "static")
+
+
+def test_no_accent_sentence_under_the_rows():
+    app = open(os.path.join(ROOT, "app.js"), encoding="utf-8").read()
+    start = app.index("function _voiceSegHtml")
+    body = app[start : app.index("function _voiceAccentPick", start)]
+    assert "voices_accent_hint" not in body, "the accent chips say it; no sentence per row"
+    for path in glob.glob(os.path.join(ROOT, "i18n", "*.json")):
+        assert "voices_accent_hint" not in json.load(open(path, encoding="utf-8")), path
+
+
+def test_a_cori_install_from_the_tag_keyed_manifest_still_loads_as_cori(piper):
+    """British English once pinned cori under the tag: a machine holding it
+    (a manifest keyed "en-GB") still has cori, now one of the tag's voices,
+    keeps speaking with it, downloads nothing, and the default is alba."""
+    pin = voices.VOICES["en-GB"][0]
+    assert pin.id == "en_GB-alba-medium" and pin.license == "CC BY 4.0"
+    assert "Edinburgh" in pin.credit and "CSTR" in pin.credit
+    assert [size for _n, _u, size in pin.files] == [4888, 63201294]
+    assert "en_GB-alan-medium" in voices.EXCLUDED
+    folder = voices._engine_dir(voices.PIPER)
+    os.makedirs(folder)
+    for name in ("en_GB-cori-medium.onnx", "en_GB-cori-medium.onnx.json"):
+        open(os.path.join(folder, name), "wb").close()
+    old = {
+        "en-GB": {
+            "id": "en_GB-cori-medium",
+            "revision": voices.PIPER_REVISION,
+            "bytes": 1,
+            "voice": None,
+        }
+    }
+    with open(os.path.join(folder, voices.MANIFEST), "w") as f:
+        json.dump(old, f)
+    have = voices.installed()
+    assert list(have) == ["en_GB-cori-medium"] and have["en_GB-cori-medium"]["tag"] == "en-GB"
+    tag_row = {t["tag"]: t for t in voices.manage_payload()["tags"]}["en-GB"]
+    here = {v["id"]: v["here"] for v in tag_row["voices"] if v["kind"] == "piper"}
+    assert here == {
+        "piper:en_GB-alba-medium": False,
+        "piper:en_GB-northern_english_male-medium": False,
+        "piper:en_GB-cori-medium": True,
+    }
+    row = {r["tag"]: r for r in voices.manage_payload()["voices"]}["en-GB"]
+    assert not row["installed"] and not row["newer"], "alba, the default, is not here"
+    assert voices.choose("en-GB") == ("piper", "en-GB"), "cori on disk still speaks"
+    assert voices._request("piper", "en-GB")["model"].endswith("en_GB-cori-medium.onnx")
+    voices._set_installed(voices.PIPER, "en_GB-cori-medium", None)
+    assert voices.installed() == {}, "removed by its id"

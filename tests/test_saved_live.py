@@ -97,7 +97,7 @@ def served(tmp_path, monkeypatch):
 
     from conftest_zim import _MediaItem, build_wiki_fixture_zim
     from libzim.writer import Creator
-    from test_book_reader import FILES, G2Z
+    from tests.kit_book_reader import FILES, G2Z
 
     from zimi import books
     from zimi.http import ZimHandler

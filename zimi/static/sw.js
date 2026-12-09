@@ -758,9 +758,17 @@ async function hadAlmanac() {
 }
 
 // Only what this cache does not have yet is fetched; one that fails is skipped.
-async function keepAlmanac() {
-  const cache = await caches.open(CACHE_VERSION);
-  await Promise.allSettled(ALMANAC_URLS.map(async u => { if (!(await cache.match(u))) await cache.add(u); }));
+// One pass at a time: the page's ask and the keeping ahead of time can arrive together, and two passes that both found a
+// file missing would fetch it twice, the second put landing after anything that removed the first.
+let _almanacKeeping = null;
+function keepAlmanac() {
+  if (_almanacKeeping) return _almanacKeeping;
+  return (_almanacKeeping = (async () => {
+    try {
+      const cache = await caches.open(CACHE_VERSION);
+      await Promise.allSettled(ALMANAC_URLS.map(async u => { if (!(await cache.match(u))) await cache.add(u); }));
+    } finally { _almanacKeeping = null; }
+  })());
 }
 
 // The games (and the Almanac beside them) open with no signal once either has been used, or the phone keeps anything
@@ -912,10 +920,15 @@ async function staleWhileRevalidate(request) {
   const resp = await fetchPromise;
   if (resp) return resp;
   // Not reachable, and not kept at this address: the same file kept at another
-  // version (a script asked for as ?v=45 here and ?v=<hash> there) is better
-  // than nothing, which is how a phone lost the Almanac's three.js.
-  const otherVersion = await cache.match(request, { ignoreSearch: true });
-  if (otherVersion) return otherVersion;
+  // version is better than nothing for data (a map, a model), which is how a phone lost the Almanac's three.js.
+  // Never for a script or stylesheet of the page (the Almanac's included): it would run beside the other files of the build that asked.
+  // The keep worker's imports (decoder, reader, storage)
+  // are asked for at the worker's own key and kept at their own, so they still reach each other.
+  const path = new URL(request.url).pathname;
+  if (!/\.(?:js|css)$/.test(path) || /\/static\/(?:fzstd|zimreader|keepstore)\.js$/.test(path)) {
+    const otherVersion = await cache.match(request, { ignoreSearch: true });
+    if (otherVersion) return otherVersion;
+  }
   return offlineResponse();
 }
 

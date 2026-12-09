@@ -18,8 +18,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.renderer as renderer  # noqa: E402
 import zimi.server as srv  # noqa: E402
-from test_home_apps_live import HOME  # noqa: E402
-from test_home_layout_live import WIDTHS  # noqa: E402
+from tests.kit_home_apps_live import HOME  # noqa: E402
+from tests.kit_home_layout_live import WIDTHS  # noqa: E402
 
 SHOTS = os.environ.get("ZIMI_SHOTS")
 
@@ -161,16 +161,13 @@ def _first_card_width(pw, served, ctxargs, view):
 
 
 @pytest.mark.parametrize("width", [390, 820, 1280, 1600])
-def test_three_compact_tiles_per_full_card(served, width):
-    """"Let's shoot for 3:1 sizing for the compact/full". A full card is within 2.8-3.2 of a compact tile's
-    width at every breakpoint, and each name's first word is whole and visible."""
+def test_compact_tiles_are_one_size_at_every_width(served, width):
+    """One tile size at every width, and each name's first word is whole and visible."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
-        full, _ = _first_card_width(pw, served, WIDTHS[width][0], "list")
         tile, words = _first_card_width(pw, served, WIDTHS[width][0], "tiles")
-    assert tile > 0 and full > 0
-    assert 2.8 <= full / tile <= 3.2, (width, full, tile, full / tile)
+    assert tile == 112, (width, tile)
     assert len(words) >= len(TITLES)
     for w in words:
         if w["word"] == TITLES[4][2]:  # the one word wider than any tile: clipped, never past the tile (the overflow test)
@@ -215,3 +212,46 @@ def test_a_rows_kind_chips_share_one_line_at_the_tiles_foot(served, width):
                 assert all(c["gap"] <= 12 for c in row), ("a chip floats above the tile's foot", row)
         finally:
             br.close()
+
+
+# Two copies of a tile grid: one whose names are a word long, one with a three-line name among short ones.
+ROW_HEIGHTS = r"""() => {
+  const grid = document.querySelector('#output .stats-grid.tiles:not(.apps-grid)');
+  const make = (names) => {
+    const g = grid.cloneNode(false);
+    for (const n of names) {
+      const t = grid.querySelector('.stat-card').cloneNode(true);
+      t.querySelector('.zt').textContent = n;
+      const b = t.querySelector('.prov-badge'); if (b) b.remove();
+      g.appendChild(t);
+    }
+    grid.parentNode.insertBefore(g, grid);
+    return Array.from(g.children).map(t => Math.round(t.getBoundingClientRect().height * 10) / 10);
+  };
+  const long = 'Gardening Landscaping Questions Answers Community Garden Beds Soil';
+  return { short: make(['Git', 'Go', 'HTML']), mixed: make(['Git', long, 'Go']) };
+}"""
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_a_row_of_short_names_is_shorter_than_a_row_with_a_long_one(served, width):
+    """A line of tiles is as tall as its tallest name needs: short names make short tiles, one long name lifts only its row."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        br = pw.chromium.launch()
+        try:
+            ctx = br.new_context(color_scheme="dark", **WIDTHS[width][0])
+            ctx.add_init_script("localStorage.setItem('zimi_library_view','tiles');")
+            pg = ctx.new_page()
+            pg.goto(served + "/")
+            pg.wait_for_function(HOME, timeout=30000)
+            pg.wait_for_selector("#output .stats-grid.tiles .stat-card", timeout=15000)
+            pg.wait_for_timeout(400)
+            h = pg.evaluate(ROW_HEIGHTS)
+        finally:
+            br.close()
+    assert len(set(h["short"])) == 1, h
+    assert len(set(h["mixed"])) == 1, ("tiles in one row differ", h)
+    assert h["short"][0] < 112, ("short names should not pad to the old square", h)
+    assert h["mixed"][0] > h["short"][0] + 15, h

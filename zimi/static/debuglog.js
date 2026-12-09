@@ -2,12 +2,12 @@
 // records what the person taps and what the app does, and posts it to /debuglog every few seconds and when the page is left.
 // Never an input's value, a password, or what is typed: a tapped field is named by its type and id only.
 var _dbl = (function () {
-  var FLUSH_MS = 4000, MAX_QUEUE = 500, MAX_BATCH_BYTES = 40000, SLOW_FRAME_MS = 100, SLOW_GAP_MS = 250, VIEW_POLL_MS = 1000, TEXT_MAX = 40;
+  var FLUSH_MS = 4000, MAX_QUEUE = 500, MAX_BATCH_BYTES = 40000, SLOW_FRAME_MS = 100, SLOW_GAP_MS = 250, VIEW_POLL_MS = 1000, TEXT_MAX = 40, VIEW_MAX = 160;
   var q = [], timer = null, viewTimer = null, raf = 0, on = false, lastView = '', lastSlow = 0, undo = [];
 
   function rec(k, fields) {
     if (!on) return;
-    var e = { t: Date.now(), k: k };
+    var e = { t: Date.now(), k: k, v: viewNow() };   // every line says what was on screen: a slow frame or an error is tied to its view
     for (var p in fields) e[p] = fields[p];
     q.push(e);
     if (q.length > MAX_QUEUE) q.shift();
@@ -37,15 +37,34 @@ var _dbl = (function () {
   function onRej(e) { var r = e.reason; rec('rejection', { msg: String((r && r.message) || r).slice(0, 300) }); }
   function nav() { rec('nav', { url: location.pathname + location.search.slice(0, 80) + location.hash.slice(0, 120) }); }
 
-  // The view on screen, as app.js keeps it: logged when it changes.
-  function viewNow() {
-    var v = [];
-    try { if (typeof mode !== 'undefined') v.push('mode=' + mode); } catch (e) {}
-    try { if (typeof readerOpen !== 'undefined' && readerOpen) v.push('reader=' + ((currentArticle && (currentArticle.zim + '/' + currentArticle.path)) || '?')); } catch (e) {}
-    try { if (typeof _almanacOpen !== 'undefined' && _almanacOpen) v.push('almanac'); } catch (e) {}
-    return v.join(' ');
+  // The view on screen in a few words, as the app keeps it: the mode, the page in the reader (an app, a game, an article), the
+  // Almanac and where its 3D view is. Each part is read by itself: a name that is not there yet leaves the others standing.
+  var APP_PAGE = /\/static\/([a-z]+)\.html$/, GAMES_ZIM = 'zimi_games';
+  function part(read) { try { return read() || ''; } catch (e) { return ''; } }
+  // The page inside the reader frame by its own address (a game moves on from the shelf without telling the app).
+  function framePage() {
+    var path = decodeURIComponent(document.getElementById('reader-frame').contentWindow.location.pathname);
+    var app = APP_PAGE.exec(path), at = path.indexOf('/' + GAMES_ZIM + '/');
+    if (app) return 'app=' + app[1];
+    if (at >= 0) return 'game=' + (path.slice(at + GAMES_ZIM.length + 2).replace(/\.html$/, '') || 'shelf');
+    return '';
   }
-  function pollView() { var v = viewNow(); if (v !== lastView) { lastView = v; rec('view', { v: v }); } }
+  function threeD() {
+    if (!_aeIsOpen || !_ae) return '';
+    return '3d=' + (_ae.stand ? 'stand:' + _ae.stand.key : (_ae.ship ? 'ship:' : '') + (_ae.target || '?'));
+  }
+  function viewNow() {
+    var open = part(function () { return readerOpen; });
+    var v = [
+      part(function () { return 'mode=' + mode; }),
+      open && part(function () { return 'reader=' + (currentArticle.zim + '/' + currentArticle.path); }),
+      open && part(framePage),
+      part(function () { return _almanacOpen && 'almanac'; }),
+      part(threeD)
+    ].filter(Boolean).join(' ');
+    return Array.from(v).slice(0, VIEW_MAX).join('');   // by character: a cut emoji would leave half a surrogate pair
+  }
+  function pollView() { var v = viewNow(); if (v !== lastView) { lastView = v; rec('view'); } }
 
   // A page inside the reader frame (an article, a game, an app) has its own document: taps and errors there too.
   function hookFrame(f) {

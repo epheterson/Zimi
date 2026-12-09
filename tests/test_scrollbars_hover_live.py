@@ -1,7 +1,7 @@
 """Sideways scrollers show their bar on hover to a mouse, and never to a finger ("on Macs, the scroll bar
 usually shows up when you hover over a scrollable area. Make sure that's all working").
 
-One rule draws it everywhere (tokens.css hscroll, and its twin in the games' games.css): at 1367px with a mouse, a Home
+One rule draws it everywhere (kit.css hscroll, loaded by the games too): at 1367px with a mouse, a Home
 row and a games shelf row have a real bar that takes room (macOS's own bars are overlays, shown only while scrolling, so
 the bar is one of our own, a classic one), clear until the pointer is over the row and coloured then, and the row does
 not change height when it shows; at 390px on a phone there is no bar at all. Chromium runs with its bars drawn
@@ -19,7 +19,7 @@ import threading
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_home_layout_live import HOME, served  # noqa: E402,F401
+from tests.kit_home_layout_live import HOME, served  # noqa: E402,F401
 
 GAMES = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

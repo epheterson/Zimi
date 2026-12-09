@@ -9,17 +9,15 @@
   font-weight: 700; letter-spacing: -0.028em; text-decoration: none;
 }
 :root.night-red :is(.zimi-brand, .topbar .logo, .pw-brand span, .footer .footer-brand) { background: none; -webkit-text-fill-color: var(--amber); color: var(--amber); }
-.footer { text-align: center; padding: 20px 16px 16px; font-size: 12px; line-height: 1.5; color: var(--text2, var(--ink2)); border-top: 1px solid var(--border, var(--line)); margin-top: var(--sp-4, 16px); }
+.footer { text-align: center; padding: 20px 16px 16px; font-size: 0.75rem; line-height: 1.5; color: var(--text2, var(--ink2)); border-top: 1px solid var(--border, var(--line)); margin-top: var(--sp-4, 16px); }
 .footer a { color: var(--amber, var(--accent)); text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
-/* 44px hit area on each link without moving the line: a transparent box over it. */
-.footer a { position: relative; }
-.footer a::after { content: ""; position: absolute; left: -4px; right: -4px; top: 50%; height: var(--target, 44px); transform: translateY(-50%); }
 .footer a:hover { text-decoration-style: solid; }
-/* A finger's 44px around each link (the line is 16px tall): a transparent box beside it, the way the top bar's controls do it. */
+/* A finger's 44px around each link (the line is 16px tall): a transparent box beside it, the way the top bar's controls do it.
+   It is ::before: the ::after is where a page that marks links to the web (Zimi's reader) draws its arrow after the words. */
 .footer a { position: relative; }
-.footer a::after { content: ""; position: absolute; inset: -14px -10px; }
+.footer a::before { content: ""; position: absolute; left: -10px; right: -10px; top: 50%; height: var(--target, 44px); transform: translateY(-50%); }
 .footer .footer-brand { text-decoration: none; }
 .footer .footer-brand:hover { opacity: 0.8; }
-/* Red: every word of the footer is the red ink, as on Home (Home's --text2 is red there; a ZIM page has no such name, so the fallback). */
+/* Red: every word of the footer is the red ink, as on Home (a page without the kit's names takes the fallbacks). */
 :root.night-red .footer { color: var(--text2, var(--amber, #ff2010)); border-top-color: var(--border, #5c0e06); }
 :root.night-red .footer a:not(.zimi-brand) { color: var(--amber, #ff2010); }

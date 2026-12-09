@@ -20,7 +20,7 @@ sys.path.insert(
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.server as srv  # noqa: E402
-from test_books_sources import (  # noqa: E402,F401
+from tests.kit_books_sources import (  # noqa: E402,F401
     _gutenberg,
     _libretexts,
     _wikisource,
@@ -65,12 +65,12 @@ def test_the_bookshelf_counts_each_zims_books(shelf_lib):
 
 
 def test_exchange_and_reddot_count_questions_and_posts(tmp_path, monkeypatch):
-    import test_exchange
-    import test_reddot
+    from tests import kit_exchange
+    from tests import kit_reddot
     from zimi import exchange, reddot
 
     (tmp_path / "qa").mkdir()
-    test_exchange._library(
+    kit_exchange._library(
         tmp_path / "qa",
         monkeypatch,
         [
@@ -80,7 +80,7 @@ def test_exchange_and_reddot_count_questions_and_posts(tmp_path, monkeypatch):
                     "Scraper": "sotoki v3.1.1",
                     "Name": "cooking.stackexchange.com_en_all",
                 },
-                test_exchange.FILES,
+                kit_exchange.FILES,
             )
         ],
     )
@@ -94,7 +94,7 @@ def test_exchange_and_reddot_count_questions_and_posts(tmp_path, monkeypatch):
     srv.release_zim_handles(list(srv.get_zim_files()))
 
     (tmp_path / "rd").mkdir()
-    test_reddot._library(
+    kit_reddot._library(
         tmp_path / "rd",
         monkeypatch,
         [
@@ -105,7 +105,7 @@ def test_exchange_and_reddot_count_questions_and_posts(tmp_path, monkeypatch):
                     "Name": "reddit_kiwix",
                     "Tags": "_category:reddit",
                 },
-                test_reddot.FILES,
+                kit_reddot.FILES,
             )
         ],
     )
@@ -147,8 +147,8 @@ def test_a_fresh_server_counts_questions_and_posts_without_the_apps_opening(
     """A fresh server's Apps page shows ZimiExchange's questions and Reddot's
     posts before either app has been opened; counted once, nothing is read
     again, and the Apps page's own read (the library's list) reads no listing."""
-    import test_exchange
-    import test_reddot
+    from tests import kit_exchange
+    from tests import kit_reddot
     from conftest_zim import build_fixture_zim
     from zimi import exchange, reddot
 
@@ -157,12 +157,12 @@ def test_a_fresh_server_counts_questions_and_posts_without_the_apps_opening(
     build_fixture_zim(
         str(zdir / "cooking.stackexchange.com_en_all_2026-07.zim"),
         {"Scraper": "sotoki v3.1.1", "Name": "cooking.stackexchange.com_en_all"},
-        files=test_exchange.FILES,
+        files=kit_exchange.FILES,
     )
     build_fixture_zim(
         str(zdir / "reddit_kiwix.zim"),
         {"Scraper": "arcticzim", "Name": "reddit_kiwix", "Tags": "_category:reddit"},
-        files=test_reddot.FILES,
+        files=kit_reddot.FILES,
     )
     monkeypatch.setattr(srv, "ZIM_DIR", str(zdir))
     monkeypatch.setattr(srv, "ZIMI_DATA_DIR", str(tmp_path / "data"))

@@ -34,74 +34,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import fieldguide_fixture as fx  # noqa: E402
+from tests.kit_offline_truth_live import ROOT, Server, _free_port, poll  # noqa: E402,F401
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHOTS = os.environ.get("ZIMI_SHOTS", "")
 ZIM = "wikipedia_en_top"
 ARTICLE = "Hypothermia"
 ARTICLE_TEXT = "Hypothermia is a body temperature below normal."
 
 
-def _free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
-class Server:
-    """The real server as a process, so stopping it really takes it away."""
-
-    def __init__(self, zims, data, port):
-        self.zims, self.data, self.port = zims, data, port
-        self.proc = None
-        self.base = "http://127.0.0.1:%d" % port
-
-    def start(self):
-        env = dict(
-            os.environ,
-            ZIM_DIR=self.zims,
-            ZIMI_DATA_DIR=self.data,
-            ZIMI_OFFLINE="1",
-            ZIMI_TORRENT="0",
-            ZIMI_AUTO_UPDATE="0",
-            ZIMI_PEER_DISCOVERY="0",
-            PYTHONUNBUFFERED="1",
-        )
-        self.proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "zimi",
-                "serve",
-                "--port",
-                str(self.port),
-                "--host",
-                "127.0.0.1",
-            ],
-            cwd=ROOT,
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        deadline = time.time() + 40
-        while time.time() < deadline:
-            try:
-                urllib.request.urlopen(self.base + "/health", timeout=2).read()
-                return
-            except Exception:
-                time.sleep(0.3)
-        self.stop()
-        raise RuntimeError("server did not start")
-
-    def stop(self):
-        if self.proc:
-            self.proc.terminate()
-            try:
-                self.proc.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait(timeout=3)
-            self.proc = None
 
 
 class BadGateway:
@@ -224,15 +166,6 @@ def warm(ctx, pg, base):
     drop_kept_answers(pg)
 
 
-def poll(pg, js, timeout_s=60, arg=None):
-    """Ask an async page function until it says yes (wait_for_function does not
-    await the promise an async function returns: it is truthy at once)."""
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        if pg.evaluate(js, arg):
-            return
-        pg.wait_for_timeout(250)
-    raise AssertionError("never became true: " + js[:80])
 
 
 def drop_kept_answers(pg):
@@ -290,7 +223,7 @@ def test_with_no_network_it_says_so_and_what_still_works_works(phone, world):
     shot(pg, "1-no-network")
 
     text = panel_text(pg)
-    assert "on this phone" in text.lower() and "You're offline" not in text
+    assert "on this device" in text.lower() and "You're offline" not in text
     assert "restarting" not in pg.inner_text("body").lower()
     # A mode, not a fault: a small pill, no Retry, no alarm.
     assert pg.inner_text("#conn-pill").strip() == "Offline"
@@ -364,7 +297,7 @@ def test_with_a_connection_but_no_server_it_says_that_instead(phone, world):
     reopen(pg, world.base)
     shot(pg, "6-server-unreachable")
     assert pg.evaluate("() => navigator.onLine") is True
-    assert pg.inner_text("#conn-pill").strip() == "No server"
+    assert pg.inner_text("#conn-pill").strip() == "Offline"
     assert "You're offline" not in pg.inner_text("body")
     assert any(r.startswith("Almanac") for r in works_list(pg))
 
@@ -377,8 +310,8 @@ def test_a_proxy_answering_for_a_restarting_server_says_restarting(phone, world)
     try:
         reopen(pg, world.base)
         shot(pg, "7-restarting")
-        assert pg.inner_text("#conn-pill").strip() == "No server"
-        assert "on this phone" in panel_text(pg).lower()
+        assert pg.inner_text("#conn-pill").strip() == "Offline"
+        assert "on this device" in panel_text(pg).lower()
     finally:
         proxy.stop()
 
