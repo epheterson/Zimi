@@ -128,11 +128,13 @@
   var els = { msg: $('wi-msg'), grid: $('wi-grid'), tray: $('wi-tray'), guess: $('wi-guess'), mine: $('wi-mine'), youLeft: $('wi-you-left'), zimiLeft: $('wi-zimi-left'), nu: $('wi-new') };
   var line = Play.status(els.msg);
   var settings = Play.load(SETTINGS_KEY, { level: 'hard' }), stats = Play.load(STATS_KEY, { a: 0, b: 0 });
+  if (root.ZimiShell) root.ZimiShell.presetLevel(settings, function () { Play.save(SETTINGS_KEY, settings); });   // the kids room starts on Easy
   var g, timer = null, cells = [], chips = [], selected = -1;
 
   function featureName(id) { return T('whoisit.f.' + id); }
   function answerWord(yes) { return T(yes ? 'whoisit.yes' : 'whoisit.no'); }
-  function mine() { return !g.over && g.turn === 0 && !timer; }
+  var watch = null, parked = null;   // Watch and learn: the demo's control, the player's own game set aside
+  function mine() { return !watch && !g.over && g.turn === 0 && !timer; }
   function traits(face) { return FEATURES.filter(function (x) { return x.test(face); }).map(function (x) { return featureName(x.id); }).join(', '); }
 
   function build() {
@@ -161,6 +163,7 @@
       b.classList.toggle('wi-down', out); b.classList.toggle('wi-sel', i === selected); b.classList.toggle('wi-reveal', mark);
       b.setAttribute('aria-disabled', String(out || !mine()));
       b.setAttribute('aria-selected', String(i === selected));
+      b.title = out ? '' : traits(face);   // hover names what a face has; a tap shows it in the message line
       b.setAttribute('aria-label', out ? T('whoisit.faceOut', { n: i + 1 }) : T('whoisit.face', { n: i + 1, traits: traits(face) }));
     });
     chips.forEach(function (q) {
@@ -184,14 +187,14 @@
     return l.right ? '' : T(l.who === 0 ? 'whoisit.youWrong' : 'whoisit.zimiWrong');
   }
   function say() {
-    if (g.over) return;
-    var base = g.turn === 1 ? T('shell.thinking') : selected >= 0 ? T('whoisit.sure') : g.cands[0].length === 1 ? T('whoisit.lastOne') : T('whoisit.yourTurn');
+    if (g.over || watch) return;
+    var base = g.turn === 1 ? T('shell.thinking') : selected >= 0 ? T('whoisit.sure') + (traits(g.faces[selected]) ? ' ' + traits(g.faces[selected]) + '.' : '') : g.cands[0].length === 1 ? T('whoisit.lastOne') : T('whoisit.yourTurn');
     line.say((lastLine() ? lastLine() + ' ' : '') + base);
   }
 
   function end(replay) {
     var opts = { after: replay ? 0 : END_AFTER_MS }, w = g.winner;
-    if (!replay) { stats[w === 0 ? 'a' : 'b']++; Play.save(STATS_KEY, stats); }
+    if (!replay && ZimiShell.mayRecord()) { stats[w === 0 ? 'a' : 'b']++; Play.save(STATS_KEY, stats); }
     opts.result = w === 0 ? 'win' : 'lose';
     opts.text = T(w === 0 ? 'whoisit.youWin' : 'whoisit.zimiWin');
     // Zimi's face is shown whoever won: the one you were looking for.
@@ -256,6 +259,18 @@
     box.appendChild(Play.optionRow(T('board.level'), [['easy', T('board.level.easy')], ['hard', T('board.level.hard')]], settings.level, function (v) { settings.level = v; save(); }));
     return [box];
   }
+  // Watch and learn: two computers play, each move worded from the faces left (explain-kids.js) and then made.
+  function watchStep(ctl) {
+    if (watch !== ctl) return;
+    var side = g.turn, m = zimiMove(g, side);
+    ctl.offer(root.ZimiExplain.kids.who(Engine, g, side, m, featureName), function () {
+      if (watch !== ctl) return;
+      if (m.kind === 'ask') ask(g, side, m.id); else guess(g, side, m.index);
+      paint();
+      if (g.over) { ctl.finish(T('explain.wi.won', { who: T('explain.wi.side.' + g.winner) })); return; }
+      watchStep(ctl);
+    });
+  }
   function begin() {
     if (timer) timer.cancel();
     timer = null; selected = -1;
@@ -267,7 +282,23 @@
     table: '#wi-grid',
     inProgress: function () { return !g.over && (g.asked[0].length + g.asked[1].length > 0 || g.cands[0].length < FACES || g.cands[1].length < FACES); },
     menu: function () { return { options: menuOptions() }; },
-    stats: function () { return stats.a + stats.b ? [[T('board.you'), Play.num(stats.a)], [T('board.zimi'), Play.num(stats.b)]] : []; }
+    stats: function () { return stats.a + stats.b ? [[T('board.you'), Play.num(stats.a)], [T('board.zimi'), Play.num(stats.b)]] : []; },
+    watch: {
+      script: 'explain-kids.js', unit: 'step',
+      start: function (ctl) {
+        if (timer) timer.cancel();
+        timer = null; parked = { g: g, selected: selected }; watch = ctl; selected = -1;
+        g = createGame(Play.randomSeed(), 'hard'); paint();
+        ctl.say(T('explain.wi.intro')); watchStep(ctl);
+      },
+      // takeover: side one's search goes on as yours (side two's is whatever it was); stop: your own game comes back; new: the New game pane follows
+      stop: function (kind) {
+        watch = null;
+        if (kind === 'takeover') { if (g.over) begin(); else { if (g.turn === 1) timer = Play.later(zimiTurn, CPU_DELAY_MS); paint(); say(); } return; }
+        g = parked.g; selected = parked.selected; parked = null; paint(); say();
+        if (g.turn === 1 && !g.over) timer = Play.later(zimiTurn, CPU_DELAY_MS);
+      }
+    }
   });
 
   // Leaving keeps both sides' faces and what has been asked; a finished game comes back to its end sheet.

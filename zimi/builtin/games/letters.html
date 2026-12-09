@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Letters - ZimiGames</title>
+<link rel="stylesheet" href="games.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="kidkit.css">
+<link rel="stylesheet" href="letters.css">
+<!-- zimi-shell --><script src="shell.js"></script><!-- /zimi-shell -->
+</head>
+<body>
+<header class="ar-bar">
+  <a class="ar-back" href="index.html" aria-label="Back to ZimiGames">&lsaquo;</a>
+  <h1>Letters</h1>
+  <button class="ar-btn" id="lt-new" type="button" hidden data-t="shell.menu.new">New game</button>
+</header>
+
+<main class="pl-main">
+  <div class="kid-stage">
+    <div class="kid-modes" id="lt-modes" aria-label="Games" data-t-aria="letters.modes"></div>
+    <div class="kid-dots" id="lt-dots" role="img"></div>
+    <div class="kid-card" id="lt-quiz">
+      <div class="lt-pic" id="lt-pic" role="img"></div>
+      <div class="lt-askrow">
+        <p class="kid-ask" id="lt-ask"></p>
+        <button class="ar-btn kid-say" id="lt-say" type="button" hidden aria-label="Say it again" data-t-aria="letters.sayAgain"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      </div>
+    </div>
+    <div class="kid-choices" id="lt-choices" role="group" aria-label="Answers" data-t-aria="letters.answers"></div>
+    <div class="lt-pad" id="lt-pad" tabindex="0" role="application" hidden>
+      <canvas class="lt-ink" id="lt-ink" width="600" height="600"></canvas>
+      <svg class="lt-hints" id="lt-hints" viewBox="0 0 100 100" aria-hidden="true"></svg>
+      <button class="ar-btn lt-again" id="lt-again" type="button" data-t="letters.clear">Clear</button>
+    </div>
+    <p class="pl-msg" id="lt-msg"></p>
+  </div>
+</main>
+
+<script src="util.js"></script>
+<script src="playkit.js"></script>
+<script src="pictures.js"></script>
+<script src="kidkit.js"></script>
+<script src="letters.js"></script>
+<!-- zimi-recent --><script defer src="recent.js"></script><!-- /zimi-recent -->
+<!-- zimi-about --><footer class="gm-about"><a href="about.html#game=letters.html">About Letters</a></footer><!-- /zimi-about -->
+</body>
+</html>

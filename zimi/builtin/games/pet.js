@@ -9,6 +9,7 @@
   // ── the rules ────────────────────────────────────────────────────────────
   var HOUR = 3600000, MIN = 60000;
   var EGG_MS = 3 * MIN;                       // an egg hatches three minutes after it is found
+  var EGG_TAPS = 10;                          // or sooner: each tap warms it by a tenth of that, so ten taps hatch it
   var CHUNK_MS = 15 * MIN, MAX_AWAY_MS = 60 * 24 * HOUR;   // time is worked out in quarter hours, up to sixty days at a go
   // How fast things change, per hour. food, joy, clean and energy are 0 to 100; asleep, energy comes back.
   var RATES = { awake: { food: 2.4, joy: 1.8, clean: 1.2, energy: 2.2 }, asleep: { food: 0.6, joy: 0.3, clean: 0.3, energy: -10 } };
@@ -16,7 +17,7 @@
   var STAGES = ['egg', 'baby', 'child', 'teen', 'adult'];
   var GROWTH_H = { child: 24, teen: 72, adult: 168 };   // hours of being looked after to reach each stage
   var SULK_AVG = 25, RECOVER_AVG = 40, RECOVER_MIN = 10, BRIGHT_CARE = 60, TIRED = 15, FULL = 90, MAX_SNACKS = 3;
-  var MEAL = { food: 35, joy: 3 }, SNACK = { food: 12, joy: 12 }, GAME = { joy: 8, perWin: 8, energy: 10, food: 5 }, ROUNDS = 5;
+  var MEAL = { food: 35, joy: 3 }, SNACK = { food: 12, joy: 12 }, GAME = { joy: 8, perWin: 8, energy: 10, food: 5 }, SULK_PLAY = 0.5, ROUNDS = 5;
   var NAMES = ['Mip', 'Pib', 'Nub', 'Tuft', 'Bim', 'Pom'];
   var MAX_PETS = 3;
 
@@ -75,13 +76,18 @@
     }
   }
 
+  // How far an egg has come: the time since it was found, plus the warmth its taps gave it.
+  function eggAge(p, now) { return now - p.born + (p.warm || 0); }
+  // A tap on the egg: a tenth of the way to hatching. Returns true when that was the tap that made it ready.
+  function warmEgg(p, now) { if (p.stage !== 'egg') return false; p.warm = (p.warm || 0) + EGG_MS / EGG_TAPS; return eggAge(p, now) >= EGG_MS; }
+
   // Bring a pet up to `now`. Returns what happened: 'hatched', 'mess', 'dozed', 'woke', 'sulk', 'recovered', 'grew:<stage>'.
   function advance(p, now) {
     var ev = [];
     if (now < p.t) { p.t = now; return ev; }    // the clock went backwards: nothing happens
     if (p.stage === 'egg') {
-      if (now - p.born < EGG_MS) { p.t = now; return ev; }
-      p.stage = 'baby'; p.hatched = p.born + EGG_MS; p.t = p.hatched; p.growth = 0; ev.push('hatched');
+      if (eggAge(p, now) < EGG_MS) { p.t = now; return ev; }
+      p.stage = 'baby'; p.hatched = Math.min(now, p.born + EGG_MS - (p.warm || 0)); p.t = p.hatched; p.growth = 0; ev.push('hatched');
     }
     var left = Math.min(now - p.t, MAX_AWAY_MS);
     while (left > 0) {
@@ -144,11 +150,11 @@
   function play(p, wins) {
     if (p.stage === 'egg') return { ok: false, msg: 'egg' };
     if (p.asleep) return { ok: false, msg: 'asleep' };
-    if (p.sulking) return { ok: false, msg: 'sulk' };
-    if (p.energy < TIRED) return { ok: false, msg: 'tired' };
-    p.games++; p.joy = clamp(p.joy + GAME.joy + GAME.perWin * clamp(wins, 0, ROUNDS), 0, 100);
+    // A sulking pet still plays, reluctantly: less joy, and enough of it lifts the sulk at the next advance. A tired one plays too and says so.
+    var msg = p.sulking ? 'playedSulk' : p.energy < TIRED ? 'playedTired' : 'played';
+    p.games++; p.joy = clamp(p.joy + (GAME.joy + GAME.perWin * clamp(wins, 0, ROUNDS)) * (p.sulking ? SULK_PLAY : 1), 0, 100);
     p.energy = clamp(p.energy - GAME.energy, 0, 100); p.food = clamp(p.food - GAME.food, 0, 100);
-    return { ok: true, msg: 'played' };
+    return { ok: true, msg: msg };
   }
   function wash(p) {
     if (p.stage === 'egg') return { ok: false, msg: 'egg' };
@@ -185,14 +191,15 @@
   var SAVE_KEY = 'zimi.games.pet', SIZE = 120, CHROME_PX = 360, MAX_SCALE = 3, ROUND_COUNT = 5, SAVE_EVERY_MS = 30000;
   Play.applyTheme();
   // A pet is always under way: the shelf's tile shows it as you left it.
-  ZimiShell.game({ inProgress: function () { return true; }, stats: function () { return [[T('pet.stats.pets'), Play.num(store.pets.length)], [T('pet.stats.meals'), Play.num(pet ? pet.meals : 0)], [T('pet.stats.games'), Play.num(pet ? pet.games : 0)]]; } });
+  ZimiShell.game({ inProgress: function () { return true; }, resumable: function () { return raised; }, stats: function () { return [[T('pet.stats.pets'), Play.num(store.pets.length)], [T('pet.stats.meals'), Play.num(pet ? pet.meals : 0)], [T('pet.stats.games'), Play.num(pet ? pet.games : 0)]]; } });
   var els = { cv: $('pt-screen'), msg: $('pt-msg'), tabs: $('pt-tabs'), care: $('pt-actions'), name: $('pt-name'), age: $('pt-age'), egg: $('pt-egg'),
     bars: { food: $('pt-food'), joy: $('pt-joy'), clean: $('pt-wash'), energy: $('pt-energy') } };
   var line = Play.status(els.msg);
   var reduced = Play.reducedMotion(), ctx, store = Play.load(SAVE_KEY, null), pet, lastSave = 0, scale = 3, doing = null, rng = mulberry(Date.now());
   // The six first names are the language's own (a Mip in Latin letters inside a Chinese or Arabic page reads as a leftover).
   NAMES = NAMES.map(function (n, i) { var t = T('pet.name.' + i); return t === 'pet.name.' + i ? n : t; });
-  if (!validStore(store)) store = newStore(Date.now());
+  var raised = validStore(store);   // a pet from an earlier visit: the splash offers to resume it
+  if (!raised) store = newStore(Date.now());
   try { usePlace(root.localStorage); } catch (e) { /* no storage: the fixed hours */ }
 
   function now() { return Date.now(); }
@@ -252,14 +259,21 @@
     }
     if (p.stage === 'adult' && p.form === 'bright') { rect(cx - 1, top + 3, 2, 1, '#ff7a3d'); rect(cx, top + 2, 1, 3, '#ff7a3d'); }
   }
+  // A tap on the egg makes it wiggle for a moment, so a child waiting for it to hatch gets an answer to every touch.
+  var POKE_MS = 700, eggPoked = -POKE_MS;
   function drawEgg(p) {
-    var age = now() - p.born, frac = clamp(age / EGG_MS, 0, 1), wob = reduced ? 0 : Math.round(Math.sin(now() / 140) * (frac > 0.6 ? 2 : frac > 0.3 ? 1 : 0)), cx = 60 + wob, by = 92, w = 22, h = 28, y;
+    var frac = clamp(eggAge(p, now()) / EGG_MS, 0, 1), wob = reduced ? 0 : Math.round(Math.sin(now() / 140) * (frac > 0.6 ? 2 : frac > 0.3 ? 1 : 0)), cx, by = 92, w = 22, h = 28, y;
+    if (!reduced && now() - eggPoked < POKE_MS) wob += Math.round(Math.sin(now() / 45) * 4);
+    cx = 60 + wob;
     for (y = 0; y < h; y++) {
       var t = y / h, half = Math.round(Math.sqrt(Math.max(0, 1 - Math.pow((t - 0.58) / 0.58, 2))) * (w / 2));
       rect(cx - half, by - h + y, half * 2, 1, '#2c3a52'); rect(cx - half + 1, by - h + y, Math.max(0, half * 2 - 2), 1, y % 7 < 3 ? '#fff4d6' : '#f7e4b4');
     }
     for (var s = 0; s < 6; s++) rect(cx - 7 + (s * 5) % 14, by - h + 7 + (s * 7) % 16, 3, 3, s % 2 ? '#f08a9a' : '#6fd1c8');
-    if (frac > 0.5) { rect(cx - 3, by - 17, 2, 2, '#2c3a52'); rect(cx - 1, by - 15, 2, 2, '#2c3a52'); rect(cx + 1, by - 17, 2, 2, '#2c3a52'); }
+    // the shell cracks in three steps as it nears hatching: a first line, a zigzag across the middle, then a ring of cracks with a gap of light
+    if (frac > 0.25) { rect(cx - 3, by - 17, 2, 2, '#2c3a52'); rect(cx - 1, by - 15, 2, 2, '#2c3a52'); rect(cx + 1, by - 17, 2, 2, '#2c3a52'); }
+    if (frac > 0.5) { rect(cx - 6, by - 14, 3, 2, '#2c3a52'); rect(cx - 4, by - 12, 2, 2, '#2c3a52'); rect(cx + 3, by - 15, 3, 2, '#2c3a52'); rect(cx + 5, by - 13, 2, 2, '#2c3a52'); }
+    if (frac > 0.75) { rect(cx - 2, by - 14, 4, 4, '#ffe58a'); rect(cx - 8, by - 11, 3, 2, '#2c3a52'); rect(cx + 6, by - 10, 3, 2, '#2c3a52'); rect(cx - 1, by - 22, 2, 3, '#2c3a52'); rect(cx - 5, by - 19, 2, 2, '#2c3a52'); rect(cx + 4, by - 19, 2, 2, '#2c3a52'); }
     rect(cx - 8, by - 24, 3, 2, '#ffffff');
   }
   function drawMess(i) { var x = 18 + i * 30, y = 100 - (i % 2) * 4; rect(x, y, 10, 2, '#6b4325'); rect(x + 1, y - 2, 8, 2, '#8a5a35'); rect(x + 3, y - 4, 4, 2, '#8a5a35'); if (!reduced && Math.floor(now() / 500) % 2) { rect(x + 8, y - 6, 1, 1, '#3a2a10'); rect(x + 10, y - 5, 1, 1, '#3a2a10'); } }
@@ -288,13 +302,11 @@
   // ── the page's state ──
   var BARS = ['food', 'joy', 'clean', 'energy'], LOW_BAR = 30;
   function say(text) { line.say(text); }
-  // The care buttons that apply right now, in order: an egg needs none, a sleeper can only be woken, a sulking or tired pet is not asked to play.
+  // The care buttons that apply right now, in order: an egg needs none, a sleeper can only be woken, anyone else may play, sulking or tired.
   function careActions() {
     if (pet.stage === 'egg') return [];
     if (pet.asleep) return ['lights'];
-    var out = ['feed'];
-    if (!pet.sulking && pet.energy >= TIRED) out.push('play');
-    return out.concat(['clean', 'lights']);
+    return ['feed', 'play', 'clean', 'lights'];
   }
   function hud() {
     if (!pet) return;
@@ -303,7 +315,7 @@
     BARS.forEach(function (k) { var el = els.bars[k], v = Math.round(pet[k]); el.style.setProperty('--v', v + '%'); el.setAttribute('aria-valuenow', String(v)); el.dataset.low = v < LOW_BAR ? '1' : '0'; });
     var egg = pet.stage === 'egg';
     els.egg.hidden = !egg;
-    if (egg) els.egg.textContent = T('pet.hatchIn', { n: Math.max(1, Math.ceil((pet.born + EGG_MS - now()) / MIN)) });
+    if (egg) els.egg.textContent = T('pet.hatchIn', { n: Math.max(1, Math.ceil((EGG_MS - eggAge(pet, now())) / MIN)) });
     paintCare(); tabs();
   }
   var careKey = '';
@@ -370,8 +382,7 @@
     lights: function () { catchUp(); var res = lights(pet); result(res); after(); },
     play: function () {
       catchUp();
-      var chk = pet.asleep ? 'asleep' : pet.sulking ? 'sulk' : pet.energy < TIRED ? 'tired' : null;
-      if (chk) { result({ ok: false, msg: chk }); return; }
+      if (pet.asleep) { result({ ok: false, msg: 'asleep' }); return; }
       var wins = 0, played = 0, sheet, statusP = document.createElement('p');
       statusP.setAttribute('role', 'status'); statusP.setAttribute('aria-live', 'polite'); statusP.className = 'gs-text';
       statusP.textContent = T('pet.round', { n: 1, total: ROUND_COUNT });
@@ -390,7 +401,7 @@
     }
   };
   els.name.addEventListener('click', function () {
-    var inp = document.createElement('input'); inp.type = 'text'; inp.maxLength = 12; inp.value = pet.name; inp.className = 'pt-input'; inp.setAttribute('aria-label', T('pet.nameLabel'));
+    var inp = document.createElement('input'); window.ZimiUtil.plainName(inp, 'pet-name'); inp.maxLength = 12; inp.value = pet.name; inp.className = 'pt-input'; inp.setAttribute('aria-label', T('pet.nameLabel'));
     var sheet = ZimiShell.sheet({ title: T('pet.nameTitle'), body: [inp], actions: [{ label: T('shell.cancel') }, { label: T('pet.save'), primary: true, keep: true, onclick: done }] });
     function done() { pet.name = cleanName(inp.value); sheet.close(); save(); hud(); }
     inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); done(); } });
@@ -406,6 +417,14 @@
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { catchUp(); save(); loop.start(); } });
   window.addEventListener('pagehide', save);
   window.addEventListener('resize', layout);
+  els.cv.addEventListener('pointerdown', function () {
+    if (!pet || pet.stage !== 'egg') return;
+    // a tap that lands in the middle of a wiggle only wiggles again: warmth comes once per wiggle, so ten taps take about as many wiggles
+    if (now() - eggPoked >= POKE_MS) warmEgg(pet, now());
+    eggPoked = now(); ZimiShell.cue('tick'); say(T('pet.poke'));
+    var ev = advance(pet, now()); if (ev.length) report(ev, false);
+    hud(); save();
+  });
 
   pet = current(); layout(); catchUp(); save(); loop.start();
   root.__pet = { get store() { return store; }, get pet() { return pet; }, catchUp: catchUp, save: save, now: now };

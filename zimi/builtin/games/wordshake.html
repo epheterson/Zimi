@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Word Shake - ZimiGames</title>
+<link rel="stylesheet" href="games.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="library.css">
+<link rel="stylesheet" href="wordshake.css">
+<!-- zimi-shell --><script src="shell.js"></script><!-- /zimi-shell -->
+</head>
+<body>
+<header class="ar-bar">
+  <a class="ar-back" href="index.html" aria-label="Back to ZimiGames">&lsaquo;</a>
+  <h1>Word Shake</h1>
+  <button class="ar-btn" id="ws-new" type="button" hidden data-t="shell.menu.new">New game</button>
+  <button class="ar-btn" id="ws-pause" type="button" disabled data-t="play.pause">Pause</button>
+</header>
+
+<main class="pl-main ws-main" id="ws-main">
+  <div class="pl-hud">
+    <div class="pl-stat" id="ws-time-stat"><small data-t="play.time">Time</small><b id="ws-time">3:00</b></div>
+    <div class="pl-stat"><small data-t="play.score">Score</small><b id="ws-score">0</b></div>
+    <div class="pl-stat"><small data-t="wordshake.words">Words</small><b id="ws-count">0</b></div>
+  </div>
+  <p class="pl-msg" id="ws-msg"></p>
+  <div class="ws-play">
+    <p class="ws-word empty" id="ws-word" aria-live="off"><span></span><span class="ws-mark" aria-hidden="true"></span></p>
+    <div class="ws-wrap gs-frame" id="ws-wrap">
+      <svg class="ws-trail" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline id="ws-trail" points=""/></svg>
+      <div class="ws-board" id="ws-board" aria-label="Letter grid" data-t-aria="wordshake.board"></div>
+      <button class="ws-cover" id="ws-cover" type="button" hidden><span data-t="play.resume">Resume</span></button>
+    </div>
+    <div class="gs-actionrow ws-actions">
+      <button class="ar-btn" id="ws-clear" type="button" aria-disabled="true" data-t="wordshake.clear">Clear</button>
+      <button class="ar-btn gs-primary" id="ws-submit" type="button" aria-disabled="true" data-t="wordshake.submit">Submit</button>
+    </div>
+  </div>
+  <section class="ws-list" id="ws-missed" hidden aria-labelledby="ws-missed-head">
+    <h2 id="ws-missed-head" data-t="wordshake.missedHead">Missed words</h2>
+    <p class="ws-share" id="ws-share"></p>
+    <ul class="ws-chips" id="ws-missed-list"></ul>
+  </section>
+  <section class="ws-list" aria-labelledby="ws-found-head">
+    <h2 id="ws-found-head">Found</h2>
+    <ul class="ws-chips" id="ws-found"></ul>
+  </section>
+</main>
+
+<script src="wordshake-words.js"></script>
+<script src="util.js"></script>
+<script src="playkit.js"></script>
+<script src="librarykit.js"></script>
+<script src="wordshake.js"></script>
+<!-- zimi-recent --><script defer src="recent.js"></script><!-- /zimi-recent -->
+<!-- zimi-about --><footer class="gm-about"><a href="about.html#game=wordshake.html">About Word Shake</a></footer><!-- /zimi-about -->
+</body>
+</html>

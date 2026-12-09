@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en" data-gs-cues>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Coloring book - ZimiGames</title>
+<link rel="stylesheet" href="games.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="colorpics.css">
+<link rel="stylesheet" href="coloring.css">
+<!-- zimi-shell --><script src="shell.js"></script><!-- /zimi-shell -->
+</head>
+<body>
+<header class="ar-bar">
+  <a class="ar-back" href="index.html" aria-label="Back to ZimiGames">&lsaquo;</a>
+  <h1>Coloring book</h1>
+  <button class="ar-btn" id="cb-undo" type="button" disabled data-t="board.undo">Undo</button>
+  <button class="ar-btn" id="cb-new" type="button" hidden data-t="shell.menu.new">New game</button>
+</header>
+
+<main class="pl-main">
+  <p class="pl-msg" id="cb-msg"></p>
+  <section class="cb-book" id="cb-book" aria-label="Pictures" data-t-aria="coloring.pictures"></section>
+  <section class="cb-page" id="cb-page" hidden>
+    <div class="cb-paper" id="cb-paper"></div>
+    <div class="cb-row">
+      <div class="pl-seg cb-tools" id="cb-tools" role="group" aria-label="Tool" data-t-aria="coloring.tools"></div>
+      <button class="ar-btn cb-icon" id="cb-book-btn" type="button" aria-label="Pictures" data-t-aria="coloring.pictures"></button>
+      <button class="ar-btn cb-icon" id="cb-delete" type="button" hidden aria-label="Delete" data-t-aria="coloring.delete"></button>
+      <button class="ar-btn gs-primary cb-done" id="cb-done" type="button" disabled><span data-t="coloring.done">Done</span></button>
+    </div>
+    <div class="cb-palette" id="cb-palette" role="group" aria-label="Colors" data-t-aria="coloring.colors"></div>
+  </section>
+</main>
+
+<script src="util.js"></script>
+<script src="playkit.js"></script>
+<script src="colorpics.js"></script>
+<script src="coloring.js"></script>
+<!-- zimi-recent --><script defer src="recent.js"></script><!-- /zimi-recent -->
+<!-- zimi-about --><footer class="gm-about"><a href="about.html?qid=Q497976">About Coloring book</a></footer><!-- /zimi-about -->
+</body>
+</html>

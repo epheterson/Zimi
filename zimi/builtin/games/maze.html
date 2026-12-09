@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maze - ZimiGames</title>
+<link rel="stylesheet" href="games.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="maze.css">
+<!-- zimi-shell --><script src="shell.js"></script><!-- /zimi-shell -->
+</head>
+<body>
+<header class="ar-bar">
+  <a class="ar-back" href="index.html" aria-label="Back to ZimiGames">&lsaquo;</a>
+  <h1>Maze</h1>
+  <button class="ar-btn" id="mz-new" type="button" hidden data-t="shell.menu.new">New game</button>
+</header>
+
+<main class="pl-main">
+  <div class="pl-hud">
+    <div class="pl-stat"><small data-t="maze.steps">Steps</small><b id="mz-steps">0</b></div>
+    <div class="pl-stat"><small data-t="maze.solved">Solved</small><b id="mz-solved">0</b></div>
+  </div>
+  <div class="mz-frame"><svg class="mz-board" id="mz-board" tabindex="0" role="group" aria-label="The maze" data-t-aria="maze.board"></svg></div>
+  <p class="pl-msg" id="mz-msg"></p>
+  <div class="pl-row">
+    <button class="ar-btn mz-hint" id="mz-hint" type="button"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3a6 6 0 0 0-3.5 10.9V16h7v-2.1A6 6 0 0 0 12 3zM9.5 18h5M10.5 20.5h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-t="maze.hint">Show the way</span></button>
+  </div>
+</main>
+
+<script src="util.js"></script>
+<script src="playkit.js"></script>
+<script src="pictures.js"></script>
+<script src="maze.js"></script>
+<!-- zimi-recent --><script defer src="recent.js"></script><!-- /zimi-recent -->
+<!-- zimi-about --><footer class="gm-about"><a href="about.html?qid=Q606777">About Maze</a></footer><!-- /zimi-about -->
+</body>
+</html>

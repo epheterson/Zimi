@@ -1,0 +1,33 @@
+/* Coloring book: the shelves of pictures, then one picture on its paper with the tools and the twelve crayons under it. */
+.cb-book, .cb-page { width: min(100%, 640px); display: grid; gap: var(--sp-3); }
+.cb-book[hidden], .cb-page[hidden] { display: none; }
+.cb-shelf { margin: var(--sp-2) 0 0; font-size: var(--fs-small); font-weight: 650; color: var(--ink2); }
+/* The paper fits the width on a phone and the height on a desktop, so the crayons never fall off the screen. */
+.cb-paper { --paper-side: min(100%, 520px, calc(100dvh - 330px)); width: max(240px, var(--paper-side)); max-width: 100%; aspect-ratio: 1; justify-self: center; border: 2px solid var(--line-strong); border-radius: var(--r-sheet); overflow: hidden; background: var(--surface2); }
+.cb-paper svg { touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.cb-paper[data-tool="draw"] svg { touch-action: none; cursor: crosshair; }
+.cb-paper [data-part] { cursor: pointer; transition: fill 0.15s ease-out; outline: none; }
+.cb-paper[data-tool="draw"] [data-part] { cursor: inherit; }
+.cb-paper .cp-strokes { pointer-events: none; }
+/* The part the keys are on, and the part a demo is about to fill: a dashed ring drawn over the lines. */
+.cb-ring { fill: none; stroke: var(--select-ring); stroke-width: 3; stroke-dasharray: 4 3; stroke-linejoin: round; pointer-events: none; }
+.cb-ring.cb-blink { animation: cb-blink 0.7s ease-in-out infinite alternate; }
+@keyframes cb-blink { to { stroke-opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { html:not([data-anim="normal"]):not([data-anim="fast"]) .cb-ring.cb-blink { animation: none; } html:not([data-anim="normal"]):not([data-anim="fast"]) .cb-paper [data-part] { transition: none; } }
+:root[data-anim="off"] .cb-ring.cb-blink { animation: none; }
+:root[data-anim="off"] .cb-paper [data-part] { transition: none; }
+
+.cb-row { display: flex; gap: var(--sp-2); align-items: center; justify-content: center; }
+.cb-tools button { min-width: 56px; min-height: 48px; display: grid; place-items: center; color: var(--ink); }
+.cb-tools button[aria-pressed="true"] { box-shadow: inset 0 -3px 0 var(--accent); }
+.cb-tools svg, .cb-icon svg, .cb-done svg { width: 26px; height: 26px; display: block; }
+.cb-icon { min-width: 48px; min-height: 48px; padding: 0; display: grid; place-items: center; }
+.cb-done { min-height: 48px; margin-inline-start: auto; display: inline-flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-4); }
+.cb-done[disabled] { opacity: 1; background: var(--surface); color: var(--ink3); border-color: var(--line); }
+
+.cb-palette { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--sp-2); }
+.cb-swatch { position: relative; min-height: 48px; padding: 0; border: 2px solid var(--line-strong); border-radius: var(--radius); background: var(--swatch); cursor: pointer; display: grid; place-items: center; touch-action: manipulation; }
+:root.night-red .cb-swatch { filter: var(--red-picture); }
+.cb-swatch svg { width: 22px; height: 22px; display: block; }
+.cb-swatch[aria-pressed="true"] { box-shadow: var(--select); scale: 1.08; z-index: 1; }
+@media (max-height: 700px) and (min-width: 640px) { .cb-palette { grid-template-columns: repeat(12, minmax(0, 1fr)); } }

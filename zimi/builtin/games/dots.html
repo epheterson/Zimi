@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dot to Dot - ZimiGames</title>
+<link rel="stylesheet" href="games.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="kidkit.css">
+<link rel="stylesheet" href="dots.css">
+<!-- zimi-shell --><script src="shell.js"></script><!-- /zimi-shell -->
+</head>
+<body>
+<header class="ar-bar">
+  <a class="ar-back" href="index.html" aria-label="Back to ZimiGames">&lsaquo;</a>
+  <h1>Dot to Dot</h1>
+  <button class="ar-btn" id="dt-new" type="button" hidden data-t="shell.menu.new">New game</button>
+</header>
+
+<main class="pl-main">
+  <div class="kid-stage">
+    <div class="dt-top"><div class="kid-modes" id="dt-modes" aria-label="Labels" data-t-aria="dots.kinds"></div><span class="gs-chip" id="dt-count"></span></div>
+    <p class="pl-msg" id="dt-msg"></p>
+    <svg class="dt-pad" id="dt-pad" viewBox="0 0 100 100" role="group"></svg>
+  </div>
+</main>
+
+<script src="util.js"></script>
+<script src="playkit.js"></script>
+<script src="kidkit.js"></script>
+<script src="dots.js"></script>
+<!-- zimi-recent --><script defer src="recent.js"></script><!-- /zimi-recent -->
+<!-- zimi-about --><footer class="gm-about"><a href="about.html#game=dots.html">About Dot to Dot</a></footer><!-- /zimi-about -->
+</body>
+</html>

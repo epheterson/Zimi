@@ -31,7 +31,7 @@ sys.path.insert(
 import zimi  # noqa: F401,E402
 from zimi import gamelinks  # noqa: E402
 from zimi import server as _srv  # noqa: E402
-from tests.test_almanac_links import _QidFixtureMixin, _make_qid_index  # noqa: E402
+from tests.kit_almanac_links import _QidFixtureMixin, _make_qid_index  # noqa: E402
 import games_links  # noqa: E402
 
 CHESS, GO = 718, 11413
@@ -114,6 +114,14 @@ class GamesLinksTests(_QidFixtureMixin, unittest.TestCase):
         assert not any(
             a["zim"] == "wikipedia_de_noindex" for v in found.values() for a in v
         ), "no index and not English: no article rather than a guess"
+
+    def test_build_also_finds_the_articles_the_known_names_link_to(self):
+        real = gamelinks._qid_find_in_zim
+        with mock.patch.object(gamelinks, "like_qids", lambda: {"Q99999999"}), mock.patch.object(
+            gamelinks, "_qid_find_in_zim", lambda name, q: "A/Simon" if (q == 99999999 and name == "wikipedia_en_test") else real(name, q)
+        ):
+            found = gamelinks.build()
+        assert [(a["zim"], a["lang"], a["path"]) for a in found["Q99999999"]] == [("wikipedia_en_test", "en", "A/Simon")]
 
     def test_links_shape_and_visibility(self):
         gamelinks._refresh()  # the background's work, done here so the answer is there
@@ -340,3 +348,60 @@ def test_the_background_pass_reads_the_fixed_files_so_a_request_does_not():
     gamelinks.warm()
     assert gamelinks._rows and gamelinks._almanac_keys is not None
     assert set(gamelinks._thumbs) == {r["path"] for r in gamelinks.rows()}
+
+
+# ---- from test_games_script_hygiene.py ----
+# No function is declared twice in one scope of a games script.
+#
+# A second `function name()` at the same level silently replaces the first (declarations hoist): shell.js once got a credit-line
+# loader named loadScript that replaced the page's own loadScript, and Watch and learn stopped starting in every game.
+#
+# Run: pytest tests/test_games_script_hygiene.py -v
+import glob
+import os
+import re
+
+import pytest
+
+GAMES = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "zimi",
+    "builtin",
+    "games",
+)
+DECL = re.compile(r"^(\s*)function\s+([A-Za-z_$][\w$]*)\s*\(", re.M)
+SCRIPTS = sorted(
+    glob.glob(os.path.join(GAMES, "*.js"))
+    + glob.glob(os.path.join(GAMES, "puzzles", "*.js"))
+)
+
+
+def _duplicates(text):
+    """(indent, name) pairs declared twice with the same indent, and no `})(`-style scope close between them (same IIFE)."""
+    seen, dup = {}, []
+    for m in DECL.finditer(text):
+        key = (len(m.group(1)), m.group(2))
+        if key in seen:
+            between = text[seen[key] : m.start()]
+            # A line closing the scope the first one sat in (less indented than it) means a different scope.
+            closes = [
+                ln
+                for ln in between.split("\n")
+                if ln.strip() and len(ln) - len(ln.lstrip()) < key[0]
+            ]
+            if not closes:
+                dup.append(key[1])
+        seen[key] = m.start()
+    return dup
+
+
+@pytest.mark.parametrize("path", SCRIPTS, ids=lambda p: os.path.relpath(p, GAMES))
+def test_no_function_is_declared_twice_in_one_scope(path):
+    with open(path, encoding="utf-8") as f:
+        assert _duplicates(f.read()) == []
+
+
+def test_the_guard_sees_the_shell_bug():
+    two = "  function loadScript(src, done) {}\n  var x = 1;\n  function loadScript(name, then) {}\n"
+    assert _duplicates(two) == ["loadScript"]
+    assert _duplicates("  function a() {\n  }\n}\n  function a() {}\n") == []

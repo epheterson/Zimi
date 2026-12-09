@@ -1,0 +1,38 @@
+/* Light Trails: the riders' colours (a material on the dark arena, the same in light and dark), the HUD chips with their boosts,
+   and the touch zones, one per person at the edge nearest them. Each rider's mark (its shape) is drawn beside its colour everywhere. */
+:root { --lt-c0: #3fc1e8; --lt-c1: #f59a45; --lt-c2: #d58cf7; --lt-c3: #a3e35f; --lt-ground: #0e0e10; --lt-grid: rgba(255, 255, 255, 0.05); --lt-edge: rgba(255, 255, 255, 0.16); --lt-ink: #f4f4f6; --lt-outline: #f4f4f6; --lt-trail: 0.82; }
+/* Red: the canvas paints its own Red (data-red keeps the page filter off it): four riders four steps apart on the red ramp, every trail opaque, the heads outlined in black so the shape stands out. */
+:root.gs.night-red { --lt-c0: #ff2010; --lt-c1: #c8190d; --lt-c2: #941209; --lt-c3: #e81d0f; --lt-ground: #0e0201; --lt-grid: rgba(255, 32, 16, 0.07); --lt-edge: rgba(255, 32, 16, 0.22); --lt-ink: #ff2010; --lt-outline: #000; --lt-trail: 1; }
+
+/* The whole page takes a swipe, so a thumb never has to find the board. */
+.lt-main { gap: var(--sp-2); touch-action: none; user-select: none; -webkit-user-select: none; }
+@media (orientation: portrait) { .lt-main { min-height: calc(100dvh - var(--bar-h, 56px)); } }
+.lt-hud { max-width: 560px; }
+.lt-stat small { display: flex; align-items: center; justify-content: center; gap: var(--sp-1); min-width: 0; }
+.lt-stat small span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lt-stat svg { flex: none; color: var(--seat); }
+.lt-stat[data-out] b { color: var(--ink2); }
+/* Boosts left: small arrowheads pointing ahead, so they never read as rounds. */
+.lt-pips { display: flex; gap: 2px; justify-content: center; height: 8px; margin-top: 3px; }
+.lt-pips i { width: 9px; height: 8px; background: var(--seat); clip-path: polygon(0 0, 55% 0, 100% 50%, 55% 100%, 0 100%, 45% 50%); }
+.lt-pips i.off { background: var(--line); }
+
+/* Touch zones: turn left, boost, turn right, in the rider's colour and mark; the top end is turned to face the player across. */
+.lt-zones { display: flex; gap: var(--sp-2); width: 100%; max-width: 560px; }
+.lt-zones:empty { display: none; }
+.lt-top .lt-zone { transform: rotate(180deg); }
+.lt-zone { flex: 1 1 0; min-width: 0; display: flex; gap: var(--sp-1); padding: var(--sp-1); border: 2px solid var(--seat); border-radius: 14px; background: color-mix(in srgb, var(--seat) 12%, transparent); }
+.lt-zone .pl-key { flex: 1 1 0; min-width: 52px; min-height: 60px; padding: 0 var(--sp-1); font-size: 28px; line-height: 1; }
+.lt-zone .lt-boost { flex: 1.4 1 0; display: flex; align-items: center; justify-content: center; gap: var(--sp-1); font-size: var(--fs-body); }
+.lt-zone .lt-boost svg { flex: none; color: var(--seat); }
+.lt-zone .lt-boost span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Two people at one end share it: Boost becomes the rider's mark alone (its name is in its label), and the gaps close up. */
+.lt-zones:has(.lt-zone + .lt-zone) .lt-zone { gap: 2px; padding: 3px; }
+.lt-zones:has(.lt-zone + .lt-zone) .lt-boost span { display: none; }
+.lt-zones:has(.lt-zone + .lt-zone) .lt-boost svg { width: 26px; height: 26px; }
+/* Six keys in one row do not fit 52px each on a narrow phone: they share the row instead (the height keeps the target). */
+.lt-zones:has(.lt-zone + .lt-zone) .lt-zone .pl-key { min-width: 0; padding: 0; }
+/* A desktop with a keyboard and a mouse has no use for them. */
+@media (min-width: 700px) and (pointer: fine) { .lt-zones { display: none; } }
+/* A laptop with a touchscreen too keeps them: two people at one screen steer by touch. */
+@media (any-pointer: coarse) { .lt-zones:not(:empty) { display: flex; } }

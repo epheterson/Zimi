@@ -1,0 +1,17 @@
+/* Number Games: what a question shows. Pictures to count, a ten frame, an array of dots; the sum is written under them. */
+.nm-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); width: 100%; }
+.nm-show { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--sp-3); width: 100%; min-height: 96px; }
+.nm-show[hidden] { display: none; }
+.nm-show[data-mode="sums"] { flex-direction: column; flex-wrap: nowrap; gap: var(--sp-1); }
+.nm-show[data-mode="count"] .kid-group[data-n="few"] .kid-item { width: 56px; }
+.nm-sign { font: 800 var(--fs-display)/1 var(--font); }
+.nm-askrow { display: flex; align-items: center; justify-content: center; gap: var(--sp-3); }
+
+/* The ten frame: two rows of five; a filled cell holds a counter, an empty one is an empty box. */
+.nm-frame { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0; width: min(100%, 250px); border: 2px solid var(--ink); border-radius: var(--r-chip); overflow: hidden; }
+.nm-frame i { aspect-ratio: 1; border: 1px solid var(--ink); display: grid; place-items: center; font: 700 var(--fs-small)/1 var(--font); font-style: normal; color: var(--accent-ink); }
+.nm-frame i.on { background: radial-gradient(circle closest-side, var(--accent) 72%, transparent 76%); }
+
+.nm-array { --cols: 5; display: grid; grid-template-columns: repeat(var(--cols), 18px); gap: 5px; justify-content: center; }
+.nm-array i { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); }
+@media (max-width: 420px) { .nm-array { grid-template-columns: repeat(var(--cols), 14px); gap: 4px; } .nm-array i { width: 14px; height: 14px; } }

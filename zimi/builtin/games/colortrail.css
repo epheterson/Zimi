@@ -5,7 +5,7 @@
 /* Red (games.css): this file's colours as red-on-black, by luminance. */
 :root.gs.night-red { --ct-ground: #330603; --ct-strip: #400804; --ct-edge: rgba(0, 0, 0, 0.5); }
 
-.ct-board { width: min(100vw - 24px, 420px, calc((100svh - 326px) * 0.612)); border-radius: var(--r-sheet); overflow: hidden; background: var(--ct-ground); user-select: none; -webkit-user-select: none; }
+.ct-board { width: min(100vw - 24px, 420px, calc((100svh - 326px - max(0px, var(--foot-clear) - var(--sp-4))) * 0.612)); border-radius: var(--r-sheet); overflow: hidden; background: var(--ct-ground); user-select: none; -webkit-user-select: none; }
 .ct-board > svg { display: block; width: 100%; height: auto; }
 .ct-sq { stroke: var(--ct-edge); stroke-width: 1.5; }
 .ct-strip { fill: var(--ct-strip); }
