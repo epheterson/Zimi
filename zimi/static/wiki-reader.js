@@ -697,7 +697,12 @@ function _wikiLayout(frame) {
     _wikiSnippet(to.zim, to.path).then(function(d) {
       if (card.__zwFor !== a || card.hidden) return;
       box.children[2].textContent = _wikiSentence(d.snippet) || ' ';
-      if (d.thumbnail) { box.firstChild.src = d.thumbnail; box.firstChild.hidden = false; }
+      // The picture shows once it has arrived: a slow one or a broken one is never an empty box.
+      var img = box.firstChild;
+      if (d.thumbnail) {
+        img.onload = function() { if (card.__zwFor === a && !card.hidden && img.naturalWidth) { img.hidden = false; placeCard(a); } };
+        img.src = d.thumbnail;
+      }
       placeCard(a);
     });
   };

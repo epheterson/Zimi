@@ -3,7 +3,7 @@
   - Removing a kept ZIM asks in one line, in the app's own dialog (not a browser
     confirm), with Remove and Cancel: from the menu, from About and from Manage.
     Cancel keeps it.
-  - "Add from Files" in the On this phone view copies a picked .zim into the
+  - "Add from Files" in the On this device view copies a picked .zim into the
     phone's storage in slices, with progress, with the server stopped and the
     device offline. It is then a kept ZIM like any other: a tile marked From
     Files, its pictures, title search, its own About, and remove.
@@ -25,15 +25,15 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import test_keep_phone_live as kp  # noqa: E402
-from test_keep_flow_live import (
+import tests.kit_keep_phone_live as kp  # noqa: E402
+from tests.kit_keep_flow_live import (
     library,
     menu_labels,
     open_menu,
     phone,
     world,
 )  # noqa: E402,F401
-from test_keep_phone_live import (
+from tests.kit_keep_phone_live import (
     _device,
     poll,
     pw,

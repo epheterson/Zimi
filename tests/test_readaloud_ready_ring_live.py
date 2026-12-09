@@ -17,7 +17,7 @@ pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_phone_polish_live import PHONE, zimi  # noqa: E402,F401  (the server fixture)
+from tests.kit_phone_polish_live import PHONE, zimi  # noqa: E402,F401  (the server fixture)
 
 STATE = """(heard) => {
   _ttsSpeaking = true;

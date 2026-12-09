@@ -19,7 +19,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-PHONE = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 DESKTOP = {"width": 1280, "height": 900}
 SHOTS = os.environ.get("ZIMI_SHOTS")
 # Not "how to purify water": the Field Guide answers that, as the first card of

@@ -36,6 +36,7 @@ function _restoreSavedReader() {
 
 async function enterManage(e, section) {
   if (e && e.preventDefault) e.preventDefault();
+  if (_serverUnreachable()) return false;
   _searchCardClear();
   if (!manageEnabled) {
     // The gear must respond from first paint. On a large library the boot's
@@ -634,6 +635,8 @@ async function _loadPeerData() {
             peer: p.name, file: file, size: z.size_bytes,
             title: z.title || z.name || fb,
             export: !!z.zimi_export,
+            date: z.date || '', language: z.language || '', flavour: z.flavour || '',
+            articles: z.article_count || 0, torrent: !!z.torrent_url,
             stems: [stem, dated],
           });
         }
@@ -690,6 +693,8 @@ function _peerOnlyEntries() {
     let g = byFile.get(e.file);
     if (!g) {
       g = {file: e.file, title: e.title, size: e.size, export: e.export,
+           date: e.date, language: e.language, flavour: e.flavour,
+           articles: e.articles,
            peers: [], installed: localFiles.has(e.file)};
       byFile.set(e.file, g);
     }
@@ -697,6 +702,17 @@ function _peerOnlyEntries() {
   }
   return [...byFile.values()]
     .sort((a, b) => cmpText(a.title || a.file, b.title || b.file));
+}
+
+// The catalog details a peer's feed carried, as meta spans (a peer without a
+// feed gave none of them, so a row shows what it has).
+function _nearbyMetaTags(e) {
+  const tags = [];
+  if (e.articles) tags.push(fmtNum(e.articles) + ' ' + t('articles'));
+  if (e.flavour) tags.push(t('flavor_' + (e.flavour === 'maxi' ? 'full' : e.flavour)));
+  if (e.date) tags.push(e.date);
+  if (e.size) tags.push(_fmtBytes(e.size));
+  return tags.map(m => '<span>' + esc(m) + '</span>');
 }
 
 // "Nearby" catalog section: rows for peer-only ZIMs, pullable over the LAN
@@ -720,8 +736,9 @@ function _nearbyPeerSectionHtml() {
       '<div class="ci-icon" style="width:32px;text-align:center;display:flex;align-items:center;justify-content:center;color:var(--text2)">' +
         (e.export ? '🔖' : '📡') + '</div>' +
       '<div class="ci-info" style="flex:1;min-width:0">' +
-        '<div class="ci-title" style="font-size:13px">' + esc(e.title) + '</div>' +
-        '<div class="ci-meta"><span>' + tH('nearby_on_device', {peers: esc(peerNames)}) + '</span></div>' +
+        '<div class="ci-title" style="font-size:13px">' + esc(e.title) + _catLangTag(e.language, e.file) + '</div>' +
+        '<div class="ci-meta">' + _nearbyMetaTags(e).concat(
+          '<span>' + tH('nearby_on_device', {peers: esc(peerNames)}) + '</span>').join(' &middot; ') + '</div>' +
       '</div>' +
       '<div class="ci-actions">' + action + '</div>' +
     '</div>';
@@ -755,7 +772,7 @@ function _peerHint(item) {
       '<span aria-hidden="true">📡</span>' + esc(display) + '</span>';
   }
   const best = entries.slice().sort((a, b) => _flavorOrder(b.file) - _flavorOrder(a.file))[0];
-  return '<button type="button" class="ci-peer-pill ci-peer-pill-clickable" ' +
+  return '<button type="button" class="ci-peer-pill ci-peer-pill-clickable" data-source="nearby" ' +
     'title="' + escAttr(t('peer_pill_click_tip', {peers: fullList})) + '" ' +
     'aria-label="' + escAttr(t('peer_pill_click_tip', {peers: fullList})) + '" ' +
     'onclick="event.stopPropagation();_downloadFromPeer(\'' + escJs(best.peer) + '\', \'' + escJs(best.file) + '\')">' +
@@ -1268,6 +1285,110 @@ function _streetzimNoteHtml() {
   var link = '<a href="' + _STREETZIM_URL + '" target="_blank" rel="noopener">StreetZim</a>';
   return note.indexOf('StreetZim') >= 0 ? note.replace('StreetZim', link) : note + ' ' + link;
 }
+// What a StreetZim map carries, as its page shows it: the ids the listing
+// sends in item.badges, named by streetzim_badge_<id>. Nearly every map has
+// the same set, so a card shows only where it differs from the rest: a badge
+// the others lack, or "No <badge>" for one the others have.
+var _streetzimCommon = [];
+function _streetzimCommonBadges(items) {
+  var count = {};
+  items.forEach(function(it) { (it.badges || []).forEach(function(id) { count[id] = (count[id] || 0) + 1; }); });
+  return Object.keys(count).filter(function(id) { return count[id] * 2 > items.length; });
+}
+function _streetzimBadgesHtml(item) {
+  if (item.source !== 'streetzim' || !item.badges) return '';
+  var has = item.badges, chips = has.filter(function(id) { return _streetzimCommon.indexOf(id) < 0; }).map(function(id) {
+    return tH('streetzim_badge_' + id);
+  }).concat(_streetzimCommon.filter(function(id) { return has.indexOf(id) < 0; }).map(function(id) {
+    return tH('streetzim_badge_no', {badge: t('streetzim_badge_' + id)});
+  }));
+  return chips.length ? '<div class="ci-badges">' + chips.map(function(c) { return '<span class="ci-badge">' + c + '</span>'; }).join('') + '</div>' : '';
+}
+// A build's date as a date: the listing's "2026-10-28b" carries a build letter, which is not part of the day.
+function _streetzimDate(d) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || '');
+  return m ? fmtDate(new Date(+m[1], +m[2] - 1, +m[3]), {year: 'numeric', month: 'short', day: 'numeric'}) : '';
+}
+
+// StreetZim's own five groups (item.group 0..4, from its download page), in
+// its order; a map the page does not list sits last under "other".
+var _STREETZIM_GROUP_OTHER = 5;
+function _streetzimGroupOf(g) {
+  return (g.group >= 0 && g.group < _STREETZIM_GROUP_OTHER) ? g.group : _STREETZIM_GROUP_OTHER;
+}
+
+// The grid, a heading over each group; one grid with no heading when the
+// listing carries no groups at all.
+function _renderStreetZimGroups(grouped) {
+  var buckets = [];
+  grouped.forEach(function(g) { (buckets[_streetzimGroupOf(g)] = buckets[_streetzimGroupOf(g)] || []).push(g); });
+  var present = buckets.map(function(b, i) { return b ? i : -1; }).filter(function(i) { return i >= 0; });
+  if (present.length === 1 && present[0] === _STREETZIM_GROUP_OTHER) return _renderCatalogGrid(grouped);
+  return present.map(function(i) {
+    var key = i === _STREETZIM_GROUP_OTHER ? 'streetzim_group_other' : 'streetzim_group_' + i;
+    return '<h3 class="streetzim-group">' + tH(key) + ' <span>' + buckets[i].length + '</span></h3>' + _renderCatalogGrid(buckets[i]);
+  }).join('');
+}
+
+// "Download the world": the server picks the maps (streetzim.world_selection:
+// the continent tier, less Light and Polar editions the full map covers, less
+// what is installed and current); this asks, confirms the total, and queues
+// them through the ordinary download queue, which runs them in its own order.
+// Each map by name and size, an installed regional map inside it noted, and the installed continents that are skipped.
+function _streetzimWorldListHtml(sel) {
+  var rows = sel.items.map(function(it) {
+    var o = (it.overlaps || []).length ? '<small>' + tH('streetzim_world_overlap', {maps: it.overlaps.join(', ')}) + '</small>' : '';
+    return '<li><span>' + esc(it.title || it.name) + o + '</span><span>' + esc(fmtBytes(it.size_bytes || 0)) + '</span></li>';
+  }).join('');
+  var have = (sel.installed_titles || []).length
+    ? '<p class="streetzim-world-have">' + tH('streetzim_world_have', {maps: sel.installed_titles.join(', ')}) + '</p>' : '';
+  return '<ul class="streetzim-world-list">' + rows + '</ul>' + have;
+}
+
+// What the button gets, said before any tap.
+async function _streetzimWorldFill(btn) {
+  try {
+    var sel = await (await manageFetch('/manage/catalog-streetzim-world')).json();
+    var sub = btn.querySelector('small');
+    if (sub) sub.textContent = sel.count ? t('streetzim_world_sub', {n: sel.count, size: fmtBytes(sel.bytes)}) : t('streetzim_world_none');
+  } catch (e) {}
+}
+
+async function streetzimDownloadWorld(btn) {
+  var sel;
+  try {
+    sel = await (await manageFetch('/manage/catalog-streetzim-world')).json();
+  } catch (e) {
+    _showToast(t('failed_load_category'));
+    return;
+  }
+  if (!sel.count) { _showToast(t('streetzim_world_none')); return; }
+  // The whole set must fit with the floor each download keeps: when it does not, say so and queue nothing (later maps
+  // would fail after the disk had filled). Cancel has the focus for an action this big.
+  var free = sel.free_bytes;
+  if (free != null && sel.bytes + (sel.floor_bytes || 0) > free) {
+    await _appConfirm(t('streetzim_world_nofit', {n: sel.count, size: fmtBytes(sel.bytes), free: fmtBytes(free)}), t('ok'), null, true);
+    return;
+  }
+  var sure = await _appConfirm(t('streetzim_world_confirm', {n: sel.count, size: fmtBytes(sel.bytes), free: free != null ? fmtBytes(free) : '-'}), t('download'), null, true, _streetzimWorldListHtml(sel));
+  if (!sure) return;
+  if (btn) btn.disabled = true;
+  var started = 0;
+  for (var i = 0; i < sel.items.length; i++) {
+    try {
+      var res = await manageFetch(_downloadRoute(sel.items[i].download_url), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: sel.items[i].download_url, size_bytes: sel.items[i].size_bytes }),
+      });
+      if ((await res.json()).id) started++;
+    } catch (e) {}
+  }
+  if (started > 0) { _dlPrevAllDone = false; refreshDownloads(); }
+  _showToast(t('streetzim_world_queued', {n: started}));
+  if (btn) btn.disabled = false;
+}
+
 async function _renderStreetZimMaps(results, catMeta, catName, attempt) {
   var data;
   try {
@@ -1280,6 +1401,7 @@ async function _renderStreetZimMaps(results, catMeta, catName, attempt) {
   if (_catalogCache) _enrichCatalogInstalled(items);
   var grouped = groupVariants(items);
   grouped.sort(cmpTitle);
+  _streetzimCommon = _streetzimCommonBadges(items);
   var h = '<div class="browse-drilldown-header">' +
     '<button class="browse-back" onclick="renderBrowseGallery()">' + tH('back_to_catalog') + '</button>' +
     '<span class="browse-drilldown-title">' + (catMeta ? '<span class="browse-drilldown-icon">' + catMeta.icon + '</span>' : '') + esc(catName) + '</span>' +
@@ -1287,7 +1409,8 @@ async function _renderStreetZimMaps(results, catMeta, catName, attempt) {
   '</div>' + _mapsSourceToggleHtml() +
   '<div class="ms-hint">' + _streetzimNoteHtml() + '</div>';
   if (grouped.length) {
-    h += _renderCatalogGrid(grouped);
+    h += '<button type="button" class="ci-add-btn streetzim-world-btn" onclick="streetzimDownloadWorld(this)">' + tH('streetzim_world') + ' <small></small></button>';
+    h += _renderStreetZimGroups(grouped);
   } else if (data.refreshing && (attempt || 0) < _STREETZIM_POLL_TRIES) {
     h += _loadingHtml('loading_catalog');
     setTimeout(function() {
@@ -1299,6 +1422,8 @@ async function _renderStreetZimMaps(results, catMeta, catName, attempt) {
     h += '<div class="empty"><p>' + tH(data.source === 'none' ? 'streetzim_offline' : 'no_zims_category') + '</p></div>';
   }
   results.innerHTML = h;
+  var worldBtn = results.querySelector('.streetzim-world-btn');
+  if (worldBtn) _streetzimWorldFill(worldBtn);
 }
 
 function drillCategory(catKey, namePrefix) {
@@ -1596,12 +1721,14 @@ function renderCatalogItem(group) {
   const variants = group.variants || [item];
   const metaTags = [];
   if (item.article_count) metaTags.push(fmtNum(item.article_count) + ' ' + t('articles'));
-  if (item.date) metaTags.push(item.date);
+  if (item.date) metaTags.push(item.source === 'streetzim' ? _streetzimDate(item.date) : item.date);
   // Kiwix's community library, from the openZIM project: a solid mark at the card's bottom left, in the actions row.
   const communityBadge = item.source === 'community'
     ? '<span class="community-corner" role="img" title="' + escAttr(t('catalog_community')) + '" aria-label="' + escAttr(t('catalog_community')) + '">' + communityIcon(16) + '</span>' : '';
   const sizes = variants.map(v => v.size_bytes).sort((a, b) => a - b);
-  if (sizes.length > 1) {
+  if (item.source === 'streetzim') {
+    // The size is on the download button: once is enough.
+  } else if (sizes.length > 1) {
     metaTags.push('<span title="' + escAttr(t('size_range_hint')) + '">' +
       formatSize(sizes[0]) + ' – ' + formatSize(sizes[sizes.length - 1]) + '</span>');
   } else {
@@ -1715,8 +1842,9 @@ function renderCatalogItem(group) {
       '<div class="ci-title">' + esc(_catalogText(item.title) || item.name) + _catLangTag(item.language, item.name) + '</div>' +
       // In its own direction: a French summary under a Hebrew interface was
       // cut at its start ("…ne sélection") rather than its end.
-      (item.summary ? '<div class="ci-summary" dir="auto">' + esc(_catalogText(item.summary)) + '</div>' : '') +
+      (item.summary && item.source !== 'streetzim' ? '<div class="ci-summary" dir="auto">' + esc(_catalogText(item.summary)) + '</div>' : '') +
       '<div class="ci-meta">' + metaTags.map(function(m){return '<span>'+m+'</span>'}).join(' &middot; ') + '</div>' +
+      _streetzimBadgesHtml(item) +
       (hierarchyHtml ? '<div class="ci-hier">' + hierarchyHtml + '</div>' : '') +
     '</div>' +
     // Peer pill rides in the action row, directly left of the download button
@@ -2327,8 +2455,8 @@ async function renderActivityTab() {
         }
       }
       if (m.rate_limited) h += '<div class="mc-row"><span class="mc-label">' + tH('rate_limited') + '</span><span class="mc-value" style="color:var(--amber)">' + m.rate_limited + '</span></div>';
-      if (d.zim_size_gb) h += '<div class="mc-row"><span class="mc-label">' + tH('zim_disk_usage') + '</span><span class="mc-value">' + d.zim_size_gb + ' GB</span></div>';
-      if (d.disk_free_gb) h += '<div class="mc-row"><span class="mc-label">' + tH('disk_free') + '</span><span class="mc-value">' + d.disk_free_gb + ' GB</span></div>';
+      if (d.zim_size_gb) h += '<div class="mc-row"><span class="mc-label">' + tH('zim_disk_usage') + '</span><span class="mc-value">' + fmtSize(d.zim_size_gb) + '</span></div>';
+      if (d.disk_free_gb) h += '<div class="mc-row"><span class="mc-label">' + tH('disk_free') + '</span><span class="mc-value">' + fmtSize(d.disk_free_gb) + '</span></div>';
       if (sdata.linked_zims) h += '<div class="mc-row"><span class="mc-label">' + tH('cross_linked') + '</span><span class="mc-value">' + sdata.linked_zims + ' of ' + sdata.zim_count + ' sources <span style="color:var(--text2);font-size:11px">(' + sdata.domain_count + ' ' + tH('domains') + ')</span></span></div>';
       h += '</div>';
 
@@ -2799,6 +2927,7 @@ function _lastMsSection() {
 }
 
 function switchMs(section) {
+  _msKeepSlots();
   _msSection = section;
   // Persist + reflect in the URL so a Safari reload of /?manage=<section>
   // (or re-entering Manage) restores this section instead of defaulting to
@@ -3432,13 +3561,15 @@ function _saveUserAllowlist(name) {
 // rendered engine works means launching a browser. "Not looked" is not "not
 // installed", and showing the second for the first tells an admin their
 // browser is missing when it is not.
-function _creatorStateHtml(ready, hint) {
+function _creatorStateHtml(ready, hint, href) {
   if (ready === null || ready === undefined) {
     return '<span class="app-update-quiet">' + tH('creator_checking') + '</span>';
   }
   var cls = ready ? 'app-update-badge' : 'app-update-quiet';
   var text = tH(ready ? 'creator_installed' : 'creator_not_installed');
-  return '<span class="' + cls + '"' + (hint ? ' title="' + escAttr(hint) + '"' : '') + '>' + text + '</span>';
+  var span = '<span class="' + cls + '"' + (hint ? ' title="' + escAttr(hint) + '"' : '') + '>' + text + '</span>';
+  // The state itself as the link, for an engine with nothing else to show.
+  return href && ready ? '<a class="cr-ver" href="' + escAttr(href) + '" target="_blank" rel="noopener">' + span + '</a>' : span;
 }
 
 // The one command that fixes a missing part. Shown under the row it belongs
@@ -3501,7 +3632,7 @@ var _ENGINE_LINKS = {
   chromium: ['Chromium', 'https://www.chromium.org/'],
   playwright: ['Playwright', 'https://playwright.dev/'],
   warc2zim: ['warc2zim', 'https://github.com/openzim/warc2zim'],
-  arcticzim: ['ArcticZim', 'https://github.com/IMayBeABitShy/ArcticZim/commit/']
+  arcticzim: ['ArcticZim', 'https://github.com/IMayBeABitShy/ArcticZim']
 };
 function _engineLink(key, version, path) {
   var e = _ENGINE_LINKS[key];
@@ -3531,7 +3662,7 @@ function _creatorBrowserDetail(d) {
     (p.playwright ? ' · ' + _engineLink('playwright', 'Playwright ' + p.playwright) : '') + '</div>';
 }
 function _creatorRedditCell(d) {
-  return _creatorVersionedHtml(d.reddit_version ? _engineLink('arcticzim', d.reddit_version, d.reddit_version) : '', d.reddit_ready);
+  return _creatorStateHtml(d.reddit_ready, '', _ENGINE_LINKS.arcticzim[1]);
 }
 
 
@@ -3557,12 +3688,19 @@ function _creatorDefaultsHtml(d) {
   _creatorLoadForm();
   return _loadingHtml();
 }
+// The defaults form lives in create.js. Loaded before the pane first paints (alongside its data), so the form is
+// drawn with the pane and nothing under it moves when the file arrives.
+function _creatorFormReady() {
+  if (typeof _createDefaultsFormHtml === 'function') return Promise.resolve(true);
+  return _loadScript('/static/create.js?v=1').then(function(ok) {
+    if (ok) _createLoaded = true;
+    return ok;
+  });
+}
 function _creatorLoadForm() {
-  _loadScript('/static/create.js?v=1').then(function(ok) {
-    if (!ok) return;
-    _createLoaded = true;
+  _creatorFormReady().then(function(ok) {
     var slot = document.getElementById('ms-cr-defaults');
-    if (slot && _creatorData) slot.innerHTML = _createDefaultsFormHtml(_creatorData);
+    if (ok && slot && _creatorData) slot.innerHTML = _createDefaultsFormHtml(_creatorData);
   });
 }
 
@@ -3740,7 +3878,10 @@ var _creatorProbeTimer = null;
 
 function _renderCreatorSection() {
   if (!document.getElementById('ms-creator')) return;
+  var form = _creatorFormReady();
   manageFetch('/manage/creator').then(function(r) { return r.json(); }).then(function(d) {
+    return form.then(function() { return d; });
+  }).then(function(d) {
     var first = !_creatorData;
     var changed = first || JSON.stringify(_creatorData) !== JSON.stringify(d);
     _creatorData = d;
@@ -3977,7 +4118,7 @@ function _msLibraryHtml() {
   var d = _manageStatusData;
   if (!d) return '<div class="loading"><span class="spinner-inline"></span>Loading\u2026</div>';
   var h = '<div class="mc-row"><span class="mc-label">' + tH('zim_files') + '</span><span class="mc-value" id="ms-zim-count">' + esc(String(d.zim_count)) + '</span></div>' +
-    '<div id="ms-lib-split"></div>' +
+    '<div id="ms-lib-split">' + _libSplitHtml((d.auto_update || {}).coverage) + '</div>' +
     '<div id="ms-share-count">' + _libShareRowsHtml(d.from_folders, false) + '</div>' +
     '<div class="mc-row"><span class="mc-label">' + tH('total_size') + '</span><span class="mc-value" id="ms-total-size">' + fmtSize(d.total_size_gb) + '</span></div>' +
     '<div id="ms-share-size">' + _libShareRowsHtml(d.from_folders, true) + '</div>' +
@@ -4254,7 +4395,7 @@ function _cacheSegLabel(key) {
 }
 
 // "12 files, 3 MB" in the person's language (the same words the older-copies row uses).
-function _filesSum(count, bytes) { return esc(t('older_copies_sum', { n: fmtNum(count || 0), size: _fmtBytes(bytes || 0) })); }
+function _filesSum(count, bytes) { return esc(tPlural('older_copies_sum', count || 0, { size: _fmtBytes(bytes || 0) })); }
 function _cacheBreakdownHtml(d) {
   // Sort segments largest→smallest so the bar reads high-to-low and the legend
   // order matches. Copy first — never mutate the fetched payload.
@@ -4306,11 +4447,425 @@ function _msToggleCollapse(id, btn) {
 function _msReorderHtml() {
   return '<div class="ms-section-label">' + tH('reorder_sections') + '</div>' +
     '<div class="ms-hint">' + tH('reorder_hint') + '</div>' +
-    '<button class="pill" onclick="_msToggleCollapse(\'ms-reorder\', this)">' + tH('show_list') + '</button>' +
+    '<button class="pill ms-reorder-toggle" onclick="_msToggleCollapse(\'ms-reorder\', this)">' + tH('show_list') + '</button>' +
     '<div class="ms-collapsed-list" id="ms-reorder"' +
       ' onclick="_reorderClick(event)" ondragstart="_reorderDragStart(event)"' +
       ' ondragover="_reorderDragOver(event)" ondrop="_reorderDrop(event)"' +
       ' ondragend="_reorderDragEnd(event)">' + _reorderSectionsHtml() + '</div>';
+}
+
+// The other way: the anchors that put these keys (rows and sections, as listed) back where they stand.
+function _homeRowAnchorsOf(keys) {
+  var anchors = {}, next = HOME_ROW_END;
+  for (var i = keys.length - 1; i >= 0; i--) {
+    if (keys[i].indexOf(HOME_ROW_KEY) === 0) anchors[keys[i].slice(HOME_ROW_KEY.length)] = next;
+    else next = keys[i];
+  }
+  return anchors;
+}
+
+// The unified {key,label} list of reorderable home sections — collections
+// (non-empty) + categories in use + user-declared empty sections + the Other
+// catch-all (when anything is uncategorized) — in effective order. Shared by the
+// manage reorder panel. `empty` marks a declared section with no ZIM yet (so it
+// can be removed); `other` marks the uncategorized catch-all row.
+function _currentReorderSections() {
+  var sections = [];
+  var colls = (collectionsCache && collectionsCache.collections) || {};
+  for (var cname in colls) {
+    if ((colls[cname].zims || []).some(function(n) { return _zimInfo(n); })) {
+      sections.push({ key: 'col:' + cname, label: colls[cname].label || cname });
+    }
+  }
+  var inUse = new Set(), canon = new Set(), cats = [], hasOther = false;
+  (zimsCache || []).forEach(function(z) {
+    var c = _zimCat(z);
+    if (c === OTHER_CAT) { hasOther = true; return; }
+    if (!inUse.has(c)) { inUse.add(c); canon.add(_catCanonKey(c)); cats.push(c); }
+  });
+  cats.sort().forEach(function(c) { sections.push({ key: 'cat:' + c, label: _catDisplayName(c) }); });
+  // Declared empty sections: shown so they can be ordered / removed / targeted
+  // before any ZIM lives in them. Skip any whose ZIMs have since arrived (now
+  // in `cats`) so a section never appears twice.
+  (_declaredSections || []).forEach(function(name) {
+    if (canon.has(_catCanonKey(name))) return;
+    canon.add(_catCanonKey(name));
+    sections.push({ key: 'cat:' + name, label: _catDisplayName(name), empty: true });
+  });
+  if (hasOther) sections.push({ key: OTHER_KEY, label: t('cat_other'), other: true });
+  return _orderSections(sections);
+}
+
+// Tag glyph marking a category reorder row, so collections (layers glyph) and
+// categories read as different kinds of section at a glance while sharing one list.
+var _CATEGORY_GLYPH = '<svg class="reorder-type-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>';
+
+// The Other catch-all row's glyph (a tray) — distinct from the category tag and
+// collection layers so the three kinds of section read apart at a glance.
+var _OTHER_GLYPH = '<svg class="reorder-type-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>';
+
+// One draggable reorder row (keyboard fallback via the ▲▼ buttons). `first`/
+// `last` pre-disable the buttons at the ends of the list; drag/keyboard moves
+// keep them in sync via _reorderRefreshDisabled. Collections, categories and the
+// Other catch-all share one list, told apart by a per-type icon. A declared-empty
+// category (`s.empty`) also carries a ✕ to remove it before any ZIM lives there.
+function _reorderRowHtml(s, first, last) {
+  var isCol = s.key.indexOf('col:') === 0, special = s.key.indexOf(HOME_ROW_KEY) === 0;
+  var glyph = special ? _HOME_ROW_GLYPH : s.other ? _OTHER_GLYPH : (isCol ? _COLLECTION_GLYPH : _CATEGORY_GLYPH);
+  var cls = 'reorder-row' + (isCol ? ' reorder-row-col' : '') + (special ? ' reorder-row-special' : '') +
+    (s.other ? ' reorder-row-other' : '') + (s.empty ? ' reorder-row-empty' : '');
+  var removeBtn = s.empty
+    ? '<button class="reorder-remove" data-remove="' + escAttr(s.key.slice(4)) +
+        '" title="' + escAttr(t('remove_section')) + '" aria-label="' + escAttr(t('remove_section')) + '">×</button>'
+    : special
+    ? '<button class="reorder-remove" data-off="' + escAttr(s.key.slice(HOME_ROW_KEY.length)) +
+        '" title="' + escAttr(t('home_row_hide')) + '" aria-label="' + escAttr(t('home_row_hide')) + '">×</button>'
+    : '';
+  return '<div class="' + cls + '" data-key="' + escAttr(s.key) + '" draggable="true">' +
+    '<span class="reorder-grip" aria-hidden="true">' +
+      '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="5" r="1.6"/><circle cx="15" cy="5" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="19" r="1.6"/><circle cx="15" cy="19" r="1.6"/></svg>' +
+    '</span>' +
+    '<span class="reorder-type">' + glyph + '</span>' +
+    '<span class="reorder-label">' + esc(s.label) + '</span>' +
+    removeBtn +
+    '<span class="reorder-btns">' +
+      '<button class="reorder-btn" data-dir="up"' + (first ? ' disabled' : '') + ' aria-label="' + escAttr(t('move_up')) + '">▲</button>' +
+      '<button class="reorder-btn" data-dir="down"' + (last ? ' disabled' : '') + ' aria-label="' + escAttr(t('move_down')) + '">▼</button>' +
+    '</span>' +
+  '</div>';
+}
+
+// A row of the viewer's own (Continue reading, Favorites...) among the library's sections: a star-in-a-circle mark.
+var _HOME_ROW_GLYPH = '<svg class="reorder-type-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polygon points="12 7 13.5 10.5 17 11 14.5 13.5 15 17 12 15.3 9 17 9.5 13.5 7 11 10.5 10.5"/></svg>';
+function _reorderListHtml(items, group) {
+  var rows = items.map(function(s, i) {
+    return _reorderRowHtml(s, i === 0, i === items.length - 1);
+  }).join('');
+  return '<div class="reorder-list" data-group="' + group + '">' + rows + '</div>';
+}
+
+// Collections and categories reorder together in one flat, draggable list, in
+// the saved order — a per-type icon (layers vs tag) tells them apart, and a row
+// can move freely anywhere in the list. The persisted order is every row
+// top-to-bottom, so what you drag is exactly what home renders.
+function _reorderSectionsHtml() {
+  var sections = _currentReorderSections();
+  var list = sections.length || _homeInlinePicks().length
+    ? _reorderListHtml(_homeRowsInOrder(sections), 'all')
+    : '<div class="ms-hint">' + tH('reorder_empty') + '</div>';
+  // "Add section" creates an empty category up front, so a user can build the
+  // shelf before moving ZIMs onto it. Lives inside #ms-reorder so its click is
+  // caught by the same delegated handler as the row controls.
+  return list +
+    '<button type="button" class="pill reorder-add" data-add="1">' +
+      '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>' +
+      esc(t('add_section')) +
+    '</button>' + _reorderOffHtml();
+}
+
+// Home's rows as they are drawn: the library's sections with the viewer's own rows among them.
+function _homeRowsInOrder(sections) {
+  var byKey = {};
+  sections.forEach(function(s) { byKey[s.key] = s; });
+  _homeInlinePicks().forEach(function(id) { byKey[HOME_ROW_KEY + id] = { key: HOME_ROW_KEY + id, label: t(_HOME_RAIL_LABELS[id]) }; });
+  return _mergeHomeRows(sections.map(function(s) { return s.key; }), _homeInlinePicks(), _homeRowAnchors())
+    .map(function(k) { return byKey[k]; });
+}
+// The rows that are off, A to Z, each with a + that puts it at the end of Home.
+function _reorderOffHtml() {
+  var on = _homeInlinePicks();
+  var off = _HOME_RAIL_SECTIONS.filter(function(id) { return _HOME_RAIL_SIDE_ONLY.indexOf(id) < 0 && on.indexOf(id) < 0; })
+    .map(function(id) { return { id: id, label: t(_HOME_RAIL_LABELS[id]) }; })
+    .sort(function(a, b) { return cmpText(a.label, b.label); });
+  if (!off.length) return '';
+  return '<div class="ms-theme-label reorder-off-label">' + tH('home_rows_off') + '</div><div class="reorder-off">' + off.map(function(o) {
+    return '<div class="reorder-off-row"><span class="reorder-type">' + _HOME_ROW_GLYPH + '</span><span class="reorder-label">' + esc(o.label) + '</span>' +
+      '<button type="button" class="reorder-on" data-on="' + escAttr(o.id) + '" title="' + escAttr(t('home_row_show')) + '" aria-label="' +
+      escAttr(t('home_row_show') + ': ' + o.label) + '">+</button></div>';
+  }).join('') + '</div>';
+}
+
+// Single writer for the home section order. The reorder panel (drag + up/down)
+// funnels through here so the optimistic local update, the POST, the failure
+// toast, and — the fix for stale-home — the post-save resync all live in one
+// place. The server validates/normalizes the order
+// (drops unknown keys via _SECTION_KEY_RE), so we adopt its echoed order as
+// authoritative and, when home is the visible view, re-render it immediately so
+// the list matches the pills without waiting for the next navigation.
+function _persistSectionOrder(order) {
+  _sectionOrder = order;
+  return _saveLibraryLayout({ section_order: order }).then(function(res) {
+    if (!res.ok) { _showToast(res.status === 403 ? t('layout_locked') : t('error')); return; }
+    return res.json().then(function(body) {
+      if (body && Array.isArray(body.section_order)) _sectionOrder = body.section_order;
+      if (mode === 'home' && !readerOpen && !currentSource) renderHome();
+    }).catch(function() {});
+  }).catch(function() { _showToast(t('error')); });
+}
+
+// Refresh ▲▼ disabled state at the ends of every group in the reorder panel.
+function _reorderRefreshDisabled() {
+  var cont = document.getElementById('ms-reorder');
+  if (!cont) return;
+  cont.querySelectorAll('.reorder-list').forEach(function(list) {
+    var rows = list.querySelectorAll('.reorder-row');
+    rows.forEach(function(r, i) {
+      var up = r.querySelector('[data-dir="up"]'), dn = r.querySelector('[data-dir="down"]');
+      if (up) up.disabled = (i === 0);
+      if (dn) dn.disabled = (i === rows.length - 1);
+    });
+  });
+}
+
+// Per-move POST (not debounced): reorders are discrete, infrequent, and each
+// leaves a complete valid order — immediate durability beats coalescing here.
+// The order is every row in the single list, top-to-bottom.
+function _persistReorder() {
+  var cont = document.getElementById('ms-reorder');
+  if (!cont) return;
+  var keys = Array.prototype.map.call(cont.querySelectorAll('.reorder-row'), function(r) { return r.dataset.key; });
+  var isRow = function(k) { return k.indexOf(HOME_ROW_KEY) === 0; };
+  // The side column's own lists are not in this list; they keep their place in the picks.
+  var rows = keys.filter(isRow).map(function(k) { return k.slice(HOME_ROW_KEY.length); })
+    .concat(_homeRailPicks().filter(function(id) { return _HOME_RAIL_SIDE_ONLY.indexOf(id) >= 0; }));
+  var order = keys.filter(function(k) { return !isRow(k); });
+  // The viewer's rows are theirs alone; only a move of the library's own sections is sent to the server.
+  var before = _currentReorderSections().map(function(s) { return s.key; });
+  _setHomeRowAnchors(_homeRowAnchorsOf(keys));
+  _setHomeRailOrder(rows);
+  if (order.length && order.join('\n') !== before.join('\n')) _persistSectionOrder(order);
+}
+
+// Re-render the reorder panel in place (after add/remove) so the new row set and
+// the ▲▼ end-state stay correct without a full manage repaint.
+function _rerenderReorderPanel() {
+  var cont = document.getElementById('ms-reorder');
+  if (cont) cont.innerHTML = _reorderSectionsHtml();
+}
+
+// Swap the "+ Add category" pill for an inline input row (no prompt() dialog):
+// autofocus, Enter commits, Esc/blank cancels. Lives inside #ms-reorder so the
+// delegated drag/click handlers still see it, but the input's own key/blur
+// listeners own the commit/cancel flow.
+function _showAddSectionInput() {
+  var cont = document.getElementById('ms-reorder');
+  if (!cont) return;
+  var addBtn = cont.querySelector('.reorder-add');
+  if (!addBtn) return;
+  var row = document.createElement('div');
+  row.className = 'reorder-add-row';
+  var input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'reorder-add-input';
+  input.maxLength = 60;
+  input.placeholder = t('add_section_prompt');
+  input.setAttribute('aria-label', t('add_section_prompt'));
+  var ok = document.createElement('button');
+  ok.type = 'button'; ok.className = 'reorder-add-ok';
+  ok.setAttribute('aria-label', t('add_section'));
+  ok.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+  var cancel = document.createElement('button');
+  cancel.type = 'button'; cancel.className = 'reorder-add-cancel';
+  cancel.setAttribute('aria-label', t('cancel'));
+  cancel.textContent = '×';
+  row.appendChild(input); row.appendChild(ok); row.appendChild(cancel);
+  addBtn.replaceWith(row);
+  input.focus();
+  var closed = false;
+  function restore() { if (!closed) { closed = true; _rerenderReorderPanel(); } }
+  function commit() {
+    if (closed) return;
+    var name = input.value.trim();
+    if (!name) { restore(); return; }
+    var canon = _catCanonKey(name);
+    var dup = _currentReorderSections().some(function(s) {
+      return s.key.indexOf('cat:') === 0 && _catCanonKey(s.key.slice(4)) === canon;
+    });
+    if (dup) { _showToast(t('section_exists')); input.focus(); input.select(); return; }
+    closed = true;
+    _commitAddSection(name);
+  }
+  input.addEventListener('keydown', function(e) {
+    // stopPropagation so Enter/Esc commit or cancel the add only — they must not
+    // bubble to the global keydown handler and close the whole manage overlay.
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); restore(); }
+  });
+  ok.addEventListener('click', commit);
+  cancel.addEventListener('click', restore);
+  input.addEventListener('blur', function() {
+    // A blur onto the ✓/× buttons is handled by their click; otherwise a blank
+    // blur just tidies the row away. Defer so the button click lands first.
+    setTimeout(function() {
+      if (closed) return;
+      var a = document.activeElement;
+      if (a === ok || a === cancel) return;
+      if (!input.value.trim()) restore();
+    }, 120);
+  });
+}
+
+// Persist a new empty section (a declared category): append to `sections`, then
+// re-render the panel. Validation (blank/duplicate) happens in the inline input
+// flow above before we get here.
+function _commitAddSection(name) {
+  _declaredSections = (_declaredSections || []).concat([name]);
+  _rerenderReorderPanel();
+  _saveLibraryLayout({ sections: _declaredSections }).then(function(res) {
+    if (!res.ok) {
+      _declaredSections = _declaredSections.filter(function(n) { return n !== name; });
+      _rerenderReorderPanel();
+      _showToast(res.status === 403 ? t('layout_locked') : t('error'));
+    } else { _showToast(t('saved')); }
+  }).catch(function() {
+    _declaredSections = _declaredSections.filter(function(n) { return n !== name; });
+    _rerenderReorderPanel(); _showToast(t('error'));
+  });
+}
+
+// Remove an empty declared section (only offered on rows with no ZIM yet). Drops
+// it from both `sections` and any lingering section_order slot, then persists.
+function _removeSection(name) {
+  var prev = (_declaredSections || []).slice();
+  _declaredSections = prev.filter(function(n) { return _catCanonKey(n) !== _catCanonKey(name); });
+  _sectionOrder = (_sectionOrder || []).filter(function(k) {
+    return !(k.indexOf('cat:') === 0 && _catCanonKey(k.slice(4)) === _catCanonKey(name));
+  });
+  _rerenderReorderPanel();
+  _saveLibraryLayout({ sections: _declaredSections, section_order: _sectionOrder }).then(function(res) {
+    if (!res.ok) {
+      _declaredSections = prev; _rerenderReorderPanel();
+      _showToast(res.status === 403 ? t('layout_locked') : t('error'));
+    }
+  }).catch(function() { _declaredSections = prev; _rerenderReorderPanel(); _showToast(t('error')); });
+}
+
+// Delegated clicks inside #ms-reorder: Add section, remove an empty section, and
+// the ▲▼ keyboard fallback for drag (move a row up/down within the list).
+function _reorderClick(e) {
+  if (e.target.closest('[data-add]')) { _showAddSectionInput(); return; }
+  var rm = e.target.closest('[data-remove]');
+  if (rm) { _removeSection(rm.dataset.remove); return; }
+  var off = e.target.closest('[data-off]'), on = e.target.closest('[data-on]');
+  if (off || on) { _setHomeRailPick((off || on).dataset[off ? 'off' : 'on'], !off); return; }
+  var btn = e.target.closest('.reorder-btn');
+  if (!btn || btn.disabled) return;
+  var row = btn.closest('.reorder-row');
+  var list = row.parentNode;
+  if (btn.dataset.dir === 'up' && row.previousElementSibling) {
+    list.insertBefore(row, row.previousElementSibling);
+  } else if (btn.dataset.dir === 'down' && row.nextElementSibling) {
+    list.insertBefore(row.nextElementSibling, row);
+  } else { return; }
+  _reorderRefreshDisabled();
+  _persistReorder();
+}
+
+// HTML5 drag reordering of the section rows, delegated from the #ms-reorder
+// container (drag events bubble). Collections and categories share one list, so
+// a row can move anywhere in it. Live insert on dragover makes the move feel
+// direct; dragend persists.
+var _reDrag = null;
+function _reorderDragStart(e) {
+  var row = e.target.closest('.reorder-row');
+  if (!row) return;
+  _reDrag = row; row.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move';
+  try { e.dataTransfer.setData('text/plain', row.dataset.key); } catch (_) {}
+}
+function _reorderDragOver(e) {
+  var row = e.target.closest('.reorder-row');
+  if (!_reDrag || !row || row === _reDrag || row.parentNode !== _reDrag.parentNode) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+  var rect = row.getBoundingClientRect();
+  var after = (e.clientY - rect.top) > rect.height / 2;
+  row.parentNode.insertBefore(_reDrag, after ? row.nextSibling : row);
+}
+function _reorderDrop(e) { if (_reDrag) e.preventDefault(); }
+function _reorderDragEnd() {
+  if (!_reDrag) return;
+  _reDrag.classList.remove('dragging');
+  _reDrag = null;
+  _reorderRefreshDisabled();
+  _persistReorder();
+}
+
+// ── Touch reordering (mobile) ──
+// HTML5 drag doesn't fire on touch, so the reorder rows also support a
+// long-press-drag started on the row's grip (touch-action:none in CSS lets us
+// own the gesture there instead of the list scrolling). A short hold arms the
+// drag (haptic confirm); after that, touchmove reorders the DOM live and locks
+// page scroll (preventDefault), and touchend persists. The ▲▼ keyboard fallback
+// is untouched. Delegated on document so it survives every panel re-render.
+var _reTouch = null;  // {row, startY, dragging, timer, onGrip}
+var _RE_TOUCH_HOLD_MS = 160;
+function _reorderTouchStart(e) {
+  if (e.touches.length !== 1) return;
+  var grip = e.target.closest && e.target.closest('.reorder-grip');
+  if (!grip) return;
+  var row = grip.closest('.reorder-row');
+  if (!row || !row.parentNode || !document.getElementById('ms-reorder')) return;
+  var t = e.touches[0];
+  _reTouch = { row: row, startY: t.clientY, dragging: false, timer: null };
+  _reTouch.timer = setTimeout(function() {
+    if (!_reTouch) return;
+    _reTouch.timer = null;
+    _reTouch.dragging = true;
+    row.classList.add('dragging');
+    if (navigator.vibrate) { try { navigator.vibrate(8); } catch (_) {} }
+  }, _RE_TOUCH_HOLD_MS);
+}
+function _reorderTouchMove(e) {
+  if (!_reTouch) return;
+  var t = e.touches[0];
+  if (!t) return;
+  if (!_reTouch.dragging) {
+    // Moving from the grip before the hold arms is still drag intent — start now.
+    if (Math.abs(t.clientY - _reTouch.startY) > 6) {
+      if (_reTouch.timer) { clearTimeout(_reTouch.timer); _reTouch.timer = null; }
+      _reTouch.dragging = true;
+      _reTouch.row.classList.add('dragging');
+    } else return;
+  }
+  e.preventDefault();  // scroll lock while dragging
+  var row = _reTouch.row;
+  var list = row.parentNode;
+  var rows = list.querySelectorAll('.reorder-row');
+  for (var i = 0; i < rows.length; i++) {
+    var other = rows[i];
+    if (other === row) continue;
+    var rect = other.getBoundingClientRect();
+    if (t.clientY >= rect.top && t.clientY <= rect.bottom) {
+      var after = (t.clientY - rect.top) > rect.height / 2;
+      list.insertBefore(row, after ? other.nextSibling : other);
+      break;
+    }
+  }
+}
+function _reorderTouchEnd() {
+  if (!_reTouch) return;
+  if (_reTouch.timer) clearTimeout(_reTouch.timer);
+  var wasDragging = _reTouch.dragging;
+  _reTouch.row.classList.remove('dragging');
+  _reTouch = null;
+  if (wasDragging) { _reorderRefreshDisabled(); _persistReorder(); }
+}
+document.addEventListener('touchstart', _reorderTouchStart, { passive: true });
+document.addEventListener('touchmove', _reorderTouchMove, { passive: false });
+document.addEventListener('touchend', _reorderTouchEnd);
+document.addEventListener('touchcancel', _reorderTouchEnd);
+
+function _setHomeRailPick(id, on) {
+  var cur = _homeRailPicks().filter(function (k) { return k !== id; });
+  if (on) {
+    cur.push(id);
+    if (_HOME_RAIL_SIDE_ONLY.indexOf(id) >= 0) { _setHomeRailOrder(cur); return; }
+    var a = _homeRowAnchors();
+    a[id] = HOME_ROW_END;   // a row switched on joins the end of Home
+    _setHomeRowAnchors(a);
+  }
+  _setHomeRailOrder(cur);
+  _rerenderReorderPanel();   // the list carries the lists that are on
 }
 
 // Languages: the languages shown, and the voices that say them (Eric,
@@ -4321,6 +4876,21 @@ function _msLanguagesHtml() {
   return _languagesCardHtml() +
     '<div class="ms-section-label" id="ms-voices">' + tH('voices_section') + '</div>' +
     '<div id="' + _VOICES_WRAP_ID + '">' + _voicePrefsHtml() + '</div>';
+}
+
+// The lists the sidebar draws (Continue reading, Saved), one switch each; empty while the sidebar is off.
+// Settings redraws the sidebar's lists under its switch; Home's side of the switch is app.js's _setHomeRail.
+function _msRefreshSidePicks() {
+  var picks = document.getElementById('ms-side-picks');
+  if (picks) picks.innerHTML = _msSidePicksHtml();
+}
+function _msSidePicksHtml() {
+  if (!_getStorageFlag(SK.HOME_RAIL)) return '';
+  var on = _homeRailSidePicks();
+  return _switchRowsHtml(_HOME_RAIL_SIDE_ONLY.map(function(id) {
+    return { id: 'ms-pick-' + id, title: tH(_HOME_RAIL_LABELS[id]), on: on.indexOf(id) >= 0,
+      onchange: "_setHomeRailPick('" + id + "', this.checked)" };
+  }));
 }
 
 function _msPreferencesHtml() {
@@ -4337,7 +4907,11 @@ function _msPreferencesHtml() {
     _switchRowsHtml([{ id: 'ms-open-in-apps', title: tH('open_in_apps'), desc: tH('open_in_apps_hint'),
       on: _openInApps() && _openInAppsPossible(), disabled: !_openInAppsPossible(), onchange: '_setOpenInApps(this.checked)' },
       { id: 'ms-show-discover', title: tH('show_discover'), on: !_getStorageFlag(SK.HIDE_DISCOVER),
-        onchange: '_setShowDiscover(this.checked)' }]) +
+        onchange: '_setShowDiscover(this.checked)' },
+      { id: 'ms-home-rail', title: tH('rail_title'), desc: tH('rail_hint'), on: _getStorageFlag(SK.HOME_RAIL),
+        onchange: '_setHomeRail(this.checked);_msRefreshSidePicks()' }]) +
+    // The side column's lists, right under its switch.
+    '<div id="ms-side-picks">' + _msSidePicksHtml() + '</div>' +
     // Which categories Home shows, and in what order: how Home looks is a preference, not a library setting.
     _msReorderHtml() +
 
@@ -4727,6 +5301,7 @@ var _ADDON_ICONS = {
   video: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>',
   warc2zim: '<path d="M4 8h16v12H4zM3 4h18v4H3zM10 12h4"/>',
   voices: '<path d="M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 010 7"/>',
+  ocr: '<path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M8 9h8M8 12h8M8 15h5"/>',
   reddit: '<circle cx="12" cy="13" r="7"/><circle cx="9" cy="12" r="1.2"/><circle cx="15" cy="12" r="1.2"/><path d="M9 16c1.7 1.2 4.3 1.2 6 0M12 6l1.5-3 3 1"/>',
   almanac_hd: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.4 3 14.6 0 18M12 3c-3 3.4-3 14.6 0 18"/><circle cx="17" cy="7" r="1.5"/>',
   ready: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
@@ -4740,86 +5315,62 @@ var _ADDON_ICONS = {
 var _ADDONS_HOST_ID = 'ms-addons';
 var _addonsTimer = null;
 var _addonsOpts = null;
-var _addonsLast = null;
-function _addonProgress(p) {
-  return p.total ? Math.min(99, Math.round(100 * p.done / p.total)) : 0;
-}
 function _addonIconHtml(key) {
   return '<span class="set-row-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + _ADDON_ICONS[key] + '</svg></span>';
 }
 var _ADDON_X = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 var _ADDON_GO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
 var _ADDON_TICK = '<svg class="addon-tick" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-// Keys whose request is on its way: the row is disabled from the press, so a second press cannot start a second install.
-var _addonPending = {};
-// One row shape for every state: icon, text (title, one line, one state line), the action, and a bar slot that is
-// always there (empty when idle) so nothing moves when a state changes.
-function _addonState(a, st) {
-  var p = a.progress;
-  if (p && p.active) return p.cancelling ? 'cancelling' : (p.step === 'build' || p.step === 'check') ? 'installing' : 'downloading';
-  if (a.ready) return 'ready';
-  if (_addonPending[a.key]) return 'pending';
-  if (p && p.error && p.error !== 'cancelled') return 'failed';
-  return 'idle';
+// A setting under the readiness list: a name, what it governs, its choices, and the note that locks it or says where it stands.
+function _offlineSetRowHtml(id, labelKey, descKey, opts, cur, call, locked, noteHtml) {
+  return '<div class="share-row set-row offline-set-row"><span class="share-row-text"><span class="share-row-title">' + tH(labelKey) + '</span>' +
+    '<span class="share-row-desc">' + tH(descKey) + '</span></span>' + _footSegHtml(id, labelKey, opts, cur, call, locked) + (noteHtml || '') + '</div>';
 }
-function _addonActHtml(a, st, state) {
-  var busy = st.addons.some(function(x) { return x.progress && x.progress.active; });
-  var btn = function(label, fn, dis, cls) {
-    return '<button class="lang-banner-btn' + (cls ? ' ' + cls : '') + '"' + (dis ? ' disabled' : '') + ' onclick="' + fn + '">' + label + '</button>';
-  };
-  var x = function(fn, dis, name) {
-    // A cancel that is on its way is a spinner, not a greyed cross: it reads as working, not as unavailable.
-    return '<button class="lang-banner-btn addon-x' + (state === 'cancelling' ? ' addon-x-working' : '') + '"' + (dis ? ' disabled' : '') + ' title="' + esc(name) + '" aria-label="' + esc(name) + '" onclick="' + fn + '">' + (state === 'cancelling' ? '<span class="spinner-inline"></span>' : _ADDON_X) + '</button>';
-  };
-  if (state === 'downloading' || state === 'installing' || state === 'cancelling') {
-    var lead = state === 'downloading' ? _addonProgress(a.progress) + '%' : state === 'installing' ? tH('addon_installing') : '…';
-    return '<span class="addon-act"><span class="addon-pct">' + lead + '</span>' + x('_addonCancel()', state === 'cancelling', t('cancel')) + '</span>';
-  }
-  if (state === 'ready') {
-    return '<span class="addon-act addon-ready">' + _ADDON_TICK + (a.own ? x('_addonRemove(\'' + a.key + '\')', !!_addonPending[a.key], t('addon_remove')) : '') + '</span>';
-  }
-  if (st.locked === 'offline' || !st.supported) return '';  // the line beside the name says why there is nothing to press
-  var blocked = busy || state === 'pending' || st.mode === 'never';
-  var go = '_addonInstall(\'' + a.key + '\')';
-  return '<span class="addon-act">' + (state === 'failed'
-    ? btn(tH('retry'), go, blocked)
-    : btn(tH('addon_add') + ' · ' + esc(fmtBytes(a.size)), go, blocked)) + '</span>';
-}
-// One line says where the add-on stands: here, not here and why, or what went wrong.
-function _addonStateHtml(a, st, state) {
-  // Busy states keep the line (bytes so far, or a blank one) so the row is as tall as in every other state.
-  if (state === 'downloading') return '<span class="share-row-desc addon-state">' + esc(fmtBytes(a.progress.done)) + ' / ' + esc(fmtBytes(a.progress.total)) + '</span>';
-  if (state === 'installing' || state === 'cancelling' || state === 'pending') return '<span class="share-row-desc addon-state">&nbsp;</span>';
-  if (state === 'failed') return '<span class="share-row-desc addon-state addon-failed">' + tH('addon_failed') + '</span>';
-  if (state === 'ready') return '<span class="share-row-desc addon-state">' + tH(a.own ? 'addon_state_added' : 'addon_state_builtin') + '</span>';
-  var why = st.locked === 'offline' ? 'offline' : !st.supported ? 'unsupported' : st.mode === 'never' ? 'never' : '';
-  return '<span class="share-row-desc addon-state addon-missing">' + tH('addon_not_here') + (why ? ' · ' + tH('addon_why_' + why) : '') + '</span>';
-}
-function _addonRowHtml(a, st) {
-  var state = _addonState(a, st), p = a.progress;
-  var needs = a.requires.length && !a.ready
-    ? '<span class="share-row-desc">' + tH('addon_needs', { name: a.requires.map(function(k) { return t('addon_' + k); }).join(', ') }) + '</span>' : '';
-  var pct = state === 'downloading' ? _addonProgress(p) : state === 'idle' || state === 'ready' || state === 'failed' ? 0 : state === 'pending' ? 0 : 100;
-  return '<div class="share-row set-row addon-row" data-addon="' + a.key + '" data-state="' + state + '">' + _addonIconHtml(a.key) +
-    '<span class="share-row-text"><span class="share-row-title">' + tH('addon_' + a.key) + '</span>' +
-    '<span class="share-row-desc">' + tH('addon_' + a.key + '_d') + '</span>' + _addonStateHtml(a, st, state) + needs + '</span>' +
-    _addonActHtml(a, st, state) +
-    '<div class="dl-progress addon-bar' + (state === 'installing' || state === 'cancelling' ? ' dl-indeterminate' : '') + '"' + (state === 'idle' || state === 'ready' || state === 'failed' || state === 'pending' ? ' aria-hidden="true"' : ' role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"') +
-    '><div class="dl-progress-bar" style="width:' + pct + '%"></div></div></div>';
+function _modeOpts(choices) {
+  return choices.map(function(m) { return { v: m, label: t('addon_mode_' + m) }; });
 }
 function _addonsModeHtml(st) {
-  var opts = st.choices.map(function(m) { return { v: m, label: t('addon_mode_' + m) }; });
-  var note = st.locked ? (st.locked === 'offline' ? t('net_offline') : t('env_controlled', { v: st.env })) : '';
-  return _voiceFootSegHtml('addons-mode', 'addon_mode', opts, st.mode, '_addonsSetMode', !!st.locked) +
-    (note ? '<div class="ms-hint">' + esc(note) + '</div>' : '');
+  var opts = _modeOpts(st.choices);
+  var note = _lockedNote(st);
+  return _offlineSetRowHtml('addons-mode', 'addon_mode', 'addon_mode_d', opts, st.mode, '_addonsSetMode', !!st.locked,
+    note ? '<div class="ms-hint">' + esc(note) + '</div>' : '');
 }
-// opts.setup: the first-run step (only what is missing; no setting, no voices row, no remove).
-function _addonsListHtml(st, opts) {
-  var setup = !!(opts && opts.setup);
-  // The one list of add-ons, under Offline Readiness's other pieces: every one this install can have, with its state
-  // and the setting. (Voices are a piece of that list above, not a row here.)
-  var rows = st.addons.filter(function(a) { return !(a.absent && !a.ready) && (!setup || !a.ready); });
-  return rows.map(function(a) { return _addonRowHtml(a, st); }).join('') + (setup ? '' : _addonsModeHtml(st));
+// Scanned PDFs (ocr.py): how many PDFs have no text to search, the setting for reading them, and Read now.
+var _ocrLast = null;
+function _ocrBlockHtml(o) {
+  if (!o) return '';
+  var opts = _modeOpts(o.choices);
+  var note = _lockedNote(o);
+  var line = '';
+  if (o.running) line = t('ocr_reading', { name: o.running });
+  else if (o.error) line = t('ocr_failed');
+  else if (o.scans) line = t('ocr_summary', { n: o.scans });
+  var canRead = o.pending && !o.running && o.mode !== 'never';
+  var status = (line || canRead) ? '<div class="ms-hint ocr-line">' + esc(line) +
+    (canRead ? ' <button class="lang-banner-btn" onclick="_ocrReadNow()">' + tH('ocr_read_now') + '</button>' : '') + '</div>' : '';
+  return _offlineSetRowHtml('ocr-mode', 'ocr_mode', 'ocr_mode_d', opts, o.mode, '_ocrSetMode', !!o.locked,
+    (note ? '<div class="ms-hint">' + esc(note) + '</div>' : '') + status);
+}
+async function _ocrFetch(body) {
+  var res = await manageFetch('/manage/ocr', body
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  var d = await res.json().catch(function() { return {}; });
+  if (!res.ok) throw new Error(d.error || 'failed');
+  return d;
+}
+async function _ocrSetMode(mode) {
+  try { await _ocrFetch({ mode: mode }); } catch (e) { _showToast(t('env_controlled', { v: 'ZIMI_OCR' })); }
+  await _renderAddons(_addonsOpts);
+  _offlinePaint();
+}
+async function _ocrReadNow() {
+  try { await _ocrFetch({ run: true }); } catch (e) { _showToast(t('ocr_failed')); }
+  _renderAddons(_addonsOpts);
+}
+// The setting for fetching add-ons, and the scanned-PDF reader's: what governs the rows above it, not rows themselves.
+function _addonsListHtml(st) {
+  return '<div class="offline-group offline-settings"><div class="offline-head"><span class="offline-head-title">' + tH('offline_settings') + '</span></div>' +
+    '<div class="share-rows set-rows">' + _addonsModeHtml(st) + _ocrBlockHtml(_ocrLast) + '</div></div>';
 }
 async function _addonsFetch(body) {
   var res = await manageFetch('/manage/addons', body
@@ -4828,52 +5379,29 @@ async function _addonsFetch(body) {
   if (!res.ok) throw new Error(d.error || 'failed');
   return d;
 }
-// Paint into the host element and keep polling while one installs.
+// Paint the setting into its host and keep looking while a scanned PDF is being read.
 async function _renderAddons(opts) {
   _addonsOpts = opts;
   var hostId = (opts && opts.host) || _ADDONS_HOST_ID;
   var st = null;
   try { st = await _addonsFetch(); } catch (e) {}
+  var held = _offlineHeld({ id: 'addon:ocr' });
+  try { _ocrLast = await _ocrFetch(); } catch (e) { _ocrLast = null; }
+  if (_offlineData && held !== _offlineHeld({ id: 'addon:ocr' })) _offlinePaint();  // the Scanned PDFs row reads this setting
   var host = document.getElementById(hostId);
   if (!host) return st;
   if (!st) {
     host.innerHTML = '<div class="ms-hint">' + tH('net_unavailable') + ' <button class="lang-banner-btn" onclick="_renderAddons(_addonsOpts)">' + tH('retry') + '</button></div>';
     return st;
   }
-  // Offline says so, in the pane's own words; an install that gets no add-ons has no list to show, so no heading.
-  var offline = st.locked === 'offline';
-  var none = !offline && !st.supported;
-  _addonsLast = st;
-  host.hidden = none;
-  if (host.previousElementSibling && host.previousElementSibling.classList.contains('ms-section-label')) host.previousElementSibling.hidden = none;
-  host.innerHTML = (offline && opts && opts.setup ? '<div class="ms-hint">' + tH('net_offline') + '</div>' : '') + (st.supported || offline ? _addonsListHtml(st, opts) : '');
+  host.hidden = !st.supported && st.locked !== 'offline';
+  host.innerHTML = st.supported || st.locked === 'offline' ? _addonsListHtml(st) : '';
   clearTimeout(_addonsTimer);
-  if (st.addons.some(function(a) { return a.progress && a.progress.active; })) {
+  if (_ocrLast && (_ocrLast.running || _ocrLast.queued.length)) {
     _addonsTimer = setTimeout(function() { _renderAddons(opts); }, 1000);
   }
   return st;
 }
-// A refusal (another install runs, say) needs no toast of its own: the repaint shows where things really stand.
-async function _addonAct(key, body, toastOnError) {
-  if (key) {
-    if (_addonPending[key]) return;
-    _addonPending[key] = true;
-    _renderAddonsNow();
-  }
-  try { await _addonsFetch(body); } catch (e) { if (toastOnError) _showToast(t('addon_failed')); }
-  if (key) delete _addonPending[key];
-  _renderAddons(_addonsOpts);
-  // The fold's "n of m ready" counts the add-ons too.
-  if (document.getElementById((_offlineOpts && _offlineOpts.host) || _OFFLINE_HOST_ID)) _renderOfflineReady(_offlineOpts);
-}
-async function _renderAddonsNow() {
-  var st = _addonsLast;
-  var host = document.getElementById((_addonsOpts && _addonsOpts.host) || _ADDONS_HOST_ID);
-  if (st && host) host.innerHTML = _addonsListHtml(st, _addonsOpts);
-}
-function _addonInstall(key) { return _addonAct(key, { install: key }, false); }
-function _addonCancel() { return _addonAct('', { cancel: true }, false); }
-function _addonRemove(key) { return _addonAct(key, { remove: key }, false); }
 async function _addonsSetMode(mode) {
   try { await _addonsFetch({ mode: mode }); } catch (e) { _showToast(t('env_controlled', { v: 'ZIMI_ADDONS' })); }
   _renderAddons(_addonsOpts);
@@ -4886,7 +5414,12 @@ async function _addonsSetMode(mode) {
 var _OFFLINE_HOST_ID = 'ms-offline-ready';
 var OFFLINE_POLL_MS = 1500;
 var OFFLINE_GIVE_UP_POLLS = 4;  // a Get that is not coming and not here after this many looks has failed
+var OFFLINE_NEEDS = ['read', 'listen', 'maps', 'sky', 'create'];  // the list's groups, as offline.py orders them
+// The words for why a piece did not come: the server's codes (addons.failure_code) and this page's own (a refusal).
+var OFFLINE_FAIL_CODES = ['browser', 'verify', 'space', 'start', 'net', 'install', 'gone', 'never', 'other'];
 var _offlineData = null, _offlineGetting = '', _offlineTimer = null, _offlineOpts = null;
+// By row id: a Get tapped and not yet answered, a Remove in flight, a cancel asked for, and why a Get failed.
+var _offlineStarting = {}, _offlineRemoving = {}, _offlineCancelled = {}, _offlineFailed = {};
 function _offlineFetch() {
   return manageFetch('/manage/offline-ready?lang=' + encodeURIComponent(_uiLangPrimary()))
     .then(function(r) { return r.ok ? r.json() : null; }).catch(function() { return null; });
@@ -4910,64 +5443,172 @@ function _paintConfigNote(d) {
 function _renderConfigNote() { return _offlineFetch().then(_paintConfigNote); }
 function _offlineTitle(r) {
   if (r.id.indexOf('addon:') === 0) return t('addon_' + r.key);
-  return t(r.id === 'almanac_hd' ? 'net_almanac_hd' : r.id === 'voices' ? 'addon_voices' : 'offline_row_' + r.id);
+  return t(r.id === 'almanac_hd' ? 'net_almanac_hd' : r.id === 'voices' ? 'offline_row_voices' : 'offline_row_' + r.id);
 }
+// What the piece is for, in one line; the voice names its kind and language.
 function _offlineDesc(r) {
+  if (r.id === 'voices') {
+    var lang = _langDisplayName(r.lang || 'en');
+    return r.here
+      ? t('offline_d_voices_here', { kind: t('voices_engine_' + (r.engine || 'piper')), lang: lang, n: (r.have_langs || []).length })
+      : t('offline_d_voices_get', { kind: t('voices_engine_piper'), lang: lang });
+  }
   return r.id.indexOf('addon:') === 0 ? t('addon_' + r.key + '_d') : t('offline_d_' + r.id);
 }
-function _offlineWhy(r, offline) {
+function _offlineWhy(r) {
   if (!r.why) return '';
   return t(r.why === 'unavailable' || r.why === 'space' ? 'offline_why_' + r.why : 'addon_why_' + r.why);
 }
 // What can be fetched now: missing, with a request, and nothing in the way.
 function _offlineGettable(rows) {
-  return rows.filter(function(r) { return !r.here && r.get && !r.why && !r.busy; });
+  return rows.filter(function(r) { return !r.here && r.get && !r.why && !r.busy && !_offlineHeld(r); });
 }
-function _offlineRowHtml(r, d, getting) {
-  var icon = _addonIconHtml(r.id.indexOf('addon:') === 0 ? r.key : r.id);
-  var pct = r.busy && r.total ? Math.min(99, Math.round(100 * r.done / r.total)) : 0;
-  var state;
-  if (r.here) state = tH('offline_state_here');
-  else if (r.busy) state = tH('addon_offer_adding', { name: _offlineTitle(r), p: pct });
+// Scanned PDFs the setting under the list has switched off: the row says so instead of offering a Get that nothing would use.
+function _offlineHeld(r) { return r.id === 'addon:ocr' && !r.here && !!_ocrLast && _ocrLast.mode === 'never'; }
+// Every row is in one of these states, whatever the piece: the same line, the same action, the same height.
+// ``starting`` is the tap's own answer: the Get is a spinner at once, before the server has said anything.
+function _offlineState(r) {
+  if (r.busy) return r.cancelling ? 'cancelling' : (r.step === 'build' || r.step === 'check') ? 'installing' : 'downloading';
+  if (r.here) return 'ready';
+  if (_offlineRemoving[r.id]) return 'pending';
+  if (_offlineStarting[r.id]) return 'starting';
+  if (_offlineFailCode(r)) return 'failed';
+  return 'idle';
+}
+// Why a Get failed, as a short code: this page's own (the request was refused or never answered) or the server's.
+function _offlineFailCode(r) { return _offlineFailed[r.id] || r.error || ''; }
+function _offlineFailText(r) {
+  var code = _offlineFailCode(r);
+  return t('offline_fail_' + (OFFLINE_FAIL_CODES.indexOf(code) >= 0 ? code : 'other'));
+}
+function _offlinePct(r) { return r.busy && r.total ? Math.min(99, Math.round(100 * r.done / r.total)) : 0; }
+// Every row has a size: the number, or the word for a piece too small to count or one the person picks.
+function _offlineSize(r) {
+  return r.bytes ? fmtBytes(r.bytes) : r.size_kind === 'small' ? t('offline_size_small') : r.size_kind === 'varies' ? t('offline_size_varies') : '';
+}
+// The pieces this one needs that are not here yet, with their sizes: a Get on it fetches them first.
+function _offlineLacking(r) {
+  var items = (_offlineData && _offlineData.items) || [];
+  return (r.requires || []).map(function(k) {
+    return items.filter(function(x) { return x.id === 'addon:' + k; })[0] || { key: k, here: false, bytes: 0 };
+  }).filter(function(x) { return !x.here; }).map(function(x) { return { key: x.key, bytes: x.bytes || 0 }; });
+}
+function _offlineStateText(r, d, state) {
+  var bits = [];
+  if (state === 'downloading' || state === 'starting') bits.push(t('offline_state_getting'), _offlineSize(r));
+  else if (state === 'installing') bits.push(t('addon_installing'));
+  else if (state === 'cancelling' || state === 'pending') bits.push('…');
+  else if (state === 'failed') bits.push(_offlineFailText(r));
+  else if (state === 'ready') bits.push(t('offline_state_here'), _offlineSize(r));
   else {
     // Offline is said once above the list, not on every row; any other reason is the row's own.
-    var missing = r.id === 'satellites' ? 'offline_state_stale' : r.choose ? 'offline_state_none' : 'addon_not_here';
-    state = tH(missing) + (r.bytes ? ' \u00b7 ' + esc(fmtBytes(r.bytes)) : '') + (r.note ? ' \u00b7 ' + esc(r.note) : r.why && !d.offline ? ' \u00b7 ' + esc(_offlineWhy(r)) : '');
+    bits.push(t(r.id === 'satellites' ? 'offline_state_stale' : r.choose ? 'offline_state_none' : 'offline_state_missing'), _offlineSize(r), r.note || '');
+    var lacking = _offlineLacking(r);
+    if (lacking.length) bits.push(t('addon_needs', { name: lacking.map(function(x) { return t('addon_' + x.key) + (x.bytes ? ' (' + fmtBytes(x.bytes) + ')' : ''); }).join(', ') }));
+    if (r.why && !d.offline) bits.push(_offlineWhy(r));
+    if (_offlineHeld(r)) bits.push(t('offline_ocr_held'));
   }
-  var act = '';
-  if (r.choose && !r.here) {
-    act = '<button class="lang-banner-btn" onclick="_offlineChooseMap()">' + tH('offline_choose') + '</button>';
-  } else if (!r.here && r.get && !r.why && !r.busy) {
-    act = '<button class="lang-banner-btn"' + (getting ? ' disabled' : '') + ' onclick="_offlineGetRow(\'' + escAttr(r.id) + '\')">' + tH('addon_add') +
-      (r.bytes ? ' \u00b7 ' + esc(fmtBytes(r.bytes)) : '') + '</button>';
+  return bits.filter(Boolean).map(esc).join(' · ');
+}
+function _offlineBtn(label, fn, dis, cls) {
+  return '<button class="lang-banner-btn' + (cls ? ' ' + cls : '') + '"' + (dis ? ' disabled' : '') + ' onclick="' + fn + '">' + label + '</button>';
+}
+function _offlineXBtn(fn, dis, name, working) {
+  // A cancel that is on its way is a spinner, not a greyed cross: it reads as working, not as unavailable.
+  return '<button class="lang-banner-btn addon-x' + (working ? ' addon-x-working' : '') + '"' + (dis ? ' disabled' : '') + ' title="' + esc(name) + '" aria-label="' + esc(name) + '" onclick="' + fn + '">' + (working ? '<span class="spinner-inline"></span>' : _ADDON_X) + '</button>';
+}
+// One cross per row, always in the same place: it cancels while the piece is coming and removes once it is here, and a
+// row the server gives no ``cancel`` / ``remove`` for has none.
+function _offlineActHtml(r, d, state, getting) {
+  var id = escAttr(r.id);
+  if (state === 'starting') {
+    return '<span class="addon-act">' + _offlineXBtn('', true, t('offline_state_getting'), true) + '</span>';
   }
-  return '<div class="share-row set-row addon-row offline-row' + (r.here ? ' offline-here' : '') + '" data-offline="' + escAttr(r.id) + '">' + icon +
+  if (state === 'downloading' || state === 'installing' || state === 'cancelling' || state === 'pending') {
+    var lead = state === 'downloading' ? _offlinePct(r) + '%' : state === 'installing' ? tH('addon_installing') : '…';
+    var cross = state === 'pending' ? _offlineXBtn('', true, t('addon_remove'), true)
+      : r.cancel ? _offlineXBtn('_offlineCancelRow(\'' + id + '\')', state !== 'downloading' && state !== 'installing', t('cancel'), state === 'cancelling') : '';
+    return '<span class="addon-act"><span class="addon-pct">' + lead + '</span>' + cross + '</span>';
+  }
+  if (state === 'ready') {
+    return '<span class="addon-act addon-ready">' + _ADDON_TICK +
+      (r.remove ? _offlineXBtn('_offlineRemoveRow(\'' + id + '\')', false, t('addon_remove'), false) : '') + '</span>';
+  }
+  if (r.choose) return '<span class="addon-act">' + _offlineBtn(tH('offline_choose'), '_offlineChooseMap()', false) + '</span>';
+  if (!r.get || r.why || _offlineHeld(r)) return '';
+  return '<span class="addon-act">' + _offlineBtn(tH(state === 'failed' ? 'retry' : 'offline_get'), '_offlineGetRow(\'' + escAttr(r.id) + '\')', getting) + '</span>';
+}
+// A piece that goes stale (satellite data) offers keeping itself fresh, right on its row: the same Ask first /
+// Automatically / Never setting the Earth view has, as one switch (on is Automatically; off asks first).
+function _offlineKeepHtml(r) {
+  var k = r.keep;
+  if (!k || k.locked === 'offline') return '';
+  return '<label class="offline-keep"><span>' + tH('offline_keep_fresh') + '</span><span class="switch switch-sm">' +
+    '<input type="checkbox" role="switch"' + (k.mode === 'auto' ? ' checked' : '') + (k.locked ? ' disabled' : '') +
+    ' aria-label="' + escAttr(t('offline_keep_fresh')) + '" onchange="_offlineKeepFresh(\'' + escAttr(r.id) + '\', this)"><span class="switch-slider"></span></span></label>';
+}
+// A piece with more options elsewhere links straight to them: the voices row opens Settings > Voices.
+var _OFFLINE_CUSTOMIZE = { voices: { label: 'voices_section', target: 'ms-voices' } };
+function _offlineCustomizeHtml(r) {
+  var c = _OFFLINE_CUSTOMIZE[r.id];
+  return c ? '<span class="ms-hint offline-customize"><a href="#voices" onclick="_openSettingsAt(\'' + c.target + '\'); return false;">' + tH(c.label) + '</a></span>' : '';
+}
+function _offlineRowHtml(r, d, getting) {
+  var state = _offlineState(r), unknown = state === 'installing' || state === 'cancelling' || state === 'starting';
+  var pct = state === 'downloading' ? _offlinePct(r) : unknown ? 100 : 0, live = state === 'downloading' || unknown;
+  return '<div class="share-row set-row addon-row offline-row' + (r.here ? ' offline-here' : '') + '" data-offline="' + escAttr(r.id) + '"' +
+    (r.key ? ' data-addon="' + escAttr(r.key) + '"' : '') + ' data-state="' + state + '">' + _addonIconHtml(r.id.indexOf('addon:') === 0 ? r.key : r.id) +
     '<span class="share-row-text"><span class="share-row-title">' + esc(_offlineTitle(r)) + '</span>' +
     '<span class="share-row-desc">' + esc(_offlineDesc(r)) + '</span>' +
-    '<span class="share-row-desc addon-state' + (r.here ? '' : ' addon-missing') + '">' + state + '</span></span>' +
-    (act ? '<span class="addon-act">' + act + '</span>' : '') +
-    (r.busy ? '<div class="dl-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="dl-progress-bar" style="width:' + pct + '%"></div></div>' : '') +
-    '</div>';
+    '<span class="share-row-desc addon-state' + (state === 'failed' ? ' addon-failed' : r.here ? '' : ' addon-missing') + '">' + _offlineStateText(r, d, state) + '</span>' + _offlineCustomizeHtml(r) + '</span>' +
+    _offlineActHtml(r, d, state, getting) + _offlineKeepHtml(r) +
+    '<div class="dl-progress addon-bar' + (unknown ? ' dl-indeterminate' : '') + '"' +
+    (live ? ' role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"' : ' aria-hidden="true"') +
+    '><div class="dl-progress-bar" style="width:' + pct + '%"></div></div></div>';
 }
-function _offlineSumText(rows) {
-  var n = rows.filter(function(r) { return r.here; }).length;
-  return tH(n < rows.length ? 'offline_ready_count' : 'offline_ready_all', { n: n, m: rows.length });
+// "3 of 5 ready" counts what someone prepping for no internet needs; Create's tools are not part of being ready.
+function _offlineCore(rows) { return rows.filter(function(r) { return r.need !== 'create'; }); }
+// "Everything is here" only when something was read and every piece read is here; a piece the server could not read
+// counts as missing, and no pieces at all says nothing.
+function _offlineSumText(rows, d) {
+  var core = _offlineCore(rows), n = core.filter(function(r) { return r.here; }).length, unread = (d && d.unread) || 0;
+  if (!core.length && !unread) return '';
+  return tH(n < core.length + unread ? 'offline_ready_count' : 'offline_ready_all', { n: n, m: core.length + unread });
+}
+function _offlineSizeSum(rows) { return rows.reduce(function(n, r) { return n + (r.bytes || 0); }, 0); }
+// The one button: it covers every row that can be fetched now (Create's tools too), and its total is the sum of exactly
+// those rows' sizes. A row it does not cover says why on its own line (a map is chosen, one is off, one is waiting).
+function _offlineGetAllHtml(rows) {
+  var gettable = _offlineGettable(rows);
+  if (!gettable.length && !_offlineGetting) return '';
+  var label = _offlineGetting ? '<span class="spinner-inline" aria-hidden="true"></span> ' + tH('offline_getting', { name: esc(_offlineGetting) })
+    : tH('offline_get_all', { size: esc(fmtBytes(_offlineSizeSum(gettable))) });
+  return '<button type="button" class="set-btn primary" id="offline-get-all"' + (_offlineGetting ? ' disabled aria-busy="true"' : '') +
+    ' onclick="_offlineGetAll()">' + label + '</button>';
+}
+function _offlineGroupHtml(need, rows, d) {
+  var head = '<div class="offline-head"><span class="offline-head-title">' + tH('offline_need_' + need) + '</span></div>' +
+    (need === 'create' ? '<div class="ms-hint offline-head-note">' + tH('offline_need_create_d') + '</div>' : '');
+  return '<div class="offline-group" data-need="' + need + '">' + head + rows.map(function(r) { return _offlineRowHtml(r, d, !!_offlineGetting); }).join('') + '</div>';
 }
 function _offlineHtml(d, opts) {
   var rows = _offlineRows(d, opts), missing = rows.filter(function(r) { return !r.here; });
-  var gettable = _offlineGettable(rows), total = gettable.reduce(function(n, r) { return n + (r.bytes || 0); }, 0);
-  var head = opts && opts.fold ? '' : '<div class="ms-hint offline-sum">' + _offlineSumText(rows) + '</div>';
+  var head = opts && opts.fold ? '' : '<div class="ms-hint offline-sum">' + _offlineSumText(rows, d) + '</div>';
   // Said once, here, rather than on every row: while Zimi is offline nothing missing can be fetched.
   if (d.offline && missing.length) head += '<div class="ms-hint offline-note">' + tH('offline_ready_offline') + '</div>';
   head += _configNoteHtml(d);
-  var all = '';
-  if (gettable.length || _offlineGetting) {  // while it works, its button stays and says which
-    all = '<div class="btn-row offline-all"><button type="button" class="set-btn primary" id="offline-get-all"' + (_offlineGetting ? ' disabled' : '') +
-      ' onclick="_offlineGetAll()">' + (_offlineGetting ? tH('offline_getting', { name: esc(_offlineGetting) }) : tH('offline_get_all', { size: esc(fmtBytes(total)) })) + '</button></div>';
-  }
-  // The add-ons are one list of their own below (_renderAddons, with their states and the setting): never twice.
-  var own = rows.filter(function(r) { return r.group !== 'addon'; });
-  return head + own.map(function(r) { return _offlineRowHtml(r, d, !!_offlineGetting); }).join('') + all;
+  var all = _offlineGetAllHtml(rows);
+  if (all) all = '<div class="offline-all">' + all + '</div>';
+  var groups = OFFLINE_NEEDS.map(function(need) {
+    var inNeed = rows.filter(function(r) { return r.need === need; });
+    return inNeed.length ? _offlineGroupHtml(need, inNeed, d) : '';
+  }).join('');
+  return head + all + groups;
+}
+
+function _offlinePaint() {
+  var host = document.getElementById((_offlineOpts && _offlineOpts.host) || _OFFLINE_HOST_ID);
+  if (host && _offlineData) host.innerHTML = _offlineHtml(_offlineData, _offlineOpts);
 }
 // Paint into the host and keep looking while a piece is coming. ``opts.host`` / ``opts.setup`` as the add-ons list's.
 async function _renderOfflineReady(opts) {
@@ -4980,9 +5621,9 @@ async function _renderOfflineReady(opts) {
   host.innerHTML = _offlineHtml(d, opts);
   _offlineFoldSum(d, opts);
   _paintConfigNote(d);
-  // The add-ons list under it, painted once; it keeps itself current while one installs.
-  var addons = document.getElementById(opts && opts.addonsHost || _ADDONS_HOST_ID);
-  if (addons && !addons.firstChild) _renderAddons(opts && opts.addonsHost ? { host: opts.addonsHost, setup: !!opts.setup } : undefined);
+  // The setting under it (how add-ons are fetched), painted once; the rows above are its pieces.
+  var setting = document.getElementById(_ADDONS_HOST_ID);
+  if (setting && !setting.firstChild && !(opts && opts.setup)) _renderAddons();
   clearTimeout(_offlineTimer);
   if (d.items.some(function(r) { return r.busy; })) _offlineTimer = setTimeout(function() { _renderOfflineReady(_offlineOpts); }, OFFLINE_POLL_MS);
   return d;
@@ -4994,8 +5635,8 @@ function _offlineFoldSum(d, opts) {
   var sum = document.getElementById('ms-offline-fold-sum');
   if (!sum || !(opts && opts.fold)) return;
   var rows = _offlineRows(d, opts);
-  sum.innerHTML = _offlineSumText(rows);
-  sum.closest('details').classList.toggle('offline-fold-missing', !rows.every(function(r) { return r.here; }));
+  sum.innerHTML = _offlineSumText(rows, d);
+  sum.closest('details').classList.toggle('offline-fold-missing', !!(d && d.unread) || !_offlineCore(rows).every(function(r) { return r.here; }));
 }
 function _offlineFoldHtml() {
   return '<details class="offline-fold"><summary>' + _addonIconHtml('ready') + '<span class="offline-fold-title">' + tH('offline_ready_title') + '</span><span id="ms-offline-fold-sum" class="offline-fold-sum">\u2026</span><i class="offline-fold-dot" aria-hidden="true"></i><span class="offline-fold-chev">' + _ADDON_GO + '</span></summary>' +
@@ -5006,57 +5647,114 @@ function _offlineChooseMap() {
   setTimeout(function() { drillCategory('maps'); }, 0);
 }
 var OFFLINE_READ_RETRIES = 3;  // failed status reads in a row, with the install under way, before its outcome is called unknown
-// One piece: ask its endpoint, then watch until it is here. False when it was refused or stopped coming; null when
-// it was started but the server stopped answering (it may still be installing: the caller must not start another).
+// Why a request for a piece was refused, as one of OFFLINE_FAIL_CODES.
+function _offlineRefusal(status) {
+  return status === 409 ? 'never' : status === 404 ? 'gone' : status === 502 || status === 503 ? 'net' : 'other';
+}
+function _offlineWait(ms) { return new Promise(function(res) { setTimeout(res, ms); }); }
+// One piece: ask its endpoint, then watch until it is here. False when it was refused or stopped coming (the row says
+// why); null when it was started but the server stopped answering (it may still be installing: the caller must not
+// start another).
 async function _offlineGetOne(row) {
+  delete _offlineFailed[row.id];
+  delete _offlineCancelled[row.id];
+  var fail = function(code) { if (!_offlineCancelled[row.id]) _offlineFailed[row.id] = code; return false; };
   try {
     var r = await manageFetch(row.get.path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(row.get.body || {}) });
-    if (!r.ok) return false;
-  } catch (e) { return false; }
+    if (!r.ok) return fail(_offlineRefusal(r.status));
+  } catch (e) { return fail('net'); }
   var idle = 0, unread = 0;
   for (;;) {
     var d = await _offlineFetch();
     if (!d) {
       if (++unread > OFFLINE_READ_RETRIES) return null;
-      await new Promise(function(res) { setTimeout(res, OFFLINE_POLL_MS); });
+      await _offlineWait(OFFLINE_POLL_MS);
       continue;
     }
     unread = 0;
     var now = d.items.filter(function(x) { return x.id === row.id; })[0];
-    if (!now) return false;
-    if (now.here) return true;
-    idle = now.busy ? 0 : idle + 1;
-    if (idle >= OFFLINE_GIVE_UP_POLLS) return false;
-    await new Promise(function(res) { setTimeout(res, OFFLINE_POLL_MS); });
+    if (!now) return fail('other');
     _offlineData = d;
-    var host = document.getElementById((_offlineOpts && _offlineOpts.host) || _OFFLINE_HOST_ID);
-    if (host) host.innerHTML = _offlineHtml(d, _offlineOpts);
+    if (now.here) return true;
+    if (!now.busy && now.error) return fail(now.error);
+    idle = now.busy ? 0 : idle + 1;
+    if (idle >= OFFLINE_GIVE_UP_POLLS) return fail('other');
+    _offlinePaint();
+    await _offlineWait(OFFLINE_POLL_MS);
   }
 }
-async function _offlineGetRow(id) {
-  var row = ((_offlineData && _offlineData.items) || []).filter(function(x) { return x.id === id; })[0];
-  if (!row || _offlineGetting) return;
-  _offlineGetting = _offlineTitle(row);
-  _renderOfflineReady(_offlineOpts);
-  var ok = await _offlineGetOne(row);
-  _offlineGetting = '';
-  if (!ok) _showToast(t('addon_failed'));
-  _renderOfflineReady(_offlineOpts);
+// The tap answers itself: the row's Get is a spinner in this same call, before any request goes out.
+function _offlineStart(row, label) {
+  _offlineGetting = label;
+  _offlineStarting[row.id] = true;
+  delete _offlineFailed[row.id];
+  _offlinePaint();
 }
-// Everything missing that can be fetched, one after another (an install is one at a time on the server).
+function _offlineDone(row) {
+  delete _offlineStarting[row.id];
+  _offlineGetting = '';
+}
+function _offlineRowById(id) {
+  return ((_offlineData && _offlineData.items) || []).filter(function(x) { return x.id === id; })[0];
+}
+async function _offlineGetRow(id) {
+  var row = _offlineRowById(id);
+  if (!row || _offlineGetting) return;
+  _offlineStart(row, _offlineTitle(row));
+  await _offlineGetOne(row);
+  _offlineDone(row);
+  await _renderOfflineReady(_offlineOpts);
+}
+// Everything the button covers, one after another (an install is one at a time on the server). A piece that fails
+// shows why on its own row.
 async function _offlineGetAll() {
   if (_offlineGetting) return;
-  var rows = _offlineGettable(_offlineRows(_offlineData || { items: [] }, _offlineOpts)), failed = 0;
+  var rows = _offlineGettable(_offlineRows(_offlineData || { items: [] }, _offlineOpts));
   for (var i = 0; i < rows.length; i++) {
-    _offlineGetting = _offlineTitle(rows[i]) + ' (' + (i + 1) + '/' + rows.length + ')';
-    _renderOfflineReady(_offlineOpts);
+    _offlineStart(rows[i], _offlineTitle(rows[i]) + ' (' + (i + 1) + '/' + rows.length + ')');
     var got = await _offlineGetOne(rows[i]);
-    if (got === null) { failed++; break; }   // unknown: the next install waits for a fresh readiness list
-    if (!got) failed++;
+    _offlineDone(rows[i]);
+    if (got === null) break;   // unknown: the next install waits for a fresh readiness list
   }
   _offlineGetting = '';
   await _renderOfflineReady(_offlineOpts);
-  if (failed) _showToast(t('offline_some_failed', { n: failed }));
+}
+// The row's one cross while its piece is coming: what the server named as its cancel.
+async function _offlineCancelRow(id) {
+  var row = _offlineRowById(id);
+  if (!row || !row.cancel) return;
+  _offlineCancelled[id] = true;
+  row.cancelling = true;
+  _offlinePaint();
+  try { await manageFetch(row.cancel.path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(row.cancel.body || {}) }); } catch (e) {}
+  _renderOfflineReady(_offlineOpts);
+}
+// ... and once it is here: its remove, named by the server. A refusal needs no words of its own: the repaint shows where
+// things really stand.
+async function _offlineRemoveRow(id) {
+  var row = _offlineRowById(id);
+  if (!row || !row.remove || _offlineRemoving[id]) return;
+  _offlineRemoving[id] = true;
+  _offlinePaint();
+  try { await manageFetch(row.remove.path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(row.remove.body || {}) }); } catch (e) {}
+  delete _offlineRemoving[id];
+  _renderAddons(_addonsOpts);
+  await _renderOfflineReady(_offlineOpts);
+}
+// Keep up to date: the satellite setting, written as Automatically (on) or Ask first (off). Switching it on also gets
+// the data now when it is out of date, so the row does not say "Out of date" beside a switch that is on.
+async function _offlineKeepFresh(id, cb) {
+  var row = _offlineRowById(id);
+  if (!row || !row.keep) return;
+  var on = cb.checked, ok = false;
+  try {
+    var r = await manageFetch(row.keep.path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: on ? 'auto' : 'ask' }) });
+    ok = r.ok;
+  } catch (e) {}
+  if (ok) row.keep.mode = on ? 'auto' : 'ask';
+  await _renderOfflineReady(_offlineOpts);
+  var now = _offlineRowById(id);
+  if (ok && on && now && !now.here && now.get && !now.why) _offlineGetRow(id);
 }
 
 // First run, after who-can-manage: what else can be added right now. Nothing to offer (the host has it all, or
@@ -5066,9 +5764,9 @@ async function _openAddonsStep() {
   if (!d || d.offline || !_offlineGettable(d.items).length) { location.reload(); return; }
   var card = document.getElementById('setup-card');
   card.innerHTML = '<h2>' + tH('offline_ready_title') + '</h2><p class="subtitle">' + tH('offline_ready_hint') + '</p>' +
-    '<div id="setup-addons"></div><div id="setup-addons-list"></div><div class="btn-row"><button class="btn-primary" onclick="location.reload()">' + tH('done') + '</button></div>';
+    '<div id="setup-addons"></div><div class="btn-row"><button class="btn-primary" onclick="location.reload()">' + tH('done') + '</button></div>';
   document.getElementById('setup-overlay').classList.add('open');
-  _renderOfflineReady({ host: 'setup-addons', addonsHost: 'setup-addons-list', setup: true });
+  _renderOfflineReady({ host: 'setup-addons', setup: true });
 }
 
 // The server-wide apps switch. The element is looked up after the fetch
@@ -5177,23 +5875,73 @@ async function _renderEnvSection() {
   '<div class="ms-hint">' + tH('env_hint') + '</div></details>';
 }
 
-// The debug log switch (zimi/debuglog.py): every open window hears it at once.
+// The debug log choice (zimi/debuglog.py): every open window hears it at once.
 async function _renderDebugLog() {
+  if (!document.getElementById('ms-debuglog')) return;
   var d = null;
   try { d = await _msFetch('/manage/debuglog'); } catch (e) {}
   var el = document.getElementById('ms-debuglog');
   if (!el || !d) return;
-  el.innerHTML = '<div class="share-row"><div class="share-row-text"><div class="share-row-dim"><div class="share-row-title">' + tH('debuglog_title') + '</div>' +
-    '<div class="share-row-desc">' + tH('debuglog_desc') + '</div>' +
-    (d.env_locked ? '<div class="share-row-desc share-row-locknote">' + tH('env_controlled', {v: 'ZIMI_DEBUG_LOG'}) + '</div>' : '') +
-    '</div></div><div class="share-row-right"><label class="switch"><input type="checkbox" role="switch" id="ms-debuglog-switch"' + (d.on ? ' checked' : '') + (d.env_locked ? ' disabled' : '') +
-    ' aria-label="' + escAttr(t('debuglog_title')) + '" onchange="_setDebugLog(this)"><span class="switch-slider"></span></label></div></div>';
+  el.innerHTML = _debugLogHtml(d);
 }
-async function _setDebugLog(box) {
+document.addEventListener('zimi:debuglog', _renderDebugLog);
+// A section like its neighbours: a header, then one row in a card: Off, 10 minutes, 1 hour, 1 day or Always. Before the server
+// has answered it is the same row, off and not yet to be touched, so the answer changes the choice and nothing else.
+var _DEBUGLOG_CHOICES = { off: 'debuglog_off', '10m': 'debuglog_10m', '1h': 'debuglog_1h', '1d': 'debuglog_1d', always: 'debuglog_always' };
+// When the log stops, said as the language says a time (with the day when it is not today).
+function _debugLogEndsText(ends) {
+  if (!ends) return '';
+  var d = new Date(ends * 1000), today = new Date().toDateString() === d.toDateString();
+  return t('debuglog_ends', { time: fmtDate(d, today ? { hour: 'numeric', minute: '2-digit' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' }) });
+}
+function _debugLogHtml(d) {
+  var cur = d ? d.choice : 'off';
+  var opts = (d && d.choices ? d.choices : Object.keys(_DEBUGLOG_CHOICES)).map(function (k) {
+    return _appUpdateOption(k, t(_DEBUGLOG_CHOICES[k]), k === cur);
+  }).join('');
+  var locked = !d || !!d.env_locked;
+  return '<div class="ms-section-label">' + tH('debuglog_title') + '</div>' +
+    '<div class="share-rows set-rows"><label class="share-row set-row' + (locked ? ' share-locked' : '') + '">' +
+    '<span class="share-row-text"><span class="share-row-title">' + tH('debuglog_record') + '</span>' +
+      '<span class="share-row-desc">' + tH('debuglog_desc') + '</span>' +
+      '<span class="share-row-desc" id="ms-debuglog-ends">' + esc(_debugLogEndsText(d && d.ends_at)) + '</span></span>' +
+    '<select id="ms-debuglog-switch" data-was="' + cur + '"' + (locked ? ' disabled' : '') + ' onchange="_setDebugLog(this)">' + opts + '</select></label></div>' +
+    (d && d.env_locked ? '<div class="ms-hint">' + tH('env_controlled', {v: 'ZIMI_DEBUG_LOG'}) + '</div>' : '');
+}
+async function _setDebugLog(sel) {
+  var was = sel.getAttribute('data-was') || 'off';
   try {
-    var r = await manageFetch('/manage/debuglog', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on: box.checked})});
+    var r = await manageFetch('/manage/debuglog', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({choice: sel.value})});
     if (!r.ok) throw new Error('http ' + r.status);
-  } catch (e) { _showToast(t('save_failed')); box.checked = !box.checked; }
+    var d = await r.json();
+    var el = document.getElementById('ms-debuglog');
+    if (el && d) el.innerHTML = _debugLogHtml(d);
+  } catch (e) { _showToast(t('save_failed')); sel.value = was; }
+}
+
+// Slots a request fills. A tab draws its final shape at once: a slot shows what it held when it was last
+// open (this session), and the first time it holds the height it usually fills to, so nothing below it
+// moves when the answer comes. The placeholder is the only thing carrying the height: the answer replaces it.
+// [phone layout, wide layout]: what each usually fills to.
+var _MS_SLOT_MIN_PX = {
+  'ms-app-update': [174, 152], 'ms-dl-schedule': [147, 141], 'ms-hot-zims': [40, 40], 'ms-cache-info': [306, 266],
+  'ms-env': [24, 24], 'ms-net': [24, 24], 'ms-libfolders': [123, 91], 'ms-mirror-status': [0, 0],
+  'ms-debuglog': [0, 0]   // drawn as its own placeholder (the same row, not yet to be touched)
+};
+function _msSlotMinPx(id) { return _MS_SLOT_MIN_PX[id][window.matchMedia('(max-width: 600px)').matches ? 0 : 1]; }
+var _msSlotKept = {};
+function _msKeepSlots() {
+  Object.keys(_MS_SLOT_MIN_PX).forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el && !el.querySelector('.ms-slot-ph, .share-rows-skeleton')) _msSlotKept[id] = el.innerHTML;
+  });
+}
+// ``quiet``: no "Loading" word in the placeholder, only its height. ``rows``: that many skeleton rows (the Sharing
+// section's) instead of the word.
+function _msSlotHtml(id, attrs, quiet, rows) {
+  var kept = _msSlotKept[id];
+  return '<div id="' + id + '"' + (attrs || '') + '>' + (kept ||
+    '<div class="ms-slot-ph" style="min-height:' + _msSlotMinPx(id) + 'px">' + (rows ? _shareSkeletonHtml(rows) : quiet ? '' : tH('loading')) + '</div>') + '</div>';
 }
 
 function _msServerHtml() {
@@ -5208,20 +5956,20 @@ function _msServerHtml() {
   // App updates FIRST — the thing an operator opens Server settings to check.
   // NOT the ZIM-content "Auto-update" toggle; ids stay app_update-prefixed.
   var updatesSec = '<div class="ms-section-label">' + tH('app_update_section') + '</div>' +
-    '<div id="' + _APP_UPDATE_ID + '" class="ms-app-update">' + tH('loading') + '</div>';
+    _msSlotHtml(_APP_UPDATE_ID, ' class="ms-app-update"', false, 2);
 
   var sharingSec = '<div class="ms-section-label">' + tH('sharing_section') + '</div>' +
-    '<div id="ms-mirror-status" class="share-rows-slot">' + (shareCached || _shareSkeletonHtml()) + '</div>';
+    '<div id="ms-mirror-status" class="share-rows-slot">' + (_msSlotKept['ms-mirror-status'] || shareCached || _shareSkeletonHtml()) + '</div>';
 
   var downloadsSec = '<div class="ms-section-label">' + tH('downloads_section') + '</div>' +
-    '<div id="ms-dl-schedule" class="ms-dl-schedule">' + tH('loading') + '</div>';
+    _msSlotHtml('ms-dl-schedule', ' class="ms-dl-schedule"', false, 2);
 
   // Storage owns its desktop variant so the section can move freely — the old
   // reorder-fragile string split is gone.
   var storageSec = '<div class="ms-section-label">' + tH('storage_section') + '</div>';
   // Other programs' libraries (Project NOMAD), read where they are. Painted by
   // _renderLibFolders once the card is in the DOM.
-  var _libFoldersSlot = '<div id="ms-libfolders" class="ms-libfolders"></div>';
+  var _libFoldersSlot = _msSlotHtml('ms-libfolders', ' class="ms-libfolders"', true);
   if (IS_DESKTOP) {
     storageSec +=
       '<div class="ms-field"><label>' + tH('zim_folder') + '</label>' +
@@ -5235,13 +5983,13 @@ function _msServerHtml() {
         '<button class="manage-btn-action" onclick="settingsSaveInline()" style="margin-inline-start:auto">' + tH('save') + '</button></div>' +
       '<div class="ms-hint">' + tH('restart_hint') + '</div>' +
       // Painted by _renderDesktopLan from the app's own config, not /manage.
-      '<div id="ms-lan"></div>' + _libFoldersSlot + '<div id="ms-older"></div>';
+      '<div id="ms-lan"></div><div id="ms-older"></div>' + _libFoldersSlot;
     setTimeout(_renderDesktopLan, 0);
   } else {
     storageSec +=
       '<div class="ms-field"><label>' + tH('zim_folder') + '</label><input type="text" id="ms-zim-dir" dir="ltr" readonly value="' + escAttr(t('loading')) + '"></div>' +
       '<div class="ms-field"><label>' + tH('data_folder') + '</label><input type="text" id="ms-data-dir" dir="ltr" readonly value="' + escAttr(t('loading')) + '"></div>' +
-      '<div class="ms-hint">' + tH('configured_via_env') + '</div><div id="ms-config-note"></div>' + _libFoldersSlot + '<div id="ms-older"></div>';
+      '<div class="ms-hint">' + tH('configured_via_env') + '</div><div id="ms-config-note"></div><div id="ms-older"></div>' + _libFoldersSlot;
   }
 
   // The server's backup; My data, this browser's, is under Preferences.
@@ -5249,9 +5997,9 @@ function _msServerHtml() {
 
   var hotSec = '<div class="ms-section-label">' + tH('hot_zims') + '</div>' +
     '<div class="ms-hint">' + tH('hot_zims_hint') + '</div>' +
-    '<div id="ms-hot-zims" style="margin-top:10px">' + tH('loading') + '</div>' +
+    _msSlotHtml('ms-hot-zims', ' style="margin-top:10px"') +
     '<div style="margin-top:14px" id="ms-cache-info-wrap">' +
-      '<div id="ms-cache-info" style="color:var(--text2);font-size:12px">' + tH('loading') + '</div></div>';
+      _msSlotHtml('ms-cache-info', ' style="color:var(--text2);font-size:12px"') + '</div>';
 
   // What the environment is overriding. Last, under Storage's neighbours,
   // because on most installs it says "nothing" — it is a thing you go looking
@@ -5260,19 +6008,19 @@ function _msServerHtml() {
   // answer; env-locked reads as such rather than as a control that does
   // nothing.
   var envSec = '<div class="ms-section-label">' + tH('env_section') + '</div>' +
-    '<div id="ms-env">' + tH('loading') + '</div>';
+    _msSlotHtml('ms-env');
 
   // Internet use, last on the tab: everything this server can fetch, and
   // which of it happens without anyone asking.
   var netSec = '<div class="ms-section-label">' + tH('net_section') + '</div>' +
-    '<div id="' + _NET_ID + '">' + tH('loading') + '</div>';
+    _msSlotHtml(_NET_ID);
   // Sharing, Downloads, Add-ons, App Updates, Storage, Server Backup, Hot
-  // ZIMs + cache, the environment, and Internet use last. Who can manage
+  // ZIMs + cache, the debug log and the environment (the two folds, side by
+  // side), and Internet use last. Who can manage
   // Zimi and the API token are under Access.
-  var debugSec = '<div id="ms-debuglog"></div>';
-  var h = [sharingSec, downloadsSec, updatesSec, storageSec, backupSec, hotSec, envSec, debugSec, netSec].join(sep);
+  var debugSec = '<div id="ms-debuglog">' + (_msSlotKept['ms-debuglog'] || _debugLogHtml(null)) + '</div>';
+  var h = [sharingSec, downloadsSec, updatesSec, storageSec, backupSec, hotSec, debugSec, envSec, netSec].join(sep);
   _renderEnvSection();
-  _renderDebugLog();
   _renderNetSection();
   _renderConfigNote();
   // These populate elements by id, so they must run AFTER this HTML is in
@@ -5286,12 +6034,16 @@ function _msServerHtml() {
     _renderDownloadSchedule();
     _renderLibFolders();
     _renderAppUpdate();
+    _renderDebugLog();   // after the mount: it asks only when its row is on the page
     _tidyLoad(true);
   }, 0);
   _msFetch('/manage/cache-info').then(function(d) {
     var el = document.getElementById('ms-cache-info');
     if (!el || !d.caches) return;
     var c = d.caches;
+    // What it held stays until its own answer; the first time, its heading and a blank status line, the shape
+    // the answer usually fills, so the actions under it do not move when it comes.
+    var bgKept = (document.getElementById('ms-bg-work') || {}).innerHTML || _bgWorkHtml('', '<div class="ms-hint" style="margin:0">&nbsp;</div>');
     var sh = _cacheBreakdownHtml(d) +
       '<div class="mc-row"><span class="mc-label">' + tH('title_indexes') + '</span><span class="mc-value">' +
       _filesSum(c.title_indexes.count, c.title_indexes.size_bytes) + '</span></div>' +
@@ -5299,14 +6051,17 @@ function _msServerHtml() {
       _filesSum(c.qid_indexes.count, c.qid_indexes.size_bytes) + '</span></div>' +
       '<div class="mc-row"><span class="mc-label">' + tH('voice_cache') + '</span><span class="mc-value">' +
       _filesSum(d.voice_cache ? d.voice_cache.count : 0, d.voice_cache ? d.voice_cache.size_bytes : 0) + '</span></div>' +
-      '<div id="ms-bg-work" style="margin-top:10px"></div>' +
+      '<div id="ms-bg-work" style="margin-top:10px">' + bgKept + '</div>' +
       '<div class="ms-cache-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">' +
         '<button class="pill" onclick="_cacheAction(this,\'clear-search\')">' + tH('clear_search_cache') + '</button>' +
         '<button class="pill" onclick="_cacheAction(this,\'clear-suggest\')">' + tH('clear_suggest_cache') + '</button>' +
         '<button class="pill" onclick="_cacheAction(this,\'rebuild-title\')">' + tH('rebuild_title_indexes') + '</button>' +
         '<button class="pill" onclick="_cacheAction(this,\'rebuild-qid\')">' + tH('rebuild_qid_indexes') + '</button>' +
         (d.voice_cache && d.voice_cache.size_bytes ? '<button class="pill" onclick="_cacheAction(this,\'clear-voices\')">' + tH('clear_voice_cache', { size: _fmtBytes(d.voice_cache.size_bytes) }) + '</button>' : '') +
-        (d.catalog_copies && d.catalog_copies.size_bytes ? '<button class="pill" onclick="_cacheAction(this,\'purge-catalog\')">' + tH('clear_catalog_copies', { size: _fmtBytes(d.catalog_copies.size_bytes) }) + '</button>' : '') +
+        // Always in the row, so the copies appearing later (the catalog is read once) change nothing around it.
+        (d.catalog_copies && d.catalog_copies.size_bytes
+          ? '<button class="pill" onclick="_cacheAction(this,\'purge-catalog\')">' + tH('clear_catalog_copies', { size: _fmtBytes(d.catalog_copies.size_bytes) }) + '</button>'
+          : '<button class="pill" disabled aria-hidden="true" tabindex="-1" style="visibility:hidden">' + tH('clear_catalog_copies', { size: _fmtBytes(0) }) + '</button>') +
         '<span id="ms-cache-status" class="ms-hint" style="margin:0;align-self:center"></span>' +
       '</div>';
     el.innerHTML = sh;
@@ -5341,6 +6096,9 @@ function _msServerHtml() {
 const _BG_WORK_POLL_MS = 5000;
 let _bgWorkTimer = null;
 
+function _bgWorkHtml(rowsHtml, statusHtml) {
+  return '<div class="ms-hint" style="margin:0 0 4px">' + tH('bg_heading') + '</div>' + rowsHtml + statusHtml;
+}
 function _bgWorkRow(label, value) {
   return '<div class="mc-row"><span class="mc-label">' + label + '</span>' +
     '<span class="mc-value" style="color:var(--amber)">' + value + '</span></div>';
@@ -5380,7 +6138,7 @@ async function _renderBackgroundWork() {
   const starting = !rows.length && ix.state === 'idle';
   let status = '';
   if (!rows.length && !fails.length) status = '<div class="ms-hint" style="margin:0">' + tH(starting ? 'bg_starting' : 'bg_idle') + '</div>';
-  el.innerHTML = '<div class="ms-hint" style="margin:0 0 4px">' + tH('bg_heading') + '</div>' + rows.join('') + fails.join('') + status;
+  el.innerHTML = _bgWorkHtml(rows.join('') + fails.join(''), status);
   if (rows.length || starting) _bgWorkTimer = setTimeout(_renderBackgroundWork, _BG_WORK_POLL_MS);
 }
 
@@ -5389,8 +6147,10 @@ async function _renderBackgroundWork() {
 // so users with a small library can still pin if they want to.
 const _HOT_ZIMS_MIN = 10;
 let _hotZimsForceShow = false;
+let _hotZimsGen = 0;   // renders overlap (the pane draws again while one waits on its fetches): only the latest asked for writes the rows
 
 async function _renderHotZimsSection() {
+  const gen = ++_hotZimsGen;
   let hotData, zims;
   try {
     [hotData, zims] = await Promise.all([
@@ -5398,10 +6158,12 @@ async function _renderHotZimsSection() {
       _fetchList(),
     ]);
   } catch (e) {
+    if (gen !== _hotZimsGen) return;
     const errEl = document.getElementById('ms-hot-zims');
     if (errEl) errEl.textContent = t('error');
     return;
   }
+  if (gen !== _hotZimsGen) return;
   const container = document.getElementById('ms-hot-zims');
   if (!container) return;
   while (container.firstChild) container.removeChild(container.firstChild);
@@ -5438,7 +6200,9 @@ async function _renderHotZimsSection() {
   }
 
   const hotSet = new Set(hotData.hot_zims || []);
-  const zimNames = (Array.isArray(zims) ? zims : []).map(z => z.name).filter(Boolean).sort();
+  // Largest first, each with its size: the big ones are what a warm-up is for.
+  const zimSizes = Object.fromEntries((Array.isArray(zims) ? zims : []).map(z => [z.name, Number(z.size_gb) || 0]));
+  const zimNames = Object.keys(zimSizes).filter(Boolean).sort((a, b) => zimSizes[b] - zimSizes[a] || cmpText(a, b));
   const zimTitles = Object.fromEntries(
     (Array.isArray(zims) ? zims : []).map(z => [z.name, z.title || z.name])
   );
@@ -5487,9 +6251,13 @@ async function _renderHotZimsSection() {
     const id = document.createElement('span');
     id.className = 'hot-zims-id';
     id.textContent = name;
+    const size = document.createElement('span');
+    size.className = 'hot-zims-size';
+    size.textContent = fmtSize(zimSizes[name]);
     row.appendChild(cb);
     row.appendChild(title);
     row.appendChild(id);
+    row.appendChild(size);
     list.appendChild(row);
   });
   container.appendChild(list);
@@ -5554,6 +6322,12 @@ function _btSummaryHtml(bt, starting, stColor) {
   }
   return '<span class="share-port-dot" style="background:' + color + '"></span><span class="bt-summary-text"><b>' + esc(engine) + '</b> · ' + esc(detail) + '</span>';
 }
+// The reason line under the BitTorrent row. The rows are drawn with it from the answer they were drawn from, so
+// it never appears a moment later and pushes everything below it down.
+function _btWhyHtml(bt) {
+  var why = bt && bt.hint_key ? t(bt.hint_key, bt.hint_vars || {}) : '';
+  return '<div class="ms-hint bt-why" id="ms-bt-why"' + (why ? '>' + esc(why) : ' hidden>') + '</div>';
+}
 async function _renderSeedingSection() {
   let bt;
   try {
@@ -5589,11 +6363,7 @@ async function _renderSeedingSection() {
   // third of the card empty beside it, and the reason floating mid-row next to
   // a switch it is not about (#74).
   var whyEl = document.getElementById('ms-bt-why');
-  if (whyEl) {
-    var why = bt.hint_key ? t(bt.hint_key, bt.hint_vars || {}) : '';
-    whyEl.innerHTML = why ? esc(why) : '';
-    whyEl.hidden = !why;
-  }
+  if (whyEl) whyEl.outerHTML = _btWhyHtml(bt);
   window._btStatusHtml = statusEl.innerHTML;
   // Port reachability dot, updated in place (no row rebuild).
   const pdot = document.getElementById('share-port-dot');
@@ -5948,9 +6718,9 @@ function _scheduleMirrorProgressPoll() {
 // Shown only on the first-ever visit, before the prefetch resolves and when
 // no last-known rows are cached. A neutral skeleton — never the OFF-default
 // switches, which read as "sharing is off" when the truth is simply unknown.
-function _shareSkeletonHtml() {
+function _shareSkeletonHtml(n) {
   var row = '<div class="share-row-skeleton"><span class="sk-line sk-line-wide"></span><span class="sk-line sk-line-narrow"></span></div>';
-  return '<div class="share-rows share-rows-skeleton" aria-busy="true">' + row + row + row + '</div>';
+  return '<div class="share-rows share-rows-skeleton" aria-busy="true">' + row.repeat(n || 3) + '</div>';
 }
 
 async function _renderMirrorSection() {
@@ -6064,7 +6834,7 @@ async function _renderMirrorSection() {
       // already greys them and dimming twice reads as damage.
       // Closed, the card says how BitTorrent is doing in one line; the
       // settings open under it, by themselves when something needs fixing.
-      '<div class="ms-hint bt-why" id="ms-bt-why" hidden></div>' +
+      _btWhyHtml(bt) +
       '<details class="bt-more" id="ms-bt-more"' + (btOn ? '' : ' hidden') + '>' +
         '<summary class="bt-summary" id="ms-bt-status" onclick="window._btMoreTouched=true">' + (window._btStatusHtml || '') + '</summary>' + btControls + '</details>') +
     _shareSwitch('mirror', m.enabled, m.env_locked, 'ZIMI_BT',
@@ -6422,7 +7192,7 @@ async function _renderDownloadSchedule() {
           (locked ? ' disabled' : '') + ' onchange="_setDownloadWindow()"></label>' +
         chip +
       '</div>' +
-      (enabled ? '<div class="ms-hint">' + tH('dl_window_hint') + '</div>' : '');
+      (enabled ? '<div class="ms-hint">' + tH('dl_window_hint', { tz: s.tz || '', now: s.tz_now || '' }) + '</div>' : '');
   }
 
   // Compose as [label] [input] [unit] on one line, hint on its own muted line
@@ -6441,7 +7211,8 @@ async function _renderDownloadSchedule() {
   // Upload restrictor: trickle seeding outside the window (one row; the trickle
   // field + "throttling now" note only appear once it's on).
   var uploadRestrict = !!s.upload_restrict;
-  var uploadRow = '<div class="needs-bt' + (uploadRestrict ? ' is-on' : '') + '">' +
+  // Shown with the download window, whether or not BitTorrent is running here.
+  var uploadRow = '<div class="ms-dl-upload">' +
     _switchRowsHtml([{ title: tH('dl_upload_restrict'), on: uploadRestrict, disabled: locked,
       onchange: '_setUploadRestrict(this.checked)' }]) +
     (uploadRestrict ?
@@ -6470,6 +7241,14 @@ async function _renderDownloadSchedule() {
   el.innerHTML = maxRow + speedRow + toggle + lockNote + windowBlock + (enabled || uploadRestrict ? uploadRow : '');
 }
 
+// The window is read in the zone of whoever sets it, not the server's
+// (a container runs on UTC unless it was given one). Only setting the window
+// (turning it on, or its times) sends the zone: changing the upload cap from
+// another zone must not move a window set elsewhere.
+function _withMyZone(body) {
+  try { body.tz = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined; } catch (e) {}
+  return body;
+}
 async function _postDownloadSchedule(body) {
   try {
     await manageFetch('/manage/download-schedule', {
@@ -6478,11 +7257,11 @@ async function _postDownloadSchedule(body) {
   } catch (e) {}
   _renderDownloadSchedule();
 }
-function _setDownloadScheduleEnabled(on) { return _postDownloadSchedule({ enabled: !!on }); }
+function _setDownloadScheduleEnabled(on) { return _postDownloadSchedule(on ? _withMyZone({ enabled: true }) : { enabled: false }); }
 function _setDownloadWindow() {
   var st = document.getElementById('ms-dl-start'), en = document.getElementById('ms-dl-end');
   if (!st || !en) return;
-  return _postDownloadSchedule({ enabled: true, start: st.value, end: en.value });
+  return _postDownloadSchedule(_withMyZone({ enabled: true, start: st.value, end: en.value }));
 }
 function _setDownloadSpeed(input) {
   return _postDownloadSchedule({ download_kb: Math.max(0, parseInt(input.value, 10) || 0) });
@@ -6985,15 +7764,21 @@ function getInstalledPillsHtml() {
   // Count only what actually renders: a lone category pill filters nothing, so
   // the row stays hidden until there are at least two categories to choose from.
   const catSections = sections.filter(function(s) { return s.key.indexOf('col:') !== 0; });
-  if (catSections.length > 1) {
+  // One more pill, "Community", when the catalog lists any of what is installed: a filter over the same rows.
+  const communityHere = _communityInstalledNames().size > 0;
+  if (catSections.length > 1 || communityHere) {
     h += '<div class="pills installed-cat-pills" style="margin-bottom:8px">';
-    for (const s of catSections) {
+    for (const s of (catSections.length > 1 ? catSections : [])) {
       // The Other catch-all rides the reserved 'other' key (not a cat: slice).
       const cat = s.key === OTHER_KEY ? OTHER_CAT : s.key.slice(4);
       const dimmed = manageLangFilter && langsByCat[cat] && !langsByCat[cat].has(manageLangFilter);
       h += '<button class="pill cat-pill' + (manageCategoryFilter === cat ? ' active' : '') + (dimmed ? ' dimmed' : '') +
         '" data-key="' + escAttr(s.key) + '" data-cat="' + escAttr(cat) +
         '" onclick="filterManageCategory(\'' + escAttr(cat) + '\')">' + esc(_catDisplayName(cat)) + '</button>';
+    }
+    if (communityHere) {
+      h += '<button class="pill community-pill' + (manageCommunityOnly ? ' active' : '') + '" aria-pressed="' + manageCommunityOnly +
+        '" onclick="filterManageCommunity()">' + esc(t('catalog_community')) + '</button>';
     }
     h += '</div>';
   }
@@ -7026,6 +7811,24 @@ function filterManageCategory(cat) {
   renderInstalled();
 }
 
+// The installed ZIMs the community catalog lists, Zimi's own among them (their rows ride in it), by installed name.
+// Empty until the catalog has loaded; the Installed tab repaints once it has.
+function _communityInstalledNames() {
+  const names = new Set();
+  for (const it of (_catalogCache || [])) if (it.source === 'community' && it._installedName) names.add(it._installedName);
+  return names;
+}
+// The community mark, the one the catalog card carries, for an Installed row: beside the title, in the row's left area.
+function _communityMarkHtml() {
+  const label = escAttr(t('catalog_community'));
+  return '<span class="community-corner ci-community" role="img" title="' + label + '" aria-label="' + label + '">' + communityIcon(16) + '</span>';
+}
+let manageCommunityOnly = false;
+function filterManageCommunity() {
+  manageCommunityOnly = !manageCommunityOnly;
+  renderInstalled();
+}
+
 function filterManageLang(lang) {
   manageLangFilter = (manageLangFilter === lang) ? null : lang;
   renderInstalled();
@@ -7053,7 +7856,7 @@ function _zimCardHtml(z, opts) {
       (opts.onclick ? ' style="cursor:pointer" onclick="' + opts.onclick + '"' : '') + '>' +
     '<div class="ci-icon">' + iconHtml + '</div>' +
     '<div class="ci-info">' +
-      '<div class="ci-title">' + esc(z.title || z.name) + langTag + '</div>' +
+      '<div class="ci-title">' + esc(z.title || z.name) + langTag + (opts.markHtml || '') + '</div>' +
       '<div class="ci-meta">' + (opts.metaHtml || '') + '</div>' +
     '</div>' +
     '<div class="ci-actions">' + (opts.actionsHtml || '') + '</div>' +
@@ -7076,11 +7879,11 @@ function _tidyLoad(force) {
 // stands beside the Almanac, under its icon (`alm`, the Almanac's own row); the row opens to the files it is made of.
 function _almanacHdRowHtml(row, alm) {
   var parts = row.packs.map(function(p) {
-    return '<div class="ci-hd-part"><span dir="ltr">' + esc(p.file) + '</span><span>' + esc(fmtSize(p.size_bytes / 1073741824)) + '</span></div>';
+    return '<div class="ci-hd-part"><span dir="ltr">' + esc(p.file) + '</span><span>' + esc(fmtBytes(p.size_bytes)) + '</span></div>';
   }).join('');
   return '<details class="ci-hd-group"><summary>' + _zimCardHtml({ title: t('net_almanac_hd'), name: alm ? alm.name : '', has_icon: !!(alm && alm.has_icon) }, {
     // Which size is installed (almanachd.py: HD or Maximum, one at a time), then its files and where it is chosen.
-    metaHtml: (row.kind ? '<span>' + esc(t('alm_hd_kind_' + row.kind)) + '</span> &middot; ' : '') + '<span>' + esc(t('lib_hd_meta', { n: fmtNum(row.packs.length), size: fmtSize(row.size_bytes / 1073741824) })) + '</span> &middot; <span>' + esc(t('lib_hd_where')) + '</span>'
+    metaHtml: (row.kind ? '<span>' + esc(t('alm_hd_kind_' + row.kind)) + '</span> &middot; ' : '') + '<span>' + esc(t('lib_hd_meta', { n: fmtNum(row.packs.length), size: fmtBytes(row.size_bytes) })) + '</span> &middot; <span>' + esc(t('lib_hd_where')) + '</span>'
   }) + '</summary><div class="ci-hd-parts">' + parts + '</div></details>';
 }
 // Why a size of Almanac HD did not come in (almanachd.error), in the words the Almanac's gear uses: one line under the row.
@@ -7090,22 +7893,48 @@ function _almanacHdErrorHtml() {
   if (!e) return '';
   return '<div class="ci-hd-note" role="status">' + esc(t('net_almanac_hd') + ' \u00b7 ' + t('alm_hd_kind_' + e.kind) + ': ' + t(_HD_ERR_KEYS[e.reason] || _HD_ERR_KEYS.failed)) + '</div>';
 }
-// Manage > Storage: the files no name serves any more, each with what replaced it and the usual remove.
+// Manage > Storage: its own row under the library folder, for the files no name serves. Two lists: what an update
+// left behind (older copies, with Remove all) and a second flavour of a book Zimi serves from another file (Also have).
+var _OLDER_LISTS = [
+  { kind: 'older', title: 'older_copies_title', hint: 'older_copies_hint', row: 'older_copies_row', all: true },
+  { kind: 'also', title: 'also_have_title', hint: 'also_have_hint', row: 'also_have_row', all: false }
+];
+function _olderListHtml(list, files) {
+  if (!files.length) return '';
+  var total = files.reduce(function(n, o) { return n + (o.size_bytes || 0); }, 0);
+  return '<details class="ms-older-details"><summary><span class="ms-older-title">' + tH(list.title) + '</span> ' +
+    '<span class="ms-older-sum">' + esc(tPlural('older_copies_sum', files.length, { size: _fmtBytes(total) })) + '</span></summary>' +
+    '<div class="ms-hint">' + tH(list.hint) + '</div>' +
+    (list.all ? '<button type="button" class="set-btn ms-older-all" onclick="removeOlderCopies()">' + tH('older_copies_remove_all') + '</button>' : '') +
+    files.map(function(o) {
+      return _zimCardHtml({ title: o.file, name: '' }, {
+        metaHtml: '<span>' + esc(fmtBytes(o.size_bytes)) + '</span> &middot; <span>' + esc(t(list.row, { file: o.replaced_by })) + '</span>',
+        actionsHtml: _zimDeleteBtn(o.file, false)
+      });
+    }).join('') + '</details>';
+}
 function _renderOlderCopies() {
   var el = document.getElementById('ms-older');
   if (!el) return;
   var older = (_tidy && _tidy.older) || [];
-  if (!older.length) { el.innerHTML = ''; return; }
-  // One line (the count and what they take) that opens to what they are and the files.
-  var total = older.reduce(function(n, o) { return n + (o.size_bytes || 0); }, 0);
-  el.innerHTML = '<details class="ms-older-details"><summary><span class="ms-older-title">' + tH('older_copies_title') + '</span> ' +
-    '<span class="ms-older-sum">' + esc(t('older_copies_sum', { n: fmtNum(older.length), size: _fmtBytes(total) })) + '</span></summary>' +
-    '<div class="ms-hint">' + tH('older_copies_hint') + '</div>' + older.map(function(o) {
-    return _zimCardHtml({ title: o.file, name: '' }, {
-      metaHtml: '<span>' + esc(fmtSize(o.size_bytes / 1073741824)) + '</span> &middot; <span>' + esc(t('older_copies_row', { file: o.replaced_by })) + '</span>',
-      actionsHtml: _zimDeleteBtn(o.file, false)
-    });
-  }).join('') + '</details>';
+  el.innerHTML = _OLDER_LISTS.map(function(list) {
+    return _olderListHtml(list, older.filter(function(o) { return (o.kind || 'older') === list.kind; }));
+  }).join('');
+}
+// Remove every older copy (not the "also have" flavours) after one confirmation, then read the list again.
+async function removeOlderCopies() {
+  var files = ((_tidy && _tidy.older) || []).filter(function(o) { return (o.kind || 'older') === 'older'; });
+  if (!files.length) return;
+  var total = files.reduce(function(n, o) { return n + (o.size_bytes || 0); }, 0);
+  if (!await _appConfirm(t('older_copies_remove_confirm', { n: fmtNum(files.length), size: _fmtBytes(total) }), t('delete'))) return;
+  for (var i = 0; i < files.length; i++) {
+    try {
+      await manageFetch('/manage/delete', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ filename: files[i].file }) });
+    } catch (e) { break; }
+  }
+  zimsCache = await _fetchList();
+  _rebuildZimsMap();
+  _tidyLoad(true);
 }
 
 function renderInstalled(filterText) {
@@ -7129,9 +7958,11 @@ function renderInstalled(filterText) {
   const pendingUpdates = [];
   // The search grammar, as the catalog has it: "-wiki" leaves the wikis out (#94).
   const installedParsed = filterText ? parseSearchQuery(filterText) : null;
+  const communityNames = _communityInstalledNames();
   for (const z of zims) {
     const cat = _zimCat(z);  // real category or OTHER_CAT — matches the home grouping
     if (manageCategoryFilter && cat !== manageCategoryFilter) continue;
+    if (manageCommunityOnly && !communityNames.has(z.name)) continue;
     if (manageLangFilter && !_zimMatchesLang(z, manageLangFilter)) continue;
     if (installedParsed && !_libraryMatches(installedParsed, z, cat)) continue;
     if (_availableUpdates[z.file]) {
@@ -7155,7 +7986,7 @@ function renderInstalled(filterText) {
     groups['__updates__'] = pendingUpdates;
   }
   // The Almanac HD row goes in the Almanac's group, after it, and is counted there; with no Almanac listed, in a group of its own.
-  const hdRow = _tidy && _tidy.almanac_hd && !installedParsed && !manageCategoryFilter && !manageLangFilter ? _tidy.almanac_hd : null;
+  const hdRow = _tidy && _tidy.almanac_hd && !installedParsed && !manageCategoryFilter && !manageLangFilter && !manageCommunityOnly ?_tidy.almanac_hd : null;
   const hdAlm = hdRow ? zims.find(z => z.name === _ALMANAC_ZIM && Object.values(groups).some(g => g.includes(z))) : null;
   let items_h = '';
   for (const cat of catOrder) {
@@ -7224,6 +8055,7 @@ function renderInstalled(filterText) {
         onclick: 'if(!event.target.closest(\'button\')&&!event.target.closest(\'.flavor-pill\')){enterSource(\'' + escJs(z.name) + '\',true)}',
         metaHtml: meta.map(function(m){return '<span>'+m+'</span>'}).join(' &middot; '),
         actionsHtml: _zimAutoUpdateBtn(z) + gearHtml + actionsHtml,
+        markHtml: communityNames.has(z.name) ? _communityMarkHtml() : '',
         dragZim: manageEnabled ? z.name : null,
       });
       if (hdHere && z === hdAlm) items_h += _almanacHdRowHtml(hdRow, hdAlm) + _almanacHdErrorHtml();
@@ -7622,15 +8454,19 @@ async function manageImportZim() {
   }
 }
 
+// Kiwix's catalog resolves through the mirror machinery; anything else
+// (StreetZim on the Internet Archive) is a plain HTTPS fetch of a .zim,
+// which is what the import path does.
+function _downloadRoute(url) {
+  return /^https:\/\/archive\.org\//.test(url) ? '/manage/import' : '/manage/download';
+}
+
 // Resolves true once the server has taken the download on, false when it did not (an error, a failed request).
 async function downloadZim(url, btn, isUpdate) {
+  if (_serverUnreachable()) return false;
   if (btn) { btn.disabled = true; btn.textContent = t('starting'); }
   try {
-    // Kiwix's catalog resolves through the mirror machinery; anything else
-    // (StreetZim on the Internet Archive) is a plain HTTPS fetch of a .zim,
-    // which is what the import path does.
-    const endpoint = /^https:\/\/archive\.org\//.test(url) ? '/manage/import' : '/manage/download';
-    const res = await manageFetch(endpoint, {
+    const res = await manageFetch(_downloadRoute(url), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url }),
@@ -7798,6 +8634,7 @@ async function deleteZim(filename, btn) {
     if (card) card.remove();
     _afterZimDeleted(goneName);
     _catalogCache = null;
+    _tidyLoad(true);  // the older copies list drops what was just removed
     // A deleted ZIM may be one Zimi made — drop the cached made-here inventory
     // so it (and the freed capture name) refresh, instead of lingering in the
     // Creator list (Eric: "after I delete they still live there").
@@ -8037,6 +8874,35 @@ function _fmtEta(seconds) {
   if (!isFinite(seconds) || seconds < 0) return '';
   if (seconds < 60) return t('dl_eta_under_minute');
   return t('dl_eta_left', {time: _fmtSpan(seconds)});
+}
+// Why a download came over HTTP: the server sends the line's i18n key
+// (empty for BitTorrent, no reason, or the person's own choice) and the row
+// shows whatever arrives, so no list of reasons lives here.
+function _dlFallbackHtml(dl) {
+  if (!dl.fallback_key) return '';
+  return '<div class="dl-fallback" title="' + escAttr(t(dl.fallback_key + '_tip')) + '">' +
+    tH(dl.fallback_key) + '</div>';
+}
+// What a row says it is coming from, one fact: "BitTorrent · 12 peers ·
+// 4.1 MB/s" or "archive.org · 3.2 MB/s" (what is unknown is left out).
+function _dlSourceHtml(dl, speed) {
+  var rate = speed > 0 ? speed + ' MB/s' : '';
+  if (dl.source === 'bt') {
+    return '<span class="dl-source dl-source-bt" title="' + escAttr(t('dl_via_bt_tip')) + '">' +
+      tH('dl_via_bt') + (dl.bt_peers > 0 ? ' · ' + tH('n_peers', {n: dl.bt_peers}) : '') +
+      (rate ? ' · ' + rate : '') + '</span>';
+  }
+  if (!dl.mirror_host) return '';
+  return '<span class="dl-mirror" title="' + esc(dl.mirror_host) + '">' + esc(dl.mirror_host) +
+    (rate ? ' · ' + rate : '') +
+    (dl.mirror_count > 1 ? ' (' + tH('n_mirrors', {n: dl.mirror_count}) + ')' : '') + '</span>';
+}
+// A finished row keeps the way it came, beside its size.
+function _dlViaHtml(dl) {
+  var via = dl.source === 'bt' ? 'bt' : dl.source === 'http' ? 'http' : '';
+  if (!via) return '';
+  return '<span class="dl-size dl-via" title="' + escAttr(t('dl_via_' + via + '_tip')) + '">' +
+    (dl.total_bytes ? fmtBytes(dl.total_bytes) + ' · ' : '') + tH('dl_via_' + via) + '</span>';
 }
 // "4m", "1h 12m", "2d 3h": a minute or more, coarse on purpose.
 function _fmtSpan(seconds) {
@@ -8307,7 +9173,7 @@ async function _refreshDownloadsInner(useCache) {
       if (dl.error) {
         h += '<span class="dl-error">' + esc(dl.error) + '</span>';
       } else if (dl.done) {
-        h += '<span class="dl-done">\u2713 ' + tH('dl_complete') + '</span>';
+        h += '<span class="dl-done">\u2713 ' + tH('dl_complete') + '</span>' + _dlViaHtml(dl);
       } else if (dl.scheduled) {
         var _win = (window._dlSchedule && window._dlSchedule.start) || '';
         h += '<span class="dl-scheduled" title="' + escAttr(t('dl_scheduled_tip')) + '">\u23f0 ' +
@@ -8319,19 +9185,16 @@ async function _refreshDownloadsInner(useCache) {
       } else if (indeterminate) {
         h += '<span class="dl-size">' + tH('bt_connecting') + '</span>';
       } else {
-        h += '<span class="dl-size">' + dlStr + ' / ' + totalStr + ' · ' + Math.round(pct) + '% · ' + speed + ' MB/s' + (eta ? ' · ' + esc(eta) : '') + '</span>';
+        h += '<span class="dl-size">' + dlStr + ' / ' + totalStr + ' · ' + Math.round(pct) + '%' + (eta ? ' · ' + esc(eta) : '') + '</span>';
       }
       h += '</div>';
 
       if (!dl.done && !dl.error) {
         h += '<div class="dl-progress' + (dl.paused ? ' dl-paused' : '') + (indeterminate ? ' dl-indeterminate' : '') + (dl.checking ? ' dl-checking' : '') +
-          '"><div class="dl-progress-bar"' + (indeterminate ? '' : ' style="width:' + pct + '%"') + '></div></div>';
-        var sourcePill = dl.source === 'bt'
-          ? '<span class="dl-source dl-source-bt" title="' + escAttr(t('dl_via_bt_tip')) + '">' +
-              tH('dl_via_bt') +
-              (dl.bt_peers > 0 ? ' · ' + tH('n_peers', {n: dl.bt_peers}) : '') +
-            '</span>'
-          : '';
+          '"><div class="dl-progress-bar"' + (indeterminate ? '' : ' style="width:' + pct + '%"') + '></div></div>' + _dlFallbackHtml(dl);
+        // One fact per row: the way it is coming, with the rate beside it.
+        var sourcePill = (dl.queued || dl.paused || dl.checking || indeterminate)
+          ? _dlSourceHtml(dl, 0) : _dlSourceHtml(dl, parseFloat(speed));
         // Delta-update salvage: pieces reused from the previous version so
         // only changed data downloads. Only meaningful on a BT transfer.
         var reusePill = (dl.source === 'bt' && dl.reused_bytes > 0)
@@ -8339,9 +9202,6 @@ async function _refreshDownloadsInner(useCache) {
               tH('dl_delta_reuse', {size: fmtBytes(dl.reused_bytes)}) +
             '</span>'
           : '';
-        // Mirror info describes the HTTP path — on a BT transfer it reads as
-        // nonsense next to the peer count, so show one or the other.
-        var mirrorInfo = (dl.source !== 'bt' && dl.mirror_host) ? '<span class="dl-mirror" title="' + esc(dl.mirror_host) + '">' + esc(dl.mirror_host) + (dl.mirror_count > 1 ? ' (' + tH('n_mirrors', {n: dl.mirror_count}) + ')' : '') + '</span>' : '';
         var pauseBtn = dl.queued ? '' :
           '<button class="dl-pause-btn" onclick="pauseDownload(\'' + escAttr(dl.id) + '\',' + (dl.paused ? 'false' : 'true') + ')">' +
             (dl.paused ? tH('resume') : tH('pause')) + '</button>';
@@ -8358,7 +9218,7 @@ async function _refreshDownloadsInner(useCache) {
             : '<button class="dl-pause-btn" onclick="switchToDirect(\'' + escAttr(dl.id) + '\')" title="' + escAttr(t('dl_switch_direct_tip')) + '">' + tH('dl_switch_direct') + '</button>';
         }
         // Status chips left, controls right — the same two columns in every row.
-        h += '<div class="dl-actions"><div class="dl-meta">' + sourcePill + reusePill + mirrorInfo +
+        h += '<div class="dl-actions"><div class="dl-meta">' + sourcePill + reusePill +
           '</div><div class="dl-btns">' + switchBtn + startNowBtn + pauseBtn +
           '<button class="dl-cancel-btn" onclick="cancelDownload(\'' + escAttr(dl.id) + '\')">' + tH('cancel') + '</button></div></div>';
       }

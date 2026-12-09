@@ -308,6 +308,135 @@ function shellEnv(storage, path_, reduced) {
   check(timers.filter((t) => t.f).length === 0 && applied === 2, 'watch: it waits while the Menu is open');
 }
 
+{
+  const sb = load(['text.js', 'hex.js', 'explain-hex.js'], { document: undefined });
+  const E = sb.HexEngine, explain = sb.ZimiExplain.hex, n = 5;
+  const board = (reds, blues) => { const b = E.empty(n); reds.forEach((i) => { b[i] = 1; }); (blues || []).forEach((i) => { b[i] = 2; }); return b; };
+  let r = explain(E, board([0, 5, 10, 15]), n, 1, 20, 'A5', 'Red');
+  check(r.facts.kind === 'win' && /wins the game/.test(r.text), 'hex: the stone that completes the chain wins, and the sentence says so');
+  r = explain(E, board([0, 5, 10]), n, 1, 15, 'A4', 'Red');
+  check(r.facts.kind === 'build' && r.facts.mine === 1 && /needs 1 more stone\b/.test(r.text), 'hex: a stone that shortens the chain says how many more it needs');
+  r = explain(E, board([], []), n, 1, 12, 'C3', 'Red');
+  check(r.facts.kind === 'first' && /opens/.test(r.text), 'hex: the opening stone is explained as an opening');
+  r = explain(E, board([9], [10, 11, 12, 13]), n, 1, 14, 'E3', 'Red');
+  check(r.facts.theirs > E.dist(board([9], [10, 11, 12, 13]), n, 2) && /opponent/.test(r.text), 'hex: a stone in the way of the opponent\'s chain names the new length');
+}
+{
+  const sb = load(['text.js', 'morris.js', 'explain-morris.js'], { document: undefined });
+  const E = sb.MorrisEngine, explain = sb.ZimiExplain.morris, name = (i) => 'p' + i;
+  const state = (white, black) => { const s = E.newState(); white.forEach((i) => { s.board[i] = 1; }); black.forEach((i) => { s.board[i] = 2; }); return s; };
+  let r = explain(E, state([9, 17], [5]), { from: -1, to: 1, rem: 5 }, name, 'White');
+  check(r.facts.kind === 'millPlace' && r.facts.takes && /completes a mill/.test(r.text) && /takes the man at p5/.test(r.text), 'morris: closing a mill says so and names the man it takes');
+  r = explain(E, state([], [0, 1]), { from: -1, to: 2, rem: -1 }, name, 'White');
+  check(r.facts.kind === 'blockPlace' && /stop the opponent/.test(r.text), 'morris: filling the third point of the opponent\'s pair is a block');
+  r = explain(E, state([0], []), { from: -1, to: 1, rem: -1 }, name, 'White');
+  check(r.facts.kind === 'twoPlace' && /threatened/.test(r.text), 'morris: two in a line with the third point empty threatens a mill');
+  const sliding = state([8, 12], [20]);
+  sliding.hand = [0, 0];
+  r = explain(E, sliding, { from: 12, to: 13, rem: -1 }, name, 'White');
+  check(r.facts.kind === 'slide' && /from p12 to p13/.test(r.text), 'morris: a plain slide names where it came from and went');
+}
+
+{
+  const sb = load(['text.js', 'enginekit.js', 'xiangqi-engine.js', 'shogi-engine.js', 'draughts-engine.js', 'explain-captures.js'], { document: undefined });
+  const X = sb.ZimiXiangqiEngine(sb.ZimiSearch()), S = sb.ZimiShogiEngine(sb.ZimiSearch()), D = sb.ZimiDraughtsEngine(sb.ZimiSearch());
+  const ex = sb.ZimiExplain;
+  const play = (E, pos, pick) => E.legalMoves(pos).filter(pick)[0];
+  let pos = X.parseFen('4k4/9/9/9/9/9/9/9/r3R4/3K5 w');
+  let r = ex.captures(X, pos, play(X, pos, (m) => X.squareName(X.to(m)) === 'a1'), { game: 'xiangqi', side: 'Red' });
+  check(r.facts.captured === 3 && !r.facts.recapturable && /captures the rook on a1 with the rook, and nothing can recapture/.test(r.text), 'captures: a rook taking an unguarded rook says so, and that nothing can recapture');
+  pos = X.parseFen('3k5/9/9/9/9/9/9/4R4/9/5K3 w');
+  r = ex.captures(X, pos, play(X, pos, (m) => X.squareName(X.to(m)) === 'd2'), { game: 'xiangqi', side: 'Red' });
+  check(r.facts.check && /gives check with the rook on d2/.test(r.text), 'captures: a move that attacks the general is called a check');
+  pos = X.startPosition();
+  r = ex.captures(X, pos, X.legalMoves(pos)[0], { game: 'xiangqi', side: 'Red' });
+  check(!r.facts.captured && !r.facts.check && /^Red plays the /.test(r.text), 'captures: a quiet opening move is a plain move, with no capture claimed');
+  pos = S.parseSfen('4k4/9/9/9/9/9/9/9/4K4 b P 1');
+  r = ex.captures(S, pos, play(S, pos, (m) => S.isDrop(m)), { game: 'shogi', side: 'Sente' });
+  check(r.facts.drop && /drops the pawn from its hand/.test(r.text), 'captures: a shogi drop says it comes from the hand');
+  pos = S.parseSfen('4k4/9/9/6B2/9/9/9/9/4K4 b - 1');
+  r = ex.captures(S, pos, play(S, pos, (m) => S.isPromo(m)), { game: 'shogi', side: 'Sente' });
+  check(r.facts.promo && /promotes the bishop on \w+ into horse/.test(r.text), 'captures: a shogi promotion names the piece it becomes');
+  const cells = Array(100).fill('.'); cells[54] = 'w'; cells[43] = 'b';
+  pos = D.fromString(cells.join(''));
+  r = ex.draughts(D, pos, D.moves(pos)[0], { side: 'White' });
+  check(r.facts.captures === 1 && /jumps a man, 28 to 17\. Nothing can jump back\./.test(r.text), 'draughts: a jump names the squares by number and whether it can be jumped back');
+}
+
+{
+  const doc = { addEventListener() {}, querySelector: () => null, getElementById: () => null, documentElement: { classList: { toggle() {} } }, hidden: false };
+  const sb = load(['text.js', 'cardbacks.js', 'courts.js', 'cards.js', 'cardtable.js', 'solkit.js', 'spider.js', 'yukon.js', 'freecell-solver.js', 'freecell.js', 'explain-tableau.js'], { document: doc });
+  const Z = sb.ZimiCards, E = sb.ZimiExplain, S = sb.ZimiSpider, F = sb.ZimiFreeCell;
+  let seed = 11; const rng = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const spider = { rules: S, tableau: S.COLUMNS, foundation: [], cells: [], sameSuit: true, joins: (u, l) => Z.suit(u) === Z.suit(l) && Z.rank(l) === Z.rank(u) - 1, draw: S.dealRow };
+  let ctx = {}, st = S.newState(S.shuffledDeck(1, rng), 1);
+  let step = E.tableau(spider, Z, st, ctx);
+  check(step.kind === 'reveal' && /to turn over a face-down card in column \d/.test(step.text), 'tableau: a move that turns over a face-down card is chosen first and says so');
+  let said = [], n = 0;
+  while (n++ < 60 && (step = E.tableau(spider, Z, st, ctx))) { said.push(step.text); st = step.next; }
+  check(said.length > 20 && said.every((t) => t.length > 15 && !/[{}]|explain\./.test(t)), 'tableau: Spider plays on for many steps, each with a whole sentence');
+  check(said.some((t) => /same suit/.test(t)) && new Set(said).size > 10, 'tableau: it builds in one suit and the sentences differ');
+  const free = { rules: F, tableau: F.COLUMNS, foundation: F.FOUNDATION, cells: F.CELLS, joins: Z.stacksOn };
+  let fs = F.newState(1);
+  const r = sb.ZimiFreeCellSolver.solve(fs, { maxNodes: 60000, maxMs: 6000 });
+  const texts = [];
+  (r.moves || []).forEach((m) => { const x = E.tableauMove(free, Z, fs, m); texts.push(x.text); fs = x.next; });
+  check(r.moves && F.isWon(fs) && texts.every((t) => t.length > 15 && !/[{}]|explain\./.test(t)), 'tableau: the solver\'s FreeCell line is worded move by move and ends won');
+  check(texts.some((t) => /free cell/.test(t)) && texts.some((t) => /foundation/.test(t)), 'tableau: free cells and foundations are named in the words');
+}
+
+// The rest of the solitaire kit: waste, reserve and stock are sources the planner walks, and Yukon looks ahead past its low moves.
+{
+  const doc = { addEventListener() {}, querySelector: () => null, getElementById: () => null, documentElement: { classList: { toggle() {} } }, hidden: false };
+  const sb = load(['text.js', 'cardbacks.js', 'courts.js', 'cards.js', 'cardtable.js', 'solkit.js', 'yukon.js', 'canfield.js', 'calculation.js', 'explain-tableau.js'], { document: doc });
+  const Z = sb.ZimiCards, E = sb.ZimiExplain;
+  const play = (R, order, words, cap) => {
+    const S = R.S, cfg = { rules: R, tableau: S.tableau, foundation: S.foundation, cells: S.cells || [], waste: S.waste, reserve: S.reserve, joins: S.builds, draw: S.draw, words };
+    let st = R.newState(order), ctx = {}, step, n = 0; const said = [], kinds = new Set();
+    while (n++ < cap && !R.isWon(st) && (step = E.tableau(cfg, Z, st, ctx))) { said.push(step.text); kinds.add(step.kind); st = step.next; }
+    return { said, kinds };
+  };
+  const deck = (seed, n) => {
+    let s = seed; const rng = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const a = [...Array(n).keys()];
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  };
+  const can = play(sb.ZimiCanfield, deck(7, 52), undefined, 300);
+  check(can.said.length > 30 && can.kinds.has('fromReserve') && can.kinds.has('fromWaste') && can.kinds.has('deal'), 'tableau: Canfield plays from the reserve and the waste and turns the stock');
+  check(can.said.every((t) => t.length > 15 && !/[{}]|explain\./.test(t)) && can.said.some((t) => /from the reserve/.test(t)) && can.said.some((t) => /turns up more cards from the stock: the .+ is on top/.test(t)), 'tableau: Canfield\'s sentences are whole and name the reserve and the card turned up');
+  const calc = play(sb.ZimiCalculation, deck(3, 52), { foundation: 'explain.calculation.foundation', fromWaste: 'explain.calculation.fromDeck', fromWasteEmpty: 'explain.calculation.fromDeckEmpty' }, 100);
+  check(calc.said.length > 40 && calc.said.some((t) => /from the deck goes onto the/.test(t)) && calc.said.some((t) => /counts up to/.test(t)), 'tableau: Calculation words the deck and the foundations in its own terms');
+  const yuk = play(sb.ZimiYukon, deck(9, 52), undefined, 300);
+  check(yuk.said.length > 60, 'tableau: Yukon looks ahead and plays on well past a dozen low moves (' + yuk.said.length + ' steps)');
+}
+
+// Accordion and Monte Carlo match cards instead of building columns: one planner each, in explain-pairs.js.
+{
+  const doc = { addEventListener() {}, querySelector: () => null, getElementById: () => null, documentElement: { classList: { toggle() {} } }, hidden: false };
+  const sb = load(['text.js', 'cardbacks.js', 'courts.js', 'cards.js', 'cardtable.js', 'solkit.js', 'accordion.js', 'montecarlo.js', 'explain-pairs.js'], { document: doc });
+  const Z = sb.ZimiCards, P = sb.ZimiExplain.pairs;
+  const order = (seed) => { let s = seed; const rng = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff; const a = [...Array(52).keys()]; for (let i = 51; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const run = (R, plan, seed) => { let st = R.newState(order(seed)), step, said = [], n = 0; while (n++ < 200 && !R.isWon(st) && (step = plan(R, Z, st))) { said.push(step); st = step.next; } return said; };
+  const acc = run(sb.ZimiAccordion, P.accordion, 5);
+  check(acc.length >= 5 && acc.every((s) => s.text.length > 15 && !/[{}]|explain\./.test(s.text)) && acc.some((s) => /same (suit|rank)/.test(s.text)), 'pairs: Accordion plays on with a sentence that says why the piles match');
+  const mc = run(sb.ZimiMonteCarlo, P.montecarlo, 5);
+  check(mc.length > 10 && mc.some((s) => s.kind === 'pair' && /same rank and touch/.test(s.text)) && mc.some((s) => s.kind === 'fill'), 'pairs: Monte Carlo goes out in pairs and taps the stock when none touch');
+}
+
+// Golf, TriPeaks and Pyramid clear a layout card by card: one planner each, in explain-clearing.js.
+{
+  const doc = { addEventListener() {}, querySelector: () => null, getElementById: () => null, documentElement: { classList: { toggle() {} } }, hidden: false };
+  const sb = load(['text.js', 'cardbacks.js', 'courts.js', 'cards.js', 'cardtable.js', 'golf.js', 'tripeaks.js', 'pyramid.js', 'explain-clearing.js'], { document: doc });
+  const Z = sb.ZimiCards, C = sb.ZimiExplain.clearing;
+  const order = (seed) => { let s = seed; const rng = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff; const a = [...Array(52).keys()]; for (let i = 51; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const run = (R, plan, seed) => { let st = R.newState(order(seed)), step, said = [], n = 0; while (n++ < 300 && !R.isWon(st) && (step = plan(R, Z, st))) { said.push(step); st = step.next; } return said; };
+  [['golf', sb.ZimiGolf, /rank (higher|lower)/], ['tripeaks', sb.ZimiTriPeaks, /one rank (higher|lower)|neighbours|tops a peak/], ['pyramid', sb.ZimiPyramid, /add up to 13|king/]].forEach(([name, R, re]) => {
+    const said = run(R, C[name], 7);
+    check(said.length > 8 && said.every((s) => s.text.length > 15 && !/[{}]|explain\./.test(s.text)) && said.some((s) => re.test(s.text)) && said.some((s) => s.kind !== 'draw'), 'clearing: ' + name + ' plays on with a sentence that says why (' + said.length + ' steps)');
+  });
+}
+
 // ── the end sheet's headline ────────────────────────────────────────────────
 {
   const { S } = shellEnv({});

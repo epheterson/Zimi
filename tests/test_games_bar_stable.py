@@ -14,6 +14,7 @@ import sys
 import threading
 
 import pytest
+from tests.phonekit import phone_context
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import game_ready  # noqa: E402
@@ -163,7 +164,7 @@ def test_a_touch_between_two_cells_is_never_lost(browser, base, game, cell):
 
 
 def test_the_shelf_gives_a_finger_44px(browser, base):
-    c = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, is_mobile=True)
+    c = phone_context(browser, device_scale_factor=2)
     page = c.new_page()
     page.goto(base + "/index.html")
     page.wait_for_selector(".ar-shelf header", timeout=30000)

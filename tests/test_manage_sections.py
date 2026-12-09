@@ -27,7 +27,7 @@ import zimi.crawler as crawler  # noqa: E402
 import zimi.http as zhttp  # noqa: E402
 import zimi.manage as manage  # noqa: E402
 import zimi.server as server  # noqa: E402
-from tests.test_create_routes import _get, _post  # noqa: E402
+from tests.kit_create_routes import _get, _post  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -418,6 +418,10 @@ def test_status_and_stats_report_the_same_auto_update(au):
     depended on which endpoint it happened to poll."""
     from_status = _get("/manage/status").body["auto_update"]
     from_stats = _get("/manage/stats").body["auto_update"]
+    # The status carries the updater's reach too, so the Library pane draws its catalog / local split with
+    # the rest and nothing pops in under the ZIM count.
+    coverage = from_status.pop("coverage")
+    assert coverage == _get("/manage/auto-update").body["coverage"]
     assert from_status == from_stats
     assert set(from_status) == {
         "enabled",
@@ -465,3 +469,52 @@ def test_the_get_does_not_write_anything(au, monkeypatch):
     assert saved == []
     assert server._auto_update_freq == "weekly"
     assert server._auto_update_enabled is True
+
+
+# ---- from test_manage_files_sum.py ----
+# The cache rows of Manage > Server say "N files, size" through the translated string, never in hard-coded English.
+import json
+import os
+
+STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zimi", "static")
+
+
+def test_cache_rows_use_the_translated_files_sum():
+    with open(os.path.join(STATIC, "manage.js"), encoding="utf-8") as f:
+        src = f.read()
+    assert "' files, '" not in src
+    for lang in ("en", "de", "fr", "es"):
+        path = os.path.join(STATIC, "i18n", lang + ".json")
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                strings = json.load(f)
+                assert "{n}" in strings["older_copies_sum_other"], lang
+
+
+# ---- from test_manage_status_size.py ----
+# A small library's total size is not zero.
+#
+# /manage/status rounded the library's total to 0.1 GB, so Settings > Library
+# read "Total size 0 B" for anything under about 50 MB, while each ZIM's own
+# size (size_gb to six places) was right.
+import os
+import sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import zimi.manage as manage  # noqa: E402
+import zimi.server as server  # noqa: E402
+
+
+def test_a_few_megabytes_of_zims_add_up_to_more_than_nothing(monkeypatch):
+    monkeypatch.setattr(server, "_zim_list_cache", [{"name": "a", "size_gb": 0.012}, {"name": "b", "size_gb": 0.0009}])
+    monkeypatch.setattr(server, "get_zim_files", lambda: {"a": "/a.zim", "b": "/b.zim"})
+    monkeypatch.setattr(manage, "_check_manage_auth", lambda h: None)
+    captured = {}
+    h = MagicMock()
+    h._json = lambda status, payload: captured.update(status=status, payload=payload)
+    manage.handle_manage_get(h, SimpleNamespace(path="/manage/status"), {})
+    assert captured["status"] == 200
+    assert abs(captured["payload"]["total_size_gb"] - 0.0129) < 1e-6

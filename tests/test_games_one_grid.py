@@ -10,6 +10,7 @@ import re
 import sys
 
 import pytest
+from tests.phonekit import phone_context
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GAMES_DIR = os.path.join(HERE, "..", "zimi", "builtin", "games")
@@ -25,6 +26,7 @@ OWN_ARROWS = {
     "cards.js": "up and down within one pile of cards",
     "mahjong.js": "free tiles in a heap, by where they lie",
     "sudoku.js": "a selection that walks the grid ZimiUtil made, with the number pad beside it",
+    "kakuro.js": "as sudoku.js: a selection over the grid ZimiUtil made, past the clue squares, with the number pad beside it",
     "tilemenu.js": "a menu list",
     "whereintheworld.js": "a pin moved over a map",
     "worldkit.js": "calls ZimiUtil for its overlays",
@@ -39,6 +41,7 @@ CELL_BOARDS = (
     "fiveletters.html",
     "fleet.html",
     "fourfold.html",
+    "gemswap.html",
     "go.html",
     "gomoku.html",
     "hex.html",
@@ -57,6 +60,7 @@ CELL_BOARDS = (
     "sudoku.html",
     "walls.html",
     "xiangqi.html",
+    "kakuro.html",
 )
 
 
@@ -96,7 +100,7 @@ def test_no_game_walks_its_cells_with_its_own_arrow_keys():
 
 pytest.importorskip("playwright")
 sys.path.insert(0, HERE)
-from test_games_trick_fixtures import browser, served  # noqa: E402,F401
+from tests.kit_games_trick_fixtures import browser, served  # noqa: E402,F401
 
 GRID_SHAPE = """() => [...document.querySelectorAll('[role=grid]')].map(g => {
   const rows = [...g.querySelectorAll('[role=row]')], cells = [...g.querySelectorAll('[role=gridcell]')];
@@ -107,9 +111,7 @@ GRID_SHAPE = """() => [...document.querySelectorAll('[role=grid]')].map(g => {
 
 @pytest.mark.parametrize("path", CELL_BOARDS)
 def test_a_cell_board_opens_as_a_grid(browser, served, path):
-    ctx = browser.new_context(
-        viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True
-    )
+    ctx = phone_context(browser)
     page = ctx.new_page()
     try:
         page.goto("%s/%s" % (served, path))

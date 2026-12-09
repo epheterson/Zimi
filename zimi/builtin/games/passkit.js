@@ -27,6 +27,8 @@
     root.setTimeout(function () { b.focus(); }, 0);
     return handle;
   };
+  // Take a cover down without the person behind it being ready (a Watch and learn demo starts over it; the game puts it back after).
+  Pass.dismiss = function () { if (open) open.close(); };
   // Is a cover showing? (a game leaves its keys alone while one is)
   Pass.showing = function () { return !!open; };
 

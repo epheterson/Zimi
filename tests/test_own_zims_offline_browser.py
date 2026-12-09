@@ -24,9 +24,7 @@ sys.path.insert(0, ROOT)
 
 SOLITAIRE = "ZimiSolitaire.session.state"
 STOCK = '[data-pile="stock"]'
-VIEW = {"width": 390, "height": 844}
-
-
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 def _free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -194,7 +192,8 @@ def test_a_fresh_profile_keeps_the_games_and_the_almanac_without_either_being_op
         page.goto(server + "/", wait_until="load")
         assert not _kept(page, "/_kept/own/zimi_games"), "nothing is kept at install or first paint"
         assert _wait_kept(page, "/_kept/own/zimi_games") and _wait_kept(page, "/_kept/own/zimi_almanac")
-        assert _kept(page, _a_puzzle_file(server)) and _kept(page, "/static/almanac.js")
+        # The Almanac's own files go in after its ZIM is marked kept (see the next test): wait for them, never read them once.
+        assert _wait_kept(page, _a_puzzle_file(server)) and _wait_kept(page, "/static/almanac.js")
     finally:
         br.close()
 
@@ -254,7 +253,7 @@ KEEP_AHEAD_CASES = [
     ({"saveData": True, "type": "wifi"}, "knowledge.example.org", True, False, "Data Saver on: no, even installed, even on Wi-Fi"),
     ({"saveData": True}, "192.168.1.20", False, False, "Data Saver on: no, even on the LAN"),
     ({}, "192.168.1.20", False, True, "a private address"),
-    ({}, "10.0.0.14", False, True, "a private address"),
+    ({}, "10.9.8.14", False, True, "a private address"),
     ({}, "172.20.1.2", False, True, "a private address (172.16-31)"),
     ({}, "172.32.1.2", False, False, "172.32 is public"),
     ({}, "nas.lan", False, True, ".lan"),
@@ -275,3 +274,18 @@ def test_the_rule_for_keeping_ahead_of_time(phone, conn, host, standalone, want,
     _, page = phone
     got = page.evaluate("([c, h, s]) => _keepAheadAllowed(c, h, s)", [conn, host, standalone])
     assert got is want, why
+
+
+
+def test_the_keeper_waits_while_the_almanac_is_open(phone):
+    """Its ~1,400 files (~50 MB) must not share the connection and the server with the 3D view's own fetches: the ask waits for the Almanac to close."""
+    _, page = phone
+    page.evaluate("() => { window._asks = []; _swSay = function(m) { window._asks.push(m.type); }; "
+                  "window.requestIdleCallback = function(f) { setTimeout(f, 0); }; _KEEP_AHEAD_IDLE_MS = 0; _KEEP_AHEAD_RETRY_MS = 300; }")
+    page.evaluate("() => openAlmanac()")
+    page.wait_for_function("() => _almanacOpen", timeout=60000)
+    page.evaluate("() => _keepOwnAheadWhenIdle()")
+    time.sleep(2)
+    assert page.evaluate("() => window._asks") == [], "the keeper asked for its files while the Almanac was open"
+    page.evaluate("() => closeAlmanac()")
+    page.wait_for_function("() => window._asks.length > 0", timeout=15000)

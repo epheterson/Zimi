@@ -15,7 +15,7 @@ rows.forEach((r) => { if (!byPath[r.path] || r.players) byPath[r.path] = r; });
 const pages = Object.keys(byPath);
 const room = (id) => pages.filter((p) => S.inRoom(id, byPath[p], p));
 
-check(Array.isArray(S.ROOMS) && S.ROOMS.join() === 'all,kids,arcade,night,solo', 'the rooms are All, Kids, Arcade, Game night and Solo, in that order');
+check(Array.isArray(S.ROOMS) && S.ROOMS.join() === 'all,night,solo,arcade,kids', 'the rooms are All, Game night, Solo, Arcade and Kids, in that order');
 check(room('all').length === pages.length, 'All is every game');
 check(['memory.html', 'echo.html', 'noughts.html', 'snakesandladders.html', 'fourinarow.html'].every((p) => room('kids').includes(p)), 'Kids holds the kids\' kind and the short list');
 check(room('arcade').length === pages.filter((p) => byPath[p].kind === 'arcade').length && room('arcade').includes('snake.html'), 'Arcade is the arcade kind');
@@ -23,7 +23,7 @@ check(['hearts.html', 'spades.html', 'liarsdice.html'].every((p) => room('night'
 check(['sudoku.html', 'puzzles/loopy.html', 'solitaire.html'].every((p) => room('solo').includes(p)) && !room('solo').includes('snake.html') && !room('solo').includes('chess.html'), 'Solo is the quiet one-player games, not the arcade');
 check(S.ROOMS.every((id) => room(id).length >= 6), 'every room has games in it');
 const listed = Object.keys(S.KIDS_TOO || {});
-check(listed.length <= 8 && listed.every((p) => byPath[p]), 'the kids\' list is short and every game on it is on the shelf');
+check(listed.length <= 12 && listed.every((p) => byPath[p]), 'the kids\' list stays short (a dozen at most, games no fact names) and every game on it is on the shelf');
 check(!S.inRoom('kids', null, 'x.html') && S.inRoom('all', null, 'x.html'), 'a game with no facts is only in All');
 
 if (failures) { console.error(failures + ' failed'); process.exit(1); }

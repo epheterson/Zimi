@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.renderer as renderer  # noqa: E402
 import zimi.server as srv  # noqa: E402
-from test_home_apps_live import HOME, LIBRARY  # noqa: E402
+from tests.kit_home_apps_live import HOME, LIBRARY  # noqa: E402
 
 pytestmark = pytest.mark.fieldguide_on
 PHONE = {
@@ -293,5 +293,31 @@ def test_a_long_press_and_a_right_click_on_an_app_tile_open_its_menu(served):
             pg.mouse.click(x, y, button="right")
             pg.wait_for_selector("#zim-ctx-menu.visible [data-action=about-app]", timeout=4000)
             assert not errors, errors
+        finally:
+            br.close()
+
+
+def test_an_app_whose_menu_holds_only_about_shows_about_as_a_button(served):
+    """A menu of one is a button: on a wide bar the app's name plus About is still one row."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        br = pw.chromium.launch()
+        try:
+            pg = br.new_context(viewport={"width": 1280, "height": 900}).new_page()
+            pg.goto(served + "/")
+            pg.wait_for_function(HOME, timeout=30000)
+            pg.evaluate("() => openTube()")
+            pg.wait_for_function("() => _openAppId() === 'tube'", timeout=15000)
+            pg.wait_for_function(
+                "() => { const b = document.querySelector('.topbar-more'); return b && b.getBoundingClientRect().width > 0; }"
+            )
+            label = pg.evaluate(
+                "() => document.querySelector('.topbar-more').getAttribute('aria-label')"
+            )
+            assert label == pg.evaluate("() => tH('about')"), label
+            pg.click(".topbar-more")
+            pg.wait_for_selector("#zim-about .zi-desc", timeout=5000)
+            assert not pg.query_selector("#topbar-menu.visible")
         finally:
             br.close()

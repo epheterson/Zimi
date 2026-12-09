@@ -13,7 +13,7 @@ const pick = (re, name) => { const m = src.match(re); if (!m) throw new Error('n
 eval(pick(/var _TTS_BLOCK = [^\n]*/, '_TTS_BLOCK'));
 const _langPrimary = (l) => String(l || '').split(/[-_]/)[0].toLowerCase();
 eval(pick(/var _TTS_ABBREVS[\s\S]*?\nfunction _ttsSentenceSpans[\s\S]*?\n}\n/, 'the sentence splitter'));
-for (const name of ['_ttsPlanChunks', '_ttsChunkText']) {
+for (const name of ['_ttsCutAfter', '_ttsPlanChunks', '_ttsChunkText']) {
   eval(pick(new RegExp('function ' + name + '\\([\\s\\S]*?\\n}'), name));
 }
 eval(pick(/var _TTS_CHUNK_MAX = [^\n]*/, '_TTS_CHUNK_MAX'));
@@ -98,6 +98,18 @@ ok('English units are said out; other languages are left', spoken('Area: 1,240,1
 ok('a sentence with nothing to say (an anchor\'s zero-width space) is not a chunk', JSON.stringify(spoken('One.' + _TTS_BLOCK + '\u200b \u200b' + _TTS_BLOCK + 'Two.')) === JSON.stringify(['One.', 'Two.']), spoken('One.' + _TTS_BLOCK + '\u200b \u200b' + _TTS_BLOCK + 'Two.'));
 
 ok('a dash left hanging at the end (a comment\'s \u201c\u2013 author\u201d) is dropped', spoken('Is it so? \u2013')[0] === 'Is it so?', spoken('Is it so? \u2013'));
+
+// A long sentence is cut at its last comma, semicolon, colon or dash, never between a number and its word.
+{
+  const emperor = 'He was a member of the Nerva–Antonine dynasty, the last of the rulers later known as the Five Good Emperors and the last emperor of the Pax Romana, an age of relative peace, calm, and stability for the Roman Empire lasting from 27 BC to 180 AD. He served as Roman consul in 140, 145, and 161.';
+  const c = _ttsChunkText(emperor, _TTS_CHUNK_MAX, null, 'en');
+  ok('a long sentence is cut at a comma, not mid-phrase', c.length === 2 && /peace, calm,$/.test(c[0]) && /^and stability/.test(c[1]), c);
+  ok('no cut falls between a number and the word after it', !c.some((x) => /\d$/.test(x)), c);
+  ok('every part fits and nothing is lost', c.every((x) => x.length <= _TTS_CHUNK_MAX) && c.join(' ') === emperor, c);
+  const nocomma = 'word '.repeat(46) + '27 BC and more words follow here to pass the limit.';
+  const d = _ttsChunkText(nocomma, _TTS_CHUNK_MAX, null, 'en');
+  ok('without punctuation it cuts at a word, still not after a number', d.length === 2 && !/\d$/.test(d[0]) && d.join(' ') === nocomma.trim(), d);
+}
 
 if (failures) { console.log(failures + ' failed'); process.exit(1); }
 console.log('\nall chunk checks passed');
