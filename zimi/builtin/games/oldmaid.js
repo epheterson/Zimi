@@ -133,9 +133,17 @@
       return out;
     }
 
+    // Watch and learn: every seat a computer; each take is offered with its sentence (explain-fishing.js).
+    var watch = null;
+    var wordsOf = { name: name, source: source, rankOf: rankOf, isQueen: function (id) { return rankOf(id) === QUEEN; }, cardName: Z.cardName };
+    function watchTurn(st) {
+      var seat = st.turn, idx = aiTake(st, seat);
+      watch.step(root.ZimiExplain.fishing.oldMaid(wordsOf, st, seat, idx).text, function () { session.follow(take(st, seat, idx)); drive(); });
+    }
     function drive() {
       var st = session.state;
       if (st.phase === 'over') { gameOver(); return; }
+      if (watch && watch.on) { watchTurn(st); return; }
       if (!seats.person(st.turn)) session.later(aiTurn, AI_MS); else seats.ensure(st.turn, repaint);
     }
     function aiTurn() {
@@ -147,6 +155,7 @@
     function gameOver() {
       var st = session.state, r = st.result, hot = seats.hotseat();
       var line = TX(seats.isYou(r.loser) ? 'oldmaid.stuck.you' : 'oldmaid.stuck', { name: name(r.loser), card: Z.cardName(st.hands[r.loser][0]) });
+      if (watch && watch.on) { watch.on.finish(line); return; }
       if (hot) session.lose({ name: name(r.order[0]) }, [line], undefined);
       else if (seats.isYou(r.loser)) session.lose('', [line], undefined); else session.win();
     }
@@ -184,9 +193,19 @@
         return [T.choiceRow(TX('cards.seatsAtTable'), PLAYERS_KEY, [{ value: 2, label: '2' }, { value: 3, label: '3' }, { value: 4, label: '4' }], DEFAULT_PLAYERS, function () {}),
           Z.h('p', { class: 'zc-note', text: TX('ce.seatsNote') })];
       },
-      rules: TX('oldmaid.rules')
+      rules: TX('oldmaid.rules'), saveOff: function () { return !!(watch && watch.on); }, undoOff: function () { return !!(watch && watch.on); }
     });
     board = t.board; session = t.session;
+    watch = T.watcher({
+      seats: seats, script: 'explain-fishing.js', intro: 'explain.maid.intro',
+      setup: function () { buildSeats(players); },
+      begin: function () {
+        view.flash = '';
+        session.reset(deal(Z.shuffled(Math.random), players, Math.floor(Math.random() * players)));
+        repaint(); drive();
+      },
+      fresh: newGame, resume: function (again) { repaint(); if (again) drive(); }
+    });
     api.session = session; api.board = board;
     newGame();
   }

@@ -1,0 +1,23 @@
+/* Word Search: the letter grid, the marks drawn over it, and the list of words under it.
+   A found word is told twice everywhere: in the grid a band with a line through it, in the list a struck word with a tick on a tinted chip. */
+.ws-board { position: relative; width: min(100%, 440px); padding: var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-sheet); background: var(--surface2); }
+.ws-grid { --cols: 6; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); touch-action: none; user-select: none; -webkit-user-select: none; }
+.ws-cell { aspect-ratio: 1; padding: 0; border: 0; background: transparent; color: var(--ink); font: 700 clamp(15px, calc(72cqw / var(--cols)), 30px)/1 var(--font); cursor: pointer; border-radius: 50%; position: relative; z-index: 1; }
+.ws-board { container-type: inline-size; }
+.ws-cell[data-found="true"] { font-weight: 800; }
+.ws-cell[data-anchor="true"] { box-shadow: inset 0 0 0 3px var(--accent); }
+.ws-marks { position: absolute; inset: var(--sp-2); width: calc(100% - 2 * var(--sp-2)); height: calc(100% - 2 * var(--sp-2)); pointer-events: none; overflow: visible; }
+.ws-mark { stroke-linecap: round; fill: none; }
+.ws-mark-band { stroke: var(--accent); stroke-opacity: 0.28; stroke-width: 0.78; }
+.ws-mark-strike { stroke: var(--accent); stroke-width: 0.07; }
+.ws-mark-live { stroke: var(--ink); stroke-opacity: 0.2; stroke-width: 0.78; }
+
+.ws-words { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); width: min(100%, 520px); }
+.ws-word { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 2px var(--sp-3); border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font: 650 var(--fs-body) var(--font); letter-spacing: 0.04em; }
+.ws-word-pic { width: 30px; height: 30px; flex: none; }
+.ws-word-tick { font-style: normal; font-weight: 800; }
+.ws-word-tick:empty { display: none; }
+.ws-word[data-found="true"] { background: var(--accent-glow); border-color: var(--accent); }
+.ws-word[data-found="true"] .ws-word-text { text-decoration: line-through; text-decoration-thickness: 2px; color: var(--ink2); }
+/* The shared rule keeps boards left to right; a grid of words reads the way its language does, so the first letter of a word across sits at the right. */
+html[dir="rtl"] .ws-board .ws-grid.ws-grid { direction: rtl; }
