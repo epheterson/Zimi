@@ -19,7 +19,7 @@
    (almanac.css .alm-doc-btn, the Almanac's own icons). */
 .tb-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px; padding: 2px 4px; min-height: 48px; }
 .tb-bar h2:focus { outline: none; }
-.tb-bar h2 { margin: 0; font-size: 16px; font-weight: 600; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-bar h2 { margin: 0; font-size: 1rem; font-weight: 600; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tb-back {
   display: inline-flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; padding: 0;
   border: 0; border-radius: 10px; background: none; color: var(--text2); font: inherit; cursor: pointer;
@@ -34,7 +34,7 @@
 }
 .tb-tab {
   flex: none; min-height: 40px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: none;
-  color: var(--text2); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
+  color: var(--text2); font: inherit; font-size: 0.8125rem; white-space: nowrap; cursor: pointer;
 }
 .tb-tab:hover { color: var(--text); }
 .tb-tab[aria-current] { color: var(--text); border-bottom-color: var(--amber); font-weight: 600; }
@@ -63,14 +63,14 @@
 [dir="rtl"] .tb-stepbtn:not(.tb-fwd) svg { transform: scaleX(-1); }
 .tb-span-pick { position: relative; display: inline-flex; min-width: 0; border-radius: 8px; }
 .tb-span {
-  display: block; padding: 10px 6px; color: var(--text); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums;
+  display: block; padding: 10px 6px; color: var(--text); font-size: 0.9375rem; font-weight: 600; font-variant-numeric: tabular-nums;
   min-width: 0; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* The date input lies over the day, unseen: a tap is the input's, and opens
    the device's calendar. 16px so iOS does not zoom on focus. */
 .tb-span-in {
   position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
-  opacity: 0; cursor: pointer; font-size: 16px; -webkit-appearance: none; appearance: none;
+  opacity: 0; cursor: pointer; font-size: 1rem; -webkit-appearance: none; appearance: none;
 }
 .tb-span-pick:hover .tb-span, .tb-span-in:focus-visible + .tb-span { color: var(--amber); }
 .tb-span-pick:focus-within { outline: 2px solid var(--amber); outline-offset: -2px; }
@@ -79,12 +79,12 @@
 
 .tb-out { transition: opacity .15s; min-height: 120px; }
 .tb-out.tb-busy { opacity: 0.45; }
-.tb-wait, .alm-ref-busy { color: var(--text2); font-size: 13px; padding: 24px 0; }
-.tb-lede, .alm-ref-lede { color: var(--text2); font-size: 14px; line-height: 1.5; margin: 0 0 12px; max-width: 70ch; }
-.tb-note { font-size: 12.5px; color: var(--text2); line-height: 1.55; margin: 10px 0 0; max-width: 70ch; }
+.tb-wait, .alm-ref-busy { color: var(--text2); font-size: 0.8125rem; padding: 24px 0; }
+.tb-lede, .alm-ref-lede { color: var(--text2); font-size: 0.875rem; line-height: 1.5; margin: 0 0 12px; max-width: 70ch; }
+.tb-note { font-size: 0.78125rem; color: var(--text2); line-height: 1.55; margin: 10px 0 0; max-width: 70ch; }
 .tb-warn, .alm-ref-warn { color: var(--amber); }
-.tb-empty { color: var(--text2); font-size: 14px; padding: 28px 0; text-align: center; margin: 0; border: 1px dashed var(--border); border-radius: 12px; }
-.tb-h3, .alm-ref h3 { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; margin: 24px 0 8px; color: var(--text2); }
+.tb-empty { color: var(--text2); font-size: 0.875rem; padding: 28px 0; text-align: center; margin: 0; border: 1px dashed var(--border); border-radius: 12px; }
+.tb-h3, .alm-ref h3 { font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; margin: 24px 0 8px; color: var(--text2); }
 
 /* ── Tables: the head stays at the top, the day at the start, the rest
    scrolls inside the frame (never the page sideways) ── */
@@ -95,11 +95,11 @@
   isolation: isolate;   /* its frozen head and column stack inside it, under a calculation's answer */
 }
 .tb-frame-flat { max-height: none; }
-.tb-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+.tb-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 .tb-table th, .tb-table td { padding: 6px 10px; text-align: end; white-space: nowrap; border-bottom: 1px solid var(--tb-rule); }
 .tb-table thead th {
   position: sticky; top: 0; z-index: 3; background: var(--surface); color: var(--text2);
-  font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
+  font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.02em;
 }
 .tb-table thead tr:nth-child(2) th { top: var(--tb-h1, 29px); }
 .tb-table thead th[scope="colgroup"] { text-align: center; }
@@ -117,11 +117,11 @@
 .tb-table tr.tb-today th { box-shadow: inset 3px 0 0 var(--amber); }
 [dir="rtl"] .tb-table tr.tb-today th { box-shadow: inset -3px 0 0 var(--amber); }
 .tb-table tr.tb-grp th {
-  position: static; background: var(--surface); color: var(--text2); font-size: 11px; font-weight: 600;
+  position: static; background: var(--surface); color: var(--text2); font-size: 0.6875rem; font-weight: 600;
   text-transform: uppercase; letter-spacing: 0.06em; padding-top: 10px;
 }
 .tb-table tr.tb-grp th > span { position: sticky; inset-inline-start: 10px; }
-.tb-table tr.tb-foot > * { color: var(--text2); font-size: 11.5px; }
+.tb-table tr.tb-foot > * { color: var(--text2); font-size: 0.71875rem; }
 /* Body by quantity: the unit under each column's name, a mark on a cell from another source, the sources under the table. */
 .tb-pivot thead th { text-align: end; vertical-align: bottom; line-height: 1.25; }
 .tb-pivot thead th:first-child { text-align: start; }
@@ -129,7 +129,7 @@
 /* A source mark sits in the cell's end padding, so a marked number ends where an unmarked one does. */
 .tb-pivot { --tb-mark-room: 8px; }
 .tb-pivot td { position: relative; padding-inline-end: calc(6px + var(--tb-mark-room)); font-variant-numeric: tabular-nums; }
-.tb-pivot .tb-mark { position: absolute; inset-inline-end: 3px; top: calc(50% - 0.95em); font-size: 10px; line-height: 1; color: var(--text2); }
+.tb-pivot .tb-mark { position: absolute; inset-inline-end: 3px; top: calc(50% - 0.95em); font-size: 0.625rem; line-height: 1; color: var(--text2); }
 .tb-pivot td.tb-text { text-align: start; white-space: normal; min-width: 9em; padding-inline-end: 10px; }
 .tb-pivot tbody th { box-shadow: inset -1px 0 0 var(--tb-rule); }
 .tb-pivot td.tb-none { text-align: center; padding-inline-end: 10px; color: var(--text3); }
@@ -143,7 +143,7 @@
 [dir="rtl"] .tb-fadewrap::after { background: linear-gradient(to left, transparent, var(--bg)); border-radius: 11px 0 0 11px; }
 .tb-fadewrap[data-more]::after { opacity: 1; }
 .tb-pivot-src { margin: 8px 0 18px; }
-.tb-pivot-src .tb-note { margin: 2px 0; font-size: 12px; color: var(--text2); }
+.tb-pivot-src .tb-note { margin: 2px 0; font-size: 0.75rem; color: var(--text2); }
 .tb-table .tb-dim { color: var(--text3); }
 .tb-table .tb-hi { font-weight: 600; }
 .tb-table .tb-lo { color: var(--text2); }
@@ -154,22 +154,22 @@
 .tb-wrap td { text-align: start; }
 /* Constants: the name and the source wrap, the value and its unit stay whole. */
 .tb-consts th[scope="row"], .tb-consts .tb-src { white-space: normal; text-align: start; }
-.tb-consts .tb-src { font-size: 12px; color: var(--text2); min-width: 64px; overflow-wrap: anywhere; }
+.tb-consts .tb-src { font-size: 0.75rem; color: var(--text2); min-width: 64px; overflow-wrap: anywhere; }
 .tb-consts td.tb-prose { white-space: normal; text-align: start; min-width: 9em; overflow-wrap: anywhere; }
 .tb-consts thead th:last-child { text-align: start; }
 .tb-table td:has(> .tb-txt) { text-align: start; }
-.tb-mono { font-family: var(--tb-mono); font-size: 12px; }
+.tb-mono { font-family: var(--tb-mono); font-size: 0.75rem; }
 .tb-mono th, .tb-mono td { padding: 5px 8px; }
 .tb-ph { display: inline-flex; vertical-align: -3px; }
 .tb-ph svg { width: 14px; height: 14px; }
 .tb-tides td { text-align: start; }
 .tb-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px 16px; margin: 0; }
 .tb-kv div { display: flex; flex-direction: column; gap: 2px; }
-.tb-kv dt { font-size: 11px; color: var(--text2); }
-.tb-kv dd { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.tb-kv dt { font-size: 0.6875rem; color: var(--text2); }
+.tb-kv dd { margin: 0; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .tb-figure { margin: 20px 0 0; }
 .tb-figure svg { display: block; width: 100%; max-width: 300px; height: auto; margin: 0 auto; }
-.tb-figure figcaption { font-size: 12px; color: var(--text2); text-align: center; margin-top: 6px; }
+.tb-figure figcaption { font-size: 0.75rem; color: var(--text2); text-align: center; margin-top: 6px; }
 .tb-printhead { display: none; }
 
 /* ── A calculation: the answer, the inputs, the working ── */
@@ -180,23 +180,23 @@
 }
 .tk-answer-glyph svg { display: block; width: 40px; height: 40px; }
 .tk-answer-text { min-width: 0; }
-.tk-big { font-size: 30px; line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; color: var(--amber); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.tk-sub { margin-top: 4px; font-size: 14px; line-height: 1.4; color: var(--text2); }
+.tk-big { font-size: 1.875rem; line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; color: var(--amber); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tk-sub { margin-top: 4px; font-size: 0.875rem; line-height: 1.4; color: var(--text2); }
 .tk-fields { display: grid; gap: 14px; }
-.tk-group-h { margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text2); }
+.tk-group-h { margin: 0 0 6px; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text2); }
 .tk-rows { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .tk-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 6px 8px 6px 14px; }
 [dir="rtl"] .tk-row { padding: 6px 14px 6px 8px; }
 .tk-row + .tk-row { border-top: 1px solid var(--border); }
-.tk-label { font-size: 14px; color: var(--text); min-width: 0; }
-.tk-hint { display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; color: var(--text2); max-width: 30em; }
+.tk-label { font-size: 0.875rem; color: var(--text); min-width: 0; }
+.tk-hint { display: block; margin-top: 2px; font-size: 0.75rem; line-height: 1.35; color: var(--text2); max-width: 30em; }
 .tk-ctl { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .tb-working { margin-top: 8px; }
 /* How this is made: closed under the page, one terse line each. */
-.tb-how { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text2); }
+.tb-how { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--border); font-size: 0.8125rem; color: var(--text2); }
 .tb-how summary { padding: 12px 0; color: var(--text); font-weight: 600; cursor: pointer; }
 .tb-how summary:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
-.tb-how h4 { margin: 8px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text3); }
+.tb-how h4 { margin: 8px 0 4px; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text3); }
 .tb-how ul { margin: 0 0 6px; padding-inline-start: 18px; }
 .tb-how li { margin: 2px 0; line-height: 1.45; overflow-wrap: anywhere; }
 /* Equations: one a line, its label small above it; a long one scrolls in
@@ -204,22 +204,22 @@
 .tb-eqs { margin: 6px 0 4px; }
 .tb-eqs > summary { padding: 10px 0; font-weight: 600; color: var(--text); cursor: pointer; }
 .tb-eq { margin: 4px 0 10px; break-inside: avoid; }
-.tb-eq-l { font-size: 11.5px; color: var(--text3); }
+.tb-eq-l { font-size: 0.71875rem; color: var(--text3); }
 .tb-eq-m { overflow-x: auto; overflow-y: hidden; padding: 2px 0; color: var(--text); }
-.tb-eq-m math { font-size: 15px; margin: 0; }
+.tb-eq-m math { font-size: 0.9375rem; margin: 0; }
 .tb-eq-m math.tml-display { display: block math; width: max-content; min-width: 100%; text-align: start; }
-.tb-eq-src { font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text2); }
+.tb-eq-src { font-size: 0.71875rem; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text2); }
 .tb-eq-frame { max-height: 260px; margin: 4px 0 12px; }
 .tb-eq-terms { font-variant-numeric: tabular-nums; }
 .tb-how-k { padding: 0; border: 0; background: none; color: var(--amber); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .tb-steps th { font-weight: 400; color: var(--text2); white-space: normal; }
-.tb-steps td { font-family: var(--tb-mono); font-size: 13px; }
+.tb-steps td { font-family: var(--tb-mono); font-size: 0.8125rem; }
 .tb-steps tr.tb-total > * { font-weight: 600; color: var(--text); border-top: 1px solid var(--text3); }
 .tb-steps tbody th { position: static; }
 .tb-plot { max-width: 260px; margin: 18px auto 0; }
 .tb-plot svg { display: block; width: 100%; height: auto; }
 .tb-cal-list { display: grid; gap: 0; border: 1px solid var(--border); border-radius: 12px; margin: 16px 0 0; }
-.tb-cal-line { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; font-size: 14px; }
+.tb-cal-line { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; font-size: 0.875rem; }
 .tb-cal-line + .tb-cal-line { border-top: 1px solid var(--border); }
 .tb-cal-sys { color: var(--text2); }
 .tb-cal-date { text-align: end; font-weight: 500; }
@@ -230,7 +230,7 @@
 .tk-num {
   display: inline-flex; align-items: baseline; gap: 3px; min-height: 40px; padding: 0 10px; align-items: center;
   border-radius: 10px; background: var(--bg); border: 1px solid var(--border); color: var(--text);
-  font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: ew-resize;
+  font-size: 1rem; font-weight: 500; font-variant-numeric: tabular-nums; cursor: ew-resize;
   touch-action: pan-y; user-select: none; -webkit-user-select: none; transition: border-color .12s, background .12s;
 }
 .tk-num:hover { border-color: var(--amber-border); }
@@ -239,20 +239,20 @@
 .tk-num.tk-typing { cursor: text; border-color: var(--amber); }
 .tk-num.tk-bad { border-color: #d14b4b; animation: tk-shake .3s; }
 @keyframes tk-shake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
-.tk-u { font-size: 13px; color: var(--text2); font-weight: 400; }
+.tk-u { font-size: 0.8125rem; color: var(--text2); font-weight: 400; }
 .tk-in {
   width: auto; min-width: 3ch; padding: 0; border: 0; outline: 0; background: none; color: inherit;
-  font: inherit; font-size: 16px; text-align: center;
+  font: inherit; font-size: 1rem; text-align: center;
 }
 .tk-hemi {
   min-width: 40px; min-height: 40px; padding: 0 8px; border: 1px solid var(--border); border-radius: 10px;
-  background: var(--bg); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+  background: var(--bg); color: var(--text); font: inherit; font-size: 0.9375rem; font-weight: 600; cursor: pointer;
 }
 .tk-hemi:hover, .tk-hemi:focus-visible { color: var(--amber); border-color: var(--amber-border); }
 .tk-stepper { display: inline-flex; align-items: center; gap: 4px; }
 .tk-step {
   width: 40px; height: 40px; padding: 0; border: 0; border-radius: 10px; background: none;
-  color: var(--text2); font: inherit; font-size: 20px; line-height: 1; cursor: pointer;
+  color: var(--text2); font: inherit; font-size: 1.25rem; line-height: 1; cursor: pointer;
 }
 .tk-step:hover, .tk-step:focus-visible { color: var(--amber); background: var(--amber-glow); }
 /* Segments: one of a few, the chosen one lifted. */
@@ -264,7 +264,7 @@
 .tb-controls > .tk-seg button { flex: 1 1 0; }
 .tk-seg button {
   min-height: 34px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--text2);
-  font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer;
+  font: inherit; font-size: 0.8125rem; white-space: nowrap; cursor: pointer;
 }
 .tk-seg button:hover { color: var(--text); }
 .tk-seg button[aria-checked="true"] { background: var(--bg); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.18), 0 0 0 1px var(--border); }
@@ -273,7 +273,7 @@
 .tk-pill {
   display: inline-flex; align-items: center; gap: 7px; min-height: 40px; max-width: 100%; padding: 0 12px;
   border: 1px solid var(--border); border-radius: 20px; background: var(--bg); color: var(--text);
-  font: inherit; font-size: 14px; cursor: pointer;
+  font: inherit; font-size: 0.875rem; cursor: pointer;
 }
 .tk-pill .tk-pill-v { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .tk-pill svg { flex: none; color: var(--text2); }
@@ -282,7 +282,7 @@
 .tk-pill:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 .tb-controls .tk-place { background: var(--surface); }
 .tk-swap {
-  width: 40px; height: 40px; border: 0; border-radius: 10px; background: none; color: var(--text2); font-size: 18px; cursor: pointer;
+  width: 40px; height: 40px; border: 0; border-radius: 10px; background: none; color: var(--text2); font-size: 1.125rem; cursor: pointer;
 }
 .tk-swap:hover, .tk-swap:focus-visible { color: var(--amber); background: var(--amber-glow); }
 
@@ -290,7 +290,7 @@
 .tk-pop-row { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; }
 .tk-btn {
   min-height: 40px; padding: 0 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
-  color: var(--text); font: inherit; font-size: 14px; cursor: pointer;
+  color: var(--text); font: inherit; font-size: 0.875rem; cursor: pointer;
 }
 .tk-btn:hover, .tk-btn:focus-visible { border-color: var(--amber-border); color: var(--amber); }
 .tk-btn-go { background: var(--amber); border-color: var(--amber); color: var(--on-amber, #111); font-weight: 600; }
@@ -302,32 +302,32 @@
   box-shadow: inset 0 2px 5px rgba(0,0,0,0.9), 0 0 0 1px rgba(202,160,80,0.5);
 }
 .tk-drum { display: flex; flex-direction: column; align-items: center; gap: 3px; }
-.tk-drum-cap { font-size: 9px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(255,236,196,0.5); }
+.tk-drum-cap { font-size: 0.5625rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(255,236,196,0.5); }
 .tk-glass .tk-num {
   min-height: 44px; padding: 0 6px; background: none; border-color: transparent; color: #ffd489;
-  font-family: var(--tm-digit-font, var(--tb-mono)); font-size: 22px; font-weight: 700; letter-spacing: 0.04em;
+  font-family: var(--tm-digit-font, var(--tb-mono)); font-size: 1.375rem; font-weight: 700; letter-spacing: 0.04em;
   text-shadow: 0 0 5px rgba(245,158,11,0.8), 0 0 14px rgba(245,158,11,0.35);
 }
 .tk-glass .tk-num:hover, .tk-glass .tk-num:focus-visible { border-color: rgba(255,212,137,0.5); outline: none; }
 .tk-glass .tk-num.tk-dragging { background: rgba(245,158,11,0.12); color: #ffe2a8; }
-.tk-glass .tk-in { color: #ffd489; font-size: 22px; }
-.tk-colon { color: #ffd489; font-size: 22px; font-weight: 700; padding-bottom: 10px; opacity: 0.7; }
+.tk-glass .tk-in { color: #ffd489; font-size: 1.375rem; }
+.tk-colon { color: #ffd489; font-size: 1.375rem; font-weight: 700; padding-bottom: 10px; opacity: 0.7; }
 
 /* ── What stops being true (drawn by almanac-reference.js) ── */
 .alm-ref-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .alm-ref-list li { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
-.alm-ref-list h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
-.alm-ref-age { font-size: 12px; font-weight: 500; color: var(--amber); font-variant-numeric: tabular-nums; }
-.alm-ref-list p { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text2); }
+.alm-ref-list h4 { margin: 0 0 4px; font-size: 0.875rem; font-weight: 600; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.alm-ref-age { font-size: 0.75rem; font-weight: 500; color: var(--amber); font-variant-numeric: tabular-nums; }
+.alm-ref-list p { margin: 0; font-size: 0.8125rem; line-height: 1.5; color: var(--text2); }
 .alm-ref-list.alm-ref-holds li { border-style: dashed; }
-.alm-ref-note { font-size: 12.5px; color: var(--text2); line-height: 1.5; margin: 8px 0 0; max-width: 70ch; }
+.alm-ref-note { font-size: 0.78125rem; color: var(--text2); line-height: 1.5; margin: 8px 0 0; max-width: 70ch; }
 
 @media (max-width: 480px) {
   .alm-ref { --tb-gutter: 12px; }
-  .tb-table { font-size: 12.5px; }
+  .tb-table { font-size: 0.78125rem; }
   .tb-table th, .tb-table td { padding: 6px 8px; }
-  .tb-mono { font-size: 11.5px; }
-  .tk-big { font-size: 26px; }
+  .tb-mono { font-size: 0.71875rem; }
+  .tk-big { font-size: 1.625rem; }
   .tk-row { flex-wrap: wrap; }
   .tk-seg button { padding: 0 8px; }
 }

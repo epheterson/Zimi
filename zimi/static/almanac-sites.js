@@ -11,7 +11,7 @@
 // ── Constants ──
 var AS_DATA_URL = _almAsset('/static/earth/sites-v1.json');
 var AS_MRE = 1 / (AE_EARTH_RADIUS_KM * 1000);            // one metre, in Earth radii
-var AS_CORNER_PX = 12 + 44, AS_CORNER_GAP_PX = 8, AS_MENU_DROP_PX = 2, AS_STRIP_FADE_PX = 20;   // the corner's disc with its inset (almanac-earth.js AH_EDGE_PX, AE_HIT_PX), the gap beside it, and what centres a 40 px disc on a 44 px one
+var AS_CORNER_PX = 12 + 44, AS_CORNER_GAP_PX = 8, AS_MENU_DROP_PX = 2, AS_STRIP_FADE_PX = 36;   // the corner's disc with its inset (almanac-earth.js AH_EDGE_PX, AE_HIT_PX), the gap beside it, and what centres a 40 px disc on a 44 px one
 var AS_PATCH_R_M = 24000;                                  // the ground patch's reach: past the horizon of anyone standing on it
 var AS_PATCH_RINGS = 84, AS_PATCH_SEGS = 72, AS_PATCH_R0_M = 0.4;
 var AS_PATCH_NEAR_RINGS_M = 150;                           // inside this the relief is sampled in full, outside only its swell
@@ -22,7 +22,6 @@ var AS_HIDE_SHARE = 0.9;                                   // the sphere is left
 var AS_NEAR_M = 0.05;                                      // the nearest thing drawn on the ground
 var AS_NEAR_PER_FOCUS = 0.012, AS_NEAR_MAX_M = 25;         // the near plane stands off this share of the way to what is looked at (depth precision), at most this far
 var AS_FOV_DEG = 62;
-var AS_NOW_TOL_MS = 120000;                                // a moment this near the real one is "now"
 var AS_FAR_MS_PER_DECADE = 450, AS_FAR_MS_MAX = 4000, AS_FAR_FROM_R = 3;   // a visit to another body: its length grows by this per decade of distance (in body radii beyond a few), to this most
 var AS_FAR_APART = 1.6;   // the look is on the destination when the two worlds are this many half-widths of the picture apart (and in between, between them: one or the other is always in the picture)
 var AS_FAR_TURN = [0.3, 0.55, 1];       // its look turns to the destination's centre by this share of the move, holds, and is on the site by the end
@@ -31,7 +30,6 @@ var AS_DROP_MS = 2400;                                     // from the flight's 
 var AS_MIN_SUN_Z = 0.03;                                   // the Sun's sine over the horizon below which a visit starts at the landing instead
 var AS_SHADOW_MIN_SUN_Z = 0.05;                            // a Sun lower than this throws shadows twenty heights long, no longer
 var AS_SHADOW_LIFT_M = 0.03;                               // a shadow lies this far over the ground, so the bumps do not hide it
-var AS_TERRAIN_LOD_PER_M = 0.0005;                         // km of the shortest wavelength a far vertex holds, per metre out (the ground's own mesh: almanac-terrain.js)
 var AS_FLAT_FROM_M = 10, AS_FLAT_TO_M = 45;                // the ground is level at the lander and gains its relief by here
 var AS_ROCK_CELL_M = 5, AS_ROCK_REACH_M = 70, AS_ROCK_MAX = 420;
 var AS_CRATER_CELL_M = 48;
@@ -44,15 +42,20 @@ var AS_START_FACE_MIN_M = 5;                               // a vehicle this nea
 var AS_STEER_DRAG = 0.006, AS_STEER_DRAG_V = 0.05;   // a drag's turn of the heading per pixel (as a look's), and the speed (m/s) above which a drag steers instead of looking
 var AS_STICK_R_PX = AE_STICK_R_PX, AS_STICK_ZONE = AE_STICK_ZONE, AS_STICK_OUTER = 1.5, AS_STICK_FAST_AT = 1.1, AS_REST_X_PX = 104,
   AS_REST_Y_PX = AH_EDGE_PX + AE_HIT_PX + 2 * AH_INFO_GAP_PX + AH_INFO_LINES * AH_INFO_LINE_PX + AS_STICK_R_PX * AS_STICK_OUTER + 2;   // (the rest ring's dotted edge stands just over the info corner at its fullest, as the flight's levers do: almanac-earth.js AH_CSS)
+var AS_REST_RING_PX = AH_INFO_GAP_PX + AS_STICK_R_PX * AS_STICK_OUTER + 2;   // from the info chip's top to the rest ring's box bottom: the gap, then the ring's reach below its middle
 // The dotted ring is this many times the solid one; a push this far past the solid ring is 'further'; the drive's ring is a little larger than the other vehicles' (AE_STICK_R_PX), the rest ring's centre is the second pair. (almanac-earth.js: the stick the ship shares) the lower half of the picture is the stick: a press anywhere there
 var AS_EDGE_PX = 22, AS_TAP_AREA_PX = 44, AS_DOT_PX = 12, AS_WALK_MAX_M = 250, AS_ARRIVAL_EL = 0.55, AS_ARRIVAL_FILL = 1.25;   // a part answers a tap this near its bounds; under DOT px wide it also wears a dot; the walk goes this far from the lander; the arrival view's height and how much room it leaves round the cluster
 var AS_ASCENT = { thrustN: 15570, massKg: 4500, burnKgS: 5.1, riseS: 10, pitchPerDeg: 1.5, pitchMaxDeg: 60, leadS: 8, endS: 70, stepS: 0.1 };   // the ascent engine: 15.6 kN (3,500 lbf), about 4.5 t at liftoff, 5.1 kg/s (Isp 311 s); a vertical rise of 10 s, then pitched forward
+var AS_CHIP_BG = 'rgba(10,10,14,.88)';   // the dark chip's plate: white on it is far over AA on any ground
 var AS_ITEM_PX = 104, AS_NAME_PX = 12;   // a thing's width in the strip (its name takes two lines of it, never cut) and the size of every name at a site
-var AS_STRIP_H_PX = 84, AS_NAME_LINE_PX = 22, AS_LAUNCH_GAP_PX = 8, AS_THUMB_PX = 56, AS_THUMBS_URL = _almAsset('/static/earth/site-thumbs-v1.webp');   // the strip of what is here: its height, a picture's size, the sheet of pictures
+var AS_STRIP_H_PX = 84, AS_LAUNCH_GAP_PX = 8, AS_THUMB_PX = 56, AS_THUMBS_URL = _almAsset('/static/earth/site-thumbs-v1.webp');   // the strip of what is here: its height, a picture's size, the sheet of pictures
 var AS_SPAN_PARTS_M = 45;                                  // the first view holds what stands within this of the lander; an ALSEP or a parked rover far off is a tap away
 var AS_CAM_FOLLOW = { pos: 6, az: 2.2, yawBack: 0.7 };    // 1/s
 var AS_CHASE_EL = 0.36;
 var AS_VIEW_CHASE_K = [1.5, 0.6];                          // the chase camera's distance, a share of the vehicle's row: wide, near
+var AS_DIR_BELOW_PX = 84;                                  // the directions pill and list stand this far under the top band (under the buttons' row)
+var AS_DIR_ARROW_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M12 2.5 19 20.5 12 16.5 5 20.5z"/></svg>';   // the directions' arrow, and the one to the site's own thing
+var AS_PILL_TICK_MS = 120;                                 // the pills' arrow and distance are worked out a few times a second, not every frame (the text changes slowly)
 var AS_CAM_PULL = 0.35, AS_CAM_PULL_EASE = 2.5;   // the chase camera's drop back at full speed (a share of its distance), and how fast it follows the speed
 // The keys: W A S D move, the arrows look (the shared mode language), E jumps, C switches the camera, Shift is the speed-up, Esc leaves.
 // Space is not here: it is the 3D view's controls toggle.
@@ -67,7 +70,10 @@ var AS_VEHICLES = {
   lrv: { body: 'lrv-body', wheel: 'lrv-wheel', vmax: AE_SITE_FACTS.lrvSpeedMs, jump: AE_SITE_FACTS.jumpMs.moon, cam: 11, seat: [-0.45, -0.9, 2.4], seatDown: 0.2, lamps: [[-0.8, 1.6, 0.9], [0.8, 1.6, 0.9]] },
   mars: { body: 'perseverance-body', wheel: 'perseverance-wheel', vmax: AE_SITE_FACTS.marsDriveSpeedMs, fast: AE_SITE_FACTS.marsDriveFastRate, jump: AE_SITE_FACTS.jumpMs.mars, cam: 11, seat: [-0.35, 0.9, 2.1], seatDown: 0.35, lamps: [[-0.7, 1.5, 1.1], [0.7, 1.5, 1.1]] }
 };
-var AS_VEHICLE_ON = { earth: 'mars', venus: 'mars', mars: 'mars', titan: 'mars' };
+// On Earth the same rover is driven at the Lunar Roving Vehicle's pace and the drive's ordinary turbo: at a Mars rover's own 0.04 m/s a person
+// standing on a field sees it not move at all.
+AS_VEHICLES.earth = Object.assign({}, AS_VEHICLES.mars, { vmax: AE_SITE_FACTS.lrvSpeedMs, fast: undefined });
+var AS_VEHICLE_ON = { earth: 'earth', venus: 'mars', mars: 'mars', titan: 'mars' };
 var AS_BODY = {
   moon: { albedo: [0.5, 0.48, 0.45], g: AE_BODY_FACTS.moon.gravity, relief: 0.45, craters: 1, rocks: 1, ambient: 0.012, fill: 0.04, sky: null, haze: null,
     rover: AS_VEHICLES.lrv },
@@ -80,7 +86,7 @@ var AS_BODY = {
   titan: { albedo: [0.3, 0.22, 0.13], g: AE_BODY_FACTS.titan.gravity, relief: 0.2, craters: 0, rocks: 0.6, ambient: 0.08, fill: 0.06, haze: [0.4, 0.24, 0.08],
     sky: { day: [0.5, 0.3, 0.1], high: [0.3, 0.18, 0.06], dusk: [0.15, 0.09, 0.03] }, rover: AS_VEHICLES.mars },
   earth: { albedo: [0.2, 0.25, 0.12], g: AE_BODY_FACTS.earth.gravity, relief: 0.12, craters: 0, rocks: 0.12, ambient: 0.22, fill: 0.1, haze: [0.62, 0.74, 0.9],
-    sky: { day: [0.62, 0.76, 0.95], high: [0.16, 0.38, 0.82], dusk: [0.9, 0.5, 0.3] }, rover: AS_VEHICLES.mars }
+    sky: { day: [0.62, 0.76, 0.95], high: [0.16, 0.38, 0.82], dusk: [0.9, 0.5, 0.3] }, rover: AS_VEHICLES.earth }
 };
 
 var _asData = null, _asLoading = null;
@@ -95,8 +101,10 @@ function _asLoad() {
 _asLoad();
 
 // The rover's own file, fetched at the first Drive.
-var AS_DRIVE_JS = _almAsset('/static/almanac-sites-drive.js'), AS_LAUNCH_JS = _almAsset('/static/almanac-sites-launch.js'), AS_TRAIL_JS = _almAsset('/static/almanac-sites-trail.js');
+var AS_DEVIL_JS = _almAsset('/static/almanac-devils.js'), AS_DRIVE_JS = _almAsset('/static/almanac-sites-drive.js'), AS_LAUNCH_JS = _almAsset('/static/almanac-sites-launch.js'), AS_TRAIL_JS = _almAsset('/static/almanac-sites-trail.js');
 function _asDriveLoad(then) { _aeLoadJsOnce(AS_DRIVE_JS, then); }
+// Directions to a landmark live in the drive's file: fetched the first time they are asked for.
+function _asDirLoad(st) { _asDriveLoad(function () { if (_ae.site === st) _asDirOpen(st); }); }   // (the loader acts at once once the file ran)
 // The site of a landmark row: by the row's name on its body, or null.
 function _asDefFor(body, row) {
   if (!_asData || !row) return null;
@@ -224,10 +232,10 @@ function _asArrival(st, parts, size) {
   st.camera.dist = _aeClamp(reach * AS_ARRIVAL_FILL / (_aeTanHalf(AS_FOV_DEG) * aspect), 12, AS_ORBIT_DIST_M[1]);
 }
 // The clock as it stands, to be put back later: the moment, and whether it was the real one. "Now" is decided here, when the mark is made: a visit
-// can last far longer than AS_NOW_TOL_MS, and a clock that was live when it began goes back to live, not to the minute it began.
+// can last far longer than AE_NOW_TOL_MS (almanac-3dmath.js), and a clock that was live when it began goes back to live, not to the minute it began.
 function _asClockMark(ms) {
   if (ms === undefined) ms = _aeDisplayMs();
-  return { ms: ms, live: Math.abs(ms - Date.now()) < AS_NOW_TOL_MS };
+  return { ms: ms, live: _aeIsNowMs(ms, Date.now()) };
 }
 function _asClockBack(mark) {
   if (mark.live) _aeNow(); else _aeGoTo(mark.ms);
@@ -418,6 +426,7 @@ function _aeSiteFollowMission(st) {
 // ── The camera ──
 // The visit's camera orbits the lander; a drive's follows the rover from behind. Either is a pose in the site's frame, then in the scene's.
 function _asCameraLocal(st, dt) {
+  if (typeof _aeWalkerHide === 'function' && st.camOverride !== _aeHostEyeCam) _aeWalkerHide(st);   // the person is drawn only by the on-foot eye: every other view (rover, drive, launch, craft) has no one standing
   if (st.camOverride) return st.camOverride(st, dt);
   if (st.drive && st.rover && st.seat && typeof _asSeatLocal === 'function') return _asSeatLocal(st, dt);
   var c = st.camera, r = st.rover, focus, az = c.az, el = c.el, dist = c.dist;
@@ -509,7 +518,7 @@ function _asPose(st, dt) {
     } else look = _aeNorm(_aeAdd(_aeScale(_aeNorm(_aeSub(from.focus || from.look, world)), 1 - e), _aeScale(_aeNorm(_aeSub(focusW, world)), e)));   // (from the body it looked at: a point just ahead of the eye swung the look off the body as the eye moved)
     up = _aeNorm(_aeAdd(_aeScale(from.up, 1 - e), _aeScale(fr.u, e)));
     // The field of view goes the way the camera does: from the orbit view's to the ground's (and back on the way out), never a snap of the lens at either end.
-    var fovTo = loc.fov || AS_FOV_DEG, fovFrom = st.eye0 ? fovTo : AE_FOV_DEG;
+    var fovTo = loc.fov || AS_FOV_DEG, fovFrom = st.eye0 ? fovTo : from.fov || AE_FOV_DEG;
     loc = { pos: loc.pos, focus: loc.focus, fov: _aeDeg(2 * Math.atan(_aeLogLerp(_aeTanHalf(fovFrom), _aeTanHalf(fovTo), e))) };
     st.dropE = e;
   }
@@ -524,7 +533,10 @@ function _asPoseOut(st, loc, world, look, up, focusW) {
   // The near plane stands off in proportion to what is looked at: a lander's feet from a few metres, a launch from half a kilometre.
   var camHeight = loc.pos[2] - _asGroundAt(st, loc.pos[0], loc.pos[1], true);
   var nearM = _aeClamp(_aeLen(_aeSub(focusW, world)) / AS_MRE * AS_NEAR_PER_FOCUS, AS_NEAR_M, _aeClamp(camHeight * 0.8, AS_NEAR_M, AS_NEAR_MAX_M));
-  return { pos: world, up: up, look: look, tp: _aeAdd(world, look), altRe: alt, fov: loc.fov, nearRe: nearM * AS_MRE };
+  // The height over the ground under the camera (not over the body's sphere: on a mountain's flank a kilometre up the sphere, a near plane of a share of
+  // that clipped the rover and the ground in front of the camera, and the picture went black). On the way down, the sphere's height less the ground's there.
+  var groundRe = _aeLen(_aeSub(_asToWorld(fr, loc.pos), fr.center)) - fr.r - camHeight * AS_MRE;
+  return { pos: world, up: up, look: look, tp: _aeAdd(world, look), altRe: alt, clearRe: Math.max(alt - groundRe, AS_NEAR_M * AS_MRE), fov: loc.fov, nearRe: nearM * AS_MRE };
 }
 
 // ── The frame hook before the camera: the visit's state of play ──
@@ -544,6 +556,7 @@ function _aeSiteStep(sc) {
   }
   if (st.phase === 'fly') {
     if (st.eye0) st.pose = _asEyePose(st);   // from Stand: the camera holds where it stood while the terrain arrives (no orbit view in between)
+    else if (st.held) st.pose = st.held;   // from another mode's camera (a mission's, handing over to the pad): it holds there likewise
     else if (!st.far) {
       if (_ae.fly) return;
       if (_ae.target !== st.body) { _aeSiteLeave(); return; }
@@ -552,9 +565,9 @@ function _aeSiteStep(sc) {
     if (st.host && !st.host.live && !st.host.pend.ready && now - (st.hostWait || (st.hostWait = now)) < AS_HOST_WAIT_MS) return;   // and Stand here's ground for it: the drop is in that one ground from the top
     var cam = S.camera;
     var look = new S.THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), upv = new S.THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
-    st.from = st.eye0 ? { pos: st.pose.pos, look: st.pose.tp, up: st.pose.up } : { pos: _aeXyz(cam.position), look: [cam.position.x + look.x, cam.position.y + look.y, cam.position.z + look.z], up: _aeXyz(upv), focus: _aeTargetPos().slice() };   // focus: the body it was looking at, which the camera keeps in view while it leaves
+    st.from = st.eye0 || st.held ? { pos: st.pose.pos, look: st.pose.tp, up: st.pose.up, fov: st.pose.fov } : { pos: _aeXyz(cam.position), look: [cam.position.x + look.x, cam.position.y + look.y, cam.position.z + look.z], up: _aeXyz(upv), focus: _aeTargetPos().slice() };   // focus: the body it was looking at, which the camera keeps in view while it leaves
     if (st.eye0) st.dropMs = AS_EYE_DROP_MS;
-    else if (!st.far) st.dropMs = AE_MOVE_MS;
+    else if (!st.far || st.held) st.dropMs = AE_MOVE_MS;
     else if (st.far) {
       // The longer the way, the longer the move (a decade of distance more is AS_FAR_MS_PER_DECADE), never past AS_FAR_MS_MAX.
       st.dropMs = Math.min(AS_FAR_MS_MAX, AE_MOVE_MS + AS_FAR_MS_PER_DECADE * Math.log10(Math.max(1, _aeLen(_aeSub(st.from.pos, st.fr.center)) / (AS_FAR_FROM_R * st.fr.r))));
@@ -573,6 +586,7 @@ function _aeSiteStep(sc) {
   if (_ae.el.classList.contains('ae-veil') && (st.phase === 'drop' || st.phase === 'stand')) _aeLinkVeil(false);   // the way back to a place: the first thing drawn is the ground
   if (st.phase === 'drop' && now - st.t0 >= (st.dropMs || AS_DROP_MS)) { st.phase = 'stand'; st.from = null; st.getIn = false; }
   if (st.phase === 'rise' && now - st.t0 >= (st.dropMs || AS_DROP_MS)) { _asWholeEnd(st, st.from0); return; }
+  _asGroundTilesCheck(st);
   _asPlaceSiteParts(st);
   if (st.drive && typeof _asRoverBuild === 'function') _asRoverBuild(st);
   if (st.adopt && st.rover && st.drive && !st.outOf && !st.calledUp) { st.calledUp = true; st.calledAt = performance.now(); st.drive = false; st.outOf = true; _asHud(true); _aeHudRender(); }
@@ -585,6 +599,7 @@ function _aeSiteStep(sc) {
   if (st.launch) _asLaunchStep(st, dt);
   if (st.ascent) _asAscentStep(st);
   if (st.trail) _asTrailStep(st, dt);
+  if (st.body === 'mars') { if (typeof _asDevilStep === 'function') _asDevilStep(st, sc, dt); else if (!st.devilAsked) { st.devilAsked = true; _aeLoadJsOnce(AS_DEVIL_JS, function () {}); } }   // the dust devils (almanac-devils.js)
   st.pose = _asPose(st, dt);
   _asHudTick(st, sc);
 }
@@ -615,7 +630,7 @@ function _aeSiteLight(sc) {
   st.parts.forEach(function (p) {
     p.su.sun.value.set(st.shadowSun[0], st.shadowSun[1], st.shadowSun[2]);
     p.shadow.visible = lit > 0.02 && down && !p.opts.noShadow && p.timeOn !== false;
-    p.holder.visible = down && p.timeOn !== false;
+    p.holder.visible = down && p.timeOn !== false && !p.inEye;   // (inEye: the walker's head and torso, round and under the eye on foot; almanac-standhost.js _aeWalkerUnderEye)
   });
   if (st.skyUni) {
     st.skyUni.sunZ.value = sunZ;
@@ -661,7 +676,7 @@ function _asBodyShown(st, S, on) {
 function _aeSiteNear(near) {
   var st = _ae.site;
   if (!st || !st.pose) return near;
-  return _aeClamp(st.pose.altRe * 0.05, st.pose.nearRe, near);
+  return _aeClamp((st.pose.clearRe || st.pose.altRe) * 0.05, st.pose.nearRe, near);
 }
 
 // ── Interface: the pointer surface, the buttons, the caption ──
@@ -672,7 +687,9 @@ var AS_CSS = [
   '.as-layer{position:absolute;inset:0;pointer-events:auto;touch-action:none;-webkit-user-select:none;user-select:none}',
   '.as-tools{position:absolute;top:calc(max(var(--ae-pin-h,0px), env(safe-area-inset-top)) + 28px);inset-inline:12px;display:flex;justify-content:flex-end;gap:8px;pointer-events:none}',
   '.as-tools>*{pointer-events:auto}',
-  '.as-tools-end{display:flex;gap:' + AS_CORNER_GAP_PX + 'px}',   // the controls layer's small discs (ah-minor), a finger's pitch apart
+  '.as-tools-end{display:flex;flex-direction:column;align-items:center;gap:' + AS_CORNER_GAP_PX + 'px}',   // the actions stand in a column up the side by the thumb, and the info line keeps its width
+  '@media (orientation:landscape) and (max-height:460px){.as-tools-end{flex-direction:row}}',   // a phone on its side has no height for the column: a row over the strip, ending at the corner
+  'html .ae-view .as-tools .ae-btn.ae-round.ah-minor.as-walk{background:var(--amber);border-color:var(--amber);color:#17130a}',   // the one way down to the ground, lit while the drone view is up
   '.as-tools .ae-btn{position:relative;overflow:visible}',
   // The stick: a solid ring (cruise) and, beyond it, a faint dotted one (push further: time runs faster, the knob turns amber).
   '.as-stick,.as-rest{position:absolute;width:' + (AS_STICK_R_PX * 2) + 'px;height:' + (AS_STICK_R_PX * 2) + 'px;margin:-' + AS_STICK_R_PX + 'px 0 0 -' + AS_STICK_R_PX + 'px;border-radius:50%;border:2px solid rgba(255,255,255,.35);background:rgba(255,255,255,.07);pointer-events:none}',
@@ -688,24 +705,36 @@ var AS_CSS = [
   '@keyframes as-in{from{opacity:0}}.as-hud.as-driving>*{animation:as-in .6s ease-out .2s backwards}',   // the drive's controls fade in as it starts (and on getting back in)
   '@media (prefers-reduced-motion:reduce){.as-hud.as-driving>*{animation:none}}',
   '.as-menu[hidden]{display:none}',
+  '.as-dirpill,.as-dirlist{position:absolute;z-index:52;pointer-events:auto;inset-inline-start:50%;transform:translateX(-50%);max-width:calc(100% - 24px);box-sizing:border-box;color:var(--text);background:var(--sheet-bg,#141416);border:1px solid var(--border)}',   // under the buttons' row, centred
+  '.as-dirpill{top:calc(max(var(--ae-pin-h,0px), env(safe-area-inset-top)) + ' + AS_DIR_BELOW_PX + 'px);display:flex;align-items:center;gap:8px;min-height:36px;padding:0 14px 0 10px;border-radius:18px;font:inherit;font-size:var(--fs-small,13px);cursor:pointer}',
+  '.as-dirpill[hidden],.as-dirlist[hidden]{display:none}',
+  '.as-dirarrow{display:inline-flex;color:var(--amber);transition:transform .12s linear}',
+  '.as-dirtext{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+  '.as-dirlist{top:calc(max(var(--ae-pin-h,0px), env(safe-area-inset-top)) + ' + AS_DIR_BELOW_PX + 'px);width:260px;max-height:min(50vh,360px);overflow-y:auto;padding:6px 0;border-radius:var(--r-sheet,14px);box-shadow:var(--shadow-popup,0 8px 32px rgba(0,0,0,.5))}',
+  '.as-dirlist button{display:flex;gap:10px;width:100%;min-height:44px;align-items:center;padding:0 16px;border:0;background:none;color:inherit;font:inherit;font-size:var(--fs-body,15px);text-align:start;cursor:pointer}',
+  '.as-dirlist button span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.as-dirdist{color:var(--text-dim,#9aa);font-size:var(--fs-small,13px)}',
+  '.as-dirlist button:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}.as-noring button:focus-visible{outline:none}.as-dirnone{padding:12px 16px;color:var(--text-dim,#9aa)}',
+  '.as-hud.as-wait .as-dirpill,.as-hud.as-wait .as-dirlist{visibility:hidden}',
+  '.ae-view.ae-bare .as-dirpill,.ae-view.ae-bare .as-dirlist{opacity:0;visibility:hidden}',
   '.as-menu{width:220px;box-sizing:border-box;padding:6px 0;background:var(--sheet-bg,#141416);border:1px solid var(--border);border-radius:var(--r-sheet,14px);box-shadow:var(--shadow-popup,0 8px 32px rgba(0,0,0,.5));color:var(--text);font-size:var(--fs-body,15px)}',
   '.as-menu button{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 16px;border:0;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}',
   '.as-menu button[aria-checked="true"]{color:var(--amber);font-weight:600}',
   '.as-menu button[aria-checked="true"]::after{content:"";margin-inline-start:auto;width:8px;height:8px;border-radius:50%;background:var(--amber)}',
   '.as-menu .as-mi{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.as-menu .as-mi .ae-rim-lit{fill:var(--amber);stroke:none}.as-menu .as-mi .ae-rim-dim{fill:currentColor;stroke:none}',
   '.as-menu button span{flex:1;min-width:0}',
-  '.as-menu button:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}',
+  '.as-menu button:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}.as-menu.as-noring button:focus-visible{outline:none}',
   '.as-menu hr{border:0;border-top:1px solid var(--border);margin:4px 0}',
   '.ae-view.ae-bare .as-menu-btn,.ae-view.ae-bare .as-menu{opacity:0;visibility:hidden}',
-  '.ae-view.ae-bare .as-rest,.ae-view.ae-bare .as-tools,.ae-view.ae-bare .as-strip,.ae-view.ae-bare .as-name{opacity:0;visibility:hidden}',   // hiding the controls only fades them: nothing is removed, nothing reflows
+  '.ae-view.ae-bare .as-rest,.ae-view.ae-bare .as-tools,.ae-view.ae-bare .as-strip{opacity:0;visibility:hidden}',   // hiding the controls only fades them: nothing is removed, nothing reflows
   '.as-hud.as-holding .as-rest{opacity:0}',   // one ring at a time: the thumb's own, once it is down
   '.as-stick.as-fast i{background:var(--amber);border-color:var(--amber)}',
-  '.as-rest{left:calc(' + AS_REST_X_PX + 'px + env(safe-area-inset-left));top:auto;bottom:calc(' + AS_REST_Y_PX + 'px + env(safe-area-inset-bottom));margin:0 0 -' + AS_STICK_R_PX + 'px -' + AS_STICK_R_PX + 'px;opacity:.55}',
+  '.as-rest{left:calc(' + AS_REST_X_PX + 'px + env(safe-area-inset-left));top:auto;bottom:calc(var(--ah-info-top,calc(' + AS_REST_Y_PX + 'px - ' + AS_REST_RING_PX + 'px + env(safe-area-inset-bottom))) + ' + AS_REST_RING_PX + 'px);margin:0 0 -' + AS_STICK_R_PX + 'px -' + AS_STICK_R_PX + 'px;opacity:.55}',
   // Driving shows the picture, the stick, one pill and the view's own camera and rim buttons: what belongs to the site view stays off it.
-  '.as-hud.as-driving .as-tools,.as-hud.as-driving .as-launch,.as-hud.as-driving .as-strip,.as-hud.as-driving .as-name{display:none}',
+  '.as-hud.as-driving .as-tools,.as-hud.as-driving .as-launch,.as-hud.as-driving .as-strip{display:none}',
   '.as-earthhint{position:absolute;left:0;top:0;width:38px;height:38px;padding:0;pointer-events:none;display:flex;align-items:center;justify-content:center}',
   '.as-earthhint b{width:16px;height:16px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#8fb8ff,#2f5fc4 70%,#1b3a7a)}',
   '.as-earthhint-arrow{position:absolute;inset:0;pointer-events:none}',
+  '.as-earthhint small{position:absolute;top:100%;left:50%;transform:translateX(-50%);white-space:nowrap}',   // the pointer says what it points to
   '.as-earthhint-arrow:before{content:"";position:absolute;left:50%;top:-5px;margin-left:-5px;border:5px solid transparent;border-bottom:7px solid rgba(255,255,255,.85);border-top:0}',
   '.as-hud.as-wait>*:not(.as-tools){visibility:hidden}.as-hud.as-wait .as-tools-end{visibility:hidden}',   // over a blank screen during the drop only the way out shows
   // Red light: the stick, its resting ring and the thumbnails take the red, as the fly and walk sticks do.
@@ -715,6 +744,12 @@ var AS_CSS = [
   '.night-red .as-rest i{background:rgba(200,40,40,.25);border-color:rgba(200,40,40,.35)}',
   '.night-red .as-feats b{color:var(--text)}',
   '.night-red .as-pic{filter:var(--red-picture)}',
+  // The other sites of a programme (Apollo 11 to 17) as a row of small numbers under the name: the one shown is lit, a tap goes to that site.
+  '.ae-lm-sibs{display:flex;gap:2px;margin:2px -6px 0;overflow-x:auto;scrollbar-width:none}',
+  '.ae-lm-sibs::-webkit-scrollbar{display:none}',
+  '.ae-lm-sib{flex:none;min-width:36px;min-height:36px;padding:0 6px;border:0;border-radius:18px;background:none;color:var(--text2);font:inherit;font-size:var(--fs-small,13px);cursor:pointer}',
+  '.ae-lm-sib[aria-current=true]{color:var(--amber);background:var(--amber-glow)}',
+  '.ae-lm-sib:focus-visible{color:var(--amber);outline:2px solid var(--amber-border)}',
   '.as-go .ae-btn{min-width:44px;min-height:44px}',
   '.ae-sitecard .ae-sc-face .ae-go-disc{--s:44px;display:block;width:44px;height:44px;border-radius:50%;background-color:var(--cc);background-image:var(--g);background-size:100% 100%;background-position:0 0}',   // the body's disc on the card: its own gradient (the sheet's sprite is drawn only once the Go to sheet has opened)
   '.ae-sitecard .ae-sc-face .ae-sent-img{display:block;width:44px;height:44px}.ae-sc-text b{color:var(--text)}',   // the craft's render at the card's size (the Sent list's own rule comes with that list); the name in the text colour   // the body's disc on the card: the sprite at the card's size (it showed a crescent of the sheet)
@@ -724,32 +759,31 @@ var AS_CSS = [
   'html .as-go .ae-btn.ae-round.as-drive-main{width:auto;height:52px;min-width:52px;padding:0 20px 0 14px;gap:8px;border-radius:26px;background:var(--amber);border-color:var(--amber);color:#17130a;font:inherit;font-size:var(--fs-body,15px);font-weight:600}',   // the view's one action: solid amber, over the round buttons' glass
   'html .ae-btn.ae-round.as-launch{width:64px;height:64px;min-width:64px}',
   // The strip ends beside the corner's disc (the way back to space keeps its place there) and fades into it.
-  '.as-strip{position:absolute;inset-inline:0 calc(' + AS_CORNER_PX + 'px + env(safe-area-inset-right));bottom:calc(8px + env(safe-area-inset-bottom));height:' + AS_STRIP_H_PX + 'px;display:flex;gap:6px;overflow-x:auto;padding:0 ' + AS_STRIP_FADE_PX + 'px 0 12px;pointer-events:auto;-webkit-overflow-scrolling:touch;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - ' + AS_STRIP_FADE_PX + 'px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - ' + AS_STRIP_FADE_PX + 'px),transparent)}',
+  '.as-strip{position:absolute;inset-inline:0 calc(' + (AS_CORNER_PX + AS_CORNER_GAP_PX) + 'px + env(safe-area-inset-right));bottom:calc(8px + env(safe-area-inset-bottom));height:' + AS_STRIP_H_PX + 'px;display:flex;gap:6px;overflow-x:auto;padding:0 ' + AS_STRIP_FADE_PX + 'px 0 12px;pointer-events:auto;-webkit-overflow-scrolling:touch;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - ' + AS_STRIP_FADE_PX + 'px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - ' + AS_STRIP_FADE_PX + 'px),transparent)}',
   '[dir="rtl"] .as-strip{-webkit-mask-image:linear-gradient(to left,#000 calc(100% - ' + AS_STRIP_FADE_PX + 'px),transparent);mask-image:linear-gradient(to left,#000 calc(100% - ' + AS_STRIP_FADE_PX + 'px),transparent)}',
   '.as-item{flex:0 0 auto;width:' + AS_ITEM_PX + 'px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 0 0;background:none;border:0;color:var(--text2);font:inherit;cursor:pointer;touch-action:pan-x}',
   '.as-pic{width:' + AS_THUMB_PX + 'px;height:' + AS_THUMB_PX + 'px;border-radius:50%;background:rgba(14,14,16,.72);border:1px solid var(--border);background-repeat:no-repeat}',
   '.as-item b,.as-item small,.as-feats b{color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.95),0 0 7px rgba(0,0,0,.75)}',
   // A name stands on a dark plate (the ground it is over can be as bright as the Moon's), 12 px, whole words (a word longer than the line is the only thing that breaks).
-  '.as-item b,.as-feats b{font-weight:600;font-size:' + AS_NAME_PX + 'px;background:rgba(0,0,0,.55);border-radius:6px;padding:1px 5px}',
+  '.as-item b,.as-feats b,.as-item small,.as-earthhint small{font-weight:600;font-size:' + AS_NAME_PX + 'px;background:' + AS_CHIP_BG + ';border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:2px 7px;color:#fff;text-shadow:none}',   // one dark chip for every name and figure on the ground (the ground can be as bright as the Moon)
+  '.as-item small{font-weight:500;font-size:var(--fs-caption,11px);padding:1px 6px}',
   // The strip is pictures, as the planets' row is: a name that fits a 104 px disc is cut on a phone ("Launch to..."), so the name is said whole
   // where there is room for it (the line over the strip, the corner) once a thing is chosen, and each button carries it as its label.
-  '.as-item b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0;white-space:nowrap}',
+  '.as-item b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0;border:0;white-space:nowrap}',
   '.as-pic.as-crater{background:radial-gradient(ellipse 48% 30% at 50% 50%,rgba(0,0,0,.55) 60%,rgba(255,255,255,.35) 66%,transparent 70%),rgba(14,14,16,.72)}',
-  '.as-item small{font-size:var(--fs-caption,11px);color:var(--text3)}',
   '.as-item.as-on .as-pic{border-color:var(--amber);box-shadow:0 0 0 1px var(--amber)}',
-  '.as-name{position:absolute;inset-inline:12px;bottom:calc(' + (8 + AS_STRIP_H_PX) + 'px + env(safe-area-inset-bottom));text-align:center;pointer-events:none;color:#fff;font-weight:600;font-size:' + AS_NAME_PX + 'px;text-shadow:0 1px 3px rgba(0,0,0,.95),0 0 7px rgba(0,0,0,.75)}',
-  '.as-name:empty{display:none}',
   '.as-hud.as-lifting .as-strip{opacity:.35}',
   '.as-strip{padding-top:6px}.as-hud.as-has-strip:not(.as-driving)::after{content:"";position:absolute;inset-inline:0;bottom:0;height:calc(' + (AS_STRIP_H_PX + 14) + 'px + env(safe-area-inset-bottom));z-index:-1;background:linear-gradient(to top,rgba(0,0,0,.45),transparent);pointer-events:none}',   // the shade under the strip spans the view's width
   '.as-strip[hidden]{display:none}',   // (its own display would keep a put-away strip on screen)
   '.as-feats b{position:absolute;left:0;top:0;white-space:nowrap;pointer-events:none}',
   '.as-dots i{position:absolute;left:0;top:0;width:28px;height:28px;pointer-events:none}',
   '.as-dots i:after{content:"";position:absolute;left:10px;top:10px;width:5px;height:5px;border-radius:50%;border:1.5px solid rgba(255,255,255,.6);background:rgba(255,255,255,.2)}',
-  '.as-launch{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(' + (8 + AS_STRIP_H_PX + AS_NAME_LINE_PX + AS_LAUNCH_GAP_PX) + 'px + env(safe-area-inset-bottom));width:64px;height:64px;pointer-events:auto}',   // above the strip, not over it
+  '.as-launch{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(' + (8 + AS_STRIP_H_PX + AS_LAUNCH_GAP_PX) + 'px + env(safe-area-inset-bottom));width:64px;height:64px;pointer-events:auto}',   // above the strip, not over it
   '.as-count{position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:center;padding-top:26%;box-sizing:border-box;font-size:84px;font-weight:700;color:rgba(255,255,255,.85);text-shadow:0 2px 18px rgba(0,0,0,.6);pointer-events:none;font-variant-numeric:tabular-nums}'
 ].join('');
-var AS_EYE_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5.5" r="2.3"/><path d="M12 8.5v6M8.5 11.5l3.5-1 3.5 1M12 14.5l-2.5 5.5M12 14.5l2.5 5.5"/></svg>';
-var AS_PHONE_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>';
+var AS_EYE_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + AE_WALKER_PATHS + '</svg>';   // the walker, mid-stride: step down to the ground
+var AS_DRONE_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="6" height="6" rx="1.5"/><path d="M9.5 9.5 6 6M14.5 9.5 18 6M9.5 14.5 6 18M14.5 14.5 18 18"/><circle cx="5" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>';   // a drone seen from above: back up to the overview
+var AS_PHONE_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="4.5" width="6" height="15" rx="1.6"/><path d="M5.5 8.5a5 5 0 0 0 0 7M5.5 15.5l-1.6-2M5.5 15.5l2-1M18.5 8.5a5 5 0 0 1 0 7M18.5 15.5l1.6-2M18.5 15.5l-2-1"/></svg>';
 var AS_LAUNCH_SVG = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c3 2.5 4 6 4 9l-2 3h-4l-2-3c0-3 1-6.5 4-9z"/><circle cx="12" cy="9" r="1.4"/><path d="M10 15l-2 3.5M14 15l2 3.5M12 17v4"/></svg>';
 var AS_ROUTE_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h6a3 3 0 0 0 0-6h-4a3 3 0 0 1 0-6h6"/></svg>';
 var AS_FOLLOW_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V4M6 5h11l-2.5 3.5L17 12H6"/></svg>';   // the mission's flag: follow it
@@ -794,6 +828,7 @@ function _asHud(on) {
       _ae.el.classList.remove('ae-driving');
       ['as-stick', 'as-rest'].forEach(function (id) { var e = _aeById(id); if (e) e.hidden = true; });
       _aeHudRead(''); _aeHudSub('');
+      ['as-dirpill', 'as-dirlist'].forEach(function (id) { var e = _aeById(id); if (e) e.hidden = true; });
       ['ah-read', 'ah-sub'].forEach(function (id) { var e = _aeById(id); if (e) e.textContent = ''; });   // (with a card up the corner is not painted again: its last words would wait there, hidden, for the next drive)
     }
     _asKeys(false);
@@ -806,7 +841,7 @@ function _asHud(on) {
     var routeL = _almEsc(_aeT('alm_site_trail')), eyeL = _almEsc(_aeT('alm_stand_eye')), motionL = _almEsc(_aeT('alm_stand_motion'));
     hud.innerHTML = '<div class="as-layer" id="as-layer"></div><div class="as-rest" id="as-rest" hidden><i></i></div><div class="as-stick" id="as-stick" hidden><i></i></div>' +
       '<div class="as-tools">' +
-      '<div class="as-tools-end"><button type="button" class="ae-btn ae-round" id="as-takedrive" aria-label="' + _almEsc(_aeT('alm_site_drive')) + '" title="' + _almEsc(_aeT('alm_site_drive')) + '" hidden>' + AS_DRIVE_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-trailbtn" aria-label="' + routeL + '" title="' + routeL + '" hidden>' + AS_ROUTE_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-liftoff" aria-label="' + _almEsc(_aeT('alm_site_liftoff')) + '" title="' + _almEsc(_aeT('alm_site_liftoff')) + '" hidden>' + AS_LAUNCH_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-follow" aria-label="' + _almEsc(_aeT('alm_site_follow')) + '" title="' + _almEsc(_aeT('alm_site_follow')) + '" hidden>' + AS_FOLLOW_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-whole" aria-label="' + _almEsc(_aeT('alm_site_whole')) + '" title="' + _almEsc(_aeT('alm_site_whole')) + '">' + AS_WHOLE_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-eye" aria-label="' + eyeL + '" title="' + eyeL + '" hidden>' + AS_EYE_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-motion" aria-label="' + motionL + '" title="' + motionL + '" aria-pressed="false" hidden>' + AS_PHONE_SVG + '</button></div></div>' +
+      '<div class="as-tools-end"><button type="button" class="ae-btn ae-round" id="as-takedrive" aria-label="' + _almEsc(_aeT('alm_site_drive')) + '" title="' + _almEsc(_aeT('alm_site_drive')) + '" hidden>' + AS_DRIVE_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-trailbtn" aria-label="' + routeL + '" title="' + routeL + '" hidden>' + AS_ROUTE_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-liftoff" aria-label="' + _almEsc(_aeT('alm_site_liftoff')) + '" title="' + _almEsc(_aeT('alm_site_liftoff')) + '" hidden>' + AS_LAUNCH_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-follow" aria-label="' + _almEsc(_aeT('alm_site_follow')) + '" title="' + _almEsc(_aeT('alm_site_follow')) + '" hidden>' + AS_FOLLOW_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-whole" aria-label="' + _almEsc(_aeT('alm_site_whole')) + '" title="' + _almEsc(_aeT('alm_site_whole')) + '">' + AS_WHOLE_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-dirbtn" aria-label="' + _almEsc(_aeT('alm_dir')) + '" title="' + _almEsc(_aeT('alm_dir')) + '" hidden>' + AS_DIR_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-eye" aria-label="' + eyeL + '" title="' + eyeL + '" hidden>' + AS_EYE_SVG + '</button><button type="button" class="ae-btn ae-round" id="as-motion" aria-label="' + motionL + '" title="' + motionL + '" aria-pressed="false" hidden>' + AS_PHONE_SVG + '</button></div></div>' +
       '<div class="as-count" id="as-count" aria-hidden="true"></div>' +
       '<button type="button" class="ae-btn ae-round as-launch" id="as-launch" aria-label="' + _almEsc(_aeT('alm_site_launch')) + '" title="' + _almEsc(_aeT('alm_site_launch')) + '" hidden>' + AS_LAUNCH_SVG + '</button>' + _asMenuHtml();
     Array.prototype.forEach.call(hud.querySelectorAll('.as-tools .ae-round'), function (b) { b.classList.add('ah-minor'); });
@@ -828,6 +863,7 @@ function _asHud(on) {
 }
 // The drive's menu: the views by name (the seat only where the vehicle has one), get out and walk (Stand here's ground where the vehicle
 // is), zoom back out (the body's orbit view). Closed by a tap outside it, Escape or the button.
+var AS_DIR_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M12 5h6l2 2-2 2h-6M12 12H6l-2 2 2 2h6"/></svg>';   // the directions button: a signpost, one board each way
 var AS_DOTS_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';   // the menu opener: three lines
 function _asMenuHtml() {
   var lab = _almEsc(_aeT('alm_drive_menu'));
@@ -841,15 +877,30 @@ function _asMenuHtml() {
   return '<button type="button" class="ae-btn ae-round ah-minor as-menu-btn" id="as-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="as-menu" aria-label="' + lab + '" title="' + lab + '">' + AS_DOTS_SVG + '</button>' +
     '<div class="as-menu" id="as-menu" role="menu" aria-label="' + lab + '" hidden>' +
     AS_VIEW_KEYS.map(function (k, i) { return '<button type="button" role="menuitemradio" aria-checked="false" data-as-view="' + i + '">' + ic(AS_VIEW_SVGS[i]) + '<span>' + _almEsc(_aeT(k)) + '</span></button>'; }).join('') +
-    '<hr><button type="button" role="menuitem" data-as-go="walk">' + ic(typeof ALM_STAND_SVG === 'string' ? ALM_STAND_SVG : '') + '<span>' + _almEsc(_aeT('alm_drive_walk')) + '</span></button>' +
+    '<hr><button type="button" role="menuitem" data-as-go="dir">' + ic(AS_DIR_SVG) + '<span>' + _almEsc(_aeT('alm_dir')) + '</span></button>' +
+    '<button type="button" role="menuitem" data-as-go="walk">' + ic(typeof ALM_STAND_SVG === 'string' ? ALM_STAND_SVG : '') + '<span>' + _almEsc(_aeT('alm_drive_walk')) + '</span></button>' +
     '<button type="button" role="menuitem" data-as-go="out">' + ic(typeof ALM_RIM_SVG === 'string' ? ALM_RIM_SVG : '') + '<span>' + _almEsc(_aeT('alm_drive_out')) + '</span></button></div>';
+}
+// A menu's first row takes focus so the keyboard works at once; the amber focus ring shows only when a key opened the menu (a tap that
+// opened it draws none, and the first key press brings it).
+var _asKeyed = false;
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', function () { _asKeyed = false; }, true);
+  document.addEventListener('keydown', function () {
+    _asKeyed = true;
+    Array.prototype.forEach.call(document.querySelectorAll('.as-noring'), function (m) { m.classList.remove('as-noring'); });
+  }, true);
+}
+function _asMenuFocus(menu, first) {
+  menu.classList.toggle('as-noring', !_asKeyed);
+  if (first) first.focus({ preventScroll: true });
 }
 function _asMenuOpen(on) {
   var m = _aeById('as-menu'), b = _aeById('as-menu-btn');
   if (!m || !b) return;
   if (on) _asMenuSync(_ae.site);
   m.hidden = !on; b.setAttribute('aria-expanded', String(!!on)); b.style.visibility = on ? 'hidden' : '';
-  if (on) { var first = m.querySelector('[aria-checked="true"]') || m.querySelector('button'); if (first) first.focus(); }
+  if (on) _asMenuFocus(m, m.querySelector('[aria-checked="true"]') || m.querySelector('button'));
 }
 function _asMenuSync(st) {
   var m = _aeById('as-menu');
@@ -870,6 +921,7 @@ function _asMenuBind(hud) {
     _asMenuOpen(false);
     var go = t.getAttribute('data-as-go'), body = st.body;
     if (go === 'out') { _aeSiteRise(); return; }
+    if (go === 'dir') { _asDirLoad(st); return; }
     if (_asGetOut(st)) return;
     var ll = _asLatLon(st, _asBody(body), _aeXyz(st.rover));   // walk: Stand here's ground, where the vehicle stands, facing where it faced; the drive's picture stays until the ground is there
     _aeStandAt(body, ll.lat, ll.lon, { heading: ((-st.rover.hdg * 180 / Math.PI) % 360 + 360) % 360, pitch: AE_STAND_PITCH_DEG, zoom: 1, fromSite: true });
@@ -899,7 +951,7 @@ function _asGetOut(st) {
   if (st.auto) st.auto = null;
   st.drive = false; st.outOf = true;
   st.focusXY = [R.x, R.y];   // (a walk keeps near here: where the rover stands now)
-  _aeHostEyeToggle(st);
+  _aeHostEyeToggle(st, true);   // (out of the seat onto the ground the rover stands on, never up at a drone stop)
   var fx = -Math.sin(R.hdg), fy = Math.cos(R.hdg), lx = seat[0] - AS_OUT_SIDE_M, ly = seat[1];   // ahead, and the seat's side (x: right of the rover)
   st.eye.x = R.x + fy * lx + fx * ly; st.eye.y = R.y - fx * lx + fy * ly;
   st.eye.yaw = Math.atan2(fx, fy); st.eye.pitch = AE_HOST_EYE_PITCH;
@@ -954,20 +1006,24 @@ function _asGetIn(st) {
 }
 // Eye level and the phone: the buttons that belong to a visit with Stand here's ground under it (almanac-standhost.js).
 function _asEyeSync(st) {
-  var eye = _aeById('as-eye'), mot = _aeById('as-motion'), whole = _aeById('as-whole');
+  var eye = _aeById('as-eye'), mot = _aeById('as-motion'), whole = _aeById('as-whole'), tk = _aeById('as-takedrive');
   if (!eye || !mot) return;
-  var can = !!(st && st.host && st.host.live && !st.drive && !st.launch), on = can && _aeHostEyeOn(st);
+  if (tk) tk.hidden = !_asDriveOffered(st) || !!(st && st.outOf);   // (your own rover waiting: "Get back in" is the one way to it)
+  var can = !!(st && st.host && st.host.live && !st.drive && !st.launch), on = can && _aeHostFootOn(st);
   if (eye.hidden === can) eye.hidden = !can;
   // One toggle between the two ways of being there: on the ground it offers the observer's view (the site's glyph), above
   // it the ground (the walker's). Without the ground, the site's button shows only to come back to the arrival view.
   eye.setAttribute('aria-pressed', 'false');
   var label = _aeT(st && st.outOf ? 'alm_drive_in' : on ? 'alm_site_whole' : 'alm_stand_eye');
-  if (eye.title !== label) { eye.title = label; eye.setAttribute('aria-label', label); eye.innerHTML = st && st.outOf ? AS_DRIVE_SVG : on ? AS_WHOLE_SVG : AS_EYE_SVG; }
+  if (eye.title !== label) { eye.title = label; eye.setAttribute('aria-label', label); eye.innerHTML = st && st.outOf ? AS_DRIVE_SVG : on ? AS_DRONE_SVG : AS_EYE_SVG; }
+  eye.classList.toggle('as-walk', can && !on && !(st && st.outOf));   // lit amber while the overview or the drone stop is up: the next tap goes on down
   // Whole site: away from the arrival view (a part tapped, the view walked) in the observer's view, ground or not ("I liked a button
   // to see the whole site at once, missing that now?"); on the ground the eye button itself is the way back.
   if (whole) { var w = !on && !!st && (!!st.tapped || !!(st.home && st.focusXY && (st.focusXY[0] !== st.home.xy[0] || st.focusXY[1] !== st.home.xy[1]))); if (whole.hidden === w) whole.hidden = !w; }   // (away from the arrival view)
   var showMot = on && typeof _aeMotionAvailable === 'function' && _aeMotionAvailable() && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
   if (mot.hidden === showMot) mot.hidden = !showMot;
+  var dirb = _aeById('as-dirbtn');
+  if (dirb && dirb.hidden === on) dirb.hidden = !on;   // (on foot: the drive has it in its menu)
   mot.setAttribute('aria-pressed', st && st.eye && st.eye.motion ? 'true' : 'false');
 }
 // What a part is called: the visit's names are alm_site_p_<model>, a rover's body and wheel under the rover's.
@@ -988,7 +1044,7 @@ function _asCaption(st) {
 }
 // The info corner's lines for a visit: [name, world and where, the part tapped or when it landed].
 function _asInfoLines(st) {
-  var def = st.def, row = st.row, tapName = st.tapped ? _aeT(st.tapped) : '';
+  var def = st.def, row = st.row, tapName = st.tapped ? _aeT(st.tapped) : st.pickName || '';
   var at = isFinite(row[1]) ? _aeFmtLatLon({ lat: row[1], lon: row[2] }) : '';
   var when = def.ms ? _aeT(def.launch ? 'alm_site_launched' : 'alm_site_landed', { date: _aeFmtDate(def.ms) }) : '';   // (the day: the corner is a line, not a card)
   return [def.name || row[0], def.adHoc ? at : [_aeGoName(st.body), at].filter(Boolean).join(' \u00b7 '), tapName && tapName !== st.tapped ? tapName : when];   // (a drive anywhere is named for its body already: "Moon", then where)
@@ -997,14 +1053,13 @@ function _asInfoLines(st) {
 function _asInfoHtml(st) {
   var def = st.def || {}, row = st.row, seen = {}, names = (def.parts || []).map(function (p) { return _asPartName(st, p.m); }).filter(function (n) { return seen[n] ? false : (seen[n] = true); });
   var at = isFinite(row[1]) ? _aeFmtLatLon({ lat: row[1], lon: row[2] }) : '', when = def.ms ? _aeT(def.launch ? 'alm_site_launched' : 'alm_site_landed', { date: _aeFmtDate(def.ms) }) : '';
-  var p = function (cls, text) { return text ? '<p class="' + cls + '">' + _almEsc(text) + '</p>' : ''; };
+  var p = function (cls, text) { return text ? '<p class="' + cls + '">' + _almEsc(text) + '</p>' : ''; }, name = _almEsc(def.name || row[0]);
   return '<button type="button" class="ae-card-x" id="ae-info-x" aria-label="' + _almEsc(_aeT('alm_tm_close')) + '">×</button>' +
-    '<div class="ae-info-grab" aria-hidden="true"></div><div class="ae-info-body"><h2 id="ae-info-title">' + _almEsc(def.name || row[0]) + '</h2>' +
+    '<div class="ae-info-grab" aria-hidden="true"></div><div class="ae-info-body"><h2 id="ae-info-title">' + (st.hit ? '<a href="#" data-as-read>' + name + '</a>' : name) + '</h2>' +   // its name is its article, as a world's sheet
     p('ae-info-now', when) + p('ae-info-blurb', names.join(' · ')) + p('ae-info-now', [_aeGoName(st.body), at].filter(Boolean).join(' · ')) +
     (st.hit ? '<p class="ae-info-read"><a href="#" data-as-read>' + _almEsc(_aeT('alm_bi_read', { body: def.name || row[0] })) + '</a></p>' : '') + '</div>';
 }
-// A faint dot on every part too small to see on the picture, and at the edge of the picture on every part that is off it: each is
-// a place to tap for that part (the picture's own taps need the part to be seen).
+// A faint dot on every part too small to see on the picture: a place to tap for that part (the picture's own taps need the part to be seen).
 function _asDots(st) {
   var hud = _aeById('as-hud');
   if (!hud || !st.placed || st.drive) return;
@@ -1019,14 +1074,8 @@ function _asDots(st) {
   for (var i = 0; i < box.children.length; i++) {
     var el = box.children[i], p = parts[i], sc = p && _asPartScreen(st, p), on = false;
     if (sc) {
-      var inside = sc.front && sc.x > 0 && sc.x < _ae.w && sc.y > 0 && sc.y < _ae.h;
-      on = inside ? sc.r * 2 < AS_DOT_PX : true;
-      if (on) {
-        var cx = _ae.w / 2, cy = (AS_EDGE_PX + 50 + _ae.h - AS_STRIP_H_PX - AS_EDGE_PX - 24) / 2, hx = _ae.w / 2 - AS_EDGE_PX, hy = (_ae.h - AS_STRIP_H_PX - AS_EDGE_PX - 24 - AS_EDGE_PX - 50) / 2;
-        var dx = sc.x - cx, dy = sc.y - cy, t = Math.max(Math.abs(dx) / hx, Math.abs(dy) / hy);
-        var px = t > 1 ? cx + dx / t : sc.x, py = t > 1 ? cy + dy / t : sc.y;   // off the picture: where the line from its middle to the part meets its edge
-        el.style.transform = 'translate(' + (px - 14) + 'px,' + (py - 14) + 'px)';
-      }
+      on = sc.front && sc.x > 0 && sc.x < _ae.w && sc.y > 0 && sc.y < _ae.h && sc.r * 2 < AS_DOT_PX;   // (a part off the picture has no mark at the picture's edge: the strip names it, and a tap there turns to it)
+      if (on) el.style.transform = 'translate(' + (sc.x - 14) + 'px,' + (sc.y - 14) + 'px)';
     }
     el._part = on ? p : null;
     el.style.display = on ? '' : 'none';
@@ -1036,11 +1085,80 @@ function _asDots(st) {
 // "What is here": every thing standing at the site as a small picture with its short name and how far it is, nearest first.
 // A tap goes to it; the one being looked at wears an amber bar.
 var AS_STRIP_MS = 200;   // how often the strip checks that its list of parts still stands
-function _asStripParts(st) {
-  return st.siteParts.map(function (sp) { return sp.body || sp; }).filter(function (p) { return p.holder.visible; })
+function _asStripParts(st) {   // what stands at the shown time (a part before its landing or after its liftoff is not here), nearest first
+  return st.siteParts.map(function (sp) { return sp.body || sp; }).filter(function (p) { return p.timeOn !== false && _asPartTimeSet(st, p); })
     .sort(function (a, b) { return Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y); });
 }
-function _asStripPic(model) {
+// A thing's picture in the strip: its own model drawn once, small, from a corner above, lit from the side; kept for every later strip.
+var AS_PIC_PX = 128, AS_PIC_VIEW = [1, -1.15, 0.8], AS_PIC_SUN = [0.55, -0.35, 0.9], AS_PIC_FILL = 0.32, AS_PIC_FOV_DEG = 30, AS_PIC_MARGIN = 0.2, AS_PIC_TRIES = 3;
+var AS_PIC_LUMA = [105, 170], AS_PIC_PASSES = 4;   // the mean lightness (0-255) a model's picture must land in, and how many tries at the sun's strength to land there
+var _asPics = {}, _asPicTries = {}, _asPicRenders = 0;
+// The mean lightness (0-255) of what a render drew (its opaque pixels), or -1 when it drew nothing.
+function _asPicLuma(buf) {
+  var sum = 0, n = 0, i;
+  for (i = 0; i < buf.length; i += 4) if (buf[i + 3] > 127) { sum += 0.2126 * buf[i] + 0.7152 * buf[i + 1] + 0.0722 * buf[i + 2]; n++; }
+  return n ? sum / n : -1;
+}
+// Where a camera looking down `view` must stand, and what it must look at, for the model's own points (not its box's corners, which sit well outside a model
+// seen from a corner) to fill the picture with `margin` to spare, the picture centred on what is drawn. Metres, from the model's middle.
+function _asPicFrame(d, view, fovDeg, margin) {
+  var f = _aeNorm(view), r = _aeNorm(_aeCross(f, [0, 0, 1])), u = _aeCross(r, f), t = Math.tan(_aeRad(fovDeg / 2)) * (1 - margin), i, p;
+  var rl = Infinity, rh = -Infinity, ul = Infinity, uh = -Infinity, need = 0, c, a, b;
+  for (i = 0; i < d.pos.length; i += 3) {
+    p = [d.pos[i], d.pos[i + 1], d.pos[i + 2]]; a = _aeDot(p, r); b = _aeDot(p, u);
+    rl = Math.min(rl, a); rh = Math.max(rh, a); ul = Math.min(ul, b); uh = Math.max(uh, b);
+  }
+  var cr = (rl + rh) / 2, cu = (ul + uh) / 2;
+  for (i = 0; i < d.pos.length; i += 3) {
+    p = [d.pos[i], d.pos[i + 1], d.pos[i + 2]]; c = _aeDot(p, f);   // (a point nearer the camera is that much less far off)
+    need = Math.max(need, Math.abs(_aeDot(p, r) - cr) / t + c, Math.abs(_aeDot(p, u) - cu) / t + c);
+  }
+  return { dist: need * d.metres, aim: [(r[0] * cr + u[0] * cu) * d.metres, (r[1] * cr + u[1] * cu) * d.metres, (r[2] * cr + u[2] * cu) * d.metres] };
+}
+function _asModelPic(st, model) {
+  if (_asPics[model]) return _asPics[model];
+  var I = _asModelReady(st, model), S = _ae.gl;
+  if (!I || !S || !S.renderer || (_asPicTries[model] || 0) >= AS_PIC_TRIES) return '';
+  _asPicTries[model] = (_asPicTries[model] || 0) + 1;
+  var THREE = S.THREE, d = I.data, r = S.renderer, N = AS_PIC_PX, prev = r.getRenderTarget(), buf = new Uint8Array(N * N * 4);
+  var rt = new THREE.WebGLRenderTarget(N, N), scene = new THREE.Scene(), root = I.root.clone();
+  root.scale.setScalar(d.metres);   // (a model is stored centred on its box)
+  scene.add(root);
+  var cam = new THREE.PerspectiveCamera(AS_PIC_FOV_DEG, 1, 0.01, 1e5), v = AS_PIC_VIEW, vl = Math.hypot(v[0], v[1], v[2]), frame = _asPicFrame(d, v, AS_PIC_FOV_DEG, AS_PIC_MARGIN), far = frame.dist, aim = frame.aim;
+  cam.up.set(0, 0, 1);
+  cam.position.set(aim[0] + v[0] / vl * far, aim[1] + v[1] / vl * far, aim[2] + v[2] / vl * far);
+  cam.lookAt(aim[0], aim[1], aim[2]);
+  cam.updateMatrixWorld(true);
+  var e = cam.matrixWorldInverse.elements, u = AS_PIC_SUN, uni = I.uni, was = [uni.sunView.value.x, uni.sunView.value.y, uni.sunView.value.z, uni.lit.value, uni.fill.value, uni.fade.value];
+  uni.sunView.value.set(e[0] * u[0] + e[4] * u[1] + e[8] * u[2], e[1] * u[0] + e[5] * u[1] + e[9] * u[2], e[2] * u[0] + e[6] * u[1] + e[10] * u[2]).normalize();   // (the Sun's direction in the picture's own view)
+  uni.fade.value = 1;
+  var alpha = r.getClearAlpha();
+  try {
+    r.setRenderTarget(rt); r.setClearAlpha(0);
+    for (var pass = 0, lit = 1, luma; pass < AS_PIC_PASSES; pass++) {   // (a white model, lit as a dark one is, is a glare: its sun and fill are turned down until its picture lands in the band, and a very dark one's up)
+      uni.lit.value = lit; uni.fill.value = AS_PIC_FILL * lit; r.clear(); r.render(scene, cam); r.readRenderTargetPixels(rt, 0, 0, N, N, buf);
+      luma = _asPicLuma(buf);
+      if (luma < 0 || (luma >= AS_PIC_LUMA[0] && luma <= AS_PIC_LUMA[1])) break;
+      lit = _aeClamp(lit * (luma > AS_PIC_LUMA[1] ? AS_PIC_LUMA[1] : AS_PIC_LUMA[0]) / luma * (luma > AS_PIC_LUMA[1] ? 0.85 : 1.15), 0.2, 1.6);
+    }
+  } catch (err) {
+    return '';   // (no picture from this machine's GL: the sheet's stays)
+  } finally {
+    r.setRenderTarget(prev); r.setClearAlpha(alpha);
+    uni.sunView.value.set(was[0], was[1], was[2]); uni.lit.value = was[3]; uni.fill.value = was[4]; uni.fade.value = was[5];
+    rt.dispose();
+  }
+  _asPicRenders++;
+  var cv = document.createElement('canvas'), ctx = cv.getContext('2d'), img = ctx.createImageData(N, N), x, y, seen = false;
+  cv.width = cv.height = N;
+  for (y = 0; y < N; y++) for (x = 0; x < N * 4; x++) { var val = buf[(N - 1 - y) * N * 4 + x]; img.data[y * N * 4 + x] = val; if (x % 4 === 3 && val) seen = true; }   // (rows come bottom first)
+  if (!seen) return '';
+  ctx.putImageData(img, 0, 0);
+  return (_asPics[model] = cv.toDataURL('image/png'));
+}
+function _asStripPic(model, st) {
+  var made = st ? _asModelPic(st, model) : '';
+  if (made) return 'background-image:url(' + made + ');background-size:contain;background-position:center';
   var th = _asData && _asData.thumbs, at = th ? th.models.indexOf(model) : -1;
   if (at < 0) return '';
   var rows = Math.ceil(th.models.length / th.cols), c = at % th.cols, r = Math.floor(at / th.cols);
@@ -1053,48 +1171,96 @@ function _asStrip(st) {
   hud.classList.toggle('as-has-strip', show);
   hud.classList.toggle('as-lifting', !!st.ascent);
   var box = _aeById('as-strip');
-  if (!show) { if (box) box.hidden = true; var gone = _aeById('as-name'); if (gone) gone.textContent = ''; return; }
+  if (!show) { if (box) box.hidden = true; return; }
   if (!box) {
     box = document.createElement('div'); box.id = 'as-strip'; box.className = 'as-strip';
     box.addEventListener('click', function (e) {
       var b = e.target.closest && e.target.closest('.as-item');
       if (!b || !_ae.site) return;
-      if (b._part) _asFocusPart(_ae.site, b._part); else if (b._feat) { _ae.site.tappedPart = null; _ae.site.pickName = b.getAttribute('aria-label'); _asLookToward(_ae.site, b._feat.x, b._feat.y); }
-      _asStripName(_ae.site);
+      if (b._part) _asFocusPart(_ae.site, b._part); else if (b._feat) { _ae.site.tapped = _ae.site.tappedPart = null; _ae.site.pickName = b.getAttribute('aria-label'); _asLookToward(_ae.site, b._feat.x, b._feat.y); _asCaption(_ae.site); }
     });
     hud.appendChild(box);
-    var nm = document.createElement('div'); nm.id = 'as-name'; nm.className = 'as-name';
-    hud.appendChild(nm);
   }
   box.hidden = false;
-  var parts = _asStripParts(st), feats = _asFeatures(st), key = parts.map(function (p) { return p.model; }).concat(feats.map(function (f) { return f.n; })).join(',');
+  var parts = _asStripParts(st), feats = _asFeatures(st), pics = parts.map(function (p) { return _asStripPic(p.model.replace(/-wheel$/, '-body'), st); });   // (each model drawn once, here, the first time it is shown)
+  var key = parts.map(function (p, i) { return p.model + (/^background-image:url\(data:/.test(pics[i]) ? '*' : ''); }).concat(feats.map(function (f) { return f.n; })).join(',');
   if (box.dataset.k !== key) {
     box.dataset.k = key;
-    var items = parts.map(function (p) { return { part: p, d: Math.hypot(p.x, p.y), name: _asPartName(st, p.model), pic: _asStripPic(p.model.replace(/-wheel$/, '')) }; })
+    var items = parts.map(function (p, i) { return { part: p, d: Math.hypot(p.x, p.y), name: _asPartName(st, p.model), pic: pics[i] }; })
       .concat(feats.map(function (f) { return { feat: f, d: Math.hypot(f.x, f.y), name: f.n.replace(/ Crater$/, ''), pic: '', crater: true }; }))
       .sort(function (a, b) { return a.d - b.d; });
     box.innerHTML = items.map(function (it) {
-      var d = Math.round(it.d), far = d >= 1000 ? (d / 1000).toFixed(1) + ' km' : d ? d + ' m' : '';
+      var d = Math.round(it.d), far = d ? _aeStHeightText(d) : '';   // (the person's own units, as the directions are)
       return '<button type="button" class="as-item" aria-label="' + _almEsc(it.name) + '" title="' + _almEsc(it.name) + '"><i class="as-pic' + (it.crater ? ' as-crater' : '') + '" style="' + it.pic + '"></i><b>' + _almEsc(it.name) + '</b><small>' + far + '</small></button>';
     }).join('');
     Array.prototype.forEach.call(box.children, function (el, i) { el._part = items[i].part || null; el._feat = items[i].feat || null; });
   }
   Array.prototype.forEach.call(box.children, function (el) { el.classList.toggle('as-on', !!el._part && el._part === st.tappedPart); });
-  _asStripName(st);
-}
-// The whole name of what is chosen, on the line over the strip (a disc's width cuts it); empty when nothing is.
-function _asStripName(st) {
-  var nm = _aeById('as-name');
-  if (nm) nm.textContent = st && st.tappedPart ? _asPartName(st, st.tappedPart.model) : (st && st.pickName) || '';
 }
 function _asHudTick(st, sc) {
   _asEyeSync(st);
   if (st.drive) _asMenuSync(st);
   _asDots(st);
+  if (st.dir && typeof _asDirTick === 'function') _asDirTick(st);
+  _asFindTick(st);
   _asFeatureLabels(st);
   if (!st.stripAt || performance.now() - st.stripAt > AS_STRIP_MS || !_aeById('as-strip')) { st.stripAt = performance.now(); _asStrip(st); }   // the strip's parts change a few times a visit, not a frame
   var hud = _aeById('as-hud');
   if (hud) hud.classList.toggle('as-wait', st.phase !== 'stand' || !st.placed);
+}
+// The pill under the buttons' row with an arrow, a name and how far: the directions' (to a place picked from the list) and the find
+// pill (to the site's own thing). Both are made and painted here; they share one place on the screen, so only one shows at a time.
+function _asPill(id, onclick) {
+  var pill = _aeById(id), hud = _aeById('as-hud');
+  if (pill || !hud) return pill;
+  pill = document.createElement('button'); pill.type = 'button'; pill.id = id; pill.className = 'as-dirpill'; pill.hidden = true;
+  pill.innerHTML = '<span class="as-dirarrow">' + AS_DIR_ARROW_SVG + '</span><span class="as-dirtext"></span>';
+  pill.onclick = onclick;
+  hud.appendChild(pill);
+  return pill;
+}
+// The arrow turned rad clockwise from up (0 ahead, right, behind is down) and the name with how far in the person's own units.
+// Returns the angle in degrees, -180 to 180. The arrow takes the short way round (its turn is eased), never a spin through 360.
+function _asPillPaint(pill, rad, name, d) {
+  var deg = _aeDeg(_aeAngleDeltaRad(0, rad)), text = name + '  ·  ' + _aeStHeightText(d);
+  var shown = pill._deg == null ? deg : pill._deg + _aeDeg(_aeAngleDeltaRad(_aeRad(pill._deg), rad));
+  pill._deg = shown;
+  pill.hidden = false;
+  pill.firstChild.style.transform = 'rotate(' + shown.toFixed(1) + 'deg)';
+  if (pill.lastChild.textContent !== text) { pill.lastChild.textContent = text; pill.setAttribute('aria-label', text); }
+  return deg;
+}
+// The site's own thing (the lander, the rover, the pad: the one the visit is for, else the nearest the site's middle) off the picture or
+// mostly cut by its edge: the find pill points to it, its name and how far, and a tap turns to it. Directions to a place, when set, have the pill.
+var AS_FIND_SEEN = 0.5;   // a thing with less than this share of its bounds on the picture is mostly cut, and the pill shows
+function _asFindPart(st) { return st.tappedPart && st.tappedPart.holder.visible ? st.tappedPart : _asStripParts(st).filter(function (p) { return p.holder.visible; })[0] || null; }
+function _asFindTick(st) {
+  var pill = _aeById('as-findpill'), part = st.phase === 'stand' && st.placed && !st.drive && !st.dir ? _asFindPart(st) : null;
+  if (!part) { if (pill) pill.hidden = true; st.findNow = null; st.findAt = 0; return; }   // (at once: the directions' pill takes the place the same frame)
+  var now = performance.now();
+  if (st.findAt && now - st.findAt < AS_PILL_TICK_MS) return;
+  st.findAt = now;
+  var sc = _asPartScreen(st, part);
+  if (!sc || _asFindSeen(sc) >= AS_FIND_SEEN) { if (pill) pill.hidden = true; st.findNow = null; return; }
+  pill = pill || _asPill('as-findpill', function () { var s = _ae.site, p = s && _asFindPart(s); if (p) _asFocusPart(s, p); });
+  if (!pill) return;
+  var ang = _asPillPaint(pill, _asFindAngle(st, part, sc), _asPartName(st, part.model), sc.d);
+  st.findNow = { model: part.model, angle: ang, x: sc.x, y: sc.y, front: sc.front };
+}
+// The share of a thing's bounds on the picture, between the clock's band and the strip. One that fills the picture, stood beside, is in it.
+function _asFindSeen(sc) {
+  if (!sc.front) return 0;
+  var top = _ae.pinPx || 0, bottom = _ae.h - AS_STRIP_H_PX, r = Math.max(sc.r, 1);
+  var fx = Math.max(0, Math.min(sc.x + r, _ae.w) - Math.max(sc.x - r, 0)) / (2 * r), fy = Math.max(0, Math.min(sc.y + r, bottom) - Math.max(sc.y - r, top)) / (2 * r);
+  if (2 * r >= Math.min(_ae.w, bottom - top)) return fx > 0 && fy > 0 ? 1 : 0;
+  return fx * fy;
+}
+// Which way the arrow points (radians clockwise from up). On foot: the thing's bearing from the way the head faces, as the directions'
+// arrow is, so it goes all the way round as the head turns (behind is down). From above: the way to it across the picture, and for one
+// behind the camera its sideways and back share (its screen point is then far off on one side, which only ever says left or right).
+function _asFindAngle(st, part, sc) {
+  if (!st.drive && st.eye && st.eye.on) return Math.atan2(part.x - st.eye.x, part.y - st.eye.y) - st.eye.yaw;
+  return sc.front ? Math.atan2(sc.x - _ae.w / 2, _ae.h / 2 - sc.y) : Math.atan2(sc.cx, sc.cz);
 }
 // A tap on a part of the site: it comes to the middle of the picture and the camera to a few of its widths.
 // The part under a tap that is standing now (a part before its time or after it is not there to be tapped).
@@ -1106,7 +1272,7 @@ function _asScreenOf(st, local) {
   var rel = _aeSub(_asToWorld(st.fr, local), pose.pos), right = _aeNorm(_aeCross(pose.look, pose.up)), up = _aeCross(right, pose.look);
   var xc = _aeDot(rel, right), yc = _aeDot(rel, up), zc = _aeDot(rel, pose.look), f = _ae.h / 2 / _aeTanHalf(AS_FOV_DEG);
   var front = zc > 1e-12, k = front ? f / zc : 1e9 / Math.max(1e-12, Math.hypot(xc, yc));
-  return { x: _ae.w / 2 + xc * k, y: _ae.h / 2 - yc * k, front: front, d: Math.hypot(rel[0], rel[1], rel[2]) / AS_MRE, f: f };
+  return { x: _ae.w / 2 + xc * k, y: _ae.h / 2 - yc * k, front: front, d: Math.hypot(rel[0], rel[1], rel[2]) / AS_MRE, f: f, cx: xc, cz: zc };   // (cx, cz: its sideways and forward share, for one behind)
 }
 // A part's middle and the radius of its bounds on the screen.
 function _asPartScreen(st, part) {
@@ -1131,7 +1297,10 @@ function _asLookToward(st, x, y) {
   _aeKick();
 }
 function _asFeatureLabels(st) {
-  var hud = _aeById('as-hud'), rows = _asFeatures(st), box = _aeById('as-feats');
+  var hud = _aeById('as-hud'), box = _aeById('as-feats');
+  // The overview names everything standing here (the things first, so their names win a crowded spot), the named craters after; on the ground only the craters (the things are before you).
+  var things = _aeHostFootOn(st) || !st.placed ? [] : _asStripParts(st).map(function (p) { return { n: _asPartName(st, p.model), x: p.x, y: p.y, w: p.size * 0.9, z: p.z, thing: true }; });
+  var rows = things.concat(_asFeatures(st));
   if (!hud || !rows.length || st.drive) { if (box) box.hidden = true; return; }   // none to name here (or a drive): the last visit's labels go
   if (box) box.hidden = false;
   if (!box) { box = document.createElement('div'); box.id = 'as-feats'; box.className = 'as-feats'; hud.insertBefore(box, hud.firstChild); }
@@ -1139,7 +1308,7 @@ function _asFeatureLabels(st) {
   for (var k = rows.length; k < box.children.length; k++) box.children[k].style.display = 'none';   // a smaller site than the last: its surplus labels
   var placed = [];   // the boxes of the names standing so far: a name never lies across another (the nearer crater keeps its name)
   rows.forEach(function (r, i) {
-    var el = box.children[i], sc = _asScreenOf(st, [r.x, r.y, _asGroundAt(st, r.x, r.y, true) + r.w]), on = !!sc && sc.front && sc.x > 30 && sc.x < _ae.w - 30 && sc.y > 70 && sc.y < _ae.h - AS_STRIP_H_PX - 30;
+    var el = box.children[i], sc = _asScreenOf(st, [r.x, r.y, (r.thing ? r.z : _asGroundAt(st, r.x, r.y, true)) + r.w]), on = !!sc && sc.front && sc.x > 30 && sc.x < _ae.w - 30 && sc.y > 70 && sc.y < _ae.h - AS_STRIP_H_PX - 30;
     if (on) {
       if (el.textContent !== r.n || !el._w) {   // (measured when its words change, not every frame)
         el.textContent = r.n; el.style.display = '';   // (a name laid out has a width to measure)
@@ -1225,10 +1394,14 @@ function _asTapGround(st, x, y, thing) {
 // A tap on a part brings it to the middle, named; a second tap on it goes back to the whole site; a tap on the ground walks the
 // view there.
 function _asTapPart(st, x, y) {
-  if (typeof _aeHostEyeOn === 'function' && _aeHostEyeOn(st)) { _asTapGround(st, x, y, _asPartAt(st, x, y)); return; }   // on foot a tap is a place to walk to: up to a thing it hit (not past it), else the ground under it
+  if (typeof _aeHostFootOn === 'function' && _aeHostFootOn(st)) { _asTapGround(st, x, y, _asPartAt(st, x, y)); return; }   // on foot a tap is a place to walk to: up to a thing it hit (not past it), else the ground under it
   var best = _asPartAt(st, x, y);
   if (best === st.tappedPart && best) { _asWholeSite(st); return; }
-  if (!best) { _asTapGround(st, x, y); return; }
+  if (!best) {   // the ground is no part: the one chosen before is let go, so the corner stops naming it
+    if (st.tapped || st.tappedPart || st.pickName) { st.tapped = st.tappedPart = st.pickName = null; _asCaption(st); }
+    _asTapGround(st, x, y);
+    return;
+  }
   _asFocusPart(st, best);
 }
 // A part to the middle, named, the camera a few of its widths off.
@@ -1245,6 +1418,7 @@ function _asFocusPart(st, best) {
 function _asDriveOffered(st) { return !!(st && !st.drive && !st.launch && st.def && !st.def.adHoc && _asHadRover(st.def) && _asCanDrive(st.body, st.row)); }
 function _asBindHud(hud) {
   _aeById('as-takedrive').onclick = function () { var st = _ae.site; if (st && _asDriveOffered(st)) _aeSiteVisit(st.body, st.row, true); };
+  _aeById('as-dirbtn').onclick = function () { if (_ae.site) _asDirLoad(_ae.site); };
   _aeById('as-liftoff').onclick = function () { if (_ae.site) _asAscentStart(_ae.site); };
   _aeById('as-follow').onclick = function () { _aeSiteFollowMission(_ae.site); };
   _aeById('as-whole').onclick = function () { if (_ae.site) { _asWholeSite(_ae.site); _aeShowHint(_aeT('alm_site_whole_said')); } };   // each says what it did: an eased camera move alone read as "nothing happened"
@@ -1252,12 +1426,15 @@ function _asBindHud(hud) {
     var st = _ae.site;
     if (!st || _asGetIn(st)) return;
     var was = _aeHostEyeOn(st);
-    _aeHostEyeToggle(st);
-    if (was) _asWholeSite(st);
+    if (was && st.eye.drone) _aeHostDroneWalk(st);   // the drone's one button is the way on down
+    else {
+      _aeHostEyeToggle(st);
+      if (was) _asWholeSite(st);
+    }
     _asEyeSync(st);
-    _aeShowHint(_aeT(was ? 'alm_site_eye_off_said' : 'alm_site_eye_on_said'));
+    _aeShowHint(_aeT(was && !st.eye.drone && !st.eye.walking ? 'alm_site_eye_off_said' : 'alm_site_eye_on_said'));
   };
-  _aeById('as-motion').onclick = function () { _aeHostMotionToggle(_ae.site).then(function () { _asEyeSync(_ae.site); }); };
+  _aeById('as-motion').onclick = function () { _aeHostMotionToggle(_ae.site).then(function (on) { _asEyeSync(_ae.site); aeSaySwitch('alm_stand_motion', on); }); };
   _aeById('as-trailbtn').onclick = function () {
     var st = _ae.site;
     if (!st || !st.def.trail) return;
@@ -1279,7 +1456,7 @@ function _asBindHud(hud) {
     layer.setPointerCapture(e.pointerId);
     var r = layer.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     ptrs[e.pointerId] = { x: x, y: y, x0: x, y0: y, cx: e.clientX, cy: e.clientY, role: 'look', t0: e.timeStamp, solo: Object.keys(ptrs).length === 0 };   // solo: the only finger down (a tap is a place only then)
-    var onFoot = !st.drive && typeof _aeHostEyeOn === 'function' && _aeHostEyeOn(st) && x < r.width * 0.5;   // eye level: the lower-left is the walking stick
+    var onFoot = !st.drive && typeof _aeHostFootOn === 'function' && _aeHostFootOn(st) && x < r.width * 0.5;   // eye level: the lower-left is the walking stick
     if ((st.drive || onFoot) && y > r.height * AS_STICK_ZONE && !Object.keys(ptrs).some(function (k) { return ptrs[k].role === 'stick'; })) {
       ptrs[e.pointerId].role = 'stick';
       stickEl.hidden = false;
@@ -1288,7 +1465,7 @@ function _asBindHud(hud) {
       stickEl.firstElementChild.style.transform = '';
     } else if (Object.keys(ptrs).length === 2 && !st.drive) {
       var ids = Object.keys(ptrs), a = ptrs[ids[0]], b = ptrs[ids[1]];
-      pinch = { span: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+      pinch = { span: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, ang: Math.atan2(b.y - a.y, b.x - a.x) };
     }
     st.look.touched = performance.now();
     _aeKick();
@@ -1306,9 +1483,13 @@ function _asBindHud(hud) {
       stickEl.firstElementChild.style.transform = 'translate(' + (ox * kk) + 'px,' + (oy * kk) + 'px)';
     } else if (pinch && Object.keys(ptrs).length >= 2) {
       var ids = Object.keys(ptrs), a = ptrs[ids[0]], b = ptrs[ids[1]], span = Math.hypot(a.x - b.x, a.y - b.y);
-      if (span > 0 && pinch.span > 0) st.camera.dist = _aeClamp(st.camera.dist * pinch.span / span, AS_ORBIT_DIST_M[0], st.distMax || AS_ORBIT_DIST_M[1]);
+      if (span > 0 && pinch.span > 0 && st.eye && st.eye.drone) _aeHostDroneZoom(st, span / pinch.span);   // the drone's height is the pinch's
+      else if (span > 0 && pinch.span > 0) st.camera.dist = _aeClamp(st.camera.dist * pinch.span / span, AS_ORBIT_DIST_M[0], st.distMax || AS_ORBIT_DIST_M[1]);
       var mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
       if (!st.drive) _asPan(st, mx - pinch.mx, my - pinch.my);   // two fingers also drag the ground
+      var ang = Math.atan2(b.y - a.y, b.x - a.x), turn = Math.atan2(Math.sin(ang - pinch.ang), Math.cos(ang - pinch.ang));
+      if (!st.drive && !(typeof _aeHostEyeOn === 'function' && _aeHostEyeOn(st))) st.camera.az -= turn;   // the fingers' turn turns the view the same way about the ground (not the head on foot, not a driven vehicle)
+      pinch.ang = ang;
       pinch.span = span; pinch.mx = mx; pinch.my = my;
     } else if (st.drive && st.rover && (Math.abs(st.rover.v) > AS_STEER_DRAG_V || Object.keys(ptrs).some(function (k) { return ptrs[k].role === 'stick'; }))) {
       st.rover.hdg += dx * AS_STEER_DRAG;   // driving (a thumb on the stick, or rolling): the other thumb steers by dragging the scene round, the heading following it (the camera follows the heading)
@@ -1340,6 +1521,7 @@ function _asBindHud(hud) {
     var st = _ae.site;
     if (!st) return;
     e.preventDefault();
+    if (st.eye && st.eye.drone) { _aeHostDroneZoom(st, Math.exp(-e.deltaY * 0.0012)); return; }
     st.camera.dist = _aeClamp(st.camera.dist * Math.exp(e.deltaY * 0.0012), AS_ORBIT_DIST_M[0], st.distMax || AS_ORBIT_DIST_M[1]);
     _aeKick();
   }, { passive: false });
@@ -1356,22 +1538,23 @@ function _asKeys(on) {
         var wk = AE_WALK_KEYS[e.key];
         if (e.key === 'Shift') { if (st.eye) st.eye.run = true; used = false; }
         else if ((wk || e.key === ' ') && st.host && st.host.live && typeof _aeHostEyeToggle === 'function') {
-          if (!_aeHostEyeOn(st)) _aeHostEyeToggle(st);
-          if (e.key === ' ') st.eye.hop = true; else (st.eye.keys || (st.eye.keys = {}))[wk] = true;
+          if (!_aeHostEyeOn(st)) _aeHostEyeToggle(st, true);
+          if (st.eye.drone) _aeHostDroneWalk(st);
+          if (e.key === ' ') st.eye.hop = true; else { (st.eye.keys || (st.eye.keys = {}))[wk] = true; if (_aeMaxNote(e)) st.input.fast = true; }
         } else used = false;
       }
       else if (e.key === 'Shift') { st.input.fast = true; used = false; }
       else if (e.key === 'v' || e.key === 'V') { if (!e.repeat) _asSeatToggle(st); }
       else if (e.key === ' ') { if (!e.repeat) st.input.wheelie = true; }
-      else if (k) st.input.keys[k] = true;
+      else if (k) { st.input.keys[k] = true; if (_aeMaxNote(e)) st.input.fast = true; }   // (double-tapped and held: the push further, as Shift is)
       else used = false;
       if (used) { e.preventDefault(); e.stopPropagation(); }
       _aeKick();
     };
-    _asKeyUp = function (e) { var st = _ae && _ae.site, k = AS_KEYS[e.key]; if (st && e.key === 'Shift') st.input.fast = false; if (st && k) st.input.keys[k] = false; if (st && st.eye) { var wn = AE_WALK_KEYS[e.key]; if (wn && st.eye.keys) st.eye.keys[wn] = false; if (e.key === 'Shift') st.eye.run = false; } };
+    _asKeyUp = function (e) { var st = _ae && _ae.site, k = AS_KEYS[e.key]; if (st && e.key === 'Shift') st.input.fast = _aeMaxOn(); if (st && (k || (typeof AE_WALK_KEYS === 'object' && AE_WALK_KEYS[e.key]))) { _aeMaxLetGo(e); if (!_aeMaxOn() && !e.shiftKey) st.input.fast = false; } if (st && k) st.input.keys[k] = false; if (st && st.eye) { var wn = AE_WALK_KEYS[e.key]; if (wn && st.eye.keys) st.eye.keys[wn] = false; if (e.key === 'Shift') st.eye.run = false; } };
     document.addEventListener('keydown', _asKeyDown, true);
     document.addEventListener('keyup', _asKeyUp, true);
-    _asFocusOff = _aeOnFocusLost(function () { var st = _ae && _ae.site; if (st) { st.input.keys = {}; st.input.fast = false; if (st.eye) { st.eye.keys = {}; st.eye.run = false; } } });
+    _asFocusOff = _aeOnFocusLost(function () { var st = _ae && _ae.site; _aeMaxClear(); if (st) { st.input.keys = {}; st.input.fast = false; if (st.eye) { st.eye.keys = {}; st.eye.run = false; } } });
   } else if (!on && _asKeyDown) {
     document.removeEventListener('keydown', _asKeyDown, true);
     document.removeEventListener('keyup', _asKeyUp, true);
@@ -1380,6 +1563,29 @@ function _asKeys(on) {
   }
 }
 
+// The other landing sites of the programme a landing belongs to (the name before its number: Apollo 11, Apollo 12... Luna 9, Luna 13...), on its own
+// body, in the file's order; the lit one is the card's. Fewer than two sites in all is no programme.
+var AE_LM_PROGRAMME = /^(.*\S)\s+(\d+[A-Za-z]?)$/;
+function _aeLmSiblings(body, row) {
+  var m = row[3] === 'landing' && AE_LM_PROGRAMME.exec(row[0]), rows = _aeLm && _aeLm[body];
+  if (!m || !rows) return null;
+  var sibs = rows.filter(function (r) { var n = r[3] === 'landing' && AE_LM_PROGRAMME.exec(r[0]); return n && n[1] === m[1]; });
+  return sibs.length > 1 ? { name: m[1], rows: sibs } : null;
+}
+function _aeLmSibsHtml(lm) {
+  var g = _aeLmSiblings(lm.body, lm.row);
+  if (!g) return '';
+  _asStyle();
+  return '<span class="ae-lm-sibs" role="group" aria-label="' + _almEsc(g.name) + '">' + g.rows.map(function (r, i) {
+    return '<button type="button" class="ae-lm-sib" data-sib="' + i + '" aria-label="' + _almEsc(r[0]) + '" aria-current="' + (r === lm.row) + '">' + _almEsc(AE_LM_PROGRAMME.exec(r[0])[2]) + '</button>';
+  }).join('') + '</span>';
+}
+function _aeLmSibsBind(card, lm) {
+  var g = _aeLmSiblings(lm.body, lm.row);
+  Array.prototype.forEach.call(card.querySelectorAll('.ae-lm-sib'), function (b) {
+    b.onclick = function () { var row = g.rows[+b.getAttribute('data-sib')]; _aeLmOpen(lm.body, row); _aeLmFly(lm.body, row, 'wide'); };
+  });
+}
 // ── The landmark card's way in: two icon buttons under a landing's line ──
 // Whether a landmark's row is a site that can be visited (the rim's way down there is the visit's own: the way out of it, backwards).
 function _aeSiteCan(body, row) { return !!(_asData && row && (row[3] === 'landing' || row[3] === 'launch') && _asDefFor(body, row)); }
@@ -1413,6 +1619,7 @@ function _aeSiteCardBind(card, lm) {
 function _aeSiteRise() {
   var st = _ae && _ae.site;
   if (!st || st.phase === 'rise') return;
+  if (st.eye && st.eye.on && st.eye.drone && !st.eye.walking) { _aeHostDroneLeave(st); return; }   // the drone stop climbs out to the overview first (Stand here's own: Back climbs the way down); a walk on down to the ground is the ground's, and leaves the site
   var whole = st.fr ? _asWholeView(st) : null;
   if (!whole || st.phase !== 'stand' || _aeReduceMotion() || !st.group) { _asWholeEnd(st, whole); return; }
   st.from = st.from0 = whole; st.phase = 'rise'; st.t0 = performance.now(); st.dropMs = AE_MOVE_MS;
@@ -1460,7 +1667,7 @@ function _aeDriveGoTo(target) { return _ae && _ae.site && typeof _asGoTo === 'fu
 function _aeSiteState() {
   var st = _ae && _ae.site;
   if (!st) return null;
-  var b = _asBody(st.body), out = { body: st.body, name: st.def.name, phase: st.phase, drive: st.drive, seat: !!st.seat, view: st.view || 0, auto: st.auto ? { x: st.auto.x, y: st.auto.y, go: st.auto.go, name: st.auto.name, trip: st.auto.trip ? { left: st.auto.trip.left } : null } : null, fast: !!(st.input && st.input.fast), lat: st.lat, lon: st.lon, parts: [], sunZ: st.fr ? st.fr.sunLocal[2] : null,
+  var b = _asBody(st.body), out = { body: st.body, name: st.def.name, phase: st.phase, drive: st.drive, seat: !!st.seat, view: st.view || 0, auto: st.auto ? { x: st.auto.x, y: st.auto.y, go: st.auto.go, name: st.auto.name, trip: st.auto.trip ? { left: st.auto.trip.left } : null } : null, fast: !!(st.input && st.input.fast), dir: st.dir ? { name: st.dir.name, lat: st.dir.lat, lon: st.dir.lon, now: st.dirNow || null } : null, find: st.findNow || null, lat: st.lat, lon: st.lon, parts: [], sunZ: st.fr ? st.fr.sunLocal[2] : null,
     altM: st.pose ? st.pose.altRe / AS_MRE : null, ready: !!st.group && st.placed, visible: !!(st.group && st.group.visible) };
   if (b && st.fr) {
     (st.parts || []).forEach(function (p) {
@@ -1554,4 +1761,31 @@ function _asLinkRoverPlace(st, R) {
 if (typeof _aeLinkModes !== 'undefined') {
   _aeLinkModes.drive = function () { var st = _ae && _ae.site; return st && st.drive ? _asLinkWrite() : null; };
   _aeLinkModes.site = function () { var st = _ae && _ae.site; return st && !st.drive ? _asLinkWrite() : null; };
+}
+
+// ── A place in the lunar night, and its morning (the landmark card's line; almanac-earth.js _aeRenderLmCard) ──
+// A place in the lunar night is black: its card says when the Sun comes up there, and offers that morning instead, with
+// the Sun this high (low light: every crater's rim casts its shadow).
+var AE_LM_MORNING_SUN_DEG = 8;
+var AE_LM_DAWN_STEP_MS = 3 * 3600 * 1000, AE_LM_DAWN_LOOK_MS = 31 * MS_PER_DAY, AE_LM_DAWN_TOL_MS = 10 * 60 * 1000;
+// The Sun's height (its sine) over a place on the Moon at a time.
+function _aeLmSunAt(row, ms) {
+  var sc = _aeSceneAt(ms), m = _aeMoonBasis(sc);
+  var n = _aeBasisApply(m, _aeLatLonVec(row[1], row[2]));
+  var p = _aeAdd(sc.moon, _aeScale(n, AE_MOON_RADIUS_RE));
+  return _aeDot(n, _aeNorm(_aeSub(sc.sun, p)));
+}
+// The next lunar morning there after ms: when the Sun climbs past AE_LM_MORNING_SUN_DEG. Null if none within a month.
+function _aeLmMorning(row, ms) {
+  var want = Math.sin(_aeRad(AE_LM_MORNING_SUN_DEG)), a = ms, fa = _aeLmSunAt(row, a) - want;
+  for (var t = ms + AE_LM_DAWN_STEP_MS; t <= ms + AE_LM_DAWN_LOOK_MS; t += AE_LM_DAWN_STEP_MS) {
+    var ft = _aeLmSunAt(row, t) - want;
+    if (fa < 0 && ft >= 0) {
+      var lo = a, hi = t;
+      while (hi - lo > AE_LM_DAWN_TOL_MS) { var mid = (lo + hi) / 2; if (_aeLmSunAt(row, mid) - want < 0) lo = mid; else hi = mid; }
+      return hi;
+    }
+    a = t; fa = ft;
+  }
+  return null;
 }

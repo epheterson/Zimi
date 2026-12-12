@@ -5,64 +5,28 @@ Moon's card keeping its place through a flight within the Moon (not "Moon" and n
 Run: pytest tests/test_almanac_worlds_browser.py -v
 """
 
+from tests.kit_almanac_worlds_browser import GROUND_MS, HERE, _settled, _to, page  # noqa: E402,F401
+
 import os
 import sys
 
 import pytest
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from test_almanac_places_browser import GL_ARGS, PLACE, READY_MS  # noqa: E402
-from test_almanac_planets_browser import served  # noqa: E402,F401  (a fixture)
+from tests.kit_almanac_places_browser import GL_ARGS, PLACE, READY_MS  # noqa: E402
+from tests.kit_almanac_planets_browser import served  # noqa: E402,F401  (a fixture)
 
-GROUND_MS = 180_000
 MARS_GALE = (-5.4, 137.8)
 INFO = "() => (_aeHudInfoPaint(true), Array.from(document.querySelectorAll('#ah-info *')).map(e => e.textContent).join('|'))"
 MAPS = "() => Object.fromEntries(Object.values(_ae.gl.planets).filter(p => p.uni.map.value).map(p => [p.b.key, !!(p.uni.map.value.image && p.uni.map.value.image.width) && p.uni.mapped.value === 1]))"
 
 
-@pytest.fixture(scope="module")
-def page(served):
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as pw:
-        br = pw.chromium.launch(args=GL_ARGS)
-        ctx = br.new_context(**pw.devices["iPhone 15 Pro"], service_workers="block")
-        ctx.add_init_script(
-            "try { localStorage.setItem('zimi_almanac_place', %r); sessionStorage.setItem('zimi_almanac_location', %r); } catch (e) {}"
-            % (PLACE, PLACE)
-        )
-        pg = ctx.new_page()
-        pg.errors = []
-        pg.on("pageerror", lambda e: pg.errors.append(str(e)))
-        pg.goto(served + "/#almanac", wait_until="load")
-        pg.wait_for_function(
-            "() => typeof openAlmanacEarth === 'function' && typeof _aeLoadThree === 'function'",
-            timeout=120_000,
-        )
-        pg.evaluate("openAlmanacEarth({ target: 'earth' })")
-        pg.wait_for_function(
-            "() => typeof _aeReady === 'function' && _aeReady() && _aeIsOpen && !_ae.fly",
-            timeout=READY_MS,
-            polling=200,
-        )
-        yield pg
-        br.close()
 
 
-def _settled(pg, js="() => !_ae.fly"):
-    pg.wait_for_function(
-        "() => { _ae.dirty = true; _aeKick(); return (%s)(); }" % js,
-        timeout=GROUND_MS,
-        polling=300,
-    )
 
 
-def _to(pg, preset):
-    pg.evaluate("(p) => _aePreset(p)", preset)
-    _settled(pg)
 
 
 def _go_sheet(pg):
@@ -97,6 +61,7 @@ def test_a_tap_on_side_by_side_shows_the_eight_planets_and_the_sun_chip_closes_i
     assert not page.errors, page.errors
 
 
+@pytest.mark.local_gate  # a way down to a surface, or a flight
 def test_planets_keep_their_maps_after_a_surface_and_back_and_after_the_gpu_takes_the_context(page):
     _to(page, "mars")
     page.wait_for_function(
@@ -130,6 +95,7 @@ def test_planets_keep_their_maps_after_a_surface_and_back_and_after_the_gpu_take
     assert not page.errors, page.errors
 
 
+@pytest.mark.local_gate  # a way down to a surface, or a flight
 def test_the_moons_card_keeps_its_place_through_a_flight_within_the_moon(page):
     _to(page, "moon")
     still = page.evaluate(INFO)

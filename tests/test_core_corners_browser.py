@@ -23,9 +23,7 @@ from conftest_zim import build_fixture_zim  # noqa: E402
 from pdf_fixture import multipage_pdf  # noqa: E402
 from zimi import http  # noqa: E402
 
-PHONE = {"width": 390, "height": 844}
-
-
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 def _skip_without_browser():
     import zimi.renderer as renderer
 
@@ -51,7 +49,7 @@ def base(tmp_path, monkeypatch):
     os.makedirs(str(tmp_path / "data"), exist_ok=True)
     srv.load_cache(force=True)
     # A title index for the suggestion's vocabulary (words seen twice survive its prune), read before any search.
-    from test_did_you_mean import _make_title_index
+    from tests.kit_did_you_mean import _make_title_index
     from zimi import search
 
     _make_title_index(
@@ -87,7 +85,30 @@ def _page(pw, scheme="dark"):
     return br, ctx.new_page()
 
 
+# What the page did while a search ran: every change of its mode or of the first words in #output, and every call that draws Home, with who made it.
+# A search that never shows its answer is told from one that was overwritten by this, and a red run says which.
+_TRACE_JS = """(function () {
+  var log = window.__trace = [], last = '', t0 = performance.now(), at = function () { return Math.round(performance.now() - t0); };
+  setInterval(function () {
+    var o = document.getElementById('output'), now = (typeof mode === 'undefined' ? '?' : mode) + ' | ' + (o ? o.innerText.slice(0, 40).replace(/\\s+/g, ' ') : '-');
+    if (now !== last) { last = now; log.push(at() + ' ' + now); if (log.length > 40) log.shift(); }
+  }, 100);
+  document.addEventListener('DOMContentLoaded', function () {
+    var draw = window.renderHome;
+    if (typeof draw === 'function') window.renderHome = function () { log.push(at() + ' renderHome from ' + new Error().stack.split('\\n').slice(2, 4).join(' <- ').replace(/http:[^ )]*\\//g, '')); return draw.apply(this, arguments); };
+  });
+})();"""
+
+
+def _trace_text(pg):
+    try:
+        return " ; ".join(pg.evaluate("() => window.__trace || []"))
+    except Exception as e:  # the page is gone: say so, the rest is still worth reading
+        return "no trace (%s)" % type(e).__name__
+
+
 def _search(pg, base, text):
+    pg.add_init_script(_TRACE_JS)
     pg.goto(base + "/")
     # The box is in the page before the app's script has wired it: type once Home is drawn, or Enter can go nowhere.
     pg.wait_for_function("() => typeof mode !== 'undefined' && mode === 'home'", timeout=60_000)
@@ -129,13 +150,41 @@ def test_empty_hint_uses_the_secondary_text_colour(base, scheme):
             pg.wait_for_selector(".empty .hint", timeout=30000)
         except Exception:
             # Say what the page showed instead of only that the wait ran out.
-            raise AssertionError("no hint under the empty line; the output was: " + repr(pg.inner_text("#output")[:400]))
+            raise AssertionError("no hint under the empty line; the output was: " + repr(pg.inner_text("#output")[:400]) + "; the page's own account: " + _trace_text(pg))
         same = pg.evaluate(
             "() => { const h = document.querySelector('.empty .hint'), p = document.querySelector('.empty p');"
             " const hs = getComputedStyle(h), ps = getComputedStyle(p);"
             " return [hs.opacity, hs.color === ps.color]; }"
         )
         assert same == ["1", True]
+        br.close()
+
+
+def test_words_typed_while_the_library_list_is_on_its_way_are_searched(base):
+    """The list answers after the person has typed (a slow server): drawing the address's page used to empty the box and put Home back, so the Enter that
+    followed searched nothing. The words stay in the box, and Enter searches them."""
+    _skip_without_browser()
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        br, pg = _page(pw)
+        held = []
+        pg.route("**/list?*", lambda route: held.append(route))   # the list waits until the words are typed
+        pg.add_init_script(_TRACE_JS)
+        pg.goto(base + "/", wait_until="commit")
+        pg.wait_for_function("() => typeof mode !== 'undefined' && mode === 'home' && !!document.getElementById('q')", timeout=60_000)
+        pg.fill("#q", "xxxyyy")
+        assert held, "the page asked for the list"
+        for route in held:
+            route.continue_()
+        # The list's answer has been taken up once the boot has drawn the address's page from it.
+        pg.wait_for_function("() => (window.__trace || []).some(l => /at enterHome/.test(l))", timeout=30_000)
+        assert pg.input_value("#q") == "xxxyyy", "the typed words are still in the box: " + _trace_text(pg)
+        pg.press("#q", "Enter")
+        try:
+            pg.wait_for_selector(".empty .hint", timeout=30000)
+        except Exception:
+            raise AssertionError("the typed words were not searched; the output was: " + repr(pg.inner_text("#output")[:200]) + "; the page's own account: " + _trace_text(pg))
         br.close()
 
 
@@ -275,9 +324,9 @@ def test_the_community_mark_is_one_solid_drawing_everywhere(base):
         br.close()
 
 
-def test_a_compact_library_tile_is_shorter_and_narrower_than_a_full_card(base):
-    """compact fit 5 to the full card's 4 and stood taller. At a wide window and on a phone it is
-    now shorter and narrower than the card, so more fit a row."""
+def test_a_compact_library_tile_is_narrower_than_a_full_card_and_one_width(base):
+    """A compact tile is one width at every screen (the tile size token), narrower than a full card, so more fit a row;
+    its height follows the tallest title in its row, so it is never taller than it is wide."""
     _skip_without_browser()
     from playwright.sync_api import sync_playwright
 
@@ -302,7 +351,7 @@ def test_a_compact_library_tile_is_shorter_and_narrower_than_a_full_card(base):
             pg.evaluate("() => _setLibraryView('tiles')")
             pg.wait_for_selector("#output .stats-grid.tiles > .stat-card")
             tile = pg.evaluate(read)
-            assert tile["h"] < card["h"] and tile["w"] < card["w"], (size, tile, card)
+            assert tile["w"] == 112 and 0 < tile["h"] <= tile["w"] and tile["w"] < card["w"], (size, tile, card)
             br.close()
 
 
@@ -319,5 +368,5 @@ def test_addons_offline_says_so(base):
         pg.evaluate("() => { document.querySelector('.offline-fold').open = true; }")
         pg.wait_for_selector("#ms-addons .ms-hint", timeout=30000)
         text = pg.inner_text("#ms-addons")
-        assert "ZIMI_OFFLINE" in text and "Could not load" not in text
+        assert "set to offline" in text and "Could not load" not in text
         br.close()

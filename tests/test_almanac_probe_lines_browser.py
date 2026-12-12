@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 READY_MS = 600_000
 JD_UNIX_EPOCH = 2440587.5
 
@@ -134,3 +134,29 @@ def test_the_probe_in_view_shows_its_road_with_orbits_off_and_others_stay_hidden
     page_.wait_for_timeout(2500)   # (the flight's own lines fade out in 1.5 s)
     r = page_.evaluate("() => ({ on: _aeOrbitsOn(), mine: _ae.gl.probes.trails.voyager1.visible, others: Object.keys(_ae.gl.probes.trails).filter(k => k !== 'voyager1' && _ae.gl.probes.trails[k].visible) })")
     assert r["on"] is False and r["mine"] is True and r["others"] == [], r
+
+
+# Every line object drawn: kind, vertex count and colour. A probe's view holds its own road (a white Line of AE_TRAIL_POINTS), the orbits of the
+# planets round the Sun (amber LineLoops) and, when its Orbits setting is on, its own ellipse (teal): never another probe's road, a comet's
+# orbit (SMC_ORBIT_POINTS vertices) or a small-body line.
+SCENE_LINES = """() => { const out = []; _ae.gl.scene.traverse(o => { if (!(o.isLine || o.isLineSegments || o.isLineLoop)) return; let p = o, v = true;
+  while (p) { if (!p.visible) v = false; p = p.parent; } if (v) out.push({ type: o.type, n: o.geometry.attributes.position.count, color: o.material.color.getHexString() }); }); return out; }"""
+
+
+@pytest.mark.parametrize("orbits", [False, True])
+def test_the_bepicolombo_view_draws_its_own_road_and_the_planets_orbits_and_no_stray_line(page_, orbits):
+    import calendar
+
+    page_.evaluate("(on) => { try { _aeSetOrbits(on); } catch (e) {} }", orbits)
+    for date in ((2022, 6, 23), (2026, 11, 25)):
+        page_.evaluate("([u]) => { _aeGoTo(u * 1000); _aePreset('bepicolombo'); }", [calendar.timegm(date + (12, 0, 0))])
+        page_.wait_for_function("() => !_ae.fly && _ae.target === 'bepicolombo'", timeout=60_000, polling=200)
+        page_.wait_for_timeout(2500)
+        lines = page_.evaluate(SCENE_LINES)
+        roads = [x for x in lines if x["type"] == "Line"]
+        assert len(roads) == 1 and roads[0]["n"] == page_.evaluate("() => AE_TRAIL_POINTS") and roads[0]["color"] == "ffffff", lines
+        comet_n = page_.evaluate("() => SMC_ORBIT_POINTS")
+        assert all(x["n"] != comet_n for x in lines), lines
+        assert all(x["type"] == "LineLoop" for x in lines if x is not roads[0]), lines
+        assert len(lines) <= 4, lines
+    assert not page_.errors, page_.errors

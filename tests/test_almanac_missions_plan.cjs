@@ -27,7 +27,7 @@ vm.runInContext(require('./sk.cjs')(), S);
 vm.runInContext('var JD_UNIX_EPOCH = 2440587.5; var JD_J2000 = 2451545.0; var MS_PER_DAY = 86400000; var JULIAN_CENTURY = 36525; var DEG_TO_RAD = Math.PI / 180;', S);
 for (const fn of ['_dateToJD', '_jdToJulianCentury', '_solveKepler', '_jdnToGregorian', '_cnDeltaTdays']) vm.runInContext(extractFn(almSrc, fn), S);
 vm.runInContext(read('almanac-orrery.js'), S);
-vm.runInContext(read('almanac-ephem.js'), S);
+vm.runInContext(read('almanac-3dmath.js'), S);
 const plan = read('almanac-missions-plan.js');
 vm.runInContext(plan.slice(0, plan.indexOf('// ── The sheet ──')), S);
 const E = (expr) => vm.runInContext(expr, S);

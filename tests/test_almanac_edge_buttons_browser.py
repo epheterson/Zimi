@@ -18,8 +18,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from test_almanac_places_browser import no_map  # noqa: E402,F401  (a fixture)
-from test_almanac_ux3d_browser import three_d_still  # noqa: E402,F401  (a fixture)
+from tests.kit_almanac_places_browser import no_map  # noqa: E402,F401  (a fixture)
+from tests.kit_almanac_ux3d_browser import three_d_still  # noqa: E402,F401  (a fixture)
 
 pytestmark = pytest.mark.timeout(900)
 
@@ -99,6 +99,28 @@ def test_the_buttons_toggle_the_layers_and_say_so_to_a_screen_reader(three_d_sti
         assert pg.get_attribute("#" + btn, "aria-pressed") == ("false" if before else "true"), btn
         pg.tap("#" + btn)
         pg.wait_for_function("() => (%s) === %s" % (on, "true" if before else "false"), timeout=10_000)
+    assert not pg.errors, pg.errors
+
+
+def test_satellites_stand_in_the_column_on_a_phone_and_one_tap_clears_them(three_d_still):
+    """At the Earth on a portrait phone, Satellites is the column's top disc over Orbits; a tap flips the kept choice and says so."""
+    pg = three_d_still
+    _size(pg, "portrait")
+    _orbit(pg)
+    pg.wait_for_function("() => !document.getElementById('ae-sats-btn').hidden && !document.getElementById('ae-orbits-btn').hidden", timeout=20_000)
+    b = pg.evaluate(BOXES)
+    sat, orb = b["ae-sats-btn"], b["ae-orbits-btn"]
+    assert sat and orb, ("Satellites is drawn on a phone", b)
+    assert sat[2] - sat[0] == HIT_PX and abs((sat[0] + sat[2]) / 2 - (orb[0] + orb[2]) / 2) <= 1, ("one column", b)
+    assert sat[3] <= orb[1] and orb[1] - sat[3] <= 16, ("just over Orbits", b)
+    for name in ("ae-rim", "ae-north", "ae-cam", "ae-fly-btn", "ae-find", "ae-pin", "ah-info", "ae-views", "ae-bodyname", "ae-mini", "ae-lm-btn", "ae-locate"):
+        assert not b[name] or not _hit(sat, b[name]), (name, "overlaps Satellites", b)
+    for want in (True, False):
+        pg.tap("#ae-sats-btn")
+        pg.wait_for_function("(w) => typeof _as !== 'undefined' && _as.on === w && _aeSatsAllKept() === w", arg=want, timeout=60_000)
+        assert pg.get_attribute("#ae-sats-btn", "aria-pressed") == ("true" if want else "false")
+        said = pg.evaluate("() => _aeT(%r)" % ("alm_sats_all_on" if want else "alm_sats_all_off"))
+        pg.wait_for_function("(s) => document.querySelector('.ae-view').innerText.indexOf(s) >= 0", arg=said, timeout=10_000)
     assert not pg.errors, pg.errors
 
 
@@ -229,6 +251,8 @@ def test_browsing_the_sheet_leaves_the_picture_where_it_was(three_d_still, prese
     _size(pg, "portrait")
     pg.evaluate("(p) => { _aeShowGo(false); _aePreset(p); }", preset)
     pg.wait_for_function("() => !_ae.fly", timeout=60_000, polling=200)
+    # Among the planets the dwarfs' table (almanac-minor.js) arrives after the view opens, and the bodies it adds move the near plane: read once it is here.
+    pg.wait_for_function("(p) => p === 'earth' || typeof AMN_KEYS !== 'undefined'", arg=preset, timeout=60_000, polling=200)
     pg.evaluate("() => { _aeUpdate(_aeDisplayMs()); }")
     before = pg.evaluate(CAMERA)
     pg.evaluate("() => { _aeShowGo(true); }")

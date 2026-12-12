@@ -117,7 +117,7 @@ def _keep_the_almanac(page, base):
         "/static/earth/sites-v1.json",
         "/static/earth/traverses-v1.json",
         "/static/earth/landmarks-v1.json",
-    ] + ["/static/" + s for s in SCRIPTS]
+    ] + ["/static/" + s + "?v=" + page.evaluate("() => __ZIMI_CONFIG.build") for s in SCRIPTS]   # (the address the page asks: the build's key)
     needed += [
         "/static/earth/" + n
         for n in sorted(os.listdir(EARTH))

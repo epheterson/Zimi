@@ -12,7 +12,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
+from tests.kit_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
 
 DAY = "Date.UTC(2026, 10, 21, 12)"
 SCREEN = """(k) => { var e = _aeProject(_aeBodyPos(k)); return e ? [e.x, e.y] : null; }"""

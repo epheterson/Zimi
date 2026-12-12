@@ -58,6 +58,7 @@ TOL_REL = 3e-4  # of the distance from the Sun
 TOL_PLANET_AU = 2e-5  # a giant planet's own track: 3,000 km
 NEAR_FRACTION = 0.05  # in an encounter window: of the distance to the planet
 NEAR_FLOOR_AU = 2e-6  # and never asked for less than 300 km
+COMET_FLOOR_AU = 5e-6  # near a comet, whose own place Horizons gives to a few hundred km: 750 km (the written 1e-6 AU grid must fit inside)
 WINDOW_DAYS = (1.5, 2.0)  # before and after the event's date
 WINDOW_STEP = "5m"
 WINDOW_STEP_DAYS = 5 / 1440
@@ -146,6 +147,12 @@ PROBES = {
         "events": [
             ["2018-08-12", "launch", ""],
             ["2018-10-03", "flyby", "Venus"],
+            ["2019-12-26", "flyby", "Venus"],
+            ["2020-07-11", "flyby", "Venus"],
+            ["2021-02-20", "flyby", "Venus"],
+            ["2021-10-16", "flyby", "Venus"],
+            ["2023-08-21", "flyby", "Venus"],
+            ["2024-11-06", "flyby", "Venus"],
             ["2024-12-24", "record", ""],
         ],
     },
@@ -205,7 +212,9 @@ PROBES = {
         "step": "1h",
         "events": [
             ["1997-10-15", "launch", ""],
+            ["1998-04-26", "flyby", "Venus"],
             ["1999-06-24", "flyby", "Venus"],
+            ["1999-08-18", "flyby", "Earth"],
             ["2000-12-30", "flyby", "Jupiter"],
             ["2004-07-01", "orbit", "Saturn"],
             ["2017-09-15", "end", ""],
@@ -219,6 +228,11 @@ PROBES = {
         "step": "2h",
         "events": [
             ["1989-10-18", "launch", ""],
+            ["1990-02-10", "flyby", "Venus"],
+            ["1990-12-08", "flyby", "Earth"],
+            ["1991-10-29", "flyby", "Gaspra"],
+            ["1992-12-08", "flyby", "Earth"],
+            ["1993-08-28", "flyby", "Ida"],
             ["1995-12-07", "orbit", "Jupiter"],
             ["2003-09-21", "end", ""],
         ],
@@ -242,7 +256,14 @@ PROBES = {
         "start": "2020-02-11",
         "end": "2030-11-19",
         "step": "1d",
-        "events": [["2020-02-10", "launch", ""]],
+        "events": [
+            ["2020-02-10", "launch", ""],
+            ["2020-12-27", "flyby", "Venus"],
+            ["2021-08-09", "flyby", "Venus"],
+            ["2021-11-27", "flyby", "Earth"],
+            ["2022-09-04", "flyby", "Venus"],
+            ["2025-02-18", "flyby", "Venus"],
+        ],
     },
     "psyche": {
         "name": "Psyche",
@@ -258,7 +279,13 @@ PROBES = {
         "start": "2021-10-17",
         "end": "2033-03-12",
         "step": "1d",
-        "events": [["2021-10-16", "launch", ""]],
+        "events": [
+            ["2021-10-16", "launch", ""],
+            ["2022-10-16", "flyby", "Earth"],
+            ["2023-11-01", "flyby", "Dinkinesh"],
+            ["2024-12-13", "flyby", "Earth"],
+            ["2025-04-20", "flyby", "Donaldjohanson"],
+        ],
     },
     "juice": {
         "name": "JUICE",
@@ -266,7 +293,11 @@ PROBES = {
         "start": "2023-04-15",
         "end": "2031-07-20",
         "step": "1d",
-        "events": [["2023-04-14", "launch", ""]],
+        "events": [
+            ["2023-04-14", "launch", ""],
+            ["2025-08-31", "flyby", "Venus"],
+            ["2026-09-28", "flyby", "Earth"],
+        ],
     },
     "osirisapex": {
         "name": "OSIRIS-APEX",
@@ -274,7 +305,11 @@ PROBES = {
         "start": "2016-09-09",
         "end": "2030-03-21",
         "step": "1d",
-        "events": [["2016-09-08", "launch", ""]],
+        "events": [
+            ["2016-09-08", "launch", ""],
+            ["2017-09-22", "flyby", "Earth"],
+            ["2018-12-03", "arrive", "Bennu"],
+        ],
     },
     "hayabusa2": {
         "name": "Hayabusa2",
@@ -282,7 +317,162 @@ PROBES = {
         "start": "2014-12-04",
         "end": "2027-01-28",
         "step": "1d",
-        "events": [["2014-12-03", "launch", ""]],
+        "events": [
+            ["2014-12-03", "launch", ""],
+            ["2015-12-03", "flyby", "Earth"],
+            ["2018-06-27", "arrive", "Ryugu"],
+        ],
+    },
+    # Cruise tables for craft that spent their working life round another world (almanac-worldorbits.js draws that part from the
+    # orbit they flew): each table ends where the first leg of that orbit begins, and the view reads the leg first and the table between.
+    "dawn": {
+        "name": "Dawn",
+        "id": "-203",
+        "start": "2007-09-28",
+        "end": "2018-06-06",
+        "step": "1d",
+        "events": [["2007-09-27", "launch", ""], ["2009-02-18", "flyby", "Mars"]],
+    },
+    "messenger": {
+        "name": "MESSENGER",
+        "id": "-236",
+        "start": "2004-08-04",
+        "end": "2011-03-18",
+        "step": "1d",
+        "events": [
+            ["2004-08-03", "launch", ""],
+            ["2005-08-02", "flyby", "Earth"],
+            ["2006-10-24", "flyby", "Venus"],
+            ["2007-06-05", "flyby", "Venus"],
+            ["2008-01-14", "flyby", "Mercury"],
+            ["2008-10-06", "flyby", "Mercury"],
+            ["2009-09-29", "flyby", "Mercury"],
+        ],
+    },
+    "maven": {
+        "name": "MAVEN",
+        "id": "-202",
+        "start": "2013-11-19",
+        "end": "2014-09-22",
+        "step": "1d",
+        "events": [["2013-11-18", "launch", ""]],
+    },
+    "mro": {
+        "name": "Mars Reconnaissance Orbiter",
+        "id": "-74",
+        "start": "2005-08-13",
+        "end": "2006-03-10",
+        "step": "1d",
+        "events": [["2005-08-12", "launch", ""]],
+    },
+    "odyssey": {
+        "name": "Mars Odyssey",
+        "id": "-53",
+        "start": "2001-04-08",
+        "end": "2001-10-24",
+        "step": "1d",
+        "events": [["2001-04-07", "launch", ""]],
+    },
+    "bepicolombo": {
+        "name": "BepiColombo",
+        "id": "-121",
+        "start": "2018-10-21",
+        "end": "2027-04-10",
+        "step": "1d",
+        "events": [
+            ["2018-10-20", "launch", ""],
+            ["2020-04-10", "flyby", "Earth"],
+            ["2020-10-15", "flyby", "Venus"],
+            ["2021-08-10", "flyby", "Venus"],
+            ["2021-10-02", "flyby", "Mercury"],
+            ["2022-06-23", "flyby", "Mercury"],
+            ["2023-06-19", "flyby", "Mercury"],
+            ["2024-09-04", "flyby", "Mercury"],
+            ["2024-12-01", "flyby", "Mercury"],
+            ["2025-01-08", "flyby", "Mercury"],
+            ["2026-11-21", "orbit", "Mercury"],  # MPO and Mio enter Mercury orbit together, as planned (ESA fact sheet)
+        ],
+    },
+    "hera": {
+        "name": "Hera",
+        "id": "-91",
+        "start": "2024-10-08",
+        "end": "2027-01-12",
+        "step": "1d",
+        "events": [["2024-10-07", "launch", ""], ["2025-03-12", "flyby", "Mars"]],
+    },
+    # Retired: contact ended (or it reached its target), so the view holds it at the table's last place.
+    "rosetta": {
+        "hold": True,
+        "name": "Rosetta",
+        "id": "-226",
+        "start": "2004-03-03",
+        "end": "2016-09-30",
+        "step": "1d",
+        "events": [
+            ["2004-03-02", "launch", ""],
+            ["2005-03-04", "flyby", "Earth"],
+            ["2007-02-25", "flyby", "Mars"],
+            ["2007-11-13", "flyby", "Earth"],
+            ["2008-09-05", "flyby", "Steins"],
+            ["2009-11-13", "flyby", "Earth"],
+            ["2010-07-10", "flyby", "Lutetia"],
+            ["2014-08-06", "arrive", "67P"],
+            ["2014-11-12", "lander", "67P"],  # Philae set down (ESA)
+            ["2016-09-30", "end", ""],
+        ],
+    },
+    "ulysses": {
+        "hold": True,
+        "name": "Ulysses",
+        "id": "-55",
+        "start": "1990-10-07",
+        "end": "2009-06-30",
+        "step": "1d",
+        "events": [["1990-10-06", "launch", ""], ["1992-02-08", "flyby", "Jupiter"], ["2009-06-30", "end", ""]],
+    },
+    "stardust": {
+        "hold": True,
+        "name": "Stardust",
+        "id": "-29",
+        "start": "1999-02-08",
+        "table_end": "2011-03-12",  # Horizons has no table after this: the last twelve days are a two-body coast (coast())
+        "end": "2011-03-24",
+        "step": "1d",
+        "events": [
+            ["1999-02-07", "launch", ""],
+            ["2001-01-15", "flyby", "Earth"],
+            ["2002-11-02", "flyby", "Annefrank"],
+            ["2004-01-02", "flyby", "Wild 2"],
+            ["2006-01-15", "flyby", "Earth"],
+            ["2011-02-15", "flyby", "Tempel 1"],
+            ["2011-03-24", "end", ""],  # last contact
+        ],
+    },
+    "deepimpact": {
+        "hold": True,
+        "name": "Deep Impact",
+        "id": "-140",
+        "start": "2005-01-13",
+        "end": "2013-08-08",
+        "step": "1d",
+        "events": [
+            ["2005-01-12", "launch", ""],
+            ["2005-07-04", "flyby", "Tempel 1"],
+            ["2007-12-31", "flyby", "Earth"],
+            ["2008-12-29", "flyby", "Earth"],
+            ["2010-11-04", "flyby", "Hartley 2"],
+            ["2013-08-08", "end", ""],  # last contact
+        ],
+    },
+    "dart": {
+        "hold": True,
+        "name": "DART",
+        "id": "-135",
+        "start": "2021-11-25",
+        "end": "2022-09-26",
+        "step": "1d",
+        "events": [["2021-11-24", "launch", ""], ["2022-09-26", "end", ""]],
     },
 }
 # The giant planets (and Pluto), from the same table as the probes.
@@ -296,7 +486,11 @@ PLANETS = {
 }
 PLANET_SPAN = ("1970-01-01", "2049-12-31", "1d")
 # Every planet an encounter window can name: the Horizons command of each.
-ENCOUNTER_BODIES = dict(PLANETS, Venus="299", Earth="399", Mars="499")
+# The comets, each at the apparition nearest the encounter (Horizons' CAP): the view's own comets (almanac-small.js) are two-body from
+# today's elements, so a probe's meeting with one years ago is checked against Horizons' place for that day.
+COMETS = {"Wild 2": "90000861",  # the 2006 solution, fitted with Stardust's own tracking (CAP would pick one 100,000 km off)
+          "Tempel 1": "DES=9P;CAP;", "Hartley 2": "DES=103P;CAP;", "67P": "DES=1000012;CAP;"}
+ENCOUNTER_BODIES = dict(PLANETS, Mercury="199", Venus="299", Earth="399", Mars="499", **COMETS)
 # Dwarf planets whose elements the orrery does not carry.
 BODIES = {
     "ceres": {
@@ -365,6 +559,18 @@ REF_PROBE_DATES = {
     "juice": ["2023-05-01", "2025-01-01", "2026-10-13"],
     "osirisapex": ["2016-10-01", "2021-01-01", "2026-10-13"],
     "hayabusa2": ["2015-01-01", "2020-12-06", "2026-10-13"],
+    "dawn": ["2008-01-01", "2010-06-01", "2018-01-01"],
+    "messenger": ["2005-01-01", "2008-01-14", "2010-06-01"],
+    "maven": ["2014-01-01", "2014-06-01", "2014-09-01"],
+    "mro": ["2005-10-01", "2005-12-01", "2006-03-01"],
+    "odyssey": ["2001-05-01", "2001-07-01", "2001-10-01"],
+    "bepicolombo": ["2019-06-01", "2022-06-23", "2026-10-13"],
+    "hera": ["2024-12-01", "2025-03-12", "2026-10-13"],
+    "rosetta": ["2005-01-01", "2010-07-10", "2016-09-01"],
+    "ulysses": ["1991-06-01", "1992-02-08", "2008-01-01"],
+    "stardust": ["2000-01-01", "2004-01-01", "2011-03-01"],
+    "deepimpact": ["2006-01-01", "2010-01-01", "2013-08-01"],
+    "dart": ["2022-01-01", "2022-06-01", "2022-09-20"],
 }
 
 
@@ -544,7 +750,7 @@ def encounter_windows(spec):
     """[(planet, probe rows, planet rows)] at 5 minutes round each flyby or orbit insertion of a planet."""
     out = []
     for date, kind, body in spec["events"]:
-        if kind not in ("flyby", "orbit") or body not in ENCOUNTER_BODIES:
+        if kind not in ("flyby", "orbit", "arrive", "lander") or body not in ENCOUNTER_BODIES:
             continue
         jd = _jd_of(date)
         probe = dense_table(spec, jd0=jd - WINDOW_DAYS[0], jd1=jd + WINDOW_DAYS[1], step=WINDOW_STEP)
@@ -554,22 +760,52 @@ def encounter_windows(spec):
     return out
 
 
+GM_SUN_AU3_D2 = 2.9591220828559e-4  # the Sun's GM (Gaussian k squared), AU^3 per day^2
+
+
+def coast(rows, jd_end, step=1.0, sub=0.02):
+    """The table carried on from its last Horizons row to `jd_end` as a two-body coast round the Sun (RK4, `sub` days a step), a row every
+    `step` days: for a craft that kept talking after Horizons' own table stops (nothing but the Sun matters to a few 1e-7 AU in a fortnight)."""
+    def acc(x):
+        r3 = math.sqrt(sum(c * c for c in x)) ** 3
+        return [-GM_SUN_AU3_D2 * c / r3 for c in x]
+
+    jd, x, v = rows[-1][0], list(rows[-1][1:4]), list(rows[-1][4:7])
+    out, next_row = [], jd + step
+    while jd < jd_end - 1e-9:
+        h = min(sub, jd_end - jd)
+        k1v = acc(x); k1x = v
+        k2v = acc([x[i] + h / 2 * k1x[i] for i in range(3)]); k2x = [v[i] + h / 2 * k1v[i] for i in range(3)]
+        k3v = acc([x[i] + h / 2 * k2x[i] for i in range(3)]); k3x = [v[i] + h / 2 * k2v[i] for i in range(3)]
+        k4v = acc([x[i] + h * k3x[i] for i in range(3)]); k4x = [v[i] + h * k3v[i] for i in range(3)]
+        x = [x[i] + h / 6 * (k1x[i] + 2 * k2x[i] + 2 * k3x[i] + k4x[i]) for i in range(3)]
+        v = [v[i] + h / 6 * (k1v[i] + 2 * k2v[i] + 2 * k3v[i] + k4v[i]) for i in range(3)]
+        jd += h
+        if jd >= next_row - 1e-9 or jd >= jd_end - 1e-9:
+            out.append([jd] + x + v)
+            next_row += step
+    return rows + out
+
+
 def probe_table(spec):
     """The dense rows and the tolerance of each, with the encounter windows folded in."""
-    rows = dense_table(spec)
-    near = {}   # JD -> distance to the planet being passed (AU), inside a window
+    rows = dense_table(spec, jd1=_jd_of(spec["table_end"])) if "table_end" in spec else dense_table(spec)
+    if "table_end" in spec:
+        rows = coast(rows, _jd_of(spec["end"]))
+    near = {}   # JD -> (distance to the body being passed (AU), the least tolerance there), inside a window
     for body, probe, planet_at in encounter_windows(spec):
         rows = _merge(rows, probe)
+        floor = COMET_FLOOR_AU if body in COMETS else NEAR_FLOOR_AU
         for r in probe:
             p = planet_at[round(r[0], 6)]
-            near[round(r[0], 6)] = math.sqrt(sum((r[1 + n] - p[1 + n]) ** 2 for n in range(3)))
+            near[round(r[0], 6)] = (math.sqrt(sum((r[1 + n] - p[1 + n]) ** 2 for n in range(3))), floor)
     rows.sort(key=lambda r: r[0])
     tols = []
     for r in rows:
         tol = _helio_tol(r)
         d = near.get(round(r[0], 6))
         if d is not None:
-            tol = min(tol, NEAR_FRACTION * d + NEAR_FLOOR_AU)
+            tol = min(tol, NEAR_FRACTION * d[0] + d[1])
         tols.append(tol)
     return rows, tols
 
@@ -659,9 +895,55 @@ def build_reference():
     return ref
 
 
-def write_reference():
+def probe_reference(key):
+    """Horizons' own vectors for one probe at its REF_PROBE_DATES."""
+    return [{"date": d, "xyz": horizons(PROBES[key]["id"], d, d + " 00:01", "1m")[0][1:4]} for d in REF_PROBE_DATES[key]]
+
+
+ENCOUNTERS_PATH = os.path.join(ROOT, "tests", "fixtures", "probe-encounters.json")
+# The meetings the probes' cards name: (probe, the body, the minute (UT) it is checked at, what happened). The time is where the mission
+# records put it, or the closest approach in Horizons' own tables for a craft that stayed (Rosetta, BepiColombo).
+REF_ENCOUNTERS = [
+    ("stardust", "Wild 2", "2004-01-02 19:21", "Stardust flew past Wild 2 at 237 km"),
+    ("deepimpact", "Tempel 1", "2005-07-04 05:50", "Deep Impact's flyby craft passed Tempel 1 minutes after its impactor hit"),
+    ("deepimpact", "Hartley 2", "2010-11-04 13:59", "EPOXI flew past Hartley 2 at 700 km"),
+    ("stardust", "Tempel 1", "2011-02-15 04:37", "Stardust-NExT flew past Tempel 1 at 181 km"),
+    ("rosetta", "67P", "2014-08-06 12:00", "Rosetta arrived at 67P"),
+    ("rosetta", "67P", "2014-11-12 15:34", "Philae touched down on 67P"),
+    ("bepicolombo", "Mercury", "2026-11-21 18:50", "MPO and Mio entered Mercury orbit, as planned"),
+]
+
+
+def build_encounters():
+    """Horizons' own vectors of the body and of the probe at each REF_ENCOUNTERS minute, for tests/test_probe_encounters.py."""
+    out = []
+    for key, body, when, what in REF_ENCOUNTERS:
+        stop = _cal(_jd_of(when[:10]) + (int(when[11:13]) * 60 + int(when[14:16]) + 1) / 1440)
+        b = horizons(ENCOUNTER_BODIES[body], when, stop, "1m")[0]
+        p = horizons(PROBES[key]["id"], when, stop, "1m")[0]
+        out.append({"probe": key, "body": body, "time": when.replace(" ", "T") + ":00Z", "what": what, "jd": b[0],
+                    "body_xyz": b[1:4], "probe_xyz": p[1:4]})
+    return {"source": "NASA/JPL Horizons, heliocentric ecliptic J2000, AU; the comets at the apparition nearest the day", "encounters": out}
+
+
+def write_encounters():
+    with open(ENCOUNTERS_PATH, "w") as f:
+        json.dump(build_encounters(), f, indent=1)
+    print("wrote", ENCOUNTERS_PATH)
+
+
+def write_reference(only=None):
+    """The whole test reference, or (`only`) that one probe's vectors merged into the existing file."""
+    if only and only in REF_PROBE_DATES and os.path.exists(REFERENCE_PATH):
+        with open(REFERENCE_PATH) as f:
+            ref = json.load(f)
+        ref["probes"][only] = probe_reference(only)
+    elif only:
+        return   # a planet or a dwarf: the reference for those is rewritten whole
+    else:
+        ref = build_reference()
     with open(REFERENCE_PATH, "w") as f:
-        json.dump(build_reference(), f, indent=1)
+        json.dump(ref, f, indent=1)
     print("wrote", REFERENCE_PATH)
 
 
@@ -672,9 +954,13 @@ def main():
     )
     ap.add_argument("--no-reference", action="store_true")
     ap.add_argument("--reference-only", action="store_true", help="rewrite only the test reference")
+    ap.add_argument("--encounters-only", action="store_true", help="rewrite only the probes' encounter reference")
     args = ap.parse_args()
     if args.only and args.only not in track_names():
         ap.error("--only %r is not a track; one of: %s" % (args.only, ", ".join(track_names())))
+    if args.encounters_only:
+        write_encounters()
+        return
     if args.reference_only:
         write_reference()
         return
@@ -689,7 +975,7 @@ def main():
         json.dump(tracks, f, separators=(",", ":"))
     print("wrote %s (%d bytes)" % (TRACKS_PATH, os.path.getsize(TRACKS_PATH)))
     if not args.no_reference:
-        write_reference()
+        write_reference(args.only)
 
 
 if __name__ == "__main__":

@@ -183,7 +183,9 @@ def test_walking_keys_on_the_moon_and_on_earths_ground(page, where):
     """On foot: W S forward and back, A D turn, Q E step aside, the arrows the same (Left and Right turn), Space jumps an average person's jump in the body's
     own gravity, Shift runs; the eye stays on the ground there."""
     body, lat, lon = where
-    page.evaluate("() => _aeTerrainLoad('earth')") if body == "earth" else None
+    if body == "earth":
+        page.evaluate("() => _aeStandReady()")
+        page.evaluate("() => _aeTerrainLoad('earth')")
     _stand_anywhere(page, body, lat, lon)
     page.evaluate("() => { document.activeElement && document.activeElement.blur(); }")
     yaw0 = page.evaluate("() => _ae.stand.yaw + _ae.stand.userYaw")
@@ -230,10 +232,12 @@ def test_walking_keys_on_the_moon_and_on_earths_ground(page, where):
     h = page.evaluate("() => { const s = _ae.stand, w = s.walk; return [w.h, _aeStandWalkGround(s, w.x, w.y)]; }")
     assert abs(h[0] - h[1]) < 1e-6, h
     # Space jumps: a 2.6 m/s launch, v0^2 / 2g: about 2.1 m on the Moon, 0.34 m on the Earth.
+    # (the key reaches the walk as a hop, which the view's own next frame may already have begun; the jump is then measured from the ground in
+    # one go, since an Earth jump is over in half a second and a slow page could start counting after its top)
     page.keyboard.down(" ")
-    page.wait_for_function("() => _ae.stand.walk.hop", timeout=60_000, polling=50)
-    r = page.evaluate(WALK_STEPS, [160])
+    page.wait_for_function("() => { const w = _ae.stand.walk; return w.hop || w.jump > 0 || w.vz > 0; }", timeout=60_000, polling=50)
     page.keyboard.up(" ")
+    r = page.evaluate("(n) => { const w = _ae.stand.walk; w.jump = 0; w.vz = 0; w.hop = true; return (%s)(n); }" % WALK_STEPS, [160])
     if body == "moon":
         assert 1.8 < r["peak"] < 2.4, r
     else:

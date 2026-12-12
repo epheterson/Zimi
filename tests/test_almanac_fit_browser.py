@@ -8,8 +8,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_debug3d_browser import _open  # noqa: E402
-from test_almanac_fly_browser import READY_MS, served  # noqa: E402,F401
+from tests.kit_almanac_debug3d_browser import _open  # noqa: E402
+from tests.kit_almanac_fly_browser import READY_MS, served  # noqa: E402,F401
 
 
 def test_a_lost_context_comes_back_to_the_view_it_was_in(served):

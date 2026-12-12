@@ -41,8 +41,10 @@ var AE_STAND_SPRITES = 20;                 // the Sun and the others at most
 // ── The way in ──
 // Called by the Stand here button, and by anything that wants a body's ground (the models code). Opens the 3D view if it
 // is not up, flies to the place, and drops to the ground once the terrain's mesh is built; resolves true when it started.
-function _aeStandStart(key, lat, lon, handoff, link) {
+function _aeStandStart(key, lat, lon, handoff, link, drone) {
   if (!_aeStandable(key)) return Promise.resolve(false);
+  var shore = typeof _aeLakeShore === 'function' ? _aeLakeShore(key, lat, lon) : null;   // asked to stand in a sea of Titan's: its north shore
+  if (shore) { lat = shore.lat; lon = shore.lon; }
   if (_ae && _ae.stand) _aeStandDrop();
   return _aeStandViewUp().then(function (up) { return up && _aeNeedsTracks(key) ? _aeBodyPlaced(key).then(function () { return up; }) : up; }).then(function (up) {
     if (!up) return false;
@@ -50,7 +52,8 @@ function _aeStandStart(key, lat, lon, handoff, link) {
     // A body with no place for this date (a dwarf planet whose table does not reach it) has no sky to stand under.
     var frame = _aeStBodyNow(key);
     if (!frame) return false;
-    var pend = _ae.standPending = { key: key, lat: lat, lon: lon, ready: false, t0: performance.now(), builder: null, mesh: null, tex: null, handoff: handoff || null, link: link || null, prev: _aeStandViewNow() };
+    var pend = _ae.standPending = { key: key, lat: lat, lon: lon, ready: false, t0: performance.now(), builder: null, mesh: null, tex: null, handoff: handoff || null, link: link || null, drone: !!drone, prev: _aeStandViewNow() };
+    if (shore && !handoff && !link) pend.face = 180;   // (a sea's north shore faces south over it)
     _ae.pick = null; _ae.lm = null; _ae.place = null; _ae.selected = null;
     _aeRenderCard();
     var body = AE_STAND_BODIES[key];
@@ -62,8 +65,13 @@ function _aeStandStart(key, lat, lon, handoff, link) {
     if (_ae.target === key && !_ae.fly && _ae.dist < dist) dist = Math.max(minDist, _ae.dist);   // already nearer (Almanac HD's tiles): down from where the camera is, never out first
     pend.alt0 = Math.max(AE_STAND_CUT_KM, (dist - AE_TARGETS[key].surface) * AE_EARTH_RADIUS_KM); pend.sharp = dist;   // the ground takes the camera over exactly where the orbit view's flight ends, and falls from there: one continuous descent
     _aeStandBuild(pend, body);
+    var gm = _aeGroundMaps(key);   // the installed map there is asked for now: the drone's height is read from it when the ground is built
+    if (gm && gm.floorKmAt) gm.floorKmAt(lat, lon);
     if (link && link.fromSite) { _aeKick(); return true; }   // from a visit's ground: that stays on screen until the ground is built, then Stand takes over where it stands (no trip out to orbit and back)
-    _aeFlyTo(key, dist, _aeAzElOf(_aeStToScene(frame, _aeStPlaceVec(key, lat, lon))), false, AE_MOVE_MS);
+    // A hand-off straight to the ground has the card's picture over the view until the ground is drawn: no flight to wait for under it,
+    // not even the one the view opened with.
+    if (handoff && handoff.direct) _ae.fly = null;
+    else _aeFlyTo(key, dist, _aeAzElOf(_aeStToScene(frame, _aeStPlaceVec(key, lat, lon))), false, AE_MOVE_MS);
     if (_ae.fly && !_ae.fly.hold) _ae.fly.endSlope = AE_STAND_FLIGHT_END_SLOPE;   // it ends at speed: the ground's fall takes it up from there, with no stop between
     _ae.preset = null;
     _aeMarkViews();
@@ -139,32 +147,92 @@ function _aeStandRestoreView(prev, st) {
 // A pending ground is wanted while it is the view's own, or a site's (almanac-standhost.js) that has not been dropped.
 var AE_STAND_HD_WAIT_MS = 1500;   // the most the ground waits for HD terrain tiles before it is built on what it has
 function _aeStandPendAlive(pend) { return !pend.dead && (pend.host || _ae.standPending === pend); }
+// The HD set's terrain layer for a body, once its list of layers is in: asked for a ground wanted in the first moments of a view too (the list still on its way).
+function _aeStandHdLayer(key) {
+  var pick = function (man) { return (man && man.layers && man.layers[AE_TERRAIN_HD_LAYER + key]) || null; };
+  var man = _ae.gl && _ae.gl.hd && _ae.gl.hd.man;
+  if (man || !_ae.hdInstalled || typeof _aeHdManifestOnce !== 'function') return Promise.resolve(pick(man));
+  return _aeHdManifestOnce().then(pick, function () { return null; });
+}
 function _aeStandBuild(pend, body) {
   _aeTerrainLoad(pend.key).then(function () {
     if (!_aeStandPendAlive(pend)) return;
-    var man = _ae.gl && _ae.gl.hd && _ae.gl.hd.man, layer = man && man.layers && man.layers[AE_TERRAIN_HD_LAYER + pend.key];
-    // Each ZIM of the set stamps its layers with its own folder. The first frame never waits on the finer tiles: what has arrived by AE_STAND_HD_WAIT_MS is used, and the rest
-    // fills the cache (a slow or dead tile server leaves the core's heights, not a ground that never comes).
-    if (!layer) return null;
-    var hdLoad = _aeTerrainHdLoad(pend.key, pend.lat, pend.lon, layer, layer.max);
-    return Promise.race([hdLoad, new Promise(function (res) { setTimeout(res, AE_STAND_HD_WAIT_MS); })]);
+    // Each ZIM of the set stamps its layers with its own folder. The first frame never waits on the finer tiles: what has arrived by AE_STAND_HD_WAIT_MS is used
+    // (a slow or dead tile server leaves the core's heights, not a ground that never comes), and when the rest lands the ground is made again of it (_aeStandHdLanded).
+    var landed = false, hdLoad = _aeStandHdLayer(pend.key).then(function (layer) { return layer ? _aeTerrainHdLoad(pend.key, pend.lat, pend.lon, layer, layer.max) : false; });
+    hdLoad.then(function (any) { landed = true; if (pend.hdLate) { pend.hdLate = false; if (any) _aeStandHdLanded(pend, body); } }, function () { landed = true; pend.hdLate = false; });
+    return Promise.race([hdLoad, new Promise(function (res) { setTimeout(function () { pend.hdLate = !landed; res(); }, AE_STAND_HD_WAIT_MS); })]);
   }).catch(function () {}).then(function () {
-    if (!_aeStandPendAlive(pend)) return;
-    pend.builder = _aeMeshBuilder(pend.key, pend.lat, pend.lon, _aeMeshCap(body.km, pend.alt0), pend.flat);
-    var work = function (step, then) { _aeStandSliced(step, function () { return _aeStandPendAlive(pend); }).then(function (done) { if (done) then(); }); };
-    var fin = null, built = function () {
-      pend.mesh = pend.builder; pend.finished = fin.result;
-      // The relief's heights on the shadow grids, then every vertex against the Sun of this moment: the ground is whole when it is shown.
-      pend.grids = _aeShadeGrids(function (x, y, cell) { return _aeTerrainLocal(pend.key, pend.lat, pend.lon, pend.mesh.h0, x, y, cell / 1000 * AE_STAND_SHADE_LOD, pend.flat); });
-      work(pend.grids.step, function () {
-        var fr0 = _aeStFrame({ key: pend.key, lat: pend.lat, lon: pend.lon, b: body, h0: pend.mesh.h0 }, _aeDisplayMs());
-        pend.shade = { arr: new Float32Array(pend.mesh.count).fill(1), sun: fr0.sun.slice(), job: null, at: performance.now() };
-        var job = _aeShadeJob(pend.grids, pend.mesh.pos, pend.mesh.count, pend.shade.sun, Math.tan(fr0.sunRho), pend.shade.arr);
-        work(job.step, function () { _aeStandMapFor(pend).then(function () { pend.ready = true; _aeKick(); }); });
-      });
-    };
-    work(pend.builder.step, function () { fin = _aeMeshFinisher(pend.builder); work(fin.step, built); });
+    if (_aeStandPendAlive(pend)) _aeStandBuildNow(pend, body);
   });
+}
+// ahead: for a ground made to take a standing one's place, the terrain's wrapper that reads the heights the waiting tiles will give (_aeTerrainAhead).
+function _aeStandBuildNow(pend, body, ahead) {
+  var run = pend.run = (pend.run || 0) + 1, wrap = ahead || function (fn) { return fn; };
+  var alive = function () { return _aeStandPendAlive(pend) && pend.run === run; };
+  var thaw = pend.thaw = ahead ? function () {} : _aeTerrainFreeze(pend.key);   // the tiles in at this moment are the ground's; later ones are for the next build
+  if (pend.hdLate && !ahead) _aeTerrainHdSeal(pend.key);   // ... and stay out of the heights this ground is stood on, until the ground made of them takes its place
+  pend.cap = pend.cap || _aeMeshCap(body.km, pend.alt0);
+  pend.builder = wrap(_aeMeshBuilder)(pend.key, pend.lat, pend.lon, pend.cap, pend.flat);
+  var work = function (step, then) { _aeStandSliced(wrap(step), alive).then(function (done) { if (done) then(); else thaw(); }); };
+  var fin = null, built = function () {
+    pend.mesh = pend.builder; pend.finished = fin.result;
+    // The relief's heights on the shadow grids, then every vertex against the Sun of this moment: the ground is whole when it is shown.
+    pend.grids = wrap(_aeShadeGrids)(function (x, y, cell) { return _aeTerrainLocal(pend.key, pend.lat, pend.lon, pend.mesh.h0, x, y, cell / 1000 * AE_STAND_SHADE_LOD, pend.flat); });
+    work(pend.grids.step, function () {
+      var fr0 = _aeStFrame({ key: pend.key, lat: pend.lat, lon: pend.lon, b: body, h0: pend.mesh.h0 }, _aeDisplayMs());
+      pend.shade = { arr: new Float32Array(pend.mesh.count).fill(1), sun: fr0.sun.slice(), job: null, at: performance.now() };
+      var job = _aeShadeJob(pend.grids, pend.mesh.pos, pend.mesh.count, pend.shade.sun, Math.tan(fr0.sunRho), pend.shade.arr);
+      work(job.step, function () {
+        thaw();
+        _aeStandMapFor(pend).then(function () { if (!alive()) return; pend.ready = true; if (pend.whenReady) pend.whenReady(); _aeKick(); });
+      });
+    });
+  };
+  work(pend.builder.step, function () { fin = _aeMeshFinisher(pend.builder); work(fin.step, built); });
+}
+// The HD heights of a place landed after its ground was built on the shipped map (a slow link). A ground nobody is on yet is built again of them. One that is
+// stood on, or flown over, has another made beside it, and takes that one's shape when it is whole (_aeStandReground). A site's ground stays as it was built:
+// its lander and its tracks were set down on those heights.
+function _aeStandHdLanded(pend, body) {
+  var st = pend.st;
+  if (st) { if (st.scene && !pend.flat) _aeStandReground(st, body); return; }
+  if (!_aeStandPendAlive(pend)) return;
+  pend.thaw();
+  pend.ready = false;
+  _aeStandBuildNow(pend, body);
+}
+function _aeStandReground(st, body) {
+  var old = st.pend, next = st.reground = { key: st.key, lat: st.lat, lon: st.lon, cap: old.cap, host: true, ready: false, tex: old.tex };
+  next.whenReady = function () { _aeStandRegroundTake(st, next); };
+  _aeStandBuildNow(next, body, _aeTerrainAhead(st.key));
+}
+// The standing ground takes the new one's shape, heights and shadows in one picture, under a copy of the last one that fades away (never a jump): the same
+// mesh (every ground has the same rings), so the same geometry, filled again. The trees and the grass stood on the old heights: they are set out again.
+function _aeStandRegroundTake(st, next) {
+  if (!st.scene || st.reground !== next) { next.dead = true; return; }
+  st.reground = null;
+  var own = _ae.stand === st, now = performance.now();
+  if (own && st.live) { st.dirty = true; _aeStandDraw(now); }
+  var still = st.live ? _aeStandStill() : null;
+  _aeTerrainHdCommit(st.key);
+  var g = st.groundMesh.geometry, m = next.mesh, fill = function (name, arr) { var a = g.getAttribute(name); a.array.set(arr); a.needsUpdate = true; };
+  fill('position', m.pos); fill('aDir', m.dir); fill('aNrm', next.finished.nrm); fill('aH', m.hgt); fill('aSea', m.sea); fill('aRel', m.rel);
+  _aeStandGenSet(st.ground, st.key, m.gen);
+  st.shade.arr.set(next.shade.arr); st.shade.sun = next.shade.sun; st.shade.at = now; st.shade.job = null; st.shadeAttr.needsUpdate = true;
+  st.grids = next.grids; st.h0 = m.h0;
+  st.uni.uH0.value = st.h0 / 1000; st.uni.uRc.value = st.b.km + st.h0 / 1000;
+  var planted = !!(st.treesJob || st.trees || st.grass);
+  (st.grass ? [st.grass.mesh] : []).concat(st.trees ? st.trees.meshes : []).forEach(function (mesh) {
+    st.scene.remove(mesh); mesh.geometry.dispose();
+    st.geo.splice(st.geo.indexOf(mesh.geometry), 1);
+  });
+  st.grass = st.trees = st.treesJob = null;
+  if (planted) _aeStandTrees(st);
+  st.dirty = true;
+  if (own && st.live) _aeStandDraw(now);
+  _aeStandStillFade(still);
+  _aeRedraw();
 }
 // A job in slices (step(ms) -> done) run to its end beside the picture: while anything is flying a slice follows each frame (slices one after another
 // with no frame between made the frame after them late by all of them), a job's first slice included; with nothing moving, longer slices back to back.
@@ -205,7 +273,9 @@ function _aeStandStep() {
   var pend = _ae.standPending;
   if (!pend) return;
   var now = performance.now();
-  if (now - pend.t0 > AE_STAND_GIVE_UP_MS) { _ae.standPending = null; _aeLinkModeDone(); return; }
+  // Given up on a ground that never got built, never on one that is built and waits for the flight down: at a second a frame that flight
+  // outlasts the wait, and the ask was dropped with the ground ready and nothing said.
+  if (!pend.ready && now - pend.t0 > AE_STAND_GIVE_UP_MS) { _ae.standPending = null; _aeLinkModeDone(); return; }
   if (!_ae.fly && pend.ready && !pend.swapping) { _aeStandSwap(pend); return; }
   // The flight is over and the ground is not built (a slow phone): the camera does not stop, it goes on down at a pace that builds up from nothing, and the ground takes it over from there.
   var h = Math.log(Math.max(1e-6, (_ae.dist - AE_TARGETS[pend.key].surface) * AE_EARTH_RADIUS_KM));
@@ -241,6 +311,13 @@ function _aeScreenLikeTarget(T, w, h) {
 // finds the program again) back when the last material that used it is disposed, and every ground is the same shaders: without this each new ground
 // compiled them all again, and compiling stalls the picture (the GPU's own process is busy with it, wherever it is asked from) while the craft is still
 // coming down. So one copy of each of a warmed ground's materials stays in a scene that is never drawn or disposed: only the first ground of a view compiles.
+// A copy of a material for its programs alone: every setting that picks a program, none of its values. three copies a material's uniforms with it,
+// textures and all, and cannot copy a render target's (it says so, and leaves a hole); a copy that is never drawn needs none of them.
+function _aeProgramTwin(m) {
+  var uni = m.uniforms;
+  m.uniforms = {};
+  try { return m.clone(); } finally { m.uniforms = uni; }
+}
 function _aeStandKeep(W, forTarget, forScreen) {   // materials, or scenes of them: those drawn into a target, those drawn as to the screen
   var S = _ae.gl, T = S.THREE, K = S.standKeep;
   if (!K) {
@@ -252,7 +329,7 @@ function _aeStandKeep(W, forTarget, forScreen) {   // materials, or scenes of th
     var key = [into, m.side, m.transparent, m.vertexShader, m.fragmentShader].join('\n');
     if (K.seen[key]) return;
     K.seen[key] = true;
-    var mesh = new T.Mesh(K.geo, m.clone());
+    var mesh = new T.Mesh(K.geo, _aeProgramTwin(m));
     mesh.frustumCulled = false;
     K[into].add(mesh);
   };
@@ -374,7 +451,7 @@ function _aeStandSwap(pend) {
     _ae.standPending = null;
     if (pend.link && pend.link.fromSite && _ae.site) _aeSiteLeave(true, true, true);   // (the visit's own picture was the one on screen, at its own day: the walk goes on in the same light)
     var blend = !_aeReduceMotion() && !st.direct && !(pend.handoff && pend.handoff.direct) && _aeStandOffscreen(true);   // the ground comes up over the orbit view's own picture (no copy to fade)
-    var still = blend ? null : _aeStandStill();
+    var still = blend || (pend.handoff && pend.handoff.direct) ? null : _aeStandStill();   // (a hand-off's own picture covers the swap: a copy of the globe under it would show through its fade)
     st.blendOn = blend;
     _ae.stand = st;
     st.t0 = performance.now();   // the descent starts now, not when the ground was built
@@ -392,25 +469,18 @@ function _aeStandNew(pend) {
     direct: !!pend.link, atmo: AE_ST_ATMO[pend.key] || null, fr: null, photo: null, drawnMs: 0, dirty: true, hudAt: 0, pend: pend
   };
   try { _aeStandGl(st, pend); } catch (e) { _aeStandDispose(st); return null; }
+  pend.st = st;   // (taken: HD heights that land from here on reshape this ground, _aeStandHdLanded)
   return st;
-}
-// The Almanac's clock chip tells the time where one stands, the same zone as the header's (almanac.js _almClockParts asks _almClockZone).
-function _aeStandClockZone(st) {
-  if (typeof window === 'undefined') return;
-  var tz = null;
-  if (st && st.key === 'earth' && typeof _almTzForLocation === 'function') { try { tz = _almTzForLocation(st.lat, st.lon); } catch (e) {} }
-  window._almClockZone = tz ? function () { return { tz: tz }; } : null;
-  if (typeof _almClockPaint === 'function') { try { _almClockPaint(); } catch (e) {} }
 }
 function _aeStandEnter(st) {
   var S = _ae.gl, el = _ae.el;
   st.live = true;
   _aeLinkModeDone();
   el.classList.add('ae-standing');
-  _aeStandClockZone(st);
   _aeStandHud(st);
   _aeStandWalkKeys(true);
   _aeStandWalkHint(st);
+  if (typeof _aeWeightShow === 'function') _aeWeightShow(st.key);
   _aeFullStepIn();
   _aeStandTakeCanvas(st, S);
   var fr = _aeStFrame(st, _aeDisplayMs());
@@ -418,14 +488,17 @@ function _aeStandEnter(st) {
   var ho = st.pend && st.pend.handoff;
   if (ho) {   // a hand-off from the live sky card: its facing, not the Sun's
     st.handoff = ho;
+    if (ho._firstFrame) setTimeout(function () { if (_ae.stand === st) { st.dirty = true; _aeKick(); } }, AE_STAND_WHOLE_MAX_MS + 20);   // (a still ground draws nothing new to give way at)
     if (typeof ho.heading === 'number') st.yaw = _aeRad(ho.heading);
     if (typeof ho.pitch === 'number') st.userPitch = _aeRad(ho.pitch) - _aeRad(AE_STAND_PITCH_DEG);
   }
+  if (st.pend && typeof st.pend.face === 'number') st.yaw = _aeRad(st.pend.face);
   var lk = st.pend && st.pend.link;   // a link's facing, as the address wrote it (see "The address", almanac-earth.js)
   if (lk) { st.yaw = _aeRad(lk.heading); st.userPitch = _aeRad(lk.pitch) - _aeRad(AE_STAND_PITCH_DEG); st.zoom = _aeClamp(lk.zoom, AE_STAND_ZOOM_MIN, AE_STAND_ZOOM_MAX); }
   st.yaw0 = 0;
   st.orbitAz = _ae.az; st.orbitEl = _ae.el_;   // the orbit view's turn where the flight ended
   if (!st.direct && !(ho && ho.direct)) st.orbit = _aeStandOrbitLook(st, fr);   // the orbit view's camera as the flight left it: its turn and its lens, given up as the view tilts
+  if (st.pend && st.pend.drone && !st.direct && !ho) { st.droneKm = _aeStandDroneKm(st); _aeStandDroneUi(st); }   // Stand here's own way down holds at the drone's height first (a card's hand-off, a link and the models' callers go to the ground); its way on is offered from the start of the fall
   // (stepping out of a craft, the trees wait until the eye is at rest: building them holds the picture for a moment, which a camera on the move would show)
   if (st.key === 'earth') setTimeout(function () { if (_ae.stand === st || (_ae.site && _ae.site.host && _ae.site.host.st === st)) _aeStandTrees(st); }, AE_STAND_TREES_DELAY_MS + (st.stepOut ? AE_STAND_STEP_MS : 0));
   _aeRedraw();
@@ -448,8 +521,9 @@ function _aeStandLeave(history) {
   if (history !== false) _aeFullStepOut();
   // The climb starts from the height the view is at: the ground's, or part way down a fall that is turned back (it used to start from the ground whatever the
   // height, so a fall left half way jumped to the ground first).
-  st.fromPitch = st.mode === 'descend' ? st.userPitch + _aeRad(AE_STAND_PITCH_DEG) : st.pitch;
-  st.mode = 'ascend'; st.t0 = performance.now(); st.fromAlt = st.altKm; st.downFrom = 0;
+  st.fromPitch = st.mode === 'descend' || st.mode === 'drone' ? st.userPitch + _aeRad(AE_STAND_PITCH_DEG) : st.pitch;
+  if (st.mode === 'drone') { st.zoom = st.dz0; st.easing = false; }
+  st.mode = 'ascend'; st.t0 = performance.now(); st.fromAlt = st.altKm; st.downFrom = 0; st.walkOn = false; _aeStandDroneUi(st);
   // The climb goes on up to the height the view it came from stood at (not stopping at the orbit flight's end and starting another move there): over the orbit view's own picture, which
   // takes the ground's place as it thins out, and whose turn is eased from the place-facing one to the view's.
   var back = st.pend && st.pend.prev && !st.handoff && !st.direct ? st.pend.prev : null;
@@ -488,10 +562,10 @@ function _aeStandFinishLeave(st) {
   // frame's own picture): draw the ground once more, then copy, or the picture that fades out is black and the Moon seems to appear out of nothing.
   if (_ae.gl && _aeIsOpen && typeof _aeStandDraw === 'function') { try { _aeStandDraw(performance.now()); } catch (e) {} }
   var still = _aeStandStill(), prev = st.pend && st.pend.prev && !st.handoff ? st.pend.prev : null;   // a card's hand-off goes back to the card (_aeStandAfterClose), not to a view
-  var then = st.then;   // a tapped body in the sky: the view, once it is back, flies to it (_aeStandGoTo)
+  var then = st.then;   // a tapped body in the sky: the view, once it is back, flies to it (_aeStandGoTo); or a place's jump goes on (_aeStandHop)
   _aeStandDrop();
   _aeStandRestoreView(prev, st);
-  if (then && _ae.gl && _aeIsOpen) _aePreset(then);
+  if (then && _ae.gl && _aeIsOpen) { if (typeof then === 'function') then(); else _aePreset(then); }
   if (_ae.gl && _aeIsOpen) _aeDraw(performance.now(), true);   // its first picture is on the canvas under the copy of the ground's last
   _aeStandStillFade(still);
 }
@@ -501,11 +575,12 @@ function _aeStandDrop(closing, keep) {
   _aeStandWalkKeys(false);
   if (_ae) _ae.walkPtr = null;
   ['ae-walk-stick', 'ae-walk-hint'].forEach(function (i) { var el = _aeById(i); if (el) el.remove(); });
-  _aeStandClockZone(null);
   _aeStandRedDay(null, false);
   if (_ae) _ae.standPending = null;
   if (!closing && !keep) setTimeout(_aeStandAfterClose, 0);   // the way back, when _aeStandClose asked for it
   _ae.shipLanded = null;   // the landing's ground is left
+  _aeStandNightLine(null);
+  _aeStandTzMark(null);
   if (!st) return;
   _ae.stand = null;
   _ae.move = null;
@@ -566,7 +641,7 @@ function _aeStandGl(st, pend) {
   st.starUni = { uRot: { value: [1, 0, 0, 0, 1, 0, 0, 0, 1] }, uLim: { value: 7 }, uExtinct: { value: 0 }, uDpr: { value: S.renderer.getPixelRatio() }, uStarScale: { value: 1 } };
   st.skyPtMat = mat(AE_ST_SKYOBJ_VERT, AE_ST_STARS_FRAG, st.starUni, { depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending });
   st.skyLineMat = mat(AE_ST_SKYOBJ_VERT, AE_ST_SKYLINE_FRAG, st.starUni, { depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending });
-  st.starMat = mat(AE_ST_STARS_VERT, AE_ST_STARS_FRAG, st.starUni, { depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending });
+  st.starMat = mat(AE_ST_STARS_VERT, AE_ST_STARS_DISC_FRAG, st.starUni, { depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending });
   _aeStandStars(st, _aeStarList());
   scene.add(st.stars);
   _sgLoadStars().then(function (cat) { if (st.scene) _aeStandStars(st, _sgStarList(cat)); }).catch(function () {});
@@ -644,22 +719,32 @@ function _aeStandGroundMesh(st, pend, U, mat) {
   g.setAttribute('aNrm', new THREE.BufferAttribute(fin.nrm, 3));
   g.setAttribute('aH', new THREE.BufferAttribute(m.hgt, 1));
   g.setAttribute('aSea', new THREE.BufferAttribute(m.sea, 1));
+  g.setAttribute('aRel', new THREE.BufferAttribute(m.rel, 1));
   st.shadeAttr = new THREE.BufferAttribute(pend.shade.arr, 1);
   g.setAttribute('aShade', st.shadeAttr);
   g.setIndex(new THREE.BufferAttribute(fin.idx, 1));
   st.geo.push(g);
+  var water = AE_ST_WATER[st.key] || AE_ST_WATER.earth;
   var gu = st.ground = Object.assign({
     uCam: { value: [0, 0, 0] }, uPixAng: { value: 0.001 }, uTime: { value: 0 },
     uMap: { value: pend.tex || null }, uMapped: { value: pend.tex ? 1 : 0 }, uMapW: { value: 1 }, uPlaceUv: { value: [pend.lon / 360 + 0.5, pend.lat / 180 + 0.5] }, uGrey: { value: AE_STAND_GREY_MAP[st.key] ? 1 : 0 },
     uBase: { value: AE_STAND_BASE[st.key] || [0.5, 0.5, 0.5] }, uGain: { value: AE_STAND_TINT[st.key] || [1, 1, 1] },
     uAmbient: { value: [0, 0, 0] }, uSkyHor: { value: [0, 0, 0] }, uSkyZen: { value: [0, 0, 0] }, uE2: { value: [0, 0, 0] }, uDir2: { value: [0, 0, 1] },
     uLommel: { value: a ? 0 : 1 }, uRough: { value: AE_STAND_ROUGH[st.key] || (st.b.fbm.amp > 100 ? 1.3 : 1) }, uRock: { value: st.key in AE_STAND_ROCK ? AE_STAND_ROCK[st.key] : 0.25 }, uDetail: { value: st.key === 'earth' ? 1 : 0 }, uKg: { value: 1 }, uGrass: { value: 0 }, uTundra: { value: 0 }, uCanopy: { value: 0 }, uCover: { value: st.key === 'earth' ? 1 : 0 }, uMatch: { value: [1, 1, 1] },
-    uHd: { value: 0 }, uHdFar: { value: null }, uHdNear: { value: null }, uHdFarWin: { value: [0.5, 0.5, 1, 1] }, uHdNearWin: { value: [0.5, 0.5, 1, 1] },
-    uDiffuse: { value: d ? 1 : 0 }, uVis: { value: d ? d.vis : 1 }, uDirect: { value: 1 }, uDiffSky: { value: [0, 0, 0] }
+    uHd: { value: 0 }, uGenN: { value: 0 }, uGenCell: { value: null }, uGenOct: { value: null }, uGenAmp: { value: null }, uGenRidge: { value: 0 }, uGenRot: { value: null }, uShore: { value: 0 }, uHdTexel: { value: [0, 0] }, uHdFar: { value: null }, uHdNear: { value: null }, uHdFarWin: { value: [0.5, 0.5, 1, 1] }, uHdNearWin: { value: [0.5, 0.5, 1, 1] },
+    uDiffuse: { value: d ? 1 : 0 }, uVis: { value: d ? d.vis : 1 }, uDirect: { value: 1 }, uDiffSky: { value: [0, 0, 0] }, uSkyK: { value: 1 },
+    uWave: { value: water.wave }, uRefl: { value: water.refl }, uDeep: { value: water.deep }
   }, U);
+  _aeStandGenSet(gu, st.key, m.gen);
   var ground = st.groundMesh = new THREE.Mesh(g, mat(AE_ST_GROUND_VERT, AE_ST_GROUND_FRAG, gu, {}));
   ground.frustumCulled = false; ground.renderOrder = 0;
   return ground;
+}
+// The generated hills the ground's shader draws per pixel (genStep): the mesh's own octaves round its place (_aeGenOctaves). The Earth's only: the other
+// worlds' relief below their meshes is craters, which are not in the fractal.
+function _aeStandGenSet(gu, key, gen) {
+  gu.uGenN.value = key === 'earth' ? gen.n : 0;
+  gu.uGenCell.value = gen.cell; gu.uGenOct.value = gen.oct; gu.uGenAmp.value = gen.amp; gu.uGenRidge.value = gen.ridge; gu.uGenRot.value = gen.rot;
 }
 // Fallback colour where a body has no map (grey ice, dust), and how rocky its ground is (0..1, the share of ground with rocks).
 var AE_STAND_GREY_MAP = { moon: true };   // maps of one channel (the Moon's), read as grey
@@ -699,15 +784,16 @@ var AE_STAND_ROUGH = { earth: 0.25 };   // the fine bumps' scale: the Earth's gr
 // Stones: none on the Earth (its grass and dry plains are not stony ground, and the land cover cannot say where it is bare per pixel).
 var AE_STAND_ROCK = { earth: 0, moon: 0.28, mercury: 0.28, venus: 0.4, mars: 0.4, io: 0.2, europa: 0.08, ganymede: 0.22, callisto: 0.3, titan: 0.3, pluto: 0.15 };
 function _aeStandStars(st, list) {
-  var THREE = _ae.gl.THREE, n = list.count, pos = new Float32Array(3 * n), mag = new Float32Array(n), col = new Float32Array(3 * n), s = {};
+  var THREE = _ae.gl.THREE, n = list.count, pos = new Float32Array(3 * n), mag = new Float32Array(n), rad = new Float32Array(n), col = new Float32Array(3 * n), s = {};
   for (var i = 0; i < n; i++) {
     list.at(i, s);
     var v = _aeEqVec(s.ra, s.dec, 1), c = _sgBvToRGB(s.ci);
-    pos.set(v, 3 * i); mag[i] = s.mag; col.set(c, 3 * i);
+    pos.set(v, 3 * i); mag[i] = s.mag; rad[i] = _skyStarLook(s.mag).r; col.set(c, 3 * i);   // (the radius the card draws that magnitude at)
   }
   var g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('aMag', new THREE.BufferAttribute(mag, 1));
+  g.setAttribute('aRad', new THREE.BufferAttribute(rad, 1));
   g.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
   var pts = new THREE.Points(g, st.starMat);
   pts.frustumCulled = false; pts.renderOrder = -2;
@@ -717,6 +803,8 @@ function _aeStandStars(st, list) {
   st.dirty = true;
 }
 function _aeStandDispose(st) {
+  if (st.reground) { st.reground.dead = true; st.reground = null; }
+  if (typeof _aeWeightHide === 'function') _aeWeightHide();
   (st.geo || []).forEach(function (g) { g.dispose(); });
   (st.mats || []).forEach(function (m) { m.dispose(); });
   if (st.sky && st.sky.uMilky.value) st.sky.uMilky.value.dispose();
@@ -725,6 +813,7 @@ function _aeStandDispose(st) {
   if (st.craftHost && st.craftHost.parentNode) st.craftHost.parentNode.removeChild(st.craftHost);
   if (st.stars) st.stars.geometry.dispose();
   if (st.skyRT) st.skyRT.dispose();
+  if (st.pics) { _aeGroundPicturesDrop(st.pics); if (window.AlmanacMaps && AlmanacMaps.groundNames) AlmanacMaps.groundNames(null); }
   if (st.msaa) { st.msaa.rt.dispose(); st.msaa.mat.dispose(); st.msaa = null; }
   if (st.skyMatAir) st.skyMatAir.dispose();
   if (st.skyPts) st.skyPts.mesh.geometry.dispose();
@@ -740,6 +829,10 @@ function _aeStandDispose(st) {
 var AE_STAND_TREES_DELAY_MS = 40, AE_STAND_TREES_MAX = AE_GROUND_REF.treesMax, AE_STAND_TREES_TRIES = 18000;
 var AE_STAND_TREES_RANGE_M = AE_GROUND_REF.treesRangeM, AE_STAND_TREES_THIN_M = [60, 380];   // out to here; thinner near the viewer (nothing at all inside the first number's reach)
 var AE_STAND_TREE_KINDS = { conifer: 0, broadleaf: 1, palm: 2, trunk: 3, shrub: 4 };   // what the shader colours by
+// A tree's crown for its shadow: its radius over the tree's height (times the tree's own width), and where it begins and ends up the trunk (shares of the
+// height). The shader's AE_ST_SHADE_FRAG draws the same numbers.
+var AE_STAND_TREE_SHAPE = { conifer: { rad: 0.15, base: 0.14, top: 1 }, broadleaf: { rad: 0.33, base: 0.45, top: 0.85 }, 'broadleaf-old': { rad: 0.3, base: 0.4, top: 0.9 }, palm: { rad: 0.3, base: 0.8, top: 0.95 }, shrub: { rad: 0.7, base: 0, top: 0.5 } };
+var AE_STAND_SHADE_RANGE_M = 900, AE_STAND_SHADE_REACH = 1 / AE_ST_SHADE_MIN_SIN, AE_STAND_SHADE_LIFT_M = 0.04;   // shadows are set out this far off; a patch holds the shadow of a Sun down to the shader's lowest; and lies this much over the ground
 function _aeStCoverPixels(tex) {   // the colour map's pixels, read once for the view (drawing the map to a canvas and reading it back is 20 ms and more)
   if (!tex || !tex.image) return null;
   var S = _ae.gl, had = S.coverPixels;
@@ -790,28 +883,36 @@ function _aeStTreeKind(lat, h, rnd, cls) {
 }
 // A round crown: two or three overlapping lobes, each a squat ball of rings whose normals point away from its centre (so it shades as a
 // ball, not a gem), the lobes at slightly different heights and widths.
-function _aeStCrown(tri, t, sd, kind) {
-  var lobes = sd > 0.5 ? 3 : 2, n = 6;
+// A crown is drawn with the corners its distance can show: whole to the first range, then with fewer sides and rings, then (a few pixels high) as one lobe as wide
+// as its lobes together. Most trees stand far off, where full detail would spend a hundred triangles on a pixel or two.
+var AE_STAND_CROWN_FAR_M = AE_GROUND_REF.crownFarM;
+var AE_STAND_CROWN_DETAIL = [   // sides; rings as (height share of the lobe's half-height, radius share of its radius, how pale); lobes (0: the tree's own two or three); one lobe's width
+  { sides: 6, rings: [[0.0, 1.0, 0.85], [0.5, 0.88, 0.62], [-0.15, 1.0, 0.4], [-0.65, 0.62, 0.4]], lobes: 0, wide: 1 },
+  { sides: 5, rings: [[0.5, 0.88, 0.8], [-0.15, 1.0, 0.5], [-0.65, 0.62, 0.4]], lobes: 0, wide: 1 },
+  { sides: 4, rings: [[0.4, 0.95, 0.8], [-0.5, 0.85, 0.4]], lobes: 1, wide: 1.3 }
+];
+function _aeStCrownDetail(r) { return AE_STAND_CROWN_DETAIL[r < AE_STAND_CROWN_FAR_M[0] ? 0 : r < AE_STAND_CROWN_FAR_M[1] ? 1 : 2]; }
+function _aeStCrown(tri, t, sd, kind, detail) {
+  var D = detail || AE_STAND_CROWN_DETAIL[0], lobes = D.lobes || (sd > 0.5 ? 3 : 2), n = D.sides, lv = D.rings, last = lv.length - 1;
   for (var l = 0; l < lobes; l++) {
     var ang = (l / lobes) * 2 * Math.PI + sd * 9, off = l === 0 ? 0 : t.h * 0.11 * t.w;
     var cx = t.x + t.lean * t.h * 0.6 + Math.cos(ang) * off, cy = t.y + Math.sin(ang) * off, cz = t.z + t.h * (0.64 + (l ? (l % 2 ? 0.08 : -0.06) : 0.03));
-    var rx = t.h * (l ? 0.2 : 0.27) * t.w, rz = rx * 0.82, ctr = [cx, cy, cz];
-    var lv = [[0.0, 1.0], [0.5, 0.88], [-0.15, 1.0], [-0.65, 0.62]], rings = [];   // (height share of rz, radius share of rx)
+    var rx = t.h * (l ? 0.2 : 0.27) * t.w * D.wide, rz = rx * 0.82, ctr = [cx, cy, cz], rings = [];
     lv.forEach(function (q, ri) {
       var ring = [];
       for (var s = 0; s < n; s++) { var an = s / n * 2 * Math.PI + sd * 6 + ri * 0.3, w = 0.82 + 0.3 * ((s * 5 + ri * 3 + Math.floor(sd * 60)) % 5) / 4; ring.push([cx + Math.cos(an) * rx * q[1] * w, cy + Math.sin(an) * rx * q[1] * w, cz + rz * q[0]]); }
       rings.push(ring);
     });
-    var top = [cx, cy, cz + rz * 1.05], bot = [cx, cy, cz - rz * 0.8], f = [1.0, 0.85, 0.62, 0.4];
+    var top = [cx, cy, cz + rz * 1.05], bot = [cx, cy, cz - rz * 0.8];
     var smooth = function (a, b, c, fa, fb, fc) { tri(a, b, c, ctr, kind, sd, fa, fb, fc, true); };
     for (var s = 0; s < n; s++) {
       var s2 = (s + 1) % n;
-      smooth(rings[0][s], rings[0][s2], top, f[1], f[1], 1.0);
-      for (var r = 0; r < 3; r++) {
-        smooth(rings[r][s], rings[r + 1][s], rings[r][s2], f[r + 1], f[r + 2 > 3 ? 3 : r + 2], f[r + 1]);
-        smooth(rings[r][s2], rings[r + 1][s], rings[r + 1][s2], f[r + 1], f[r + 2 > 3 ? 3 : r + 2], f[r + 2 > 3 ? 3 : r + 2]);
+      smooth(rings[0][s], rings[0][s2], top, lv[0][2], lv[0][2], 1.0);
+      for (var r = 0; r < last; r++) {
+        smooth(rings[r][s], rings[r + 1][s], rings[r][s2], lv[r][2], lv[r + 1][2], lv[r][2]);
+        smooth(rings[r][s2], rings[r + 1][s], rings[r + 1][s2], lv[r][2], lv[r + 1][2], lv[r + 1][2]);
       }
-      smooth(rings[3][s2], rings[3][s], bot, f[3], f[3], 0.3);
+      smooth(rings[last][s2], rings[last][s], bot, lv[last][2], lv[last][2], 0.3);
     }
   }
 }
@@ -825,6 +926,8 @@ function _aeStSavanna(x, y) {
   return Math.min(0.85, AE_STAND_GRASS_TREES * (0.25 + 9 * clump * clump) + 0.5 * draw);
 }
 // The class's ground: grass pulled green and the distant woods' texture, by the cell the viewer stands in; and the tufts of grass round the feet.
+var AE_STAND_GRASS_BLADES = 6, AE_STAND_GRASS_HALF_M = [0.0035, 0.0075];   // blades to a tuft, and half a blade's width at its root (m): wider, they read as shards
+var AE_STAND_GRASS_THIN = AE_GROUND_REF.grassThin;   // from this far (m) a tuft has this many blades, each this much wider: a blade there is under a pixel wide, and most tufts are that far
 var AE_STAND_GRASS_COUNT = 18000, AE_STAND_GRASS_RANGE_M = [1.0, 15], AE_STAND_GRASS_DENSITY = { grass: 1, broadleaf: 0.5, conifer: 0.35, tundra: 0.2, desert: 0.22 };
 // The class's ground now (the shader's own numbers), and how thick its grass is to stand (0: none).
 function _aeStandGround(st, land, px) {
@@ -832,6 +935,7 @@ function _aeStandGround(st, land, px) {
   var rock = px ? _aeStRock(px, st.lat, st.lon) : 0;   // lava and scree under a green class: next to no grass
   g.uGrass.value = cls === 'grass' ? 1 - rock : 0;
   g.uTundra.value = cls === 'tundra' ? 1 : 0;
+  g.uShore.value = land && (land.coast || land.cls === 'sea') ? 1 : 0;   // (a cell the grid calls sea, stood on: the land mask and the grid draw the shore apart)
   g.uCanopy.value = cls === 'broadleaf' ? 0.9 : cls === 'conifer' ? 1 : cls === 'grass' ? 0.3 : 0;
   return (land ? (AE_STAND_GRASS_DENSITY[cls] || 0) * (land.coast ? 0.6 : 1) : 0.4) * (1 - 0.95 * rock);
 }
@@ -848,9 +952,10 @@ function _aeStandGrassJob(st, dens, cls, px) {
       var r = lo + (hi - lo) * Math.pow(rnd(), 0.8), th = rnd() * 2 * Math.PI, x0 = r * Math.sin(th), y0 = r * Math.cos(th);
       var fade = 1 - Math.min(1, Math.max(0, (r - 8) / (hi - 8))), tall = (cls === 'tundra' ? 0.04 : 0.05 + 0.1 * rnd()) * fade;   // the tufts shrink away into the texture by the range's end
       if (tall < 0.03) continue;
-      var z0 = _aeTerrainLocal('earth', lat0, lon0, h0, x0, y0, r * 0.0005, st.pend && st.pend.flat), sd = rnd(), blades = 4;
+      var z0 = _aeTerrainLocal('earth', lat0, lon0, h0, x0, y0, _aeTerrainLodKm(r), st.pend && st.pend.flat), sd = rnd();
+      var thin = r < AE_STAND_GRASS_THIN[0][0] ? null : r < AE_STAND_GRASS_THIN[1][0] ? AE_STAND_GRASS_THIN[0] : AE_STAND_GRASS_THIN[1], blades = thin ? thin[1] : AE_STAND_GRASS_BLADES, wide = thin ? thin[2] : 1;
       for (var b = 0; b < blades; b++) {
-        var ang = rnd() * 2 * Math.PI, w = 0.008 + 0.007 * rnd(), hh = tall * (0.6 + 0.6 * rnd()), lean = 0.08 + 0.25 * rnd(), lx = Math.cos(ang) * lean * hh, ly = Math.sin(ang) * lean * hh;
+        var ang = rnd() * 2 * Math.PI, w = (AE_STAND_GRASS_HALF_M[0] + (AE_STAND_GRASS_HALF_M[1] - AE_STAND_GRASS_HALF_M[0]) * rnd()) * wide, hh = tall * (0.6 + 0.6 * rnd()), lean = 0.08 + 0.25 * rnd(), lx = Math.cos(ang) * lean * hh, ly = Math.sin(ang) * lean * hh;
         var bx = x0 + (rnd() - 0.5) * 0.25, by = y0 + (rnd() - 0.5) * 0.25, px2 = -Math.sin(ang + 1.2) * w, py2 = Math.cos(ang + 1.2) * w;
         var nx = Math.cos(ang) * 0.3, ny = Math.sin(ang) * 0.3;
         P.push(bx - px2, by - py2, z0, bx + px2, by + py2, z0, bx + lx, by + ly, z0 + hh);
@@ -880,7 +985,7 @@ function _aeStGrassColour(st, px, cls) {
     var dull = lin[1] < Math.max(lin[0], lin[2]) * 1.05;
     c = dull || cls === 'grass' ? [0.72 * l * 0.85, 1.0 * l * 0.85, 0.42 * l * 0.85].map(function (v, k) { return 0.5 * v + 0.5 * [0.2, 0.28, 0.1][k] * Math.min(1, l / 0.25 + 0.4); }) : lin;
   }
-  return c.map(function (v) { return Math.min(0.5, Math.max(0.01, v * 1.3)); });   // blades are lit: paler than the soil and the matted turf round their roots
+  return c.map(function (v) { return Math.min(0.5, Math.max(0.01, v)); });   // (the ground's own colour: a blade paler than its turf stands out like a shard of paper)
 }
 var AE_STAND_TREE_CHUNK = AE_GROUND_REF.treeChunk;   // trees a mesh: each is a megabyte or two of corners, handed to the GPU in a frame of its own
 function _aeStandTrees(st) {
@@ -891,18 +996,20 @@ function _aeStandTrees(st) {
     _osLandCoverLoad().then(function () { _aeStandTrees(st); });
     return;
   }
-  var job = st.treesJob = _aeStandTreesJob(st), alive = function () { return !!st.scene; };
+  var job = st.treesJob = _aeStandTreesJob(st), alive = function () { return !!st.scene && st.treesJob === job; };   // (a ground given a new shape sets them out again)
+  var settle = function () { st.treesSettled = true; st.dirty = true; _aeKick(); };   // in, or none to come: a hand-off's picture may give way to the ground now (a picture is drawn to say so)
   _aeStandSliced(job.step, alive).then(function (done) {
     if (!done || !alive()) return;
     var meshes = (job.grass ? [job.grass] : []).concat(job.meshes);
     if (!meshes.length) return;
     return _aeStandWarmIn(st, meshes).then(function (shown) {
+      if (shown && !alive()) { meshes.forEach(function (m) { if (st.scene) st.scene.remove(m); }); shown = false; }
       if (!shown) { meshes.forEach(function (m) { m.geometry.dispose(); m.material.dispose(); }); return; }
       meshes.forEach(function (m) { st.geo.push(m.geometry); if (st.mats.indexOf(m.material) < 0) st.mats.push(m.material); });
       if (job.grass) st.grass = { mesh: job.grass, count: job.grassCount };
       if (job.meshes.length) st.trees = { meshes: job.meshes, count: job.count };
     });
-  });
+  }).then(settle, settle);
 }
 // The Earth's trees round a place, and its grass, in slices (step(ms) -> done): where each tree stands, then the grass, then each tree's shape, a few
 // hundred trees to a mesh. In one go this was 330 to 630 ms, so a flight down had no trees until it had landed and stood still. The same trees in the same
@@ -934,8 +1041,8 @@ function _aeStandTreesJob(st) {
     for (var f = 0; f < sides; f++) tri(ring[f], ring[(f + 1) % sides], tip, ax, kind, seedv, f0, f0, f1);
   };
   var shape = function (t) {
-    var K = AE_STAND_TREE_KINDS;
-    if (t.kind === 'shrub') { _aeStCrown(tri, { x: t.x, y: t.y, z: t.z - 0.4 * t.h, h: t.h * 1.15, w: t.w * 2.3, lean: 0 }, t.seed, K.shrub); return; }   // no trunk: a squat ball with its lower half in the ground
+    var K = AE_STAND_TREE_KINDS, detail = _aeStCrownDetail(Math.hypot(t.x, t.y));
+    if (t.kind === 'shrub') { _aeStCrown(tri, { x: t.x, y: t.y, z: t.z - 0.4 * t.h, h: t.h * 1.15, w: t.w * 2.3, lean: 0 }, t.seed, K.shrub, detail); return; }   // no trunk: a squat ball with its lower half in the ground
     var c0 = _aeXyz(t), lean = t.lean, cx = function (f) { return t.x + lean * t.h * f; }, sd = t.seed;
     // the trunk: a dark sliver
     var tr = Math.max(0.18, t.h * 0.012), tz = t.z + t.h * (t.kind === 'palm' ? 0.85 : t.kind === 'broadleaf' ? 0.55 : 0.22);
@@ -947,7 +1054,7 @@ function _aeStandTreesJob(st) {
       cone(cx(0.65), t.y, t.z + t.h * 0.36, t.z + t.h * 0.82, rad * 0.85, 7, t.h * 0.025, [cx(0.7), t.y, t.z + t.h * 0.6], K.conifer, sd, 0.36, 0.82);
       cone(cx(0.9), t.y, t.z + t.h * 0.6, t.z + t.h, rad * 0.55, 6, t.h * 0.02, [cx(0.9), t.y, t.z + t.h * 0.8], K.conifer, sd, 0.6, 1.0);
     } else if (t.kind === 'broadleaf') {
-      _aeStCrown(tri, t, sd, K.broadleaf);
+      _aeStCrown(tri, t, sd, K.broadleaf, detail);
     } else if (t.kind === 'broadleaf-old') {
       var cr = t.h * 0.3 * t.w, cz = t.z + t.h * 0.62, top = [cx(0.7), t.y, t.z + t.h], bot = [cx(0.5), t.y, t.z + t.h * 0.3];   // a crown: a squat bipyramid of seven irregular points
       var ring = [];
@@ -960,6 +1067,29 @@ function _aeStandTreesJob(st) {
         tri([tip2[0], tip2[1], tip2[2]], [ex + px2, ey + py2, ez], [ex - px2, ey - py2, ez], [tip2[0], tip2[1], tip2[2] - 3], K.palm, sd, 1.0, 0.85, 0.85);
       }
     }
+  };
+  // The shade a tree throws: a patch of ground under and beside it (lying as the ground lies there), where the shader darkens the shape of the crown's
+  // shadow for the Sun of the moment. P: the patch's corners; N: a corner's place from the trunk (east, north, metres); T: the tree's height, its crown's
+  // radius and its kind.
+  var SP = [], SN = [], ST = [];
+  var shade = function (t) {
+    var r = Math.hypot(t.x, t.y), sh = AE_STAND_TREE_SHAPE[t.kind] || AE_STAND_TREE_SHAPE.broadleaf;
+    if (r > AE_STAND_SHADE_RANGE_M) return;
+    var rad = sh.rad * t.h * t.w, half = rad + t.h * sh.top * AE_STAND_SHADE_REACH, flat = st.pend && st.pend.flat, lod = _aeTerrainLodKm(r);
+    var gx = (_aeTerrainLocal('earth', lat0, lon0, h0, t.x + half, t.y, lod, flat) - t.z) / half, gy = (_aeTerrainLocal('earth', lat0, lon0, h0, t.x, t.y + half, lod, flat) - t.z) / half;
+    var kind = AE_STAND_TREE_KINDS[t.kind] === undefined ? AE_STAND_TREE_KINDS.broadleaf : AE_STAND_TREE_KINDS[t.kind];
+    [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]].forEach(function (c) {
+      var u = c[0] * half, v = c[1] * half;
+      SP.push(t.x + u, t.y + v, t.z + gx * u + gy * v + AE_STAND_SHADE_LIFT_M);
+      SN.push(u, v, 0); ST.push(t.h, rad, kind);
+    });
+  };
+  var shadeMesh = function () {
+    if (!SP.length) return;
+    var m = new THREE.Mesh(_aeStVegGeometry(THREE, SP, SN, ST), new THREE.ShaderMaterial({ uniforms: st.ground, vertexShader: AE_ST_TREE_VERT, fragmentShader: AE_ST_SHADE_FRAG, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    m.frustumCulled = false; m.renderOrder = 1;
+    job.meshes.push(m);
+    SP = []; SN = []; ST = [];
   };
   var chunk = function () {   // the trees shaped so far become a mesh (one material for them all)
     if (!P.length) return;
@@ -992,11 +1122,11 @@ function _aeStandTreesJob(st) {
         }
         if (land && land.cls !== 'desert') wood *= 1 - _aeStRock(px, d.lat, d.lon);
         if (wood <= 0 || rnd() > wood) continue;
-        var ht = _aeTerrainHeight('earth', d.lat, d.lon, r * 0.0005);
+        var ht = _aeTerrainHeight('earth', d.lat, d.lon, _aeTerrainLodKm(r));
         if (ht.sea || ht.h > AE_ST_SNOW_LINE_M * Math.pow(Math.cos(_aeRad(d.lat)), AE_ST_SNOW_LINE_POW) - AE_ST_TREE_BELOW_M) continue;
         var kind = _aeStTreeKind(d.lat, ht.h, rnd, land && land.cls);
         if (!kind) continue;
-        var x = r * Math.sin(th), y = r * Math.cos(th), z = _aeTerrainLocal('earth', lat0, lon0, h0, x, y, r * 0.0005, st.pend && st.pend.flat);
+        var x = r * Math.sin(th), y = r * Math.cos(th), z = _aeTerrainLocal('earth', lat0, lon0, h0, x, y, _aeTerrainLodKm(r), st.pend && st.pend.flat);
         if (land && land.cls === 'desert') kind = 'shrub';   // the dry country's few woody plants: low, wide, sage-coloured, half sunk in the ground
         var sz = land && land.cls === 'desert' ? [0.7, 1.7] : kind === 'conifer' ? [20, 40] : kind === 'broadleaf' ? (land && land.cls === 'grass' ? [6, 13] : [10, 25]) : [8, 18], u = Math.pow(rnd(), 1.3);
         list.push({ kind: kind, x: x, y: y, z: z, h: sz[0] + (sz[1] - sz[0]) * u, seed: rnd(), lean: (rnd() - 0.5) * 0.12, w: 0.8 + rnd() * 0.5 });
@@ -1012,7 +1142,7 @@ function _aeStandTreesJob(st) {
         if (fz % 6 === 0) { var cr = 70 + 190 * rnd(), ca = rnd() * 2 * Math.PI; cx0 = cr * Math.sin(ca); cy0 = cr * Math.cos(ca); }
         var fx = cx0 + (rnd() - 0.5) * 50, fy = cy0 + (rnd() - 0.5) * 50, fr2 = Math.hypot(fx, fy), fh = 6 + 7 * Math.pow(rnd(), 1.3);
         if (fr2 < 55) continue;
-        var fzz = _aeTerrainLocal('earth', lat0, lon0, h0, fx, fy, fr2 * 0.0005, st.pend && st.pend.flat);
+        var fzz = _aeTerrainLocal('earth', lat0, lon0, h0, fx, fy, _aeTerrainLodKm(fr2), st.pend && st.pend.flat);
         list.push({ kind: 'broadleaf', x: fx, y: fy, z: fzz, h: fh, seed: rnd(), lean: (rnd() - 0.5) * 0.12, w: 0.8 + rnd() * 0.5 }); nearTrees++;
       }
       var dens = _aeStandGround(st, landHere, px);
@@ -1030,9 +1160,9 @@ function _aeStandTreesJob(st) {
     for (; ti < list.length; ti++) {   // each tree's shape
       if (ti && ti % AE_STAND_TREE_CHUNK === 0 && P.length) { chunk(); return false; }
       if ((ti & 7) === 0 && late()) return false;
-      shape(list[ti]);
+      shape(list[ti]); shade(list[ti]);
     }
-    chunk();
+    chunk(); shadeMesh();
     job.step = nothing;
     return true;
   };
@@ -1041,10 +1171,7 @@ function _aeStandTreesJob(st) {
 
 // ── The sky and the bodies in it, for an instant ──
 // Positions are heliocentric, in km, in the equator of date the orbit view's scene uses; the viewer's body turns under them.
-function _aeStToScene(frame, v) {   // a body-fixed vector to the scene
-  var f = frame.f;
-  return [f.x[0] * v[0] + f.y[0] * v[1] + f.z[0] * v[2], f.x[1] * v[0] + f.y[1] * v[1] + f.z[1] * v[2], f.x[2] * v[0] + f.y[2] * v[1] + f.z[2] * v[2]];
-}
+function _aeStToScene(frame, v) { return _aeBasisApply(frame.f, v); }   // a body-fixed vector to the scene
 function _aeStMoonOffset(b, jd, toScene) {   // a big moon's place round its planet, km, scene frame (almanac-earth.js _aeUpdatePlanets)
   var pb = _aePlanetBody(b.parent), o = b.orbit, pole = _aePlanetFrameEcl(pb, jd).z;
   var ax = _aeNorm(_aeCross([0, 0, 1], pole)), ay = _aeCross(pole, ax), lam = _aeRad(o[1] + o[2] * (jd - JD_J2000));
@@ -1176,7 +1303,7 @@ function _aeStPhoto(st, fr) {
     var w = AE_STAND_SKY_MATCH_SHARE * _smoothstep(AE_STAND_SKY_MATCH_DEG[0], AE_STAND_SKY_MATCH_DEG[1], fr.sunAlt), k2 = _sgExposure(fr.sunAlt, -90, 0, 0, 1, 1) * AE_ST_LUX_PER_UNIT;
     if (w > 0 && k2 > 0) p.k = Math.exp(Math.log(p.k) * (1 - w) + Math.log(k2) * w);
   }
-  if (_aeStandAirOn(st) && _aeStandAir.exposureK) {   // a provider's atmosphere brings its own exposure, for everything in the picture
+  if (!fr.ownK && _aeStandAirOn(st) && _aeStandAir.exposureK) {   // a provider's atmosphere brings its own exposure, for everything in the picture (fr.ownK: a reference that asks for this view's own)
     var kp = null;
     try { kp = _aeStandAir.exposureK(st, fr, p); } catch (e) {}
     if (kp > 0) {
@@ -1231,7 +1358,7 @@ function _aeStandView(st, now) {
   var tt = _aeClamp((now - st.t0) / span, 0, 1), lnSpan = Math.max(1e-6, Math.log(top * 1000 / AE_STAND_EYE_M)), slope = st.mode === 'descend' ? _aeClamp(st.vIn * span / 1000 / lnSpan, 0, AE_STAND_SLOPE_MAX) : 0;
   // The fall begins at the speed the camera came down at (the Hermite curve with that first slope and none at the end), not from rest: no stop where the flight and the fall meet.
   var u = _aeReduceMotion() || (st.handoff && st.handoff.direct) || st.direct ? 1 : slope > 0 ? (tt * tt * tt - 2 * tt * tt + tt) * slope + (-2 * tt * tt * tt + 3 * tt * tt) : _aeSmoother(tt);   // direct: no flight down, the ground at once   // reduced motion: there at once
-  var lo = Math.log(st.mode === 'ascend' && st.fromAlt ? st.fromAlt : AE_STAND_EYE_M / 1000), hi = Math.log(st.mode === 'descend' && st.downFrom ? st.downFrom : top), pitchLook = st.userPitch + _aeRad(AE_STAND_PITCH_DEG), down = -_aeRad(AE_STAND_PITCH_MAX_DEG);
+  var lo = Math.log(st.mode === 'ascend' && st.fromAlt ? st.fromAlt : st.mode === 'descend' && st.droneKm ? st.droneKm : AE_STAND_EYE_M / 1000), hi = Math.log(st.mode === 'descend' && st.downFrom ? st.downFrom : top), pitchLook = st.userPitch + _aeRad(AE_STAND_PITCH_DEG), down = -_aeRad(AE_STAND_PITCH_MAX_DEG);
   st.prog = u;   // (how far the fall or the climb has gone, by the clock: the rim's dot follows it)
   // The tilt (0 straight down, 1 the view up on the horizon) is a function of height, spread from AE_STAND_TILT_TOP_KM down to the eye on the ground.
   var tiltOf = function (h) { return _aeSmoother(_aeClamp(Math.log(AE_STAND_TILT_TOP_KM / h) / Math.log(AE_STAND_TILT_TOP_KM * 1000 / AE_STAND_EYE_M), 0, 1)); };
@@ -1239,17 +1366,128 @@ function _aeStandView(st, now) {
     st.altKm = Math.exp(hi + (lo - hi) * u);
     st.tilt = tiltOf(st.altKm);
     st.pitch = down + (pitchLook - down) * st.tilt;   // the view is up on the horizon by the time the air is thick, not a downward view of grey
-    if (u >= 1) { st.mode = 'ground'; st.pitch = pitchLook; st.tilt = 1; st.downFrom = 0; }
+    if (st.droneKm) { var held = _aeStandHeld(st, st.pitch); st.pitch = st.overSea ? st.pitch + (held - st.pitch) * u : held; }   // (on the way to the drone's stop: over a sea its horizon comes in as the fall ends there; over land as the picture under the eye goes soft)
+    else if (st.walkPitch0 !== undefined) st.pitch = _aeStandHeld(st, Math.max(st.pitch, _aeStandWalkPitch(st.walkPitch0, pitchLook, u)));   // (under the sharp picture's height the horizon comes in as the stop's did)
+    if (u >= 1) st.walkPitch0 = undefined;
+    if (u >= 1 && st.droneKm) { st.mode = 'drone'; st.hz = st.droneKm; st.dz0 = st.zoom; st.droneAt = now; st.downFrom = 0; _aeStandDroneUi(st); }   // the first stop: held here until the way on is asked
+    else if (u >= 1) { st.mode = 'ground'; st.pitch = pitchLook; st.tilt = 1; st.downFrom = 0; }
+  } else if (st.mode === 'drone') {
+    _aeStandDroneStep(st, now, tiltOf, down, pitchLook);
   } else if (st.mode === 'ascend') {
+    st.walkPitch0 = undefined;   // (a walk given up on the way down)
     st.altKm = Math.exp(lo + (hi - lo) * u);
     st.tilt = tiltOf(st.altKm);
     st.pitch = down + (st.fromPitch - down) * st.tilt;   // the way down, backwards: the view tips down over the last half
     if (u >= 1 && !st.fading) _aeStandFinishLeave(st);
   } else { st.altKm = AE_STAND_EYE_M / 1000; st.pitch = pitchLook; st.tilt = 1; }
 }
+// The walk on down from the drone's stop never looks further down than the stop did: below the sharpest picture there is, a view pitched by height
+// alone looked straight down at the ground's texture magnified (half a second of brown blur). The eye rises from the stop's pitch to the walker's
+// own by AE_STAND_WALK_LOOKUP of the way down, so the lower part of the fall is the horizon coming closer.
+var AE_STAND_WALK_LOOKUP = 0.5;
+function _aeStandWalkPitch(from, to, u) { return from + (to - from) * _aeSmoother(_aeClamp(u / AE_STAND_WALK_LOOKUP, 0, 1)); }
+// ── The drone stop ──
+// Stand here's first stop is not the ground but the height at which the sharpest picture there is of the place is drawn at its own size: an installed
+// map's deepest tile (almanac-maps.js floorKmAt), or the HD terrain's deepest level (_aeHdMinOver), whichever lets the eye lower; with neither, the middle
+// of the tilt curve's range (as far above the ground in the log as it is below its top). Never above where the fall began. There a drag turns the view on
+// the spot, and a pinch or wheel lowers or raises the eye (`zoom` is the accumulator, so the pinch's own arithmetic is the height's; the lens keeps its own
+// state, dz0); the ground button, or lowering it to the ground, walks on down; raising it above where the fall began, or Back, climbs out.
+var AE_DRONE_EASE_MS = 140;   // the eye follows a pinch's height over this long, so a fingertip never makes a jump of height (the host eye, almanac-standhost.js, shares the drone's ease and verdict)
+var AE_DRONE_FRAME_MAX_MS = 34;   // a frame that came late (a stall, a busy tab) eases for this long at most: the view never jumps to catch up
+var AE_DRONE_LEAVE = 1.15;   // raised this far above where the fall began (a share) is given up as Back
+var AE_DRONE_GROUND = 1.02;   // within this share of the eye's height is the ground
+var AE_STAND_DRONE_ZOOM_LIM = 1e6;
+function _aeStandDroneKm(st) {
+  var cand = [], R = AE_EARTH_RADIUS_KM, hd = _ae.gl.hd;
+  var mapKm = st.key === 'earth' && window.AlmanacMaps && AlmanacMaps.floorKmAt ? AlmanacMaps.floorKmAt(st.lat, st.lon) : null;
+  if (mapKm > 0) cand.push(mapKm);
+  var b = hd && hd.bodies ? hd.bodies.filter(function (x) { return x.key === st.key; })[0] : null;
+  var hdKm = b ? Math.max(0, (_aeHdMinOver(b, st.lat, st.lon) - b.radius) * R) : Infinity;
+  if (b) cand.push(hdKm);
+  st.sharpKm = Math.min(hdKm, (_aeStandSharpAt(st.key) - AE_TARGETS[st.key].surface) * R);   // (the colour picture's: a map's roads are sharp lower down, the land between them is not)
+  if (!cand.length) cand.push(Math.sqrt(AE_STAND_TILT_TOP_KM * AE_STAND_EYE_M / 1000));
+  return _aeClamp(Math.min.apply(null, cand), AE_STAND_EYE_M / 1000, st.alt0);
+}
+// Over a sea a held eye never looks down past where the horizon leaves the picture: the horizon stays within AE_STAND_HORIZON_KEEP of the way from the middle
+// to the top edge, so there is water, a horizon and sky. (Pitched by height alone, the drone's stop over open sea at night looked down at one flat colour.)
+// Over land the eye looks straight down only where the ground's colour picture is still sharp under it (`sharpKm`: Almanac HD's deepest level there, else
+// the body's own map). Below that the picture is magnified: an installed map's floor (its roads and names are sharp far lower than any imagery), the
+// fallback stop with neither, and the walk on down from any stop. Looking down there was a brown blur from edge to edge with thin roads and no names, so the
+// view keeps the horizon nearer the middle (AE_STAND_SOFT_HORIZON_KEEP), coming in over AE_STAND_SOFT_DECADES below that height: the land out to the
+// horizon, the map's names on it and the sky over it. Only where such a view reads: under a night sky from below AE_STAND_SOFT_TOP_KM[1] (the sky dark, its
+// stars, the ground's line under it), by day only near the ground, under AE_STAND_SOFT_TOP_KM[0] (seen from higher, a daylit horizon is a white haze over
+// a pale ground, worse than the blurred land straight down); twilight between. While the orbit view's globe still shows under the ground (it looks straight
+// down) the view waits for it.
+var AE_STAND_HORIZON_KEEP = 0.8, AE_STAND_SOFT_HORIZON_KEEP = 0.35, AE_STAND_SOFT_DECADES = 1, AE_STAND_SOFT_TOP_KM = [2, 300];
+function _aeStandSoftShare(st) {
+  var under = function (km) { return _aeSmoother(_aeClamp(Math.log10(km / Math.max(st.altKm, 1e-9)) / AE_STAND_SOFT_DECADES, 0, 1)); };
+  var top = AE_STAND_SOFT_TOP_KM[0] * Math.pow(AE_STAND_SOFT_TOP_KM[1] / AE_STAND_SOFT_TOP_KM[0], _aeStandNight(st));
+  return _aeStandBlendAlpha(st) * under(top) * (st.sharpKm > 0 ? under(st.sharpKm) : 1);
+}
+// The soft share as the view shows it: it follows the height's own, but turns the view toward the horizon (or back) by at most AE_STAND_SOFT_TIP_DEG_S
+// (a late frame counted as the drone's ease counts it). By height alone a quick pinch through its one decade tipped the view several degrees a frame on top
+// of the tilt curve's own turn. Reduced motion takes it at once.
+var AE_STAND_SOFT_TIP_DEG_S = 45;   // (with the tilt curve's own turn, under two degrees in a 60 Hz frame)
+function _aeStandSoftEased(st, gap) {
+  var aim = _aeStandSoftShare(st), now = performance.now(), dt = _aeClamp(now - (st.softAt || now), 0, AE_DRONE_FRAME_MAX_MS);
+  var step = _aeRad(AE_STAND_SOFT_TIP_DEG_S) * dt / 1000 / Math.max(gap, 1e-3);
+  st.softAt = now;
+  if (st.softW === undefined || _aeReduceMotion() || Math.abs(aim - st.softW) <= step) st.softW = aim;
+  else { st.softW += aim > st.softW ? step : -step; _aeRedraw(); }   // (frames keep coming until it is there)
+  return st.softW;
+}
+function _aeStandHeld(st, pitch) {
+  if (st.overSea === undefined) st.overSea = _aeStOnWater(st.key, st.lat, st.lon);
+  var R = st.b.km, dip = Math.acos(R / (R + Math.max(0, st.altKm)));
+  var keep = -dip - (st.overSea ? AE_STAND_HORIZON_KEEP : AE_STAND_SOFT_HORIZON_KEEP) * _aeStandVfov(st) / 2, gap = Math.max(0, keep - pitch);
+  var w = st.overSea ? 1 : _aeStandSoftEased(st, gap);
+  return w > 0 ? pitch + gap * w : pitch;
+}
+// The drone's verdict on a height asked for ('leave', 'ground' or null) and its log-space ease (reduced motion takes the aim at once): the host eye's too.
+function _aeDroneVerdict(to, top, eye) { return to > top * AE_DRONE_LEAVE ? 'leave' : to <= eye * AE_DRONE_GROUND ? 'ground' : null; }
+function _aeDroneEase(cur, aim, dt, ms) {
+  var alt = _aeReduceMotion() ? aim : Math.exp(Math.log(cur) + Math.log(aim / cur) * (1 - Math.exp(-dt / ms)));
+  return { alt: alt, easing: Math.abs(Math.log(aim / alt)) > 1e-3 };
+}
+function _aeStandDroneStep(st, now, tiltOf, down, pitchLook) {
+  var eye = AE_STAND_EYE_M / 1000, to = st.hz * st.zoom / st.dz0, v = _aeDroneVerdict(to, st.alt0, eye);
+  if (v === 'leave') { _aeStandLeave(); return; }
+  if (v === 'ground' && st.altKm <= eye * AE_DRONE_GROUND) { _aeStandDroneEnd(st, 'ground'); return; }   // (the eye has come to the ground by the same ease, never snapped there from a height)
+  var dt = st.easing ? _aeClamp(now - (st.droneAt || now), 0, AE_DRONE_FRAME_MAX_MS) : 0;   // (an eye at rest has no time to catch up on: a pinch after a pause starts the ease, it does not take a pause's worth of it in one frame)
+  st.droneAt = now;
+  var ez = _aeDroneEase(st.altKm, Math.max(to, eye), dt, AE_DRONE_EASE_MS);
+  st.altKm = ez.alt;
+  st.easing = ez.easing;
+  if (st.easing) _aeRedraw();
+  st.tilt = tiltOf(st.altKm);
+  st.pitch = _aeStandHeld(st, down + (pitchLook - down) * st.tilt);
+  st.prog =_aeClamp(Math.log(st.alt0 / st.altKm) / Math.log(st.alt0 * 1000 / AE_STAND_EYE_M), 0, 1);
+}
+// Where the hold ends: the way on (the fall from here to the eye) or the ground itself. The lens is the view's own again.
+function _aeStandDroneEnd(st, then) {
+  st.zoom = st.dz0 || st.zoom; st.easing = false;
+  if (then === 'walk') { st.mode = 'descend'; st.t0 = performance.now(); st.downFrom = st.altKm; st.droneKm = 0; st.vIn = 0; st.walkOn = true; st.walkPitch0 = st.pitch; }
+  else { st.mode = 'ground'; st.droneKm = 0; st.altKm = AE_STAND_EYE_M / 1000; st.pitch = st.userPitch + _aeRad(AE_STAND_PITCH_DEG); st.tilt = 1; st.downFrom = 0; }
+  _aeStandDroneUi(st);
+  _aeRedraw();
+}
+// The walker: from the drone's stop, or on the way to it (it goes on down from where the fall has come to, without the stop).
+function _aeStandWalk() {
+  var st = _ae.stand;
+  if (st && st.live && (st.mode === 'drone' || _aeStandToDrone(st))) _aeStandDroneEnd(st, 'walk');
+}
+function _aeStandToDrone(st) { return st.mode === 'descend' && st.droneKm > 0; }
+var AE_STAND_WALK_SVG = '<svg class="ae-tool-svg" viewBox="0 0 24 24" aria-hidden="true">' + AE_WALKER_PATHS + '</svg>';   // the walker a visit's own way down to the ground shows (almanac-sites.js): an arrow onto a line read as a download
+// The button that walks on down, there from the start of the fall to the drone's stop and while it holds (the Stand here control's own label), a disc like
+// the phone's beside it. (Shown only once the stop was reached, it came after the whole fall, seconds after the ground was up.)
+function _aeStandDroneUi(st) {
+  var b = st.walkBtn, on = st.mode === 'drone' || _aeStandToDrone(st);
+  if (!b || b.hidden === !on) return;
+  b.hidden = !on;
+}
 function _aeStandFov() {
-  var aspect = _ae.w / _ae.h, v = _aeClamp(2 * Math.atan(_aeTanHalf(AE_STAND_HFOV_DEG) / aspect), _aeRad(AE_STAND_FOV_MIN_DEG), _aeRad(AE_STAND_FOV_MAX_DEG));
-  return v * _ae.stand.zoom;
+  var aspect = _ae.w / _ae.h, v = _aeClamp(2 * Math.atan(_aeTanHalf(AE_STAND_HFOV_DEG) / aspect), _aeRad(AE_STAND_FOV_MIN_DEG), _aeRad(AE_STAND_FOV_MAX_DEG)), st = _ae.stand;
+  return v * (st.mode === 'drone' ? st.dz0 : st.zoom);
 }
 function _aeStandDraw(now) {
   var st = _ae.stand;
@@ -1266,26 +1504,46 @@ function _aeStandDraw(now) {
     var mv = _aeMotionView(st, now);
     if (mv) { st.userYaw = _aeRad(mv.az) - st.yaw; st.userPitch = _aeRad(mv.alt) - _aeRad(AE_STAND_PITCH_DEG); st.dirty = true; }
   }
+  _aeStandPictures(st, now);   // the HD tiles' and the installed map's picture of the place, as a craft's ground has (almanac-standhost.js)
   if (st.onDraw) st.onDraw(st, now);   // something of another file's stands on this ground (a craft set down on it): its own light, every picture
   _aeStandPaint(st, now, st.mode !== 'ground' || !!st.stepOut, _aeStandPlaceCamera);   // (stepOut: the eye is still coming from the camera that followed a craft down; _aeStandBusy keeps the frames coming)
+  _aeStandNames(st);
 }
 // One picture: the sky worked out again if the clock has moved, every shader's uniforms, the draw. `place(st)` puts the camera
 // (this view's own, or a site's: almanac-standhost.js) and says where it is. Nothing is drawn if nothing changed.
 // The eye is not yet the ground's when the view is still far above it: the first picture of the fall has the orbit view's exposure (a sunlit surface as bright as
 // the globe's day side, the night side as dark; AE_STAND_ORBIT_GAIN was found by taking the mean of the orbit view's last frame and the ground's first, noon and midnight over San Francisco), and the eye's own (set by the light at the place, so a night is opened wide) takes over as the air thickens.
 var AE_STAND_ADAPT_KM = [2000, 30], AE_STAND_ORBIT_GAIN = 0.055, AE_STAND_ORBIT_STARS = 4;   // above the first the exposure is the orbit's; below the second it is the place's own (between, by height on a log scale)
+// How much of a night the place's light is, 0 (a day) to 1: by how far the eye's own exposure is opened past the one a noon there has, AE_STAND_NIGHT_DECADES
+// past it all night (twilight between). From the last picture's exposure (none yet: a day).
+var AE_STAND_NIGHT_DECADES = 3;
+function _aeStandNight(st) {
+  var ph = st.photo;
+  if (!ph || !(ph.k0 > 0) || !(st.kOrbit > 0)) return 0;
+  return _aeSmoother(_aeClamp((Math.log10(ph.k0 / st.kOrbit) + Math.log10(AE_STAND_ORBIT_GAIN)) / AE_STAND_NIGHT_DECADES, 0, 1));
+}
 function _aeStandAdapt(st) {
   var ph = st.photo;
   if (!ph || ph.k0 === undefined || !st.fr) return;
   if (!st.kOrbit || st.kOrbitAt !== ph.k0) {   // the exposure the same place would have with the Sun overhead, once
-    var f2 = Object.assign({}, st.fr, { sunMu: 1, sunAlt: 90, light2: null }), p2 = _aeStPhoto(st, f2);
+    // (this view's own exposure: a provider's air sets its own from the real instant, not from a Sun put overhead, so asked for a noon it answered
+    // the night's exposure, and below its height _aeStandNight read a night as a day: the view tipped from the horizon to straight down in one frame)
+    var f2 = Object.assign({}, st.fr, { sunMu: 1, sunAlt: 90, light2: null, ownK: true }), p2 = _aeStPhoto(st, f2);
     st.kOrbit = p2.k * AE_STAND_ORBIT_GAIN; st.kOrbitAt = ph.k0;
   }
   var own = _aeSmoother(_aeClamp(Math.log(AE_STAND_ADAPT_KM[0] / Math.max(st.altKm, 1e-9)) / Math.log(AE_STAND_ADAPT_KM[0] / AE_STAND_ADAPT_KM[1]), 0, 1));
+  // A night opens the eye by far more than a day does (five decades, not one), and the orbit view's night has its city lights where the ground has none:
+  // by height alone the ground was black from the moment it covered the globe until a few tens of kilometres up (a second or more of black screen). At
+  // night the eye opens as the ground covers the globe instead; a day is as it was.
+  own += (Math.max(own, st.alpha === undefined ? 1 : st.alpha) - own) * _aeStandNight(st);
   ph.k = own >= 1 ? ph.k0 : Math.exp(Math.log(st.kOrbit) * (1 - own) + Math.log(ph.k0) * own);
   ph.mw = ph.mw0 * own * own;   // and the sky behind it: the orbit view's black with a few stars, the Milky Way and the faint stars coming up as the eye opens
   ph.lim = Math.min(ph.lim0, AE_STAND_ORBIT_STARS + (ph.lim0 - AE_STAND_ORBIT_STARS) * own);
 }
+// Whether the ground is whole enough to be the picture a hand-off's own gives way to: on the Earth its trees are in (they come a moment after
+// the ground, and a tree line appearing just after the cross-fade is a pop), or AE_STAND_WHOLE_MAX_MS has gone by and it waits no longer.
+var AE_STAND_WHOLE_MAX_MS = 1500;
+function _aeStandWhole(st, now) { return st.key !== 'earth' || !!st.treesSettled || now - st.t0 > AE_STAND_WHOLE_MAX_MS; }
 function _aeStandPaint(st, now, moving, place) {
   var ms = _aeDisplayMs();
   var fast = _aeClockRuns() && typeof _almRate !== 'undefined' && _almRate !== 1;
@@ -1298,13 +1556,14 @@ function _aeStandPaint(st, now, moving, place) {
   var view = place(st);
   _aeStandApplyAir(st, st.fr, st.photo, view);
   _aeStandApplyGround(st, st.fr, st.photo, view, now);
+  if (st.key === 'io') { if (typeof _aePlumeStand === 'function') _aePlumeStand(st, view, now); else if (!st.plumeAsked) { st.plumeAsked = true; _aeLoadJsOnce(AE_PLUME_JS, function () { st.dirty = true; }); } }   // Io's plumes (almanac-plumes.js)
   _aeStandShadeTick(st, st.fr, now);
   _aeStandSprites(st, st.fr, st.photo, view.pixAng, view.pos[2]);
   _aeStandCraftMarks(st, st.fr, view);
   _aeStandSkyPass(st);
   _aeStandRender(st);
   _aeStandBudget(st, now);
-  if (st.handoff && st.handoff._firstFrame && st.mode === 'ground' && !st.fading) { var ff = st.handoff._firstFrame; st.handoff._firstFrame = null; ff(true); }
+  if (st.handoff && st.handoff._firstFrame && st.mode === 'ground' && !st.fading && _aeStandWhole(st, now)) { var ff = st.handoff._firstFrame; st.handoff._firstFrame = null; ff(true); }
   st.dirty = false;
   if (st.hud && now - st.hudAt > AE_STAND_HUD_MS) { st.hudAt = now; _aeStandHudText(st); }
 }
@@ -1362,7 +1621,7 @@ function _aeStandAlphaAt(topKm, altKm) { return _aeSmoother(_aeClamp(Math.log10(
 function _aeStandProgress() {
   var w1 = AE_MOVE_MS / (AE_MOVE_MS + AE_STAND_DESCENT_MS), st = _ae.stand, pend = _ae.standPending, f = _ae.fly;
   if (st && st.live) {
-    if (st.mode === 'ground') return 1;
+    if (st.mode === 'ground' || st.mode === 'drone' || (st.mode === 'descend' && st.walkOn)) return 1;   // the drone's stop is on the surface side (the rim goes back up from it), and so is the walk on down from it
     var u = typeof st.prog === 'number' ? st.prog : 0;
     return st.mode === 'ascend' ? (st.altTop > st.alt0 ? 1 - u : 1 - (1 - w1) * u) : w1 + (1 - w1) * u;
   }
@@ -1443,13 +1702,14 @@ function _aeStandBudget(st, now) {
   st.starUni.uDpr.value = S.renderer.getPixelRatio();
   _aeResize();
 }
+// How much of the orbit view's own turn and lens is still in the picture (it ends where the view comes up from straight down), and the lens that makes.
+function _aeStandOrbitShare(st) { return st.orbit ? 1 - (st.tilt === undefined ? 1 : st.tilt) : 0; }
+function _aeStandVfov(st) { var v = _aeStandFov(), open = _aeStandOrbitShare(st); return open ? v + (_aeRad(st.orbit.fov) - v) * open : v; }
 // The camera at its height and heading: returns what the shaders want of it (height in metres, the view's axes, the tangent of
 // half the field, the angle a pixel covers).
 function _aeStandPlaceCamera(st) {
-  var cam = st.camera, W = _ae.w, H = _ae.h, vfov = _aeStandFov(), pitch = st.pitch, alt = st.altKm * 1000;
-  var open = st.orbit ? 1 - (st.tilt === undefined ? 1 : st.tilt) : 0;   // how much of the orbit view's own turn and lens is still in the picture (it ends where the view comes up from straight down)
+  var cam = st.camera, W = _ae.w, H = _ae.h, vfov = _aeStandVfov(st), pitch = st.pitch, alt = st.altKm * 1000, open = _aeStandOrbitShare(st);
   var yaw = st.yaw + st.userYaw + (open ? st.orbit.yaw * open : 0);
-  if (open) vfov += (_aeRad(st.orbit.fov) - vfov) * open;
   var f = [Math.cos(pitch) * Math.sin(yaw), Math.cos(pitch) * Math.cos(yaw), Math.sin(pitch)];
   var w = st.walk, wx = w ? w.x : 0, wy = w ? w.y : 0, wz = w && st.mode === 'ground' ? w.h + w.jump : 0;   // on foot: where it has walked to, the ground there and the height of a jump
   var pos = [wx, wy, alt + wz], so = st.stepOut;
@@ -1522,7 +1782,7 @@ function _aeStandApplyGround(st, fr, ph, view, now) {
   // match to the globe) the same floor would glow.
   var glow = AE_STAND_NIGHT_GLOW * Math.min(1, AE_ST_EXPOSURE_TARGET / AE_ST_NIGHT_FLOOR / _aeStandKg(st, ph));
   g.uAmbient.value = ph.amb.map(function (x) { return Math.max(x, glow); });
-  g.uSkyHor.value = ph.hor; g.uSkyZen.value = ph.zen; g.uDiffSky.value = ph.diffSky;
+  g.uSkyHor.value = ph.hor; g.uSkyZen.value = ph.zen; g.uDiffSky.value = ph.diffSky; g.uSkyK.value = ph.k;
   if (fr.light2) { g.uDir2.value = fr.light2.dir; g.uE2.value = fr.light2.rgb; }
   else g.uE2.value = [0, 0, 0];
 }
@@ -1797,11 +2057,17 @@ function _aeStandSkyDir(az, el) {   // the local frame: x east, y north, z up
   var a = _aeRad(az), e = _aeRad(el), c = Math.cos(e);
   return [Math.sin(a) * c, Math.cos(a) * c, Math.sin(e)];
 }
+// An answer belongs to the place it was asked for: a place that has moved on drops the old answer (its bearings are for
+// somewhere else), and an answer that comes back for a place left behind is not kept.
 function _aeStandSkyAsk(st, ms, now) {
+  var place = st.lat + ',' + st.lon;
   _aeStandSkySources.forEach(function (e) {
-    if (!e.ask || e.pending || (now - e.askedAt < AE_STAND_SKY_EVERY_MS && !st.skyJump)) return;
+    if (!e.ask) return;
+    var moved = e.place !== place;
+    if (moved) { e.answer = null; e.place = place; }
+    if (e.pending || (now - e.askedAt < AE_STAND_SKY_EVERY_MS && !st.skyJump && !moved)) return;
     e.pending = true; e.askedAt = now;
-    var done = function (a) { e.answer = a; e.pending = false; st.dirty = true; if (_ae) { _ae.dirty = true; if (typeof _aeKick === 'function') _aeKick(); } };
+    var done = function (a) { if (e.place === place) e.answer = a; e.pending = false; st.dirty = true; if (_ae) { _ae.dirty = true; if (typeof _aeKick === 'function') _aeKick(); } };
     try { Promise.resolve(e.ask(st.lat, st.lon, ms)).then(done, function () { e.pending = false; }); } catch (x) { e.pending = false; }
   });
   st.skyJump = false;
@@ -1924,6 +2190,14 @@ function _aeStandGoTo(st, key) {
   st.then = key;
   _aeStandLeave();
 }
+// A place on the Earth picked from the ground (Search on foot, or at a site): one jump there. The view climbs off this ground the way
+// it came, flies across, and comes down to stand at the place (_aeStandStart's own way down). From a site the visit ends where it stands.
+function _aeStandHop(p) {
+  var go = function () { _aeStandAt('earth', p.lat, p.lon); }, st = _ae.stand;
+  if (st && !_ae.site && !_ae.standPending && st.mode !== 'ascend' && !st.fading) { st.then = go; _aeStandLeave(); return; }
+  _aeHudLeaveGround();
+  go();
+}
 
 // ── Looking around ──
 function _aeStandLook(dx, dy) {
@@ -1938,7 +2212,8 @@ function _aeStandLook(dx, dy) {
 function _aeStandZoom(factor) {
   var st = _ae.stand;
   if (!st || !st.live) return;
-  st.zoom = _aeClamp(st.zoom * factor, AE_STAND_ZOOM_MIN, AE_STAND_ZOOM_MAX);
+  var drone = st.mode === 'drone';   // (there the same pinch is the eye's height: the lens waits, see _aeStandDroneKm)
+  st.zoom = drone ? _aeClamp(st.zoom * factor, 1 / AE_STAND_DRONE_ZOOM_LIM, AE_STAND_DRONE_ZOOM_LIM) : _aeClamp(st.zoom * factor, AE_STAND_ZOOM_MIN, AE_STAND_ZOOM_MAX);
   st.dirty = true; _aeRedraw();
 }
 var AE_STAND_KEY_ZOOM = 0.9;
@@ -1967,7 +2242,7 @@ function _aeStandWalkGround(st, x, y) {
   return typeof _aeTerrainLocal === 'function' ? _aeTerrainLocal(st.key, st.lat, st.lon, st.h0, x, y, 0, null) : 0;
 }
 function _aeStandWalkWet(st, x, y) {
-  if (st.key !== 'earth' || typeof _aeDestination !== 'function') return false;
+  if (!AE_ST_SEA_BODIES[st.key] || typeof _aeDestination !== 'function') return false;
   var R = st.b.km * 1000, d = _aeDestination(st.lat, st.lon, Math.hypot(x, y) / R, Math.atan2(x, y));
   return _aeStOnWater(st.key, d.lat, d.lon);
 }
@@ -1995,7 +2270,7 @@ function _aeStandWalkStep(st, now) {
   var dt = w.at ? _aeClamp((now - w.at) / 1000, 0, 0.05) : 0;   // never back in time
   w.at = now;
   if (st.mode !== 'ground' || st.fading) { w.active = false; return; }
-  var plan = _aeWalkPlan(w, w.stick, w.run || Math.hypot(w.stick.x, w.stick.y) > AE_WALK_RUN_AT, st.yaw + st.userYaw, dt, st.key);
+  var plan = _aeWalkPlan(w, w.stick, w.run || _aeMaxOn() || Math.hypot(w.stick.x, w.stick.y) > AE_WALK_RUN_AT, st.yaw + st.userYaw, dt, st.key);
   if (plan.turn) { st.userYaw += plan.turn * AE_WALK_TURN * dt; st.dirty = true; }
   if (plan.moved) {
     var ox = w.x0 || 0, oy = w.y0 || 0, nx = w.x + plan.dx, ny = w.y + plan.dy, r = Math.hypot(nx - ox, ny - oy);   // (a walk is kept round where it began: the ground's origin, or where a craft set one down)
@@ -2014,7 +2289,8 @@ function _aeStandWalkStep(st, now) {
 function _aeStandWalkHintDone() { var el = _aeById('ae-walk-hint'); _aeHintDone(el, AE_WALK_HINT_KEY); if (el) el.remove(); }
 function _aeStandWalkHint(st) {
   if (!_ae.el) return;
-  var el = document.createElement('div');
+  var old = _aeById('ae-walk-hint'), el = document.createElement('div');
+  if (old) old.remove();   // one hint at a time: a second under the same id is never found again
   el.id = 'ae-walk-hint'; el.className = 'ae-walk-hint';
   if (_aeHintShow(el, AE_WALK_HINT_KEY, 'alm_walk_hint')) _ae.el.appendChild(el);
 }
@@ -2026,7 +2302,7 @@ function _aeStandWalkKeys(on) {
       var name = AE_WALK_KEYS[e.key], w = _aeStandWalkOf(st);
       if (e.key === ' ') w.hop = true;
       else if (e.key === 'Shift') { w.run = true; return; }
-      else if (name) w.keys[name] = true;
+      else if (name) { w.keys[name] = true; _aeMaxNote(e); }
       else return;
       _aeStandWalkHintDone();
       e.preventDefault(); e.stopPropagation();
@@ -2034,13 +2310,14 @@ function _aeStandWalkKeys(on) {
     };
     _aeWalkKeyUp = function (e) {
       var st = _ae && _ae.stand, name = AE_WALK_KEYS[e.key];
+      if (name) _aeMaxLetGo(e);
       if (!st || !st.walk) return;
       if (e.key === 'Shift') st.walk.run = false;
       if (name) st.walk.keys[name] = false;
     };
     document.addEventListener('keydown', _aeWalkKeyDown, true);
     document.addEventListener('keyup', _aeWalkKeyUp, true);
-    _aeWalkFocusOff = _aeOnFocusLost(function () { var w = _ae && _ae.stand && _ae.stand.walk; if (w) { w.keys = {}; w.run = false; } });
+    _aeWalkFocusOff = _aeOnFocusLost(function () { var w = _ae && _ae.stand && _ae.stand.walk; if (w) { w.keys = {}; w.run = false; } _aeMaxClear(); });
   } else if (!on && _aeWalkKeyDown) {
     document.removeEventListener('keydown', _aeWalkKeyDown, true);
     document.removeEventListener('keyup', _aeWalkKeyUp, true);
@@ -2088,25 +2365,52 @@ function _aeStandWalkEnd(e) {
 var AE_STAND_PHONE_SVG = '<svg class="ae-tool-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/><path d="M3.5 9v6M20.5 9v6" opacity=".55"/></svg>';
 var AS_DRIVE_ICON_SVG = '<svg class="ae-tool-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="17" r="2.6"/><circle cx="17.5" cy="17" r="2.6"/><path d="M4 14.2h16M8.5 14.2V9.5h3.5v4.7M15.5 14.2V6.5M13.3 6.5h4.4"/></svg>';
 var AE_STAND_BACK_SVG = '<svg class="ae-tool-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/><path d="M5 4h14" opacity=".55"/></svg>';
+var AE_STAND_CREDIT_HALF_PX = 64;   // half the map's credit ("© OpenStreetMap", almanac-maps.js) and a gap
+// On the ground the walk hint stands over the info corner at its fullest (its lines and its 5 px padding each way) and a gap.
+var AE_WALK_HINT_OVER_INFO_PX = AH_INFO_LINES * AH_INFO_LINE_PX + 2 * 5 + AH_GAP_PX;
+var AE_WALK_HINT_SITE_TOP_PX = 96;   // a site's walk hint sits this far under the top (under the top bar), since the foot of a site's view holds its own controls
+var AE_WEIGHT_REACH_PX = 14;   // how far the gravity's short item takes a finger round its 17 px line: a finger's width (AE_HIT_PX) each way
 var AE_STAND_CSS = [
   '.ae-walk-stick{position:absolute;z-index:3;width:' + AE_STICK_R_PX * 2 + 'px;height:' + AE_STICK_R_PX * 2 + 'px;margin:-' + AE_STICK_R_PX + 'px 0 0 -' + AE_STICK_R_PX + 'px;border-radius:50%;border:2px solid rgba(255,255,255,.35);background:rgba(255,255,255,.07);pointer-events:none}',
   '.ae-walk-stick::before{content:"";position:absolute;inset:-' + AE_STICK_R_PX * (AE_WALK_STICK_MAX - 1) + 'px;border-radius:50%;border:2px dotted rgba(255,255,255,.5)}',
   '.ae-walk-stick i{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:rgba(245,158,11,.55);border:2px solid rgba(255,255,255,.6)}',
   '.ae-walk-stick.ae-walk-fast i{background:rgba(245,158,11,.9)}',
-  '.ae-walk-hint{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(120px + env(safe-area-inset-bottom));max-width:80%;text-align:center;font-size:13px;line-height:1.35;padding:8px 14px;border-radius:14px;background:rgba(0,0,0,.6);color:#fff;text-shadow:0 1px 3px #000;pointer-events:none;z-index:3}',
+  // (max-content: from left 50% the box had only half the view to wrap in, and its second line went behind the info corner)
+  '.ae-walk-hint{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--ah-band0,120px) + ' + AE_WALK_HINT_OVER_INFO_PX + 'px);width:max-content;max-width:80%;box-sizing:border-box;text-align:center;font-size:13px;line-height:1.35;padding:8px 14px;border-radius:14px;background:rgba(0,0,0,.6);color:#fff;text-shadow:0 1px 3px #000;pointer-events:none;z-index:3}',
+  '.ae-walk-hint.at-site{bottom:auto;top:calc(' + AE_WALK_HINT_SITE_TOP_PX + 'px + env(safe-area-inset-top));max-width:94%;white-space:nowrap}',
+  // Gravity: the info corner's last line, in its type (almanac-weight.js). The amber words are taps: the short item opens the rest above it, the weight there the
+  // person's own. Each reaches a finger's width round its words, never into the other's. Only on foot: the craft and the rover have none.
+  '.ae-view .ah-own>.ae-weight{flex-direction:column;align-items:flex-start;gap:6px}',   // (two taps a finger tells apart)
+  '.ae-view .ah-own:has(>.ae-weight){overflow:visible}',   // (the line's clip would cut the finger's reach to the line)
+  // A phone on its side: open, the corner ends short of the map's credit centred over the foot's row (its words cut short meanwhile).
+  '@media (orientation:landscape) and (max-height:460px){.ae-view .ah-info:has(.ae-weight-open){max-width:calc(50% - ' + (AE_STAND_CREDIT_HALF_PX + AH_EDGE_PX + AE_HIT_PX + AH_INFO_GAP_PX) + 'px - env(safe-area-inset-left))!important}}',
+  '.ae-weight button{position:relative;display:inline-flex;align-items:center;gap:4px;font:inherit;font-weight:600;color:var(--amber);background:none;border:0;margin:0;padding:0;cursor:pointer;text-shadow:inherit;pointer-events:auto}',
+  '.ae-weight-short::after{content:"";position:absolute;inset:-' + AE_WEIGHT_REACH_PX + 'px}.ae-weight-open .ae-weight-short::after{top:-3px}.ae-weight-you::after{content:"";position:absolute;inset:-6px -' + AE_WEIGHT_REACH_PX + 'px -1px}',
+  '.ae-weight .ae-weight-more{display:flex;flex-direction:column;align-items:flex-start;gap:3px;white-space:normal}',
+  '.ae-weight-form{gap:6px!important;padding:8px 10px;border-radius:12px;background:rgba(0,0,0,.6);pointer-events:auto}',
+  '.ae-weight-form label{display:flex;gap:6px;align-items:center;justify-content:space-between;width:100%}',
+  '.ae-weight-form input{width:64px;font:inherit;font-size:16px;color:#fff;background:rgba(0,0,0,.4);border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:3px 6px;text-align:right}',   // (16 px: a phone does not zoom to type in it)
+  '.ae-weight-form i{font-style:normal;opacity:.7;width:20px}',
+  '.ae-weight .ae-weight-done{align-self:stretch;justify-content:center;color:#fff;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);border-radius:10px;padding:3px 9px;min-height:' + AE_HIT_PX + 'px}',   // a finger's height
+  '.ae-view.ae-flying .ae-weight,.ae-view.ae-driving .ae-weight{display:none}',
+  '.night-red .ae-weight button{color:#e66;border-color:rgba(200,40,40,.45)}',
   '.night-red .ae-walk-stick{border-color:rgba(200,40,40,.45);background:rgba(200,40,40,.08)}',
   '.night-red .ae-walk-stick i{background:rgba(200,40,40,.6);border-color:rgba(255,90,90,.6)}',
-  '.ae-standing .ae-labels,.ae-standing .ae-lms,.ae-standing .ae-top,.ae-standing .ae-row,.ae-standing .ae-card,.ae-standing .ae-hint,.ae-standing .ae-status,.ae-standing .ae-note,.ae-standing .ae-go,.ae-standing .ae-spin,.ae-standing .ae-fullbar{display:none!important}',
+  '.ae-standing .ae-labels,.ae-standing .ae-lms,.ae-standing .ae-top,.ae-standing .ae-row,.ae-standing .ae-card,.ae-standing .ae-hint,.ae-standing .ae-status,.ae-standing .ae-note,.ae-standing .ae-spin,.ae-standing .ae-fullbar{display:none!important}',
+  // The one caption the ground keeps: its night, and the tap to the sunrise (_aeStandHudText). Under the clock, the width of the view: at the foot it
+  // was squeezed between the place's chip and the tools into three lines on a phone, under the chip.
+  // (fixed against the view, not the page: --ae-pin-h is measured from the view's top, which stands below the page's own
+  // top bar or edge; against the page the line came up over the clock and Back)
+  '.ae-view.ae-standing.ae-stand-night{contain:layout}',
+  '.ae-view.ae-standing.ae-stand-night .ae-hint{display:flex!important;position:fixed;top:calc(var(--ae-pin-h,0px) + 8px);bottom:auto;max-width:calc(100% - 32px);color:var(--text)}',
   '.ae-standing .ae-canvas{cursor:grab}',
-  '.ae-view.ae-bare .ae-stand-drive,.ae-view.ae-bare .ae-stand-motion{opacity:0;visibility:hidden}',   // Hide controls hides the rover and the phone's too
+  '.ae-view .ae-stand-tools{flex-direction:row}',   // the ground's own discs stand on the small discs' one line, whether or not a site's column style (.as-tools-end) has loaded
+  '.ae-view.ae-bare .ae-stand-tools{opacity:0;visibility:hidden}',   // Hide controls hides every one of the ground's own discs (the way on down, the rover, the phone)
   '.ae-stand-hud{position:absolute;top:0;left:0;right:0;display:flex;align-items:flex-start;gap:10px;padding:12px 16px 24px;pointer-events:none;z-index:2}',
   '.ae-stand-hud>*{pointer-events:auto}',
   '.ae-stand-hud #ae-stand-back,.ae-stand-hud .ae-stand-text{display:none}',   // the rim leaves, and the where line (in the capsule) says where you stand: no arrow and no text block of its own
   '.ae-stand-text{display:flex;flex-direction:column;gap:2px;min-width:0;padding-top:6px;font-size:13px;line-height:1.3;color:#fff;text-shadow:0 0 4px #000,0 1px 3px #000;pointer-events:none}',
   '.ae-stand-text b{font-weight:600}',
-  '.ae-stand-text .ae-stand-sunrise{color:var(--amber);text-decoration:underline;pointer-events:auto;font-weight:600}',
-  // A finger's hit area: the line's box takes the room above and below it (the text round it takes no touch).
-  '@media (pointer:coarse){.ae-stand-text .ae-stand-sunrise{position:relative}.ae-stand-text .ae-stand-sunrise::after{content:"";position:absolute;inset:-6px 0}}',
   '.ae-stand-text span{color:rgba(255,255,255,.88)}',
   '.ae-stand-hud .ae-tool-svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}',
   '.ae-stand-crafts{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:1}',
@@ -2127,22 +2431,28 @@ function _aeStandHud(st) {
   _ae.el.appendChild(hud);
   st.hud = hud;
   _aeById('ae-stand-back').onclick = function () { _aeStandClose(); };   // the one way back: the card that handed the ground over, else the view as it was
-  _aeById('ae-stand-text').addEventListener('click', function (e) {
-    var a = e.target && e.target.closest && e.target.closest('[data-ae-sunrise]');
-    if (!a) return;
-    e.preventDefault();
-    if (st.rise) { _aeGoTo(st.rise.at); st.fr = null; st.dirty = true; _aeRedraw(); }
-  });
-  var tools = document.createElement('div');   // drive and the phone: the ground's own small discs, on the controls layer's line (AH_CSS .ae-stand-tools)
+  var tools = document.createElement('div');   // the way on down, drive and the phone: the ground's own small discs, on the controls layer's line (AH_CSS .ae-stand-tools)
   tools.className = 'ae-stand-tools as-tools-end';
   hud.appendChild(tools);
+  _aeStandWalkButton(st, tools);
   _aeStandDriveButton(st, tools);
   _aeStandMotionButton(st, tools);
   _aeStandHudText(st);
   var cv = _aeById('ae-canvas');
   if (cv) cv.setAttribute('aria-label', _aeT('alm_stand_aria', { body: _aeInfoName(st.key) }));
 }
-function _aeStOnWater(key, lat, lon) { return key === 'earth' && typeof _aeTerrainHeight === 'function' && !!_aeTerrainHeight(key, lat, lon, 0).sea; }
+var AE_ST_SEA_BODIES = { earth: 1, titan: 1 };   // the bodies with a sea one cannot walk on
+function _aeStOnWater(key, lat, lon) { return !!AE_ST_SEA_BODIES[key] && typeof _aeTerrainHeight === 'function' && !!_aeTerrainHeight(key, lat, lon, 0).sea; }
+// The way on down from a drone's stop: a plain walker disc, shown only while the drone holds (_aeStandDroneUi).
+function _aeStandWalkButton(st, hud) {
+  var label = _aeT('alm_stand_here'), b = document.createElement('button');
+  b.type = 'button'; b.className = 'ae-btn ae-round ah-minor ae-stand-walk'; b.id = 'ae-stand-walk'; b.hidden = true;
+  b.setAttribute('aria-label', label); b.setAttribute('title', label);
+  b.innerHTML = AE_STAND_WALK_SVG;
+  hud.appendChild(b);
+  b.onclick = _aeStandWalk;
+  st.walkBtn = b;
+}
 // Drive: the rover that suits this ground, put down where one stands (almanac-earth.js _aeDriveHere); where WebGL2 is not there is no ground view to drive on.
 function _aeStandDriveButton(st, hud) {
   if (AE_DRIVE_BODIES.indexOf(st.key) < 0 || _aeStOnWater(st.key, st.lat, st.lon)) return;   // no vehicle on the sea
@@ -2163,8 +2473,8 @@ function _aeStandMotionButton(st, hud) {
   hud.appendChild(b);
   var set = function (on) { b.setAttribute('aria-pressed', on ? 'true' : 'false'); };
   b.onclick = function () {
-    if (st.motion) { _aeMotionStop(st); set(false); st.userYaw = st.userPitch = 0; st.dirty = true; _aeRedraw(); return; }
-    _aeMotionStart(st).then(set);
+    if (st.motion) { _aeMotionStop(st); set(false); aeSaySwitch('alm_stand_motion', false); st.userYaw = st.userPitch = 0; st.dirty = true; _aeRedraw(); return; }
+    _aeMotionStart(st).then(function (on) { set(on); aeSaySwitch('alm_stand_motion', on); });
   };
   if (_aeMotionKept() && !_aeMotionAsks()) _aeMotionStart(st).then(set);
 }
@@ -2182,11 +2492,39 @@ function _aeStandHudText(st) {
   var head = ((st.yaw + st.userYaw) * 180 / Math.PI % 360 + 360) % 360;   // where the view faces; the Sun's own bearing follows its height
   var line2 = (fr ? '☀ ' + Math.abs(Math.round(fr.sunAlt)) + '°' + (fr.sunAlt < 0 ? ' ↓' : ' ↑') + ' · ' + _aeCompassPoint(_aeDeg(fr.sunAz)) + '    ' : '') + '⌖ ' + Math.round(head) + '° ' + _aeCompassPoint(head);   // the Sun: its height (an arrow, no compass letter) and then its bearing (the letter); the glyph: which way the view faces
   var local = _aeStPlaceTime(st), html = '<b>' + _almEsc(_aeInfoName(st.key)) + '</b><span>' + _almEsc(_aeFmtLatLon({ lat: st.lat, lon: st.lon })) + ' · ' + _almEsc(_aeStHeightText(st.h0)) + '</span><span>' + _almEsc(line2) + '</span>' + (local ? '<span>' + _almEsc(local) + '</span>' : '');
-  var rise = fr && fr.sunAlt < -AE_STAND_RISE_OFFER_DEG && st.key !== 'earth' ? _aeStNextSunrise(st, _aeDisplayMs()) : null;
-  if (rise) html += '<span><a href="#" class="ae-stand-sunrise" data-ae-sunrise>' + _almEsc(_aeT('alm_lm_night_until', { date: _aeFmtWhen(rise) })) + '</a></span>';
+  var rise = fr && fr.sunAlt < -AE_STAND_RISE_OFFER_DEG ? _aeStNextSunrise(st, _aeDisplayMs()) : null;
+  _aeStandNightLine(rise ? st : null, rise);
+  _aeStandTzMark(st);
   if (el._html !== html) { el._html = html; el.innerHTML = html; }
 }
-// The Moon's and the planets' night is long and black: the way to the next sunrise is one tap in the corner. Found by stepping the Sun's height forward.
+// Standing where the zone is not the clock's: the time chip names its zone, as the card's local time and the night line name the place's,
+// so two times that disagree each say which zone they are in. (The clock keeps the time travelled to: it does not switch zones.)
+function _aeStandTzMark(st) {
+  var other = false;
+  if (st && st.key === 'earth' && typeof _almTzForLocation === 'function' && typeof _almClockParts === 'function') {
+    try {
+      var at = new Date(_aeDisplayMs());
+      other = _tzUtcOffsetMin(_almTzForLocation(st.lat, st.lon), at) !== _tzUtcOffsetMin(_almClockParts(at).tzId, at);
+    } catch (e) {}
+  }
+  if (_ae.el && _ae.el.classList.contains('ae-tz-other') !== other) {
+    _ae.el.classList.toggle('ae-tz-other', other);
+    if (typeof _almClockPaint === 'function') _almClockPaint();   // the chip fits its date again around the zone
+  }
+}
+// A night is black on the ground, the Earth's too (See it on a place card at night, from the drone's stop, showed nothing at all): the caption line over the
+// view says when the Sun comes up there (in the place's own zone, named), and a tap on its link goes to then (the place card's own night line).
+// Found by stepping the Sun's height forward.
+var AE_STAND_NIGHT_CAP = 'stand-night';
+function _aeStandNightLine(st, rise) {   // (no st: the line goes)
+  aeCaption(AE_STAND_NIGHT_CAP, st ? _aeT('alm_lm_night_until', { date: _aeFmtWhenAt(rise, st.key, st.lat, st.lon) }) : '',
+    { prio: AE_CAP_PRIO_SUN, action: st ? _aeT('alm_lm_to_sunrise') : '', onTap: st ? function () { _aeStandToSunrise(st); } : null });
+  if (_ae.el) _ae.el.classList.toggle('ae-stand-night', !!st);
+}
+function _aeStandToSunrise(st) {
+  if (_ae.stand !== st || !st.rise) return;
+  _aeGoTo(st.rise.at); st.fr = null; st.dirty = true; st.hudAt = 0; _aeRedraw();
+}
 var AE_STAND_RISE_OFFER_DEG = 1, AE_STAND_RISE_STEPS = 420, AE_STAND_RISE_STEP_MS = { moon: 4 * 3600000 };
 function _aeStNextSunrise(st, ms) {
   var c = st.rise;
@@ -2220,16 +2558,31 @@ function _aeStHeightText(m) {
 // A tap on the body already in view, on its surface: the place, its height, and the way down.
 function _aeStandPick(body, x, y) {
   if (!_aeStandable(body) || body !== _ae.target || _ae.fly) return false;
-  if (_ae.pick) { _aeCardClear(); return true; }   // any tap while a spot is picked puts it away (it never moves it); the next tap picks a new spot
-  var hit = _aeStHit(body, x, y);
-  if (!hit) return false;
+  var hit = _aeStHit(body, x, y), pk = _ae.pick;
+  if (!hit) { if (!pk) return false; _aeCardClear(); return true; }
+  if (pk && pk.body === body && _ae.close === pk) {   // the spot already come close, tapped again: down to it
+    var at = _aeStPickScreen(pk);
+    if (at && Math.hypot(at.x - x, at.y - y) <= AE_TAP_BODY_PX) { _aeStandAt(body, pk.lat, pk.lon); return true; }
+  }
   _ae.lm = null; _ae.place = null;
-  _ae.pick = { body: body, lat: hit.lat, lon: hit.lon };
+  _ae.pick = { body: body, lat: hit.lat, lon: hit.lon };   // (a tap elsewhere is a new first tap: this spot, close)
+  _ae.close = _ae.pick;
   _aeTerrainLoad(body).then(function () { if (_ae && _ae.pick && _ae.pick.body === body) _aeRenderCard(); });
   if (_ae.arrived !== body) _aeArrive(body);
   else _aeRenderCard();
+  var frame = _aeStBodyNow(body);
+  if (frame) _aeCloseOver(body, _aeStToScene(frame, _aeStPlaceVec(body, hit.lat, hit.lon)));
   _aeRedraw();
   return true;
+}
+// Where a picked spot is on the screen, or null when it is behind the body.
+function _aeStPickScreen(pk) {
+  var frame = _aeStBodyNow(pk.body), centre = _aeBodyPos(pk.body);
+  if (!frame || !centre) return null;
+  var n = _aeStToScene(frame, _aeStPlaceVec(pk.body, pk.lat, pk.lon)), p = _aeAdd(centre, _aeScale(n, AE_TARGETS[pk.body].surface));
+  var s = _aeProject(p);
+  if (!s || _aeDot(n, _aeSub(_aeXyz(_ae.gl.camera.position), p)) <= 0) return null;
+  return s;
 }
 // The ring on the surface where the tap landed, kept there as the view moves.
 function _aeStandMarkPick() {
@@ -2240,11 +2593,8 @@ function _aeStandMarkPick() {
     dot.className = 'ae-pick'; dot.id = 'ae-pick';
     host.appendChild(dot);
   }
-  var pk = _ae.pick, frame = _aeStBodyNow(pk.body), centre = _aeBodyPos(pk.body);
-  if (!frame || !centre) { dot.hidden = true; return; }
-  var n = _aeStToScene(frame, _aeStPlaceVec(pk.body, pk.lat, pk.lon)), r = AE_TARGETS[pk.body].surface, p = _aeAdd(centre, _aeScale(n, r));
-  var cam = _ae.gl.camera, eye = _aeXyz(cam.position), s = _aeProject(p);
-  if (!s || _aeDot(n, _aeSub(eye, p)) <= 0) { dot.hidden = true; return; }
+  var s = _aeStPickScreen(_ae.pick);
+  if (!s) { dot.hidden = true; return; }
   dot.hidden = false;
   dot.style.transform = 'translate(' + s.x.toFixed(1) + 'px,' + s.y.toFixed(1) + 'px)';
 }

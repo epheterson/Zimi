@@ -79,7 +79,7 @@ def _fit_circle(points):
 
 def test_the_record_is_centred_on_its_plate_and_fills_it():
     src = open(
-        os.path.join(ROOT, "zimi", "static", "almanac-earth.js"), encoding="utf-8"
+        os.path.join(ROOT, "zimi", "static", "almanac-craft.js"), encoding="utf-8"
     ).read()
     m = re.search(
         r"AE_CRAFT_RECORD = \{ voyager: \{ at: \[([-\d.]+), ([-\d.]+), ([-\d.]+)\], r: ([\d.]+) \} \}",

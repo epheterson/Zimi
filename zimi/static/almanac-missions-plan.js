@@ -12,7 +12,7 @@ var AP_TOF_RANGE = [0.55, 1.9];
 var AP_WINDOW_SHARE = 0.55;                   // the departure window, as a share of the synodic period              // flight times searched, as a share of the Hohmann transfer's
 var AP_ARC_POINTS = 140;
 var AP_C3_SPAN = 6;                          // the colour scale runs from the best C3 to this many times it
-var AP_PLOT_H = 190;
+var AP_PLOT_H = 190, AP_PLOT_SHORT_H = 150;   // (a phone on its side has no room for more: the sheet stays under the top controls)
 var AP_ARC_COLOR = 0xffb454;
 
 // ── Lambert's problem (universal variables, Bate, Mueller and White 5.2) ──
@@ -124,6 +124,7 @@ var AP_CSS = [
   '.ap-chip{flex:none;padding:6px 12px;border-radius:999px;background:rgba(14,14,16,.78);border:1px solid var(--border);color:var(--text2);font-size:13px;cursor:pointer}',
   '.ap-chip[aria-pressed="true"]{color:var(--text);border-color:var(--amber-border);background:var(--amber-glow)}',
   '.ap canvas{display:block;width:100%;height:' + AP_PLOT_H + 'px;border-radius:10px;border:1px solid var(--border);touch-action:none;cursor:crosshair}',
+  '@media (orientation:landscape) and (max-height:460px){.ap canvas{height:' + AP_PLOT_SHORT_H + 'px}}',
   '.ap-read{display:flex;justify-content:space-between;gap:8px;margin:8px 0;font-size:13px;color:var(--text2);font-variant-numeric:tabular-nums}',
   '.ap-read b{color:var(--text);font-weight:600}',
   '.ap-ctl{display:flex;gap:8px;align-items:center}',
@@ -181,7 +182,7 @@ function _apDate(jd) { return _aeFmtDate((jd - JD_UNIX_EPOCH) * 86400000); }
 function _apDraw() {
   var cv = _aeById('ap-plot'), g = _ap.grid;
   if (!cv || !g) return;
-  var dpr = Math.min(window.devicePixelRatio || 1, 2), W = cv.clientWidth, H = AP_PLOT_H;
+  var dpr = Math.min(window.devicePixelRatio || 1, 2), W = cv.clientWidth, H = cv.clientHeight || AP_PLOT_H;
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
   var c = cv.getContext('2d');
   c.setTransform(dpr, 0, 0, dpr, 0, 0);

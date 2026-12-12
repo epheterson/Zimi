@@ -208,6 +208,11 @@ def test_a_direct_handoff_is_on_the_ground_at_once_and_says_when_its_first_frame
     assert not page.errors, page.errors
 
 
+# The night's line over the view: shown, a button (a finger's height), saying when the Sun comes up.
+NIGHT_LINE = """() => { var h = document.getElementById('ae-hint'), r = h && h.getBoundingClientRect();
+  return !!h && h.classList.contains('ae-show') && h.classList.contains('ae-tap') && r.width > 0 && r.height >= 40 && /\\d/.test(h.textContent); }"""
+
+
 def test_a_night_on_the_moon_offers_the_way_to_the_next_sunrise(page):
     _stand_anywhere(page, "moon", 20.19, 30.77)
     night = page.evaluate(
@@ -216,9 +221,38 @@ def test_a_night_on_the_moon_offers_the_way_to_the_next_sunrise(page):
     )
     assert night
     page.evaluate("(ms) => { _aeGoTo(ms); _ae.stand.fr = null; _ae.stand.dirty = true; _ae.dirty = true; _aeKick(); }", night)
-    page.wait_for_function("() => document.querySelector('[data-ae-sunrise]')", timeout=60_000, polling=250)
-    page.evaluate("() => document.querySelector('[data-ae-sunrise]').click()")
+    page.wait_for_function(NIGHT_LINE, timeout=60_000, polling=250)
+    page.locator("#ae-hint").click()   # a real click: the line is on top and takes it
     page.wait_for_function("() => _ae.stand.fr && _ae.stand.fr.sunAlt >= -0.5", timeout=60_000, polling=250)
+    _leave(page)
+    assert not page.errors, page.errors
+
+
+def test_see_it_on_an_earth_place_at_night_offers_the_next_sunrise(page):
+    """See it on a wonder's card in its night stops at the drone's height over black ground: the corner offers the sunrise there, as the Moon's night does, and a tap brings it."""
+    page.evaluate("() => { if (_ae.stand) _aeStandLeave(); }")
+    page.wait_for_function("() => !_ae.stand && !_ae.standPending", timeout=GROUND_MS, polling=250)
+    page.evaluate("() => { _aeGoTo(Date.UTC(2026, 11, 9, 7, 10)); _aePreset('earth'); }")   # 00:10 at the Grand Canyon
+    page.wait_for_function("() => !_ae.fly && _ae.target === 'earth'", timeout=READY_MS, polling=250)
+    page.evaluate("() => _aeLmLoad()")
+    page.wait_for_function("() => !!(_aeLm && _aeLm.earth)", timeout=60_000, polling=250)
+    page.evaluate("() => _aeLmOpen('earth', _aeLm.earth.filter(r => r[0] === 'Grand Canyon')[0])")
+    page.wait_for_function("() => !!document.getElementById('ae-lm-see')", timeout=120_000, polling=250)
+    page.evaluate("() => document.getElementById('ae-lm-see').click()")
+    page.wait_for_function("() => _ae.stand && _ae.stand.live && _ae.stand.mode === 'drone'", timeout=GROUND_MS, polling=250)
+    page.wait_for_function(NIGHT_LINE, timeout=60_000, polling=250)
+    assert page.evaluate("() => _ae.stand.fr.sunAlt") < -10
+    # The clock keeps the Almanac's zone (Los Angeles); the canyon's is another, so each time names its zone: the sunrise in the canyon's
+    # own (MST), the chip its own (PST), and the way to sunrise is a link on one line, not more words of the sentence.
+    said = page.evaluate(
+        """() => { var h = document.getElementById('ae-hint'), go = h.querySelector('.ae-hint-go'), zn = document.querySelector('#ae-clock .alm-ck-zn');
+          return { text: h.textContent, go: go ? [go.textContent, getComputedStyle(go).whiteSpace] : null, other: _ae.el.classList.contains('ae-tz-other'),
+                   zone: zn && zn.getClientRects().length ? zn.textContent : null }; }"""
+    )
+    assert "MST" in said["text"] and said["go"] == ["Arrive at sunrise", "nowrap"], said
+    assert said["other"] and said["zone"] and "PST" in said["zone"], said
+    page.locator("#ae-hint").click()   # a real click: the line is on top and takes it
+    page.wait_for_function("() => _ae.stand.fr && _ae.stand.fr.sunAlt >= -0.5 && !(" + NIGHT_LINE + ")()", timeout=60_000, polling=250)
     _leave(page)
     assert not page.errors, page.errors
 
@@ -296,12 +330,19 @@ def test_the_back_arrow_names_where_it_really_goes(page):
     )
     assert got == ["Solar System", "Almanac", "Almanac"], got
     page.evaluate("() => { _aeFrom = 'orrery'; }")
+    # "Back to Solar System" goes to the whole system in the same view; there the arrow is the way out of 3D, not the same words again.
+    page.evaluate("() => _aeBack()")
+    page.wait_for_function("() => _ae.preset === 'planets' && !_ae.fly", timeout=30_000, polling=200)
+    assert page.evaluate("() => [_aeIsOpen, _aeBackLabel()]") == [True, "Almanac"]
+    page.evaluate("() => { _ae.snapFly = true; try { _aePreset('earth'); } finally { _ae.snapFly = false; } }")
     assert not page.errors, page.errors
 
 
 def test_stand_does_not_wait_for_hd_terrain_tiles_that_never_arrive(page):
     """A part whose tile server hangs must not hold the first frame: the ground is built on the core's heights after a moment."""
     page.route("**/hdhang/**", lambda route: None)  # never answered
+    # The tile engine is its own file, fetched once an HD ZIM is installed: load it as the view would.
+    assert page.evaluate("() => _aeLoadJs(AE_HD_JS)") is True
     page.evaluate(
         "() => { window.__hd = _ae.gl.hd; _ae.gl.hd = { man: { layers: { 'terrain/earth': { max: 6, from: 4, base: '/hdhang/' } } }, bodies: [], queue: [], loading: 0, gpu: 0, frame: 0, fresh: [], budget: _aeHdBudget() }; }"
     )
@@ -332,3 +373,46 @@ def test_a_touch_23_px_above_the_sun_with_the_view_offset_under_the_top_bar_stil
     assert page.evaluate("() => _ae.stand.zoom") == 1, "the name does not zoom"
     _leave(page)
     assert not page.errors, page.errors
+
+
+STARS_LIT_MIN = 900   # pixels a dark zenith's stars light: 734 as a soft speck, 1182 as the card's disc
+
+
+def _night_star_light(page):
+    """Draw the zenith at a dark hour with the stars and without them: how many pixels the stars light, and the light they add."""
+    import io
+
+    from PIL import Image, ImageChops
+
+    page.evaluate(
+        """() => { var st = _ae.stand; _aeGoTo(Date.UTC(2026, 11, 2, 10, 0, 0)); st.fr = null; st.dirty = true; _ae.dirty = true; _aeKick(); }"""
+    )
+    page.wait_for_function(
+        "() => _ae.stand.fr && _ae.stand.fr.sunAlt < -30", timeout=60_000, polling=250
+    )
+    page.wait_for_function(
+        "() => _ae.stand.stars && _ae.stand.stars.geometry.attributes.position.count > 5000",
+        timeout=60_000,
+        polling=250,
+    )
+    _face(page, "[0, 0, 1]")
+    page.wait_for_timeout(500)
+    shot = lambda: Image.open(io.BytesIO(page.screenshot())).convert("L")
+    with_stars = shot()
+    page.evaluate("() => { _ae.stand.stars.visible = false; _ae.stand.dirty = true; _ae.dirty = true; _aeStandDraw(performance.now()); }")
+    page.wait_for_timeout(500)
+    without = shot()
+    diff = list(ImageChops.subtract(with_stars, without).getdata())
+    return sum(1 for v in diff if v > 12), sum(diff)
+
+
+def test_stand_here_night_sky_shows_the_stars_the_card_does(page):
+    """Stand here draws a star as the card's sky does (a hard disc of the card's radius, the card's extinction), so the same limit
+    shows as many and as bright stars."""
+    _stand_anywhere(page, "earth", 37.77, -122.42)
+    lit, light = _night_star_light(page)
+    assert lit > STARS_LIT_MIN, (lit, light)
+    _leave(page)
+    assert not page.errors, page.errors
+
+

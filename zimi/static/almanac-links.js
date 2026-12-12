@@ -73,7 +73,33 @@
     'planet:iapetus':  { q: 'Q17958', en: 'Iapetus (moon)' },
     'planet:triton':   { q: 'Q3359', en: 'Triton (moon)' },
     'planet:charon':   { q: 'Q6604', en: 'Charon (moon)' },
-    'planet:phobos':   { q: 'Q7547', en: 'Phobos (moon)' }
+    'planet:phobos':   { q: 'Q7547', en: 'Phobos (moon)' },
+    // The minor bodies (almanac-minor.js); Q-IDs by exact enwiki title, Wikipedia pageprops 2026-11-25.
+    'planet:deimos':   { q: 'Q7548', en: 'Deimos (moon)' },
+    'planet:amalthea': { q: 'Q3257', en: 'Amalthea (moon)' },
+    'planet:hyperion': { q: 'Q15037', en: 'Hyperion (moon)' },
+    'planet:phoebe':   { q: 'Q17975', en: 'Phoebe (moon)' },
+    'planet:miranda':  { q: 'Q3352', en: 'Miranda (moon)' },
+    'planet:ariel':    { q: 'Q3343', en: 'Ariel (moon)' },
+    'planet:umbriel':  { q: 'Q3338', en: 'Umbriel' },
+    'planet:titania':  { q: 'Q3322', en: 'Titania (moon)' },
+    'planet:oberon':   { q: 'Q3332', en: 'Oberon (moon)' },
+    'planet:proteus':  { q: 'Q16081', en: 'Proteus (moon)' },
+    'planet:nereid':   { q: 'Q16076', en: 'Nereid (moon)' },
+    'planet:nix':      { q: 'Q102694', en: 'Nix (moon)' },
+    'planet:hydra':    { q: 'Q102701', en: 'Hydra (moon)' },
+    'planet:eris':     { q: 'Q611', en: 'Eris (dwarf planet)' },
+    'planet:haumea':   { q: 'Q601', en: 'Haumea' },
+    'planet:makemake': { q: 'Q604', en: 'Makemake' },
+    'planet:sedna':    { q: 'Q224186', en: 'Sedna' },
+    // The comets (almanac-small.js): their sheets name them like any world's; Q-IDs by exact enwiki title, Wikidata.
+    'planet:halley':    { q: 'Q23054', en: "Halley's Comet" },
+    'planet:encke':     { q: 'Q166940', en: 'Comet Encke' },
+    'planet:tempel1':   { q: 'Q334755', en: 'Tempel 1' },
+    'planet:borrelly':  { q: 'Q8616', en: '19P/Borrelly' },
+    'planet:wirtanen':  { q: 'Q1808299', en: '46P/Wirtanen' },
+    'planet:churyumov': { q: 'Q844672', en: '67P/Churyumov–Gerasimenko' },
+    'planet:hartley2':  { q: 'Q204997', en: '103P/Hartley' }
   };
 
   var PROBES = {
@@ -92,11 +118,24 @@
     'probe:psyche':      { q: 'Q21079313', en: 'Psyche (spacecraft)' },
     'probe:lucy':        { q: 'Q21076293', en: 'Lucy (spacecraft)' },
     'probe:juice':       { q: 'Q63350', en: 'Jupiter Icy Moons Explorer' },
+    'probe:dawn':        { q: 'Q48558', en: 'Dawn (spacecraft)' },
+    'probe:maven':       { q: 'Q327075', en: 'MAVEN' },
+    'probe:messenger':   { q: 'Q182539', en: 'MESSENGER' },
+    'probe:mro':         { q: 'Q183160', en: 'Mars Reconnaissance Orbiter' },
+    'probe:odyssey':     { q: 'Q207164', en: '2001 Mars Odyssey' },
     'probe:osirisapex':  { q: 'Q604428', en: 'OSIRIS-REx' },
     'probe:hayabusa2':   { q: 'Q2113134', en: 'Hayabusa2' },
     'probe:spitzer':     { q: 'Q201953', en: 'Spitzer Space Telescope' },
     'probe:kepler':      { q: 'Q47272', en: 'Kepler space telescope' },
-    'probe:gaia':        { q: 'Q767805', en: 'Gaia (spacecraft)' }
+    'probe:gaia':        { q: 'Q767805', en: 'Gaia (spacecraft)' },
+    'probe:rosetta': { q: 'Q48572', en: 'Rosetta (spacecraft)' },
+    'probe:ulysses': { q: 'Q156081', en: 'Ulysses (spacecraft)' },
+    'probe:stardust': { q: 'Q205747', en: 'Stardust (spacecraft)' },
+    'probe:deepimpact': { q: 'Q208231', en: 'Deep Impact (spacecraft)' },
+    'probe:dart': { q: 'Q47482008', en: 'Double Asteroid Redirection Test' },
+    'probe:bepicolombo': { q: 'Q113169', en: 'BepiColombo' },
+    'probe:hera': { q: 'Q60965184', en: 'Hera (space mission)' },
+    'probe:chandra': { q: 'Q49002', en: 'Chandra X-ray Observatory' }   // a craft round the Earth (almanac-earth.js AE_ORBITERS)
   };
 
   // Constellations — `en` is the disambiguated article title so English

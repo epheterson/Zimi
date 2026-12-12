@@ -164,5 +164,6 @@ var ZimiMapHere = (function () {
     lookup(s0.lat, s0.lng).then(function (answer) { if (btn.isConnected && outcome(answer)) btn.hidden = false; });
   }
 
-  return { lookup: lookup, outcome: outcome, go: go, bind: bind, buttonHtml: buttonHtml, openMap: openMap, showOffers: showOffers, closeSheet: closeSheet, canDownload: canDownload, MAP_SVG: MAP_SVG, DOWN_SVG: DOWN_SVG, ensureStyle: ensureStyle };
+  function forget() { cache = {}; }   // the library changed: what was answered may no longer hold
+  return { forget: forget, lookup: lookup, outcome: outcome, go: go, bind: bind, buttonHtml: buttonHtml, openMap: openMap, showOffers: showOffers, closeSheet: closeSheet, canDownload: canDownload, MAP_SVG: MAP_SVG, DOWN_SVG: DOWN_SVG, ensureStyle: ensureStyle };
 })();

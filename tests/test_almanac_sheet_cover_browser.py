@@ -18,8 +18,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from test_almanac_go_sheet_browser import LANDSCAPE, PORTRAIT, _open  # noqa: E402
-from test_almanac_places_browser import GL_ARGS, library  # noqa: E402,F401
+from tests.kit_almanac_go_sheet_browser import LANDSCAPE, PORTRAIT, _open  # noqa: E402
+from tests.kit_almanac_places_browser import GL_ARGS, library  # noqa: E402,F401
 
 # The view's own controls that are drawn (laid out, not hidden, not clear), by id or class: neither the sheet, the search circle, the sheet's band, nor the
 # picture's own labels and the empty containers the controls sit in.

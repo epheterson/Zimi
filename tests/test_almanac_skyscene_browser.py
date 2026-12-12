@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from tests.test_almanac_live_sky_browser import (  # noqa: E402,F401
+from tests.kit_almanac_live_sky_browser import (  # noqa: E402,F401
     DAY,
     NIGHT,
     _almanac,

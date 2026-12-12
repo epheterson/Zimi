@@ -20,7 +20,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_live_sky_browser import GL_ARGS, browser, served  # noqa: F401
+from tests.kit_almanac_live_sky_browser import GL_ARGS, browser, served  # noqa: F401
 
 STANDALONE = """
 (() => {

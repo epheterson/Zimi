@@ -101,4 +101,14 @@ for (const y of [-43, 0, 33, 99, 1582, 3000, 270000, -270000]) {
 r = run('_almInstantFromTz(-43, 3, 15, 11, 34, "Europe/Rome")');
 check(wall(r.date.getTime(), 'Europe/Rome') === '-43-3-15-11-34', 'in 44 BC Rome the zone is local mean time, and the wall clock still reads back');
 
+// Standing on the ground somewhere else keeps the clock on the time one travelled to: the zone stays the reader's,
+// even when the 3D view offers the standing spot's zone.
+run('var _almEraOpts = function (d, o) { return o; }; var _almIsToday = function () { return false; };' +
+  'var _almDeviceTz = function () { return "America/Los_Angeles"; }; var _getLocation = function () { return { stored: false, name: "" }; };' +
+  'var _almDisplayTz = function () { return "America/Los_Angeles"; }; var _formatTimezone = function (l, tz) { return tz; };' +
+  'var _almClockZone = function () { return { tz: "Europe/Madrid" }; };');
+run(extractFn('_almClockParts'));
+const cp = run('_almClockParts(new Date(Date.UTC(2026, 11, 8, 17, 0)))');
+check(cp.tzId === 'America/Los_Angeles' && /^9:00/.test(cp.time), 'standing in Salamanca, a travelled 9 AM still reads 9 AM, got ' + cp.tzId + ' ' + cp.time);
+
 process.exit(failures ? 1 : 0);

@@ -11,8 +11,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from test_almanac_places_browser import no_map  # noqa: E402,F401  (a fixture)
-from test_almanac_ux3d_browser import three_d  # noqa: E402,F401  (a fixture)
+from tests.kit_almanac_places_browser import no_map  # noqa: E402,F401  (a fixture)
+from tests.kit_almanac_ux3d_browser import three_d  # noqa: E402,F401  (a fixture)
 
 ROWS = """() => Array.from(document.querySelectorAll('#ae-go-groups .ae-go-row[data-ae-go]')).map(b => {
   var k = b.getAttribute('data-ae-go'), m = b.querySelector('.ae-go-mark'), r = m && m.getBoundingClientRect(), th = b.querySelector('.ae-go-thumb'), t = th ? th.getBoundingClientRect() : { right: 1e9, bottom: 1e9 };
@@ -27,7 +27,7 @@ def test_only_a_landing_wears_a_walker_and_only_a_mission_or_a_pad_a_rocket(thre
     pg.wait_for_selector("#ae-go", state="visible", timeout=30_000)
     pg.wait_for_function("() => !!_aeLm", timeout=60_000)
     pg.evaluate("() => _aeLmEarthLoad && _aeLmEarthLoad()")
-    pg.click("[data-ae-pill=landings]")
+    pg.fill("#ae-go-q", "apollo")   # the landing sites and the missions are reached by search: a row of each kind
     pg.wait_for_function(
         "() => document.querySelectorAll('#ae-go-groups .ae-go-row[data-ae-go^=\"lm:\"]').length > 0",
         timeout=30_000,

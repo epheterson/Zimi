@@ -197,11 +197,45 @@ space-tracks-v1.json, scripts/build_space_tracks.py, scripts/fit_moon_orbits.py
   Spitzer, Kepler and Gaia (retired) end on the day each was switched off (infobox
   dates on their Wikipedia pages: 30 Jan 2020, 15 Nov 2018, 27 Mar 2025); the view
   holds each at its table's last place.
+  Rosetta, Ulysses, Stardust, Deep Impact and DART (retired, held at the table's last place), BepiColombo and Hera are Horizons tables too
+  (ids -226, -55, -29, -140, -135, -121, -91), and so is the cruise of Dawn, MESSENGER, MAVEN, Mars Reconnaissance Orbiter and Mars Odyssey
+  (ids -203, -236, -202, -74, -53) up to the orbit below. Flyby dates are the hourly closest approach of the probe to the planet or asteroid
+  in Horizons. The comet encounters are the mission records': Stardust at Wild 2 2004-01-02 (237 km) and Tempel 1 2011-02-15, Deep Impact at
+  Tempel 1 2005-07-04 and Hartley 2 2010-11-04, Rosetta at 67P 2014-08-06 and Philae's landing 2014-11-12 (ESA); BepiColombo's Mercury orbit
+  insertion 2026-11-21 is ESA's plan. Each is a 5-minute window in the probe's table, held to 750 km of the comet's Horizons place (the
+  apparition nearest the day; Wild 2 the 2006 solution, fitted with Stardust's tracking), and tests/test_probe_encounters.py states the miss
+  of each (1,200 to 6,200 km: the comets' own ephemerides). Stardust's last contact was 2011-03-24 and Horizons' table ends 2011-03-12: the
+  twelve days between are a two-body coast round the Sun from Horizons' last state (scripts/build_space_tracks.py coast()); Deep Impact's
+  last contact was 2013-08-08. The comets of the view itself (almanac-small.js) are two-body from today's elements, so on those days they
+  are 0.07 to 5 AU from where the probe met them.
+  The orbiters of the other worlds (zimi/static/almanac-worldorbits.js) have no table of their own for the orbit: each is a Kepler ellipse round its world's own place,
+  the mean orbit its mission published, for the dates it flew it (height above the mean radius, inclination; the GM of each world from JPL):
+  Mars Odyssey at Mars from 2001-10-24, 400 km, 93.2 degrees, sun-synchronous (NASA/JPL Mars Odyssey mission pages);
+  Mars Reconnaissance Orbiter from 2006-03-10, science orbit 255 x 320 km, 92.7 degrees, sun-synchronous, 3 pm (NASA/JPL MRO fact sheet);
+  MAVEN from 2014-09-22 to 2025-12-06, 150 x 6,200 km, 75 degrees, about 4.5 hours (NASA/LASP MAVEN mission pages);
+  MESSENGER at Mercury 2011-03-18 to its impact 2015-04-30, 200 x 15,193 km, 82.5 degrees, 12 hours, periapsis at 60 degrees north (NASA/APL);
+  Magellan at Venus 1990-08-10 to 1994-10-13, 295 x 8,500 km, 85.3 degrees, 3.3 hours (NASA/JPL Magellan fact sheet);
+  Dawn at Vesta 2011-07-16 to 2012-09-05 (survey 2,700 km, high mapping 680 km, low mapping 210 km, polar) and at Ceres from 2015-03-06
+  (13,500, 4,400, 1,470 and 385 km phases, then 1,480 km, and from 2018-06-06 its last orbit, 35 x 4,000 km, about 27 hours) (NASA/JPL Dawn mission pages).
+  Simplifications: MRO's, Odyssey's and MAVEN's aerobraking years are drawn on the science orbit; a node with no published value is fixed;
+  the orbit's phase starts at periapsis at the first date of each leg. MESSENGER's impact site and Magellan's plunge are not drawn.
 
 asteroids-v1.bin (scripts/build_asteroids.py)
   The main belt's asteroids brighter than H 14 (17,992), osculating elements
   from NASA/JPL's Small-Body Database (SBDB Query API), brought to one epoch
   and quantized to 16 bits, 216 KB. Moved by Kepler's laws in the view.
+
+small-neo-v1.bin, small-trojans-v1.bin, small-kuiper-v1.bin (scripts/build_small_bodies.py)
+  Point clouds like asteroids-v1.bin, from NASA/JPL's Small-Body Database (SBDB Query API, public domain): 4,801 near-Earth
+  asteroids brighter than H 20, 7,461 Jupiter Trojans brighter than H 14.5, 3,963 trans-Neptunian objects of 30.1 to 50 AU
+  brighter than H 8. Osculating elements at JD 2461200.5, 16 bits each, moved by Kepler's laws in the view.
+
+almanac-small.js (../almanac-small.js; scripts/build_small_bodies.py)
+  Seven comets (1P Halley, 2P Encke, 9P Tempel 1, 19P Borrelly, 46P Wirtanen, 67P Churyumov-Gerasimenko, 103P Hartley 2):
+  osculating elements at JD 2461200.5 from JPL Horizons, two-body motion. Sizes: JPL SBDB nucleus diameters (Lamy et al.
+  2004; A'Hearn et al. 2005; Sierks et al. 2015). Spins: Warner et al. 2009, A'Hearn et al. 2005, Mottola et al. 2014,
+  Belton et al. 1991, Mueller & Samarasinha 2002, Farnham & Schleicher 1998. 67P's mass: Patzold et al. 2016 (GM, SBDB).
+  Tails are drawn by the view, not measured.
 
 iss-v1.bin (scripts/build_craft_models.py)
   The International Space Station: NASA 3D Resources' "International Space
@@ -239,6 +273,32 @@ craft-<model>-v1.bin (scripts/build_craft_models.py)
     "science" group: zimi/satellites.py, scripts/build_satellite_snapshot.py)
   gaia: a reconstruction written for Zimi from ESA's published dimensions (scripts/build_sent_models.py --stock; 23 KB, 9.5 m across the
   sunshield), turned sunshield-first toward the Sun like Webb (the 3D view draws only craft that have a model)
+  The orbiters, NASA 3D Resources (no individual credit listed for any; the repository's terms above apply, and its README asks that
+  NASA's name and logos not imply endorsement), 3,500-4,000 triangles each, 454 KB together (the pack's textured versions, where
+  installed, still upgrade them); all under https://github.com/nasa/NASA-3D-Resources/tree/master/3D%20Models/<folder>:
+  mro: "Mars Reconnaissance Orbiter (MRO) (A)", 74 KB, 13.6 m
+  odyssey: "Mars Odyssey", 82 KB, 8.2 m
+  maven: "Mars Atmosphere and Volatile EvolutioN (MAVEN) (B)" (the (A) file is one untextured-material mesh with no parts to colour), 88 KB, 13.5 m
+  messenger: "MErcury Surface, Space ENvironment, GEochemistry, and Ranging (MESSENGER)", 80 KB, 7.0 m
+  magellan: "Magellan", 61 KB, 8.9 m
+  dawn: "Dawn", 69 KB, 19.7 m across its arrays
+  (messenger's sunshade, the file's "AO_heatshield" part, is drawn in the cream of its Nextel ceramic cloth rather than the file's default grey.)
+  (NASA 3D Resources has no GRAIL or Artemis I model, and its Orion Capsule is an STL 3D-print file with no colours or parts, so
+  those two stay drawn as their kind; its DART is also only an STL, so DART below comes from Eyes on the Solar System.)
+  The comet, asteroid and Sun probes (scripts/build_craft_models.py SMALL_BODY_PROBES, 4,000 triangles each, 407 KB together; the
+  pack's textured versions, built by scripts/build_craft_hd.py from the same files, still upgrade them where installed):
+  rosetta: "Rosetta" (NASA 3D Resources, no individual credit listed), 91 KB, 32 m across its arrays (ESA fact sheet: two 14 m panels)
+  ulysses: "Ulysses" (NASA 3D Resources, no individual credit listed), 70 KB, 72 m, the radio-plasma dipole's two 36 m wires, tip to tip
+    (ESA/NASA); the body is a 3 m box under a 1.65 m dish
+  stardust: "Stardust" (NASA 3D Resources, no individual credit listed), 87 KB, 4.8 m across its arrays (NSSDC)
+  deepimpact: "Deep Impact (EPOXI)/EPOXI.glb" (NASA 3D Resources, no individual credit listed), 82 KB, 3.9 m; scaled so its dish is
+    the 1 m the flyby craft carried (NSSDC; the bus alone is 3.3 x 1.7 x 2.3 m), with the impactor still on it
+  dart: NASA/JPL, Eyes on the Solar System, https://eyes.nasa.gov/assets/static/models/sc_dart/dart.gltf (retrieved 2026-11-25, used under
+    NASA's media usage guidelines as the Eyes models above), 77 KB, 18.8 m: two 8.5 m ROSA wings and the 1.8 m bus (NASA/APL)
+  bepicolombo, hera: no model whose terms allow redistribution was found (ESA's 3D models carry no open licence, so neither is used); both are
+    written for Zimi from ESA's published dimensions (scripts/build_sent_models.py, no third-party geometry), 54 KB and 27 KB:
+    BepiColombo's cruise stack 3.9 x 3.6 x 6.3 m with the transfer module's two arrays, 30 m across (ESA fact sheet), Hera 1.6 x 1.6 x 1.7 m
+    with two arrays, 11.4 m across (ESA).
   (kepler, newhorizons to lucy moved here from the Almanac HD pack on 2026-11-21 so the standard Almanac draws them; the pack's
   textured versions of New Horizons, Clipper, OSIRIS-REx, Psyche and Lucy still upgrade them where it is installed.)
   Each material as a palette entry of up to twelve (colour, roughness,
@@ -251,9 +311,10 @@ hd/craft/<model>.zcr2, the Sent chooser's craft (scripts/build_craft_models.py -
   One model for each craft the Sent list can name, carried by the Almanac HD pack
   (index.json beside them); the standard Almanac shows each as its picture, one sheet
   (sent-thumbs-v1.webp, scripts/build_sent_thumbs.py, 128 px cells).
-  Real NASA geometry, simplified to 2,800-9,000 triangles with the same
-  pipeline as above (a texture's mean colour, smooth normals with creases,
-  ZCR2); sizes are the model's own units taken as metres, or the craft's
+  Real NASA geometry. The NASA craft here are built like the stock craft's full models (scripts/build_craft_hd.py): the file's
+  own triangles up to 60,000 a craft, its colour, metal-rough and normal textures kept as WebP (2,048 px at most), one mesh to a
+  material; the reconstructions written for Zimi are 300-2,600 triangles. A texture the model's file only names (Terra's TGA paths)
+  is not in the file and stays the material's colour. Sizes are the model's own units taken as metres, or the craft's
   published span where the file's units are not metres (MRO, Mir,
   Compton), so a size is approximate:
   From NASA 3D Resources ("These assets are free and without copyright"):
@@ -488,3 +549,28 @@ almanac-sun.js
   permission of the copyright holder is prohibited."
   The Almanac built for openZIM/Kiwix (scripts/build_almanac_kiwix.py) leaves
   the 41 out and names each in the gallery's list (number, title, credit).
+
+places-v1.bin (scripts/build_places.py)
+  Natural Earth 1:50m Admin 0 Countries and Marine Polys (public domain),
+  https://www.naturalearthdata.com/. Rasterised to 1440x720 (a quarter of a
+  degree) with run-length rows: 87 KB. Fetched the first time the UFO, the
+  station's follow or a walk asks what is under it. A sea's name in the
+  reader's language is looked up by Q-ID in landmarks-earth-v1.json; a country's
+  comes from the browser's Intl.DisplayNames.
+
+almanac-minor.js (../almanac-minor.js; scripts/build_minor_bodies.py)
+  The 3D view's minor bodies: thirteen moons (Deimos, Amalthea, Hyperion, Phoebe, Miranda, Ariel, Umbriel, Titania, Oberon,
+  Proteus, Nereid, Nix, Hydra) and four dwarf planets (Eris, Haumea, Makemake, Sedna). No picture: each is a plain shaded
+  sphere of its colour (neutral grey scaled by the published geometric albedo; a tint only for Amalthea, Makemake, Sedna).
+  Orbits, fetched once at build time and baked in (nothing is fetched when the view runs):
+    dwarfs: JPL Small-Body Database osculating elements at the epoch it states (JD 2461200.5), J2000 ecliptic, two-body
+      motion; public domain, NASA/JPL (https://ssd-api.jpl.nasa.gov/sbdb.api).
+    moons: mean orbits fitted to JPL Horizons vectors 1990-2060, relative to the planet (https://ssd.jpl.nasa.gov/api/horizons.api):
+      a circle in the planet's equator (the big moons' method, scripts/fit_moon_orbits.py), or for Phoebe and Nereid
+      mean Keplerian elements with a steady drift of node and periapsis. The worst miss of each fit is in the file.
+  Sizes and masses: moons, JPL SSD planetary satellite physical parameters (GM, mean radius; https://ssd.jpl.nasa.gov/sats/phys_par/);
+    Eris Sicardy et al. 2011 (occultation) and Holler et al. 2021 (mass); Haumea Ortiz et al. 2017 (occultation, semi-axes
+    1,161 x 852 x 513 km) and Ragozzine & Brown 2009 (mass); Makemake Ortiz et al. 2012 (occultation) and Parker et al. 2016
+    (mass); Sedna Pal et al. 2012 (thermal). Spin periods: Roe et al. 2008, Lellouch et al. 2010, Hromakina et al. 2019,
+    Gaudi et al. 2005. The dwarfs' poles are not measured: they are drawn upright to the ecliptic.
+  Every constant, with its source, is also a row of the Almanac's Constants (Bodies, Axes and orbits).

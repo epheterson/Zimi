@@ -20,12 +20,15 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_almanac_padview_browser import (
+from tests.kit_almanac_padview_browser import (
     GL_ARGS,
     READY_MS,
     _page,
     served,
 )  # noqa: E402,F401
+
+# Local gate: drags and pinches that turn the body.
+pytestmark = pytest.mark.local_gate
 
 NAMES = "() => Array.from(document.querySelectorAll('#ae-lms .ae-lm')).filter(b => !b.hidden && b.offsetParent).map(b => { var q = b.getBoundingClientRect(); return [q.left + Math.min(14, q.width / 2), q.top + q.height / 2, b.textContent]; }).filter(p => p[1] > 140 && p[1] < 640 && p[0] > 20 && p[0] < 260)"
 
@@ -48,9 +51,12 @@ def _drag(pg, cdp, x, y):
     for i in range(8):
         _touch(cdp, "touchMove", (x + 12 * (i + 1), y + 3 * (i + 1)))
         pg.wait_for_timeout(30)
+    # Read what the drag itself turned, with the finger still down: the glide after a lift depends on the speed of the last
+    # moves and on how many frames a loaded machine draws, which says nothing about whether a name took the touch.
+    pg.wait_for_timeout(150)
+    after = pg.evaluate("() => [_ae.az, _ae.el_]")
     _touch(cdp, "touchEnd")
     pg.wait_for_timeout(300)
-    after = pg.evaluate("() => [_ae.az, _ae.el_]")
     pg.evaluate(
         "(v) => { _ae.az = v[0]; _ae.el_ = v[1]; _ae.dirty = true; _aeKick(); }", before
     )  # back where it was, for the next

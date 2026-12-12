@@ -131,7 +131,7 @@ function sep(alt1, az1, alt2, az2) {
   check(used.size >= 12 && !missing.length, 'every string it speaks is in the English file (' + used.size + ' keys' + (missing.length ? ', missing ' + missing.join(', ') : '') + ')');
   const app = read('app.js');
   check(/function openAlmanacFind\(/.test(app) && /almanac-skyfind\.js\?v=/.test(app) && !/_ALMANAC_MODULES = \[[^\]]*skyfind/.test(fs.readFileSync(path.join(STATIC, '..', 'templates', 'index.html'), 'utf8')), 'it is loaded by a tap on a Find button, not with the Almanac');
-  check(/almanac-skyfind\.js/.test(fs.readFileSync(path.join(STATIC, '..', 'http.py'), 'utf8')), 'and a change to it busts the service worker cache');
+  check(/almanac-skyfind\.js/.test(fs.readFileSync(path.join(STATIC, '..', 'almanacfiles.py'), 'utf8')), 'and a change to it busts the service worker cache');
   // Find is the phone-motion view's and nowhere else: not on the live sky, not on the star chart, not in the page.
   const code = (name) => read(name).replace(/\/\/.*$/gm, '');
   check(!/openAlmanacFind|data-sky-find|_skyEnsureFindButton|_sfChartMark|_sfTurnChart|alm-sc-tool/.test(code('almanac-sky.js')), 'the live sky and the star chart have no Find');

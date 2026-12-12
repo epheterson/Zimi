@@ -14,7 +14,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
+from tests.kit_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
 
 # The ring plane's axes and Saturn's radius on the screen, then points on the B ring and A ring around the disc.
 PROBE = """() => {

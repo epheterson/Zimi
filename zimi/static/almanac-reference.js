@@ -41,8 +41,8 @@ function _arNorm360(d) { return ((d % 360) + 360) % 360; }
 
 // Heliocentric ecliptic rectangular coordinates (AU, ecliptic and equinox
 // of date): a planet from the VSOP87D every view draws it with
-// (almanac-vsop87.js, loaded with the ephemeris), the Earth from
-// almanac-ephem.js (the same series, truncated the same way).
+// (almanac-3dmath.js, loaded with the ephemeris), the Earth from
+// almanac-3dmath.js (the same series, truncated the same way).
 function _arHelioRect(l, b, r) {
   return [r * Math.cos(b) * Math.cos(l), r * Math.cos(b) * Math.sin(l), r * Math.sin(b)];
 }

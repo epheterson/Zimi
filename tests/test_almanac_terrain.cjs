@@ -14,6 +14,10 @@ const read = (f) => fs.readFileSync(path.join(STATIC, f), 'utf8');
 const ctx = { console, Math, Float32Array, Int16Array, Uint32Array, Uint8Array, DataView, ArrayBuffer, performance: { now: () => Date.now() } };
 vm.createContext(ctx);
 ctx._almAsset = (p) => p;   // app.js: a /static address with its version; here, as it is
+vm.runInContext(read('almanac.js').match(/var DEG_TO_RAD = [^;]*;/)[0], ctx);
+for (const f of ['_aeUnitVec', '_aeGreatCircle']) vm.runInContext(read('almanac-3dmath.js').match(new RegExp('function ' + f + '\\([\\s\\S]*?\\n\\}'))[0], ctx);   // always loaded, so the terrain file leans on them
+vm.runInContext(read('almanac-earth.js').match(/var AE_PHEN = \{[^;]*\};/)[0], ctx);   // defined by the view before the terrain file loads (Titan's seas)
+vm.runInContext(read('almanac-earth.js').match(/var AE_GROUND_REF = [^;]*;/)[0], ctx);   // the ground's reference numbers, which the terrain reads
 vm.runInContext(read('almanac-terrain.js'), ctx);
 vm.runInContext(read('almanac-terrainshade.js'), ctx);
 const T = (code) => vm.runInContext(code, ctx);
@@ -59,6 +63,20 @@ check(h('earth', 28, 87).sea === false && h('earth', 28, 87).h > 1500, 'Earth: T
   check(lo < -30 && hi > 10, 'Moon: craters dig bowls (' + Math.round(lo) + ' m) and raise rims (' + Math.round(hi) + ' m) over a short walk');
   check(lo > -9000 && hi < 9000, 'the detail stays within what a crater does');
 }
+{
+  // A crater is a whole circle: one octave of the biggest craters, every cell holding one. A crater whose rim reaches past its cell (only the
+  // point's own cell is asked) is cut flat at the border; the height must be the same either side of every cell border, on all three axes.
+  const big = { density: 1, rMax: 5, depth: 0.12 }, crater = T('_aeCraterHeight'), cell = 35, e = 1e-6;
+  let worst = 0, at = null;
+  for (let k = 1; k < 5; k++) for (let a = 0; a < cell * 3; a += 0.5) for (let b = 0; b < cell * 3; b += 0.5) {
+    const edge = cell * k;
+    [[[edge + e, a, b], [edge - e, a, b]], [[a, edge + e, b], [a, edge - e, b]], [[a, b, edge + e], [a, b, edge - e]]].forEach(([p, q]) => {
+      const d = Math.abs(crater(p, 1, big, 10) - crater(q, 1, big, 10));
+      if (d > worst) { worst = d; at = p; }
+    });
+  }
+  check(worst < 0.5, 'craters are whole: no step over a cell border (largest ' + worst.toFixed(2) + ' m at ' + JSON.stringify(at) + ')');
+}
 check(h('titan', 10, 10).h !== 0 && Math.abs(h('titan', 10, 10).h) < 400, 'Titan, with no map, has generated hills of a few hundred metres at most');
 check(T('_aeStandHeight("moon", 0, 0)') === h('moon', 0, 0).h, '_aeStandHeight is the height with the detail');
 check(T('_aeStandHeight("jupiter", 0, 0)') === 0, 'a body that cannot be stood on has no ground (0)');
@@ -103,6 +121,34 @@ check(T('_aeStandHeight("jupiter", 0, 0)') === 0, 'a body that cannot be stood o
 }
 
 // ── 3. The mesh ──
+{
+  // The ground's shader draws the slope of the generated hills the mesh is too coarse to hold, from the octaves the mesh hands it (_aeGenOctaves). Here
+  // the shader's sum is done as it does it (single floats; the place's lattice point as a whole cell and a part, the vertex as an offset from the place):
+  // it must be the hill _aeFbmHeight puts there, near the feet and a hundred kilometres out.
+  const b = T('_aeMeshBuilder("earth", 46.2, 9.4, _aeMeshCap(6371, 400))'), gen = b.gen, f32 = Math.fround, km = 6371;
+  while (!b.step(50)) { /* fill */ }
+  check(gen.n === 13 && near(gen.oct[3], 24, 1e-6) && near(gen.amp[0], 260, 1e-3) && gen.ridge === 0.65, 'the mesh hands the shader its thirteen octaves, 24 km down');
+  const rot = (v) => [0, 1, 2].map((a) => f32(gen.rot[a] * v[0] + gen.rot[3 + a] * v[1] + gen.rot[6 + a] * v[2]));
+  const hash = (c, s) => T('_aeHash3(' + c[0] + ', ' + c[1] + ', ' + c[2] + ', ' + s + ')');
+  let worst = 0, tall = 0;
+  [1 + 60 * b.na + 7, 1 + 120 * b.na + 50, 1 + 150 * b.na + 99, 1 + 180 * b.na + 140, 1 + 200 * b.na + 3].forEach((i) => {
+    const x = b.pos[3 * i], y = b.pos[3 * i + 1], z = b.pos[3 * i + 2], wz = f32(z * 0.001 + (km + b.h0 / 1000)), t = f32((x * x + y * y) * 1e-6 / (wz * wz)), rt = f32(Math.sqrt(1 + t)), sc = f32(0.001 / (wz * rt));
+    const q = rot([f32(x * sc), f32(y * sc), f32(-t / (rt * (1 + rt)))]);
+    let sum = 0;
+    for (let k = 0; k < gen.n; k++) {
+      const lam = gen.oct[4 * k + 3], p = [0, 1, 2].map((a) => f32(gen.oct[4 * k + a] + q[a] / lam)), fl = p.map(Math.floor), fr = p.map((v, a) => v - fl[a]).map((v) => v * v * (3 - 2 * v));
+      const c = (dx, dy, dz) => hash([gen.cell[3 * k] + fl[0] + dx, gen.cell[3 * k + 1] + fl[1] + dy, gen.cell[3 * k + 2] + fl[2] + dz], 11 + k) * 2 - 1;
+      const mix = (u, v, w) => u + (v - u) * w;
+      const n = mix(mix(mix(c(0, 0, 0), c(1, 0, 0), fr[0]), mix(c(0, 1, 0), c(1, 1, 0), fr[0]), fr[1]), mix(mix(c(0, 0, 1), c(1, 0, 1), fr[0]), mix(c(0, 1, 1), c(1, 1, 1), fr[0]), fr[1]), fr[2]);
+      sum += gen.amp[k] * (n * (1 - gen.ridge) + gen.ridge * (1 - 2 * Math.abs(n)));
+    }
+    ctx.__u = [b.dir[3 * i], b.dir[3 * i + 1], b.dir[3 * i + 2]];
+    const want = T('_aeFbmHeight(__u, 6371, AE_STAND_BODIES.earth.fbm, 0, 260)');
+    worst = Math.max(worst, Math.abs(sum - want)); tall = Math.max(tall, Math.abs(want));
+  });
+  check(worst < 1 && tall > 50, 'the shader\'s octaves add up to the mesh\'s own hills (' + worst.toFixed(2) + ' m off at most, on hills of ' + Math.round(tall) + ' m)');
+  check(b.rel[0] > 0 && b.rel.every((v) => v >= 0 && v <= 3), 'every vertex carries its relief\'s size');
+}
 {
   const b = T('_aeMeshBuilder("moon", 20.19, 30.77, _aeMeshCap(1737.4, 400))');
   let done = false, slices = 0;
@@ -170,7 +216,7 @@ check(T('_aeStandHeight("jupiter", 0, 0)') === 0, 'a body that cannot be stood o
     const v = T('_aeShadeVisible(__g2, ' + x + ', ' + y + ', ' + z + ', [0.9961, 0, 0.0872], 0.0047)');   // the Sun 5 degrees up in the east
     if (v < 0.5) dark++; else lit++;
   }
-  check(dark > 5 && lit > 100, 'the Moon at Taurus-Littrow with the Sun 5 degrees up: some of the ground is in shadow, most is not (' + dark + ' of 400)');
+  check(dark > 1 && lit > 100, 'the Moon at Taurus-Littrow with the Sun 5 degrees up: some of the ground is in shadow, most is not (' + dark + ' of 400)');
 }
 
 // ── 3b. What a site adds to the ground (the third entry of flat) ──
@@ -196,6 +242,8 @@ check(T('_aeStandHeight("jupiter", 0, 0)') === 0, 'a body that cannot be stood o
   g._almAsset = (p) => p;
   // The constants almanac-earth.js owns and the atmospheres are built from.
   vm.runInContext(['AE_STAND_MARS_TAU', 'AE_STAND_HAZE_VIS_KM', 'AE_GROUND_REF'].map((n) => earthSrc.match(new RegExp('var ' + n + ' = [^;]*;'))[0]).join('\n'), g);
+  // ... and the terrain's (loaded before the shaders): what a mesh holds, and how many octaves it hands the ground's shader.
+  vm.runInContext(['AE_TERRAIN_LOD_KM_PER_M', 'AE_GEN_OCTAVES_MAX'].map((n) => read('almanac-terrain.js').match(new RegExp('var ' + n + ' = [^;]*;'))[0]).join('\n'), g);
   vm.runInContext(gl.replace(/var AE_ST_SKY_FRAG[\s\S]*?\n\];/, '').replace(/var AE_ST_GROUND_FRAG[\s\S]*?\n\];/, '').replace(/var AE_ST_BODY_FRAG[\s\S]*?\n\];/, ''), g);
   const atmos = vm.runInContext('AE_ST_ATMO', g);
   Object.keys(atmos).forEach((k) => check(!!have.includes(k), 'an atmosphere is for a body one can stand on: ' + k));

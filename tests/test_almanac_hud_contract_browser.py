@@ -22,14 +22,15 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 
-from test_almanac_go_sheet_browser import _open  # noqa: E402
-from test_almanac_places_browser import GL_ARGS, library  # noqa: E402,F401
+from tests.kit_almanac_go_sheet_browser import _open  # noqa: E402
+from tests.kit_almanac_places_browser import GL_ARGS, library  # noqa: E402,F401
 
-pytestmark = pytest.mark.timeout(
+# Local gate: one long tour flown and driven through every mode of the 3D view.
+pytestmark = [pytest.mark.timeout(
     2400
-)  # the tour is one long walk: the first test pays for all of it
+), pytest.mark.local_gate, pytest.mark.satellites]  # the tour is one long walk: the first test pays for all of it
 
-PORTRAIT = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PORTRAIT  # noqa: E402
 LANDSCAPE = {"width": 844, "height": 390}
 # One folder per xdist worker: each worker walks the whole tour for its own tests, and two walks writing and reading
 # one folder left the contact sheet reading a half-written picture.
@@ -46,7 +47,8 @@ IN_CAPSULE = (
 )  # the two circles that stand inside the open time capsule
 EDGE_PX = 70  # "top left": within this of both edges
 SHEET_W = 260
-EDGE_LAYERS = ("ae-lm-btn", "ae-orbits-btn")  # the two layer buttons that stand over the locate button
+EDGE_LAYERS = ("ae-lm-btn", "ae-orbits-btn", "ae-sats-btn", "ae-small-neo", "ae-small-trojans", "ae-small-kuiper", "ae-small-comets")  # the layer buttons that stand over the locate button (a world's, the belts' in the planets view)
+SITE_COLUMN = ("as-takedrive", "as-trailbtn", "as-liftoff", "as-follow", "as-whole", "as-dirbtn", "as-eye", "as-motion")  # a landing site's actions: one column up the side by the thumb, 44 px each, off the one line
 
 # Every stop of the tour, in order: (name, the mode it must read as). Landscape walks the stops that cost nothing to reach.
 STOPS = (
@@ -69,8 +71,8 @@ RETURNS = ("ufo", "stand", "drive", "site", "mission", "pad")
 UFO = {
     "orbit": "off",
     "card": "off",
-    "planets": "off",
-    "sbs": "off",
+    "planets": None,  # over the whole solar system and the grid of worlds there is no world to fly from
+    "sbs": None,
     "ufo": "on",
     "stand": "off",
     "drive": "off",
@@ -78,11 +80,11 @@ UFO = {
     "mission": "off",
     "pad": None,
 }
-# Stops where search stands in its corner (bottom left): everywhere but the pad, whose foot is its own strip and
-# transport and whose way out is one step back to where search is. TRACK_STOPS: the stops with the worlds' track beside it.
+# Stops where search stands in its corner (bottom left): everywhere, the pad included (its Go to is the one every view
+# has). TRACK_STOPS: the stops with the worlds' track beside it.
 TRACK_STOPS = ("orbit", "card", "planets", "sbs", "ufo")
 GROUND = ("stand", "drive", "site", "mission")
-FIND = TRACK_STOPS + GROUND
+FIND = TRACK_STOPS + GROUND + ("pad",)  # on foot and at the pad too: a place found there is one jump away
 FIND_PX = 44
 INSET_PX = 12
 TRACK_GAP_PX = 2  # a world's seen part comes no nearer search than this
@@ -157,11 +159,13 @@ LEAVE = {
 HOME = "() => !_ae.fly && !_ae.spin && !_ae.ship && !_ae.stand && !_ae.standPending && !_ae.site && !_ae.mission && !_ae.hand && _ae.target === 'earth' && _ae.preset !== 'planets'"
 PROBE = "() => _aeHudProbe()"
 SHOWN = "() => parseFloat(getComputedStyle(document.getElementById('ae-back')).opacity) > 0.99 && !_ae.el.classList.contains('ae-bare')"
-# A spot on the open capsule's glass where nothing of its own stands: a tap there shuts it.
-FACE = """() => { var pin = document.getElementById('ae-pin'), r = pin.getBoundingClientRect();
+# A spot on the open capsule's glass where nothing of its own stands, nor within a finger's slop (the browser hands a tap
+# a few px from a control to that control): a tap there shuts it.
+FACE = """() => { var pin = document.getElementById('ae-pin'), r = pin.getBoundingClientRect(), SLOP = 16;
+  function clear(x, y) { var t = document.elementFromPoint(x, y);
+    return t && pin.contains(t) && !t.closest('.alm-ck-now, .alm-spd, .alm-ck-pop, .ep, button, input'); }
   for (var y = r.bottom - 4; y > r.top; y -= 4) for (var x = r.left + 6; x < r.right; x += 6) {
-    var t = document.elementFromPoint(x, y);
-    if (t && pin.contains(t) && !t.closest('.alm-ck-now, .alm-spd, .alm-ck-pop, .ep, button, input')) return [x, y]; }
+    if (clear(x, y) && clear(x - SLOP, y) && clear(x + SLOP, y) && clear(x, y - SLOP) && clear(x, y + SLOP)) return [x, y]; }
   return [r.left + 6, r.bottom - 4]; }"""
 LIVE = "() => !_almClockAway() && _almRate === 1"
 # The four corners: where each stands (from the left or right edge, from the top or bottom edge), in every mode it is in.
@@ -544,6 +548,8 @@ def test_each_corner_control_stands_in_its_one_place_at_its_one_size(tour, stop)
                 you = [y["box"] for y in snap["controls"] if y["id"] == "ae-locate"]
                 assert you and box[0] == you[0][0] and box[1] + box[3] <= you[0][1], (state, c["id"], "stands over the locate button", box, you)
                 continue
+            if c["id"] in SITE_COLUMN:
+                continue
             lines.add(box[1] + box[3] / 2)
         assert len(lines) < 2, (state, "small discs off their one line", sorted(lines))
         if stop.startswith("wide-"):
@@ -746,6 +752,21 @@ FLIGHT_FOOT = """() => { var view = _ae.el, card = document.getElementById('ae-c
   });
   return out; }"""
 SAT_CARD = "() => { var c = document.getElementById('ae-card'); return !!c && !c.hidden && typeof _as !== 'undefined' && _as.sel >= 0; }"
+# Where a tap is a way somewhere, by design: the ISS and the orbiting craft are gone to, as Go to does (the flight is left for
+# them). A tap there is not "a card coming up in a flight", so the taps keep clear of them (at some instants the ISS sits
+# under a fixed point: CI's run had it 21 px from one, inside the 22 px pick).
+GOES_SOMEWHERE = """() => (_ae.positions || []).filter(function (p) { var s = _ae.sats.list[p.idx]; return (s.iss || s.craft) && !_aeBehindEarth(p.pos); })
+  .map(function (p) { var q = _aeProject(p.pos); return q ? [q.x, q.y] : null; }).filter(Boolean).concat([[AE_TAP_RADIUS_PX]])"""
+PICTURE_TAPS = ((195, 420), (195, 200), (120, 330), (270, 330), (120, 560), (270, 560), (195, 640))
+
+
+def _taps_clear_of_the_ways_somewhere(pg, n=3):
+    """The first n of PICTURE_TAPS that land well away from anything a tap would go to."""
+    got = pg.evaluate(GOES_SOMEWHERE)
+    radius, spots = got[-1][0], got[:-1]
+    clear = [t for t in PICTURE_TAPS if all((t[0] - x) ** 2 + (t[1] - y) ** 2 > (2 * radius) ** 2 for x, y in spots)]
+    assert len(clear) >= n, (spots, clear)
+    return clear[:n]
 
 
 def test_a_card_never_rides_into_a_flight_nor_comes_up_in_one(library):  # noqa: F811
@@ -768,7 +789,7 @@ def test_a_card_never_rides_into_a_flight_nor_comes_up_in_one(library):  # noqa:
             # (the info line fades in by its own ease, counted in frames: sample once it is seen; the contract is what covers it)
             pg.wait_for_function("() => { var l = document.getElementById('ah-info'); l = l && l.firstElementChild; return !!l && !!_ahSeenBox(l, _ae.el); }", timeout=FADE_MS, polling=100)
             seen = [pg.evaluate(FLIGHT_FOOT)]
-            for x, y in ((195, 420), (195, 200), (120, 330)):  # taps in the picture, where satellites and places are
+            for x, y in _taps_clear_of_the_ways_somewhere(pg):  # taps in the picture, where satellites and places are
                 pg.touchscreen.tap(x, y)
                 pg.wait_for_timeout(SETTLE_MS)
                 seen.append(pg.evaluate(FLIGHT_FOOT))

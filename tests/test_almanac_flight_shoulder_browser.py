@@ -15,6 +15,9 @@ sys.path.insert(0, ROOT)
 
 from browser_slots import WEBGL_ARGS
 
+# Local gate: the camera through a flight between planets.
+pytestmark = pytest.mark.local_gate
+
 GL_ARGS = WEBGL_ARGS + ["--disable-accelerated-2d-canvas"]
 PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
 READY_MS = 240_000

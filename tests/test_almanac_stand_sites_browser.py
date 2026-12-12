@@ -6,122 +6,31 @@ size, software GL.
 Run: pytest tests/test_almanac_stand_sites_browser.py -v
 """
 
+from tests.kit_almanac_stand_sites_browser import ROOT, _on_foot, _visit, page, served  # noqa: E402,F401
+
 import os
 import sys
 import threading
 
 import pytest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from browser_slots import WEBGL_ARGS
-GL_ARGS = WEBGL_ARGS
-PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
-READY_MS = 300_000
-STAND_MS = 300_000
+
+# Local gate: walking, driving and leaving a landing site on the ground.
+pytestmark = pytest.mark.local_gate
 
 
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    import zimi.renderer as renderer
-
-    if not renderer.browser_available():
-        pytest.skip("playwright + chromium are not usable here")
-    env = pytest.MonkeyPatch()
-    env.setenv("ZIMI_TORRENT", "0")
-    env.setenv("ZIMI_OFFLINE", "1")
-    from http.server import ThreadingHTTPServer
-
-    import zimi.server as srv
-    from zimi.http import ZimHandler
-
-    tmp = tmp_path_factory.mktemp("standsites")
-    (tmp / "zims").mkdir()
-    (tmp / "data").mkdir()
-    old = (srv.ZIM_DIR, srv.ZIMI_DATA_DIR)
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = str(tmp / "zims"), str(tmp / "data")
-    srv.load_cache(force=True)
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % httpd.server_address[1]
-    httpd.shutdown()
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = old
-    env.undo()
 
 
-@pytest.fixture(scope="module")
-def page(served):
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as pw:
-        br = pw.chromium.launch(args=GL_ARGS)
-        ctx = br.new_context(
-            viewport={"width": 390, "height": 844},
-            device_scale_factor=1,
-            has_touch=True,
-            is_mobile=True,
-            service_workers="block",
-        )
-        ctx.add_init_script(
-            "try { localStorage.setItem('zimi_almanac_place', %r); sessionStorage.setItem('zimi_almanac_location', %r); } catch (e) {}"
-            # Chromium now has iOS's permission ask, and a headless one answers no: answer yes, as a tap would.
-            "DeviceOrientationEvent.requestPermission = function () { return Promise.resolve('granted'); };"
-            % (PLACE, PLACE)
-        )
-        pg = ctx.new_page()
-        pg.errors = []
-        pg.on("pageerror", lambda e: pg.errors.append(str(e)))
-        pg.on(
-            "console",
-            lambda m: (
-                pg.errors.append(m.text[:400])
-                if m.type == "error" and "THREE" in m.text
-                else None
-            ),
-        )
-        pg.goto(served + "/#almanac", wait_until="load")
-        pg.wait_for_function(
-            "() => typeof openAlmanacEarth === 'function' && typeof _aeLoadThree === 'function'",
-            timeout=240_000,
-        )
-        pg.evaluate("() => openAlmanacEarth({ target: 'moon' })")
-        pg.wait_for_function(
-            "() => typeof _aeReady === 'function' && _aeReady() && _aeIsOpen",
-            timeout=READY_MS,
-            polling=200,
-        )
-        pg.evaluate("() => _aeLmLoad()")
-        pg.wait_for_function("() => !!_aeLm", timeout=60_000)
-        yield pg
-        br.close()
 
 
-def _visit(pg, body, name, drive=False):
-    pg.evaluate("() => { if (typeof _aeSiteLeave === 'function') _aeSiteLeave(true); }")
-    pg.evaluate("() => _aeNow()")
-    pg.evaluate("(b) => _aePreset(b)", body)
-    pg.wait_for_function("() => !_ae.fly", timeout=120_000, polling=250)
-    pg.evaluate(
-        "([b, n]) => _aeLmOpen(b, _aeLm[b].filter(r => r[0] === n)[0])", [body, name]
-    )
-    pg.wait_for_function(
-        "() => !!document.getElementById('as-visit')", timeout=120_000, polling=250
-    )
-    pg.evaluate(
-        "(id) => document.getElementById(id).click()",
-        "as-drive" if drive else "as-visit",
-    )
-    pg.wait_for_function(
-        "() => { var s = _aeSiteState(); return s && s.phase === 'stand' && s.ready; }",
-        timeout=STAND_MS,
-        polling=500,
-    )
-    pg.wait_for_function(
-        "() => _ae.site && _ae.site.host && _ae.site.host.live",
-        timeout=STAND_MS,
-        polling=500,
-    )
+
+
+def _to_the_ground(page):
+    """The two steps down: the drone stop, then the walk to the surface (taken at once: the kit's _on_foot says why)."""
+    _on_foot(page)
 
 
 def test_a_visit_is_drawn_on_the_ground_of_stand_here(page):
@@ -147,12 +56,13 @@ def test_the_models_and_the_rover_stand_on_the_grounds_terrain(page):
     h = page.evaluate(
         """() => { var st = _ae.site, h0 = _aeTerrainHeight(st.body, st.lat, st.lon, 0).h, flat = [st.flatFrom || AS_FLAT_FROM_M, st.flatTo || AS_FLAT_TO_M];
           return { at0: _asGroundAt(st, 0, 0, false), near: _asGroundAt(st, 5, 5, false), far: _asGroundAt(st, 600, 200, true),
-            want: _aeTerrainLocal(st.body, st.lat, st.lon, h0, 600, 200, Math.hypot(600, 200) * AS_TERRAIN_LOD_PER_M, flat) }; }"""
+            want: _aeTerrainLocal(st.body, st.lat, st.lon, h0, 600, 200, _aeTerrainLodKm(Math.hypot(600, 200)), flat) }; }"""
     )
     assert (
         abs(h["at0"]) < 0.05 and abs(h["near"]) < 0.1
     ), "level where the lander stands"
-    assert abs(h["far"] - h["want"]) < 1e-6, "beyond that the ground's own height"
+    # Beyond that the ground's own height, as its mesh draws it: a face between rings is flat, so a few centimetres off the terrain's curve here.
+    assert abs(h["far"] - h["want"]) < 0.25, "beyond that the ground's own height"
     parts = page.evaluate(
         "() => _aeSiteState().parts.map(function (p) { return [p.model, p.z, p.ground]; })"
     )
@@ -168,8 +78,7 @@ def test_eye_level_is_a_camera_of_the_visit_and_the_phone_turns_it(page):
     page.wait_for_function(
         "() => !document.getElementById('as-eye').hidden", timeout=60_000, polling=250
     )
-    page.evaluate("() => document.getElementById('as-eye').click()")
-    page.wait_for_function("() => _ae.site.eye && _ae.site.eye.on", timeout=30_000)
+    _to_the_ground(page)
     cam = page.evaluate(
         """() => { var st = _ae.site; _aeKick(); return { height: _asCameraLocal(st, 0.016).pos[2] - _asGroundAt(st, st.eye.x, st.eye.y, false), away: Math.hypot(st.eye.x - st.focusXY[0], st.eye.y - st.focusXY[1]) }; }"""
     )
@@ -221,16 +130,49 @@ def test_the_whole_site_and_the_eye_buttons_say_what_they_did(page):
         "() => /whole/i.test((document.getElementById('ae-hint') || {}).innerText || '')",
         timeout=30_000,
     )
-    _finger(page, "as-eye")
-    page.wait_for_function(
-        "() => /stand on the ground/i.test((document.getElementById('ae-hint') || {}).innerText || '')",
-        timeout=30_000,
-    )
+    _finger(page, "as-eye")   # the drone stop, then the walk
+    page.wait_for_function("() => _ae.site.eye && _ae.site.eye.drone", timeout=30_000)
+    page.emulate_media(reduced_motion="reduce")   # the walk down at once: what is said is the subject here, not the way down (kit _on_foot)
+    try:
+        _finger(page, "as-eye")
+        page.wait_for_function(
+            "() => /stand on the ground/i.test((document.getElementById('ae-hint') || {}).innerText || '')",
+            timeout=30_000,
+        )
+        page.wait_for_function("() => { _aeKick(); return _aeHostFootOn(_ae.site); }", timeout=60_000, polling=250)
+    finally:
+        page.emulate_media(reduced_motion="no-preference")
     _finger(page, "as-eye")
     page.wait_for_function(
         "() => /above the site/i.test((document.getElementById('ae-hint') || {}).innerText || '')",
         timeout=30_000,
     )
+    assert not page.errors, page.errors
+
+
+# The rim button is up and says it leaves (a tap before the ground's own controls are up is the globe's, not a way out).
+RIM_LEAVES = "() => { const r = document.getElementById('ae-rim'); return !!r && !r.hidden && r.dataset.kind === 'leave'; }"
+
+
+def test_leave_the_site_from_the_ground_leaves_at_rest_and_on_the_way_down(page):
+    """Leave the site from the ground ends the visit, on the ground at rest and also pressed during the walk down from the drone stop
+    (it used to climb back out to the overview and leave the visit standing, so the press seemed to do nothing)."""
+    _visit(page, "moon", "Apollo 11")
+    _to_the_ground(page)
+    page.wait_for_timeout(1500)
+    page.wait_for_function(RIM_LEAVES, timeout=60_000, polling=250)
+    page.tap("#ae-rim")
+    # Ends at all, not how fast: the old press climbed back out and left the visit standing for good. The way out is drawn frame by frame.
+    page.wait_for_function("() => !_ae.site", timeout=240_000, polling=250)
+    _visit(page, "moon", "Apollo 11")
+    page.evaluate("() => document.getElementById('as-eye').click()")
+    page.wait_for_function("() => _ae.site.eye && _ae.site.eye.on", timeout=30_000)
+    page.wait_for_timeout(1000)
+    page.evaluate("() => document.getElementById('as-eye').click()")
+    page.wait_for_function("() => _ae.site.eye.walking || _aeHostFootOn(_ae.site)", timeout=30_000)
+    page.wait_for_function(RIM_LEAVES, timeout=60_000, polling=50)
+    page.tap("#ae-rim")
+    page.wait_for_function("() => !_ae.site", timeout=240_000, polling=250)
     assert not page.errors, page.errors
 
 
@@ -349,8 +291,7 @@ def test_a_tap_on_the_ground_is_a_walk_there_at_a_persons_pace_with_a_step_in_it
     page.wait_for_function(
         "() => !document.getElementById('as-eye').hidden", timeout=60_000, polling=250
     )
-    page.evaluate("() => document.getElementById('as-eye').click()")
-    page.wait_for_function("() => _ae.site.eye && _ae.site.eye.on", timeout=30_000)
+    _to_the_ground(page)
     got = page.evaluate("""() => {
         var st = _ae.site, e = st.eye, out = {};
         e.x = 0; e.y = 0; e.yaw = 0; e.v = 0; e.gait = 0; e.gaitAmp = 0; e.goto = null; e.run = false; st.input.sx = st.input.sy = 0; e.keys = {};
@@ -417,8 +358,7 @@ def test_a_walk_shows_where_it_is_going_and_a_tapped_thing_is_walked_up_to_not_p
     page.wait_for_function(
         "() => !document.getElementById('as-eye').hidden", timeout=60_000, polling=250
     )
-    page.evaluate("() => document.getElementById('as-eye').click()")
-    page.wait_for_function("() => _ae.site.eye && _ae.site.eye.on", timeout=30_000)
+    _to_the_ground(page)
     got = page.evaluate("""() => new Promise(function (done) {
         var st = _ae.site, e = st.eye, out = {};
         e.x = 0; e.y = 0; e.yaw = 0; e.v = 0; e.goto = null; e.keys = {}; st.input.sx = st.input.sy = 0;

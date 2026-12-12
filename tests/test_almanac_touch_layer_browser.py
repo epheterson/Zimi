@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_almanac_padview_browser import GL_ARGS, READY_MS, _page, served  # noqa: E402,F401
+from tests.kit_almanac_padview_browser import GL_ARGS, READY_MS, _page, served  # noqa: E402,F401
 
 
 def _touch(cdp, kind, *pts):
@@ -26,6 +26,7 @@ def _open(pw, served, errors):
     return br, pg
 
 
+@pytest.mark.local_gate  # a pinch or a drag turning the view
 def test_the_rows_discs_are_the_same_discs_while_the_globe_is_pinched(served):  # noqa: F811
     from playwright.sync_api import sync_playwright
 
@@ -138,8 +139,8 @@ def test_an_open_sheet_is_over_the_controls_and_no_control_shows_through_it(serv
 
 
 # ── The scene's own things take no touch (a visit's part dots, the Earth chip) ──
-from test_almanac_sites_browser import _site, _visit, page as site_page  # noqa: E402,F401
-from test_almanac_sites_browser import served as site_served  # noqa: E402,F401
+from tests.kit_almanac_sites_browser import _site, _visit, page as site_page  # noqa: E402,F401
+from tests.kit_almanac_sites_browser import served as site_served  # noqa: E402,F401
 
 
 def _dots(pg):
@@ -163,11 +164,13 @@ def _look_drag(pg, cdp, x, y):
     return after - before
 
 
+@pytest.mark.local_gate  # a pinch or a drag turning the view
 def test_a_visits_part_dots_take_no_touch_a_drag_from_one_turns_the_view_and_a_tap_is_the_parts(site_page):  # noqa: F811
     pg = site_page
     site = _site("Apollo 17")
     _visit(pg, "moon", "Apollo 17", at=site["ms"] + 3 * 3600 * 1000)
     pg.wait_for_function("() => document.querySelectorAll('#as-dots i').length > 0", timeout=60_000, polling=250)
+    pg.evaluate("() => { _ae.site.distTo = 400; _ae.site.camera.el = 1.3; _aeKick(); }")  # from high over the site everything is a speck with a dot on it
     pg.wait_for_timeout(2500)
     pg.evaluate("() => { var o = document.getElementById('setup-overlay'); if (o) o.remove(); }")
     dots = _dots(pg)

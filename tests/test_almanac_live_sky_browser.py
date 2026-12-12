@@ -31,97 +31,17 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
-GL_ARGS = WEBGL_ARGS + ['--disable-accelerated-2d-canvas']
-VIEW = {"width": 390, "height": 844}
-PLACE = {"lat": 37.7749, "lon": -122.4194, "name": "San Francisco"}
-DAY = "2026-09-30T21:00:00Z"  # 14:00 in San Francisco, the Sun high in the south
-NIGHT = (
-    "2026-10-01T06:00:00Z"  # 23:00, the Moon up in the east, Saturn in the southeast
-)
-POLL_MS = 100
+from tests.kit_almanac_live_sky_browser import DAY, GL_ARGS, NIGHT, PLACE, POLL_MS, VIEW, _almanac, _ms, _settle, browser, served  # noqa: E402,F401
 
 
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    import zimi.renderer as renderer
-
-    if not renderer.browser_available():
-        pytest.skip("playwright + chromium are not usable here")
-    from http.server import ThreadingHTTPServer
-
-    import zimi.server as srv
-    from zimi.http import ZimHandler
-
-    tmp = tmp_path_factory.mktemp("livesky")
-    (tmp / "zims").mkdir()
-    (tmp / "data").mkdir()
-    old = (srv.ZIM_DIR, srv.ZIMI_DATA_DIR)
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = str(tmp / "zims"), str(tmp / "data")
-    srv.load_cache(force=True)
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % httpd.server_address[1]
-    httpd.shutdown()
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = old
 
 
-@pytest.fixture(scope="module")
-def browser(served):
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as pw:
-        br = pw.chromium.launch(args=GL_ARGS)
-        yield br
-        br.close()
 
 
-def _almanac(browser, served, reduced=False, place=PLACE, horizon=False):
-    ctx = browser.new_context(
-        viewport=VIEW,
-        device_scale_factor=2,
-        has_touch=True,
-        is_mobile=True,
-        service_workers="block",
-        reduced_motion="reduce" if reduced else "no-preference",
-    )
-    ctx.add_init_script(
-        "localStorage.setItem('zimi_almanac_place', %s);"
-        % json.dumps(json.dumps(place))
-    )
-    if horizon:   # the beach with its life is the default; the true horizon is a choice that is kept
-        ctx.add_init_script("localStorage.setItem('zimi_sky_settings', '{\"skin\":\"horizon\"}');")
-    pg = ctx.new_page()
-    errors = []
-    pg.on("pageerror", lambda e: errors.append(str(e)))
-    pg.goto(served + "/#almanac", wait_until="load")
-    pg.wait_for_function(
-        "() => typeof _skyState !== 'undefined' && _skyState && _skyState.eph",
-        polling=POLL_MS,
-    )
-    pg.wait_for_function(   # the panels under the calendar, drawn after the first paint
-        "() => typeof _almSecBar !== 'undefined' && _almSecBar && _almSecBar.sections",
-        polling=POLL_MS,
-    )
-    # The sky stands under the Moon's numbers and its words, below the first screen: bring it into view, as a reader does.
-    pg.evaluate(
-        "() => document.querySelector('.almanac-sky-wrap').scrollIntoView({ behavior: 'instant', block: 'center' })"
-    )
-    return ctx, pg, errors
 
 
-def _settle(pg, iso):
-    pg.evaluate("(iso) => { _almClockSetRate(0); _almScrubSettle(new Date(iso)); }", iso)   # paused there: a jump keeps the pace
-    pg.wait_for_function(
-        "(t) => _skyState && _skyState.nowTime === t && !_skyState.moonAnim && _skyState.bodies.length",
-        arg=_ms(iso),
-        polling=POLL_MS,
-    )
 
 
-def _ms(iso):
-    from datetime import datetime
-
-    return int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)
 
 
 def _tap_body(pg, kind, name=None):
@@ -811,6 +731,78 @@ def test_red_daylight_is_dimmed_on_the_card_and_on_the_surface_view(browser, ser
             assert got[0] is flagged, (iso, got)
             if flagged:
                 assert "brightness(0.8)" in got[1], got
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+SPY_TEXT = """
+() => {
+  const seen = [];
+  const f = CanvasRenderingContext2D.prototype.fillText;
+  CanvasRenderingContext2D.prototype.fillText = function (t) { seen.push(String(t)); return f.apply(this, arguments); };
+  _skyState.baseDirty = true;
+  _skyPaint(performance.now());
+  CanvasRenderingContext2D.prototype.fillText = f;
+  return seen;
+}
+"""
+
+UP_NAMES = """() => _skyState.bodies.filter((b) => ['sun', 'moon', 'planet', 'iss', 'sat'].includes(b.type)).map((b) => _skyBodyName(b))"""
+
+
+def test_the_main_sky_rings_and_names_nothing_until_a_tap(browser, served):
+    """No ring and no name of its own: a tap rings that one body (its tip names it), and the ring goes with the tip."""
+    ctx, pg, errors, iss_pass = _open_at_an_iss_pass(
+        browser, served, "() => { if (typeof _ae !== 'undefined' && _ae) { _skyIssWatch(_skyState); return !!_ae.sats; } return false; }"
+    )
+    try:
+        _settle(pg, iss_pass)
+        pg.wait_for_function("() => _skyState.bodies.some((b) => b.type === 'sat') && _skyState.bodies.some((b) => b.type === 'planet')", polling=POLL_MS, timeout=30000)
+        up = pg.evaluate(UP_NAMES)
+        written = pg.evaluate(SPY_TEXT)
+        assert not [n for n in up if n in written], (up, written)
+        assert pg.evaluate("_skyState.cardMark") is None
+        planet = pg.evaluate("_skyState.bodies.find((b) => b.type === 'planet').name")
+        _tap_body(pg, "planet", planet)
+        pg.wait_for_function("(n) => _skyState.cardMark && _skyState.cardMark.name === n", arg=planet, polling=POLL_MS, timeout=10000)
+        assert pg.evaluate("_tp(%s)" % json.dumps(planet)) in pg.locator("#almanac-sky-tip").inner_text()
+        pg.evaluate("_skyHideTip()")
+        pg.wait_for_function("() => !_skyState.cardMark", polling=POLL_MS, timeout=10000)
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_a_star_s_figure_goes_when_another_body_is_tapped(browser, served):
+    """The figure of a tapped star shows while its tip is open; tapping a planet next leaves no figure or figure name behind."""
+    ctx, pg, errors = _almanac(browser, served)
+    try:
+        _settle(pg, NIGHT)
+        pg.evaluate("() => _skyAct({ type: 'star', idx: -1, desig: 'α', con: 'CMi', x: 10, y: 10, r: 2, alt: 30, az: 100, mag: 0.4 })")
+        assert pg.evaluate("_skyState.reveal") == "CMi"
+        _tap_body(pg, "planet", "Saturn")
+        assert pg.evaluate("_skyState.reveal") is None
+        assert pg.locator("#almanac-sky-tip").is_visible()
+        assert not errors, errors
+    finally:
+        ctx.close()
+
+
+def test_the_solar_system_link_underlines_its_words_only(browser, served):
+    """The separator before the tip's Solar System button sits outside the button, so the button's underline is its words alone."""
+    ctx, pg, errors = _almanac(browser, served)
+    try:
+        _settle(pg, NIGHT)
+        _tap_body(pg, "planet", "Saturn")
+        got = pg.evaluate(
+            "() => { const b = document.querySelector('#almanac-sky-tip [data-sky-orrery]');"
+            " return { own: getComputedStyle(b, '::before').content, line: getComputedStyle(b.parentElement, '::before').content,"
+            " text: b.textContent, word: t('alm_solar_system') }; }"
+        )
+        assert got["own"] in ("none", "normal"), got
+        assert "·" in got["line"], got
+        assert got["text"] == got["word"], got
         assert not errors, errors
     finally:
         ctx.close()

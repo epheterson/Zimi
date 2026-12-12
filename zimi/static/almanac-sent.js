@@ -12,11 +12,14 @@
 // _aeSent* or AE_SENT_*.
 
 var AE_SENT_URL = _almAsset('/static/earth/sent-v1.json');
-var AE_SENT_ORBITS = ['earth', 'moon', 'mars', 'jupiter'];       // the bodies a row can say "Orbiting" for (a key each: sent_orbit_<body>)
+var AE_CTYPE_JS = _almAsset('/static/almanac-craft-types.js');   // the craft drawn as their kind: loaded with the list
+var AE_WORBIT_JS = _almAsset('/static/almanac-worldorbits.js');   // the orbiters of the other worlds, placed on their orbits: loaded with the list
+var AE_SENT_ORBITS = ['earth', 'moon', 'mercury', 'venus', 'mars', 'vesta', 'ceres', 'jupiter'];     // the bodies a row can say "Orbiting" for (a key each: sent_orbit_<body>)
 var AE_SENT_SITE_BODIES = ['moon', 'mars', 'venus', 'titan'];   // "On <body>": a key each
 var AE_SENT_PICS_URL = _almAsset('/static/earth/sent-thumbs-v1.webp');   // the models' renders, one sheet (scripts/build_sent_thumbs.py)
 var AE_SENT_PICS_COLS = 7;                        // its cells per line; the cells run over the models named in the index, sorted
 var AE_SENT_NO_WORLD = 'planets';                 // a lost thing with no world to be near: the whole system, with nothing in it marked
+var AE_SENT_ROW_LAND_PX = 42, AE_SENT_PIC_LAND_PX = 34;   // the row and picture on a phone on its side
 var AE_SENT_ROW_PX = 76, AE_SENT_PIC_PX = 64, AE_SENT_GUTTER_PX = 16, AE_SENT_HEAD_PX = 34, AE_SENT_FOOT_PX = 56;   // the design's row, picture, gutter, section header and footer
 var AE_SENT_DISC_PX = 18;                         // a section's world, beside its name
 var AE_SENT_GONE = 0.55;                          // a silhouette, and a lost thing's row, at this opacity
@@ -45,8 +48,12 @@ var AE_SENT_SIGNS = {
   wait: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/>'
 };
 var AE_SENT_CSS = [
-  '.ae-go-listonly .ae-go-seg{display:none}',
   '.ae-sent-list{display:block}',
+  '.ae-sent-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:4px 2px}',   // (the same columns as the Masses grid: one inset across the tabs)
+  '.ae-sent-tile[aria-expanded="true"]{color:var(--amber)}.ae-sent-choose{grid-column:1/-1;margin:0 0 6px;padding:4px 0;border-block:1px solid var(--border)}',   // a tile of several, opened: its rows under it
+  '.ae-sent-tile{flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;text-align:center;padding:6px 5px;overflow-wrap:anywhere;min-height:' + (AE_HIT_PX + 36) + 'px;font-size:var(--fs-caption,11px)}',
+  '.ae-sent-tile .ae-sent-img,.ae-sent-tile .ae-sent-sil{width:56px;height:56px}',
+  '.ae-sent-choose{display:flex;flex-wrap:wrap;gap:6px;padding:8px 2px}.ae-sent-pick span{color:var(--text2);font-variant-numeric:tabular-nums}',   // a tile's several, chosen from: a chip each, name and year
   '.ae-sent-row{min-height:' + AE_SENT_ROW_PX + 'px;padding:0 ' + AE_SENT_GUTTER_PX + 'px;gap:' + AE_SENT_GUTTER_PX + 'px;width:100%;border-radius:0}',
   '.ae-sent-img,.ae-sent-sil{flex:none;width:' + AE_SENT_PIC_PX + 'px;height:' + AE_SENT_PIC_PX + 'px}',
   '.ae-sent-img{background-repeat:no-repeat}',
@@ -59,12 +66,13 @@ var AE_SENT_CSS = [
   '.ae-sent-text small{display:flex;align-items:center;gap:6px;font-size:var(--fs-small,13px);color:var(--text2);flex-wrap:wrap}',
   '.ae-sent-text small span{min-width:0;overflow-wrap:break-word}',
   '.ae-sent-text small i{font-style:normal;flex:none}',
+  // A phone on its side has the height for few rows: the picture and the row come down so four show, not two.
+  '@media (orientation:landscape) and (max-height:460px){.ae-sent-row{min-height:' + AE_SENT_ROW_LAND_PX + 'px}.ae-sent-img,.ae-sent-sil{width:' + AE_SENT_PIC_LAND_PX + 'px;height:' + AE_SENT_PIC_LAND_PX + 'px}.ae-sent-text b{font-size:15px}.ae-sent-text{gap:1px}.ae-go .ae-sent-h{height:26px}}',
   '.ae-sent-text svg,.ae-sent-h svg{flex:none;width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}',
-  '.ae-sent-h{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;height:' + AE_SENT_HEAD_PX + 'px;margin:0;padding:0 ' + AE_SENT_GUTTER_PX + 'px;font-size:var(--fs-caption,11px);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text2);background:' + AE_PANEL_BG + '}',
+  '.ae-sent-h{display:flex;align-items:center;gap:8px;height:' + AE_SENT_HEAD_PX + 'px;margin:0;padding:0 ' + AE_SENT_GUTTER_PX + 'px;font-size:var(--fs-caption,11px);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text2);background:' + AE_PANEL_BG + '}',
   '.night-red .ae-sent-h{background:' + AE_PANEL_BG_RED + '}',
   '.ae-sent-h b{margin-inline-start:auto;font-weight:600;font-variant-numeric:tabular-nums}',
   '.ae-sent-h .ae-go-thumb{--s:' + AE_SENT_DISC_PX + 'px}',
-  '.ae-sent-count{margin:4px ' + AE_SENT_GUTTER_PX + 'px 6px;font-size:var(--fs-small,13px);color:var(--text2)}',
   '.ae-sent-foot{position:sticky;bottom:0;z-index:2;height:' + AE_SENT_FOOT_PX + 'px;width:100%;border-radius:0;border-top:1px solid var(--border);background:' + AE_PANEL_BG + ';color:var(--text);font-weight:600}',
   '.night-red .ae-sent-foot{background:' + AE_PANEL_BG_RED + '}',
   '.ae-sent-foot svg{width:22px;height:22px;color:var(--amber)}',
@@ -141,6 +149,10 @@ function _aeSentFindLanding(w) {
 // What a row says today (the real date, not the view's clock), and where a tap goes: { word: a key, year, sign, go }. go: 'site', 'craft' (key), 'spot', 'body', or 'card'
 // (nothing to fly to: the card says why).
 function _aeSentNow(o) {
+  var now = _aeSentNowAt(o);
+  return o.where.orbit && typeof _aeWorldOrbitNow === 'function' ? _aeWorldOrbitNow(o, now) : now;   // (a craft round another world: almanac-worldorbits.js)
+}
+function _aeSentNowAt(o) {
   var ms = Date.now(), w = o.where, jd = ms / MS_PER_DAY + JD_UNIX_EPOCH;   // the list is about today, wherever the view's clock is
   var yr = (w.at || w.last || o.launch).slice(0, 4);
   if (ms < _aeSentMs(o.launch)) return { word: 'sent_not_yet', sign: 'wait', go: 'card', year: yr };
@@ -152,7 +164,8 @@ function _aeSentNow(o) {
       return { word: 'sent_on_' + w.body, sign: 'pin', go: 'site', year: yr };
     case 'orbiting':   // the ISS has a place (its elements are in the view); the others are known to be at their world, not where in the orbit
       if (w.iss) return { word: 'sent_orbit_' + w.body, sign: 'loop', go: _ae.issPos ? 'craft' : 'card', craft: 'iss', year: yr };
-      if (_aeOrbiterOf(w.norad)) return { word: 'sent_orbit_' + w.body, sign: 'loop', go: _aeSatOf(_aeOrbiterOf(w.norad)) ? 'craft' : 'card', craft: _aeOrbiterOf(w.norad), year: yr };   // a telescope with a model: its place is SGP4's
+      var orb = _aeOrbiterOf(w.norad);
+      if (orb) return { word: 'sent_orbit_' + w.body, sign: 'loop', go: _aeSatOf(orb) ? 'craft' : 'card', craft: orb, year: yr };   // a telescope with a model: its place is SGP4's
       return { word: 'sent_orbit_' + w.body, sign: 'loop', go: 'body', year: yr };
     case 'tracked':
     case 'leaving': {
@@ -187,12 +200,12 @@ function _aeSentPicture(o) {
   return '<i class="ae-sent-img" style="background-image:url(' + AE_SENT_PICS_URL + ');background-size:' + AE_SENT_PICS_COLS * 100 + '% ' + rows * 100 +
     '%;background-position:' + (c / (AE_SENT_PICS_COLS - 1) * 100) + '% ' + (rows > 1 ? r / (rows - 1) * 100 : 0) + '%"></i>';
 }
-function _aeSentRow(key) {
+function _aeSentRow(key, tagged, goKey) {   // goKey: where a tap goes, when it is not the craft's own row
   var o = _aeSentObj(key), now = _aeSentNow(o);
   var gone = now.go === 'card' || now.word === 'sent_lost' || (o.state === 'standing' && !_aeLm) ? ' ae-sent-gone' : '';
-  return '<button type="button" class="ae-go-row ae-sent-row' + gone + '" data-ae-go="' + key + '">' + _aeSentPicture(o) + '<span class="ae-sent-text"><b>' + _almEsc(o.name) +
+  return '<button type="button" class="ae-go-row ae-sent-row' + gone + '" data-ae-go="' + (goKey || key) + '">' + _aeSentPicture(o) + '<span class="ae-sent-text"><b>' + _almEsc(o.name) +
     '</b><small>' + _aeSentSign(now.sign) + '<span>' + _almEsc(_aeSentWords(now)) + '</span>' +
-    (now.word === 'sent_lost' || now.word.indexOf('sent_en') === 0 ? '' : '<i> · ' + o.year + '</i>') + '</small></span></button>';
+    (now.word === 'sent_lost' || now.word.indexOf('sent_en') === 0 ? '' : '<i> · ' + o.year + '</i>') + '</small></span>' + (tagged ? _aeGoTag(goKey || key) : '') + '</button>';
 }
 // The sections a person thinks in, by where each is now, nearest Earth first: { order, key of its heading, world (its disc) or sign }.
 function _aeSentSection(now) {
@@ -212,43 +225,63 @@ function _aeSentSection(now) {
 // data and is left out of the sheet's list and search.
 function _aeSentListed(o) {
   if (_aeSent.pics[o.model] === undefined) return false;
+  if (typeof _aeCtypeOnly === 'function' && _aeCtypeOnly(o)) return false;   // drawn only as its kind: left out until the list shows those (AE_CTYPE_SHOW)
   var now = _aeSentNow(o), go = now.go;
+  if (now.word === 'sent_lost') return false;   // a lost craft has no place today, even one whose row can still fly to its last orbit
   if (go === 'craft') return now.craft === 'iss' || !!AE_CRAFT_MODEL[now.craft];   // a craft is listed only with a model to fly to, never a bare dot
   return go === 'site' ? !!_aeSentFindLanding(o.where) : go === 'spot';
 }
 function _aeSentListedObjects() { return _aeSent.objects.filter(_aeSentListed); }
-// "122 things sent from Earth".
-function _aeSentCount() {
-  return '<p class="ae-sent-count">' + _almEsc(_aeT('sent_count', { things: _aeSentListedObjects().length })) + '</p>';
-}
-// The rows, under a header per place (its world's disc or sign, its name, how many); inside one, in the order of the index: alive by
-// launch, ended and lost newest first. "Plan a flight" is the sheet's foot: a way to make a trip, not a thing that was sent.
-// The grid's Sent from Earth: tiles of real model renders, grouped by where they are with a count; a model shared by several (Lunar Orbiter,
-// the Voyagers) is ONE tile with its missions listed beside the name ("Lunar Orbiter 1, 2, 3, 5"); a tap lists them, one row each, to choose
-// which (_aeSentChoose).
+// The grid's tiles are real model renders; a model shared by several (Lunar Orbiter, the Voyagers) is ONE tile with its missions listed
+// beside the name ("Lunar Orbiter 1, 2, 3, 5"); a tap lists them, one row each, to choose which (_aeSentChoose).
 function _aeSentTileLabel(objs) {
   if (objs.length === 1) return objs[0].name;
   var m = objs.map(function (o) { return /^(.*?)\s+(\d+)$/.exec(o.name); });
   if (m.every(function (x) { return x && x[1] === m[0][1]; })) return m[0][1] + ' ' + m.map(function (x) { return x[2]; }).join(', ');
   return objs.map(function (o) { return o.name; }).join(', ');
 }
-var AE_SENT_SITE_ORDER = 20;   // the sections below this are the landers standing on a world (_aeSentSection): places to stand; the rest are things to fly to
-// `onSites`: only the landers on their worlds (they sit with the landing sites); else everything else, under the Sent heading.
-function _aeSentGrid(onSites) {
-  var groups = {}, total = 0;
+var AE_SENT_SITE_ORDER = 20;   // the sections below this are the landers standing on a world (_aeSentSection); the orbiters come after them
+// The Missions tab's sections, by world from the Sun outward (the order the Masses tab reads in). Then what is out in the solar system, what is
+// leaving it, and the one Ended section: retired, crashed and burned up are one fact, that it no longer works.
+var AE_SENT_WORLDS = ['earth', 'moon', 'mercury', 'venus', 'mars', 'vesta', 'ceres', 'jupiter', 'titan'], AE_SENT_TAIL = ['solar', 'leaving', 'ended'];
+var AE_SENT_TAIL_MARK = { solar: { world: 'sun' }, leaving: { sign: 'out' }, ended: { sign: 'end' } };
+var AE_SENT_TAIL_WORDS = { solar: 'sent_h_solar', leaving: 'sent_leaving', ended: 'sent_h_ended' };
+function _aeSentWorld(sec) {
+  var k = sec.key;
+  if (k === 'sent_l2') return 'earth';   // (the Webb telescope: Earth's, far out)
+  if (k === 'sent_leaving') return 'leaving';
+  if (k === 'sent_h_retired' || k === 'sent_h_ended' || k === 'sent_h_lost') return 'ended';
+  return sec.world && sec.world !== 'sun' ? sec.world : 'solar';
+}
+function _aeSentWorldRank(w) {
+  var i = AE_SENT_WORLDS.indexOf(w);
+  return i >= 0 ? i : AE_SENT_WORLDS.length + Math.max(0, AE_SENT_TAIL.indexOf(w));
+}
+// What is listed (a model to show), grouped by world, as tiles (grid: a shared model is one tile) or rows. One section per world that has
+// something; each carries data-pill, which is its pill. Inside one: orbiters before landers, in the index's order; the ended newest first.
+function _aeSentMissions(grid, tagged) {
+  var groups = {};
   _aeSentListedObjects().forEach(function (o) {
-    var sec = _aeSentSection(_aeSentNow(o));
-    if ((sec.order < AE_SENT_SITE_ORDER) !== !!onSites) return;
-    total++;
-    var g = groups[sec.order] || (groups[sec.order] = { sec: sec, byModel: {}, order: [], n: 0 });
-    var key = o.model || ('~' + o.id);
-    if (!g.byModel[key]) { g.byModel[key] = []; g.order.push(key); }
-    g.byModel[key].push(o); g.n++;
+    var sec = _aeSentSection(_aeSentNow(o)), w = _aeSentWorld(sec);
+    var g = groups[w] || (groups[w] = { world: w, rank: _aeSentWorldRank(w), os: [] });
+    g.os.push({ o: o, stand: sec.order < AE_SENT_SITE_ORDER ? 1 : 0, end: (o.where.at || o.where.last || o.launch) });
   });
-  return (onSites ? '' : '<h4 class="ae-sent-top">' + _almEsc(_aeT('alm_go_sent')) + '<b>' + total + '</b></h4>') + Object.keys(groups).sort(function (a, b) { return a - b; }).map(function (k) {
-    var g = groups[k], mark = g.sec.world ? '<span class="ae-go-thumb">' + _aeGoDisc(g.sec.world) + '</span>' : _aeSentSign(g.sec.sign);
-    return '<h4 class="ae-sent-h" data-g="' + g.sec.key + '">' + mark + '<span>' + _almEsc(_aeT(g.sec.key)) + '</span><b>' + g.n + '</b></h4><div class="ae-sent-tiles">' + g.order.map(function (m) {
-      var objs = g.byModel[m];
+  return Object.keys(groups).map(function (w) { return groups[w]; }).sort(function (a, b) { return a.rank - b.rank; }).map(function (g) {
+    var os = g.os.slice();
+    if (g.world === 'ended') os.sort(function (a, b) { return a.end < b.end ? 1 : a.end > b.end ? -1 : 0; });
+    else os.sort(function (a, b) { return a.stand - b.stand; });   // (Array sort is stable: the index's order holds inside each kind)
+    var tail = AE_SENT_TAIL_MARK[g.world], mark = tail ? (tail.world ? '<span class="ae-go-thumb">' + _aeGoDisc(tail.world) + '</span>' : _aeSentSign(tail.sign)) : '<span class="ae-go-thumb">' + _aeGoDisc(g.world) + '</span>';
+    var name = AE_SENT_TAIL_WORDS[g.world] ? _aeT(AE_SENT_TAIL_WORDS[g.world]) : _aeGoName(g.world);
+    var head = '<h4 class="ae-sent-h" data-pill="' + g.world + '" data-label="' + _almEsc(name) + '">' + mark + '<span>' + _almEsc(name) + '</span><b>' + os.length + '</b></h4>';
+    if (!grid) return head + '<div class="ae-go-list ae-sent-list">' + os.map(function (x) { return _aeSentRow(AE_SENT + x.o.id, tagged); }).join('') + '</div>';
+    var byModel = {}, order = [];
+    os.forEach(function (x) {
+      var key = x.o.model || ('~' + x.o.id);
+      if (!byModel[key]) { byModel[key] = []; order.push(key); }
+      byModel[key].push(x.o);
+    });
+    return head + '<div class="ae-sent-tiles">' + order.map(function (m) {
+      var objs = byModel[m];
       var go = objs.length > 1 ? 'data-ae-choose="' + objs.map(function (o) { return o.id; }).join(',') + '" aria-expanded="false"' : 'data-ae-go="' + AE_SENT + objs[0].id + '"';   // several: a tap lists them to choose from
       return '<button type="button" class="ae-go-row ae-sent-tile" ' + go + '>' + _aeSentPicture(objs[0]) + '<span>' + _almEsc(_aeSentTileLabel(objs)) + '</span></button>';
     }).join('') + '</div>';
@@ -283,17 +316,6 @@ function _aeSentFaceFor(lm) {
   }
   return '';
 }
-function _aeSentRows() {
-  var groups = {};
-  _aeSentListedObjects().forEach(function (o) {
-    var sec = _aeSentSection(_aeSentNow(o)), g = groups[sec.order] || (groups[sec.order] = { sec: sec, rows: [] });
-    g.rows.push(_aeSentRow(AE_SENT + o.id));
-  });
-  return _aeSentCount() + Object.keys(groups).sort(function (a, b) { return a - b; }).map(function (k) {
-    var g = groups[k], mark = g.sec.world ? '<span class="ae-go-thumb">' + _aeGoDisc(g.sec.world) + '</span>' : _aeSentSign(g.sec.sign);
-    return '<h4 class="ae-sent-h" data-g="' + g.sec.key + '">' + mark + '<span>' + _almEsc(_aeT(g.sec.key)) + '</span><b>' + g.rows.length + '</b></h4>' + g.rows.join('');
-  }).join('');   // (a planner is for a later release: no row for it here)
-}
 // What is typed, against name, year (launch, or the end's) and world, every word of it; the rows that answer, in the list's order.
 function _aeSentFind(typed) {
   var words = _aePlaceNorm(typed).split(' ').filter(Boolean);
@@ -301,9 +323,6 @@ function _aeSentFind(typed) {
     var w = o.where, hay = [o.name, String(o.year), (w.at || w.last || '').slice(0, 4), w.body || '', w.body ? _aeGoName(w.body) : ''].map(_aePlaceNorm).join(' ');
     return words.every(function (x) { return hay.indexOf(x) >= 0; });
   }).map(function (o) { return AE_SENT + o.id; }) : [];
-}
-function _aeSentEndedKeys() {
-  return _aeSent.objects.filter(function (o) { return o.state === 'ended' || o.state === 'lost' || o.state === 'retired'; }).map(function (o) { return AE_SENT + o.id; });
 }
 function _aeSentLoad() {
   if (_aeSent || typeof fetch !== 'function') return;
@@ -314,10 +333,17 @@ function _aeSentLoad() {
     d.pics = {};
     d.objects.map(function (o) { return o.model; }).filter(function (m, i, all) { return m && all.indexOf(m) === i; }).sort().forEach(function (m, i) { d.pics[m] = i; });
     d.picRows = Math.ceil(Object.keys(d.pics).length / AE_SENT_PICS_COLS);
-    _aeSent = d;
-    _aeGoRender();
-    if (_ae && _ae.info) _aeRenderInfo();   // a craft's sheet that asked for the index: its operator and mass are here now
-    if (_ae && _ae.lm) _aeRenderCard();     // a site's card: its craft's face
+    // The list is published only once it is whole: the craft drawn only as their kind are dropped and the other worlds' orbiters
+    // have joined. Published earlier, the Missions tab drew a list with the crashed craft in it and the orbiters missing.
+    var shown = function () {
+      _aeSent = d;
+      _aeGoRender();
+      if (_ae && _ae.info) _aeRenderInfo();   // a craft's sheet that asked for the index: its operator and mass are here now
+      if (_ae && _ae.lm) _aeRenderCard();     // a site's card: its craft's face
+    };
+    // The craft with no model of their own take their kind's before the list shows them (almanac-craft-types.js).
+    var worlds = function () { _aeLoadJsOnce(AE_WORBIT_JS, shown, shown); };   // and the orbiters of the other worlds join the probes
+    _aeLoadJsOnce(AE_CTYPE_JS, function () { _aeCtypeJoin(d).then(worlds, worlds); }, worlds);
   }).catch(function () { _aeSent = { objects: [], byId: {} }; _aeGoRender(); });   // the pill is empty until a reload asks again
 }
 // Someone already driving on this body: a row with a place on it is a destination for the vehicle (goTo, almanac-sites.js), not
@@ -336,6 +362,12 @@ function _aeSentClock(o) {
     var land = _aeSentMs(w.at);
     if (shown >= land || Date.now() < land) return false;
     _aeGoTo(land);
+    return true;
+  }
+  if (w.orbit && typeof _aeWorldOrbitClock === 'function') {   // round another world only for the dates it flew there
+    var at = _aeWorldOrbitClock(o, jd);
+    if (at === null) return false;
+    if (at === 'now') _aeNow(); else _aeGoTo(at);
     return true;
   }
   if (shown >= _aeSentMs(o.launch) && !(tr && (jd < tr.jd0 || jd > tr.jd1))) return false;
@@ -387,9 +419,15 @@ function _aeSentGo(key) {
   }
   if (shipped) { /* on its way */ }
   else if (now.go === 'body') { _aePreset(w.body || AE_SENT_NO_WORLD); if (w.norad) _aeSentSat(o); }
-  else if (now.go === 'spot') { _aeLmFly(w.body, [o.name, w.lat, w.lon, 'landing']); _ae.lm = null; }
-  // Where it came down is marked, as a site is, with a dot where it actually happened.
-  _ae.sent = { o: o, hit: null, spot: now.go === 'spot' ? { body: w.body, row: [o.name, w.lat, w.lon, 'landing'] } : null };
+  var spot = now.go === 'spot' ? { body: w.body, row: [o.name, w.lat, w.lon, 'landing'] } : null;
+  if (spot && !shipped) { _aeLmFly(w.body, spot.row); _ae.lm = null; }
+  // Where it came down is marked, as a site is, with a dot where it actually happened, and its model stands on it.
+  _ae.sent = { o: o, hit: null, spot: spot };
+  // A link can land here while the kinds' file is still on its way (it loads with the list): the model stands once it has come.
+  if (spot && !shipped) {
+    var stood = _ae.sent;
+    _aeLoadJs(AE_CTYPE_JS).then(function (ok) { if (ok && _ae && _ae.sent === stood && !_aeCtypeOnly(o)) _aeCtypeSpotGo(stood); });
+  }
   if (o.qid && window.AlmanacLinks && AlmanacLinks.resolve) {
     var sent = _ae.sent;
     AlmanacLinks.resolve([o.qid]).then(function (links) {

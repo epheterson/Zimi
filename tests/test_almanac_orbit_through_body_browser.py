@@ -12,7 +12,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
+from tests.kit_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
 
 # Distance (Earth radii) from the body's centre to the nearest point of its orbit polyline, at a clock.
 MEASURE = """async (iso) => {

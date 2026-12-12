@@ -28,6 +28,7 @@ POLES = {
     "Saturn": (40.589, 83.537),
     "Mars": (317.269202, 54.432516),
     "Neptune": (299.36, 43.46),
+    "Uranus": (257.311, -15.175),
     "Pluto": (132.993, -6.163),
 }
 # The last column is the published mean motion (deg/day), only to unwrap the
@@ -90,7 +91,8 @@ def fit(name, cmd, center, planet, seed):
         p = r[1:4]
         t = r[0] - J2000
         lam = math.atan2(dot(p, y), dot(p, x))
-        pred = seed_rate * t + (lams[0] - seed_rate * ts[0] if lams else lam)
+        # each step is unwrapped from the one before: a seed rate a little off does not add up over the 70 years
+        pred = lams[-1] + seed_rate * (t - ts[-1]) if lams else lam
         lam = pred + (lam - pred + math.pi) % (2 * math.pi) - math.pi
         ts.append(t)
         lams.append(lam)

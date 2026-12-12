@@ -47,7 +47,10 @@ function _asRelief(rows, x, y) {
 // ground, level at the lander, and the curve of the body away from the site. The stand's terrain, when it is
 // there, adds its own relief over this.
 function _asGroundAt(st, x, y, far) {
-  if (st.terrainHere) return st.terrainHere(x, y, far) + (st.relief ? _asRelief(st.relief, x, y) : 0);   // Stand here's ground, when this body has one (almanac-standhost.js): the one height everything reads
+  if (st.terrainHere) {   // Stand here's ground, when this body has one (almanac-standhost.js): the one height everything reads
+    var drawn = _asDrawnGroundAt(st, x, y);   // once it is drawn, the ground as drawn: a rover driven kilometres out sank into its faces, and the camera behind it went under them (all black)
+    return drawn !== null ? drawn : st.terrainHere(x, y, far) + (st.relief ? _asRelief(st.relief, x, y) : 0);
+  }
   var r2 = x * x + y * y, info = st.info;
   var h = -r2 / (2 * st.radiusM);
   var fade = _smoothstep(st.flatFrom || AS_FLAT_FROM_M, st.flatTo || AS_FLAT_TO_M, Math.sqrt(r2));
@@ -60,17 +63,44 @@ function _asGroundAt(st, x, y, far) {
   if (st.relief) h += _asRelief(st.relief, x, y);
   return h;
 }
+// How many high-resolution terrain tiles the body has now: the ground's height under a site changes when it does.
+function _asHdTileCount(body) {
+  var t = typeof _aeTerr !== 'undefined' && _aeTerr[body];
+  return t && t.hd ? Object.keys(t.hd.tiles).length : 0;
+}
+// The height of the visit's ground mesh at a local place while that ground is the one drawn (almanac-terrain.js _aeMeshHeightAt), else null.
+function _asDrawnGroundAt(st, x, y) {
+  var h = st.host, mesh = h && h.live && h.st && h.st.groundMesh;
+  return mesh && typeof _aeMeshHeightAt === 'function' ? _aeMeshHeightAt(mesh.geometry.getAttribute('position').array, x, y) : null;
+}
+// What the ground's heights are read from: the tiles in (twice their count), and whether the drawn mesh is the ground yet (one more).
+function _asGroundKey(st) { return _asHdTileCount(st.body) * 2 + (_asDrawnGroundAt(st, 0, 0) === null ? 0 : 1); }
+// A tile that came in after the site's parts were put down moved the ground under them, as does the drawn ground taking over from the
+// terrain's own heights: the parts, the footpaths and the patch go down again on the ground as it is now (the parts are kept, only set
+// again; the next frame's placement does it).
+function _asGroundTilesCheck(st) {
+  if (!st.placed) return;
+  var k = _asGroundKey(st);
+  if (st.tilesKey === k) return;
+  st.placed = false;
+  if (st.tracksMesh) {
+    if (st.tracksMesh.parent) st.tracksMesh.parent.remove(st.tracksMesh);
+    st.tracksMesh.geometry.dispose(); st.tracksMesh.material.dispose();
+    st.tracksMesh = null;
+  }
+  st.cx = 1e9;   // the patch is laid again round where it was
+}
 // The stand's terrain (a function of lat/lon, m above the reference radius), as a function of the local frame
 // relative to the site's own height: absent, the ground is the procedural one alone.
 function _asTerrainFn(st) {
   if (typeof _aeGroundHeight !== 'function') return null;
   if (typeof _aeTerrainLocal === 'function' && typeof _aeStandable === 'function' && _aeStandable(st.body)) {
     // The ground of Stand here, levelled round the lander as the site's own was: the height at a local place, the body's curve in it.
-    var lod = function (x, y, far) { return far ? Math.hypot(x, y) * AS_TERRAIN_LOD_PER_M : 0; };
+    var lod = function (x, y, far) { return far ? _aeTerrainLodKm(Math.hypot(x, y)) : 0; };
     // The height of the foot is the height the terrain gives there NOW: the high-resolution tiles come in after the visit begins and move it (by
     // 176 m at Apollo 15), and a foot height kept from before them put the camera that far under the ground the mesh is built on.
     var hKey = -1, h0 = 0, foot = function () {
-      var t = _aeTerr[st.body], k = t && t.hd ? Object.keys(t.hd.tiles).length : 0;
+      var k = _asHdTileCount(st.body);
       if (st.adopt) return st.adopt.h0;   // the ground stood on keeps the height it was built round
       if (k !== hKey) { hKey = k; h0 = _aeTerrainHeight(st.body, st.lat, st.lon, 0).h; }
       return h0;
@@ -418,8 +448,24 @@ var AS_WHEEL_TRAVEL_R = 0.6;
 function _asMountZ(z, pitch, roll, lx, ly) {
   return z + ly * Math.sin(pitch) - lx * Math.sin(roll) * Math.cos(pitch);
 }
+// The body's height held where every wheel can still reach the ground: the suspension's stops. The body eases toward the
+// wheels' mean height and its tilt eases toward the slope, so on a climb, a crest or a long step it is behind the ground; its
+// mounts are carried to within a wheel's travel of the ground under each, instead of the wheel being clamped below the surface.
+function _asRideSpan(pitch, roll, hubs, hs, travel) {
+  var lo = -Infinity, hi = Infinity;
+  for (var i = 0; i < hubs.length; i++) {
+    var want = hs[i] - _asMountZ(0, pitch, roll, hubs[i][0], hubs[i][1]);
+    lo = Math.max(lo, want - travel); hi = Math.min(hi, want + travel);
+  }
+  return [lo, hi];
+}
+function _asRideZ(z, pitch, roll, hubs, hs, travel) {
+  var s = _asRideSpan(pitch, roll, hubs, hs, travel);
+  return s[0] > s[1] ? s[0] : _aeClamp(z, s[0], s[1]);   // (a body this far from the ground's plane rides on its highest wheel)
+}
 function _asRoverPlace(st, R, x, y, hdg, z, pitch, roll, spin, gnd, airborne) {
   var at = R.hubs, c = Math.cos(hdg), sn = Math.sin(hdg), travel = AS_WHEEL_TRAVEL_R * R.rm.radius;
+  if (!airborne) z = _asRideZ(z, pitch, roll, at, gnd.hs, travel);
   _asPartPlace(st, R.body, x, y, z, hdg, pitch, roll, 0, gnd.mean);
   for (var i = 0; i < at.length; i++) {
     var wx = x + at[i][0] * c - at[i][1] * sn, wy = y + at[i][0] * sn + at[i][1] * c;
@@ -429,10 +475,13 @@ function _asRoverPlace(st, R, x, y, hdg, z, pitch, roll, spin, gnd, airborne) {
 }
 // A part stands only between its `from` and `until` instants (sites-v1.json, ms): nothing before a landing, the Lunar Module's
 // ascent stage until its liftoff (after it only the descent stage stays), a flag or a rover from the landing on.
+function _asHasTimedParts(st) { return !!(st.def && st.def.parts || []).some(function (pd) { return pd.from !== undefined || pd.until !== undefined; }); }
+// Whether a part's time is known: a site with parts that come and go sets each one's `timeOn` (_asPartsByTime), and until it has, the part is neither shown nor drawn anywhere.
+function _asPartTimeSet(st, p) { return p.timeOn !== undefined || !_asHasTimedParts(st); }
 function _asPartsByTime(st) {
   if (st.pvActive && typeof _pvShow === 'function') _pvShow(st);   // the pad view's vehicle parts (almanac-padview.js)
   var defs = st.def ? st.def.parts : [];
-  if (!st.placed || !defs.some(function (pd) { return pd.from !== undefined || pd.until !== undefined; })) return;
+  if (!st.placed || !_asHasTimedParts(st)) return;
   var ms = st.ascent ? st.ascent.ms : _aeDisplayMs();   // a liftoff being watched has its own time
   defs.forEach(function (pd, n) {
     var got = st.siteParts[n];
@@ -512,6 +561,7 @@ function _asPlaceSiteParts(st) {
     }
   });
   st.placed = true;
+  st.tilesKey = _asGroundKey(st);
   _asTracksBuild(st);
   st.cx = 1e9;   // the rocks keep clear of them
 }

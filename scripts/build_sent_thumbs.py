@@ -29,11 +29,11 @@ SUPER = 3  # drawn this many times larger, then averaged down
 FILL = 0.94  # the model's fitted radius fills this share of the cell
 FIT_PERCENTILE = 85
 FIT_WIDE = set(  # a long array or boom is part of the picture: fit these to the whole craft, not the body's 85th percentile
-    "clipper compton explorer1 lucy lunar-prospector magellan messenger mgs mro odyssey osirisrex psyche skylab "
+    "clipper compton dawn explorer1 lucy lunar-prospector magellan messenger mgs mro odyssey osirisrex psyche skylab "
     # the models scripts/build_sent_models.py writes (all of them have wings, dishes or antennas)
     "luna2 sputnik1 sputnik2 ranger lunar-orbiter venera4 vega mars3 phobos fobosgrunt mars96 salyut7 mex venusexpress tgo "
     "schiaparelli beagle2 solarorbiter juice smart1 change1 kaguya chandrayaan1 chandrayaan2o danuri hayabusa2 hope tianwen1 "
-    "gaia vanguard1 gps hubble chandra tess fermi terra aqua tdrs hakuto beresheet peregrine luna25 tiangong uars pvo akatsuki marsobserver mco mpl ds2".split()
+    "rosetta stardust dart bepicolombo hera gaia vanguard1 gps hubble chandra tess fermi terra aqua tdrs hakuto beresheet peregrine luna25 tiangong uars pvo akatsuki marsobserver mco mpl ds2".split()
 )
 VIEW_AZ_DEG, VIEW_EL_DEG = 35.0, 28.0
 LIGHT = np.array([-0.5, -0.35, 0.8])  # towards the light, in the view's frame (x right, y up, z towards the viewer)

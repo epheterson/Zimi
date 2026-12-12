@@ -168,15 +168,64 @@ function _aeTerrainCoarse(t, lat, lon) {
 // ── The Almanac HD tiles ──
 // terrain/<body>/<z>/<x>/<y>.webp at the layer's deepest level, the nine round a place, fetched when someone stands
 // there. Heights are read from them where they are all in; elsewhere the shipped map holds.
+// A ground being built reads the tiles it started with (_aeTerrainFreeze): one that arrives in the middle of the build
+// moves nothing in it, and is there for the next build.
+// A ground built before its tiles were all in (a slow link) is stood on as it was built: the tiles that land after it are
+// kept aside (_aeTerrainHdSeal), so the heights asked of the terrain stay the ones its mesh was made of, until a build takes
+// them in: the next one to start, or the one made to take that ground's place (_aeTerrainAhead, then _aeTerrainHdCommit).
+// No tiles yet (the HD list still on its way when the build began) is a snapshot too: the shipped map's heights alone
+// (hd null), so tiles that land in the middle of that build move nothing in it.
+function _aeTerrainFreeze(key) {
+  var t = _aeTerr[key], hd = (t && t.hd) || null;
+  if (!t) return function () {};
+  if (hd && (!t.hdFrozen || t.hdFrozen.hd !== hd)) _aeTerrainHdCommit(key);
+  var f = t.hdFrozen && t.hdFrozen.hd === hd ? t.hdFrozen : (t.hdFrozen = { hd: hd, tiles: hd ? Object.assign({}, hd.tiles) : {}, refs: 0 });
+  f.refs++;
+  var done = false;
+  return function () {
+    if (done) return;
+    done = true;
+    if (--f.refs <= 0 && t.hdFrozen === f) t.hdFrozen = null;
+  };
+}
+function _aeTerrainHdSeal(key) {
+  var t = _aeTerr[key], hd = t && t.hd;
+  if (hd && !hd.late) hd.late = {};
+  else if (t && !hd) t.hdSealed = true;   // built before any tiles: the ones that come are kept aside the same way (_aeTerrainHdLoad)
+}
+// The tiles kept aside become the terrain's. Returns how many there were.
+function _aeTerrainHdCommit(key) {
+  var hd = _aeTerr[key] && _aeTerr[key].hd, late = hd && hd.late;
+  if (!late) return 0;
+  hd.late = null;
+  Object.assign(hd.tiles, late);
+  return Object.keys(late).length;
+}
+// For a ground built to take a standing one's place: wraps a function so that it reads the heights as they will be once the
+// tiles kept aside are in, while everything else goes on reading the heights the standing ground was made of.
+function _aeTerrainAhead(key) {
+  var t = _aeTerr[key], hd = t && t.hd;
+  if (!hd || !hd.late) return function (fn) { return fn; };
+  var view = { hd: hd, tiles: Object.assign({}, hd.tiles, hd.late), refs: 1 };
+  return function (fn) {
+    return function () {
+      var was = t.hdFrozen;
+      t.hdFrozen = view;
+      try { return fn.apply(this, arguments); } finally { t.hdFrozen = was; }
+    };
+  };
+}
 function _aeTerrainHdCell(t, lat, lon) {
   var hd = t.hd;
   if (!hd || !hd.z && hd.z !== 0) return null;
+  if (t.hdFrozen && t.hdFrozen.hd === null) return null;   // a build begun before any tiles reads the shipped map only
+  var tiles = t.hdFrozen && t.hdFrozen.hd === hd ? t.hdFrozen.tiles : hd.tiles;
   var n = Math.pow(2, hd.z), px = hd.px || AE_TERRAIN_HD_TILE;
   var gx = (lon + 180) / 360 * 2 * n * px - 0.5, gy = (90 - lat) / 180 * n * px - 0.5;
   var x0 = Math.floor(gx), y0 = Math.floor(gy), fx = gx - x0, fy = gy - y0, cols = 2 * n * px, rows = n * px;
   function texel(ix, iy) {
     ix = ((ix % cols) + cols) % cols; iy = Math.min(rows - 1, Math.max(0, iy));
-    var tile = hd.tiles[Math.floor(ix / px) + '/' + Math.floor(iy / px)];
+    var tile = tiles[Math.floor(ix / px) + '/' + Math.floor(iy / px)];
     return tile ? tile[(iy % px) * px + (ix % px)] : null;
   }
   var a = texel(x0, y0), b = texel(x0 + 1, y0), c = texel(x0, y0 + 1), d = texel(x0 + 1, y0 + 1);
@@ -207,13 +256,14 @@ function _aeTerrainHdLoad(key, lat, lon, m, z) {
   if (!t || t.state !== 'ready' || typeof createImageBitmap !== 'function') return Promise.resolve(false);
   var n = Math.pow(2, z), tx = Math.floor((lon + 180) / 360 * 2 * n), ty = Math.floor((90 - lat) / 180 * n), jobs = [];
   var size = meta.px || AE_TERRAIN_HD_TILE;   // the deepest level's pixels a side (hd.json ``px``, else the usual 256)
-  var hd = t.hd = t.hd && t.hd.z === z && t.hd.px === size ? t.hd : { z: z, px: size, tiles: {} };
+  var hd = t.hd = t.hd && t.hd.z === z && t.hd.px === size ? t.hd : { z: z, px: size, tiles: {}, late: t.hdSealed ? {} : null };
+  t.hdSealed = false;
   for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
     var x = ((tx + dx) % (2 * n) + 2 * n) % (2 * n), y = ty + dy, id = x + '/' + y;
-    if (y < 0 || y >= n || hd.tiles[id]) continue;
-    jobs.push(_aeTerrainHdTile(typeof _aeHdTileUrl === 'function' ? _aeHdTileUrl(meta, { z: z, x: x, y: y }) : (meta.base || '') + meta.layer + '/' + z + '/' + x + '/' + y + '.webp', size).then(function (arr) { hd.tiles[this] = arr; }.bind(id)).catch(function () {}));
+    if (y < 0 || y >= n || hd.tiles[id] || (hd.late && hd.late[id])) continue;
+    jobs.push(_aeTerrainHdTile(typeof _aeHdTileUrl === 'function' ? _aeHdTileUrl(meta, { z: z, x: x, y: y }) : (meta.base || '') + meta.layer + '/' + z + '/' + x + '/' + y + '.webp', size).then(function (arr) { (hd.late || hd.tiles)[this] = arr; }.bind(id)).catch(function () {}));
   }
-  return Promise.all(jobs).then(function () { return Object.keys(hd.tiles).length > 0; });
+  return Promise.all(jobs).then(function () { return Object.keys(hd.tiles).length + Object.keys(hd.late || {}).length > 0; });
 }
 
 // ── Generated detail ──
@@ -245,16 +295,35 @@ function _aeFbmHeight(u, km, f, lodKm, amp) {
   }
   return sum;
 }
+// The same hills for the ground's shader, which draws per pixel the slope of the octaves a mesh is too coarse to hold: every octave of the fractal `f` round
+// a place, as _aeFbmHeight walks them (the octave k has the seed 11 + k). A lattice point there is millions of cells from the origin, more than a shader's
+// float holds, so each octave gives the place's own point as a whole cell and the part of a cell past it; the shader adds its offset from the place.
+// n: octaves; cell: 3 whole numbers each; oct: x, y, z of the part and the wavelength (km); amp: metres at relief 1; rot: the body's radius times the place's
+// east, north and up, as the columns of a matrix (a local offset on the unit sphere to kilometres in the lattice's axes).
+var AE_GEN_OCTAVES_MAX = AE_GROUND_REF.genOctaves;   // 24 km down to 2 m in steps of AE_TERRAIN_OCTAVE
+function _aeGenOctaves(b, f, lat, lon) {
+  var u = _aeUnitVec(lat, lon), la = lat * Math.PI / 180, lo = lon * Math.PI / 180, km = b.km, n = 0;
+  var cell = new Int32Array(3 * AE_GEN_OCTAVES_MAX), oct = new Float32Array(4 * AE_GEN_OCTAVES_MAX), amp = new Float32Array(AE_GEN_OCTAVES_MAX);
+  for (var lam = f.lam[0]; lam >= f.lam[1] && n < AE_GEN_OCTAVES_MAX; lam /= AE_TERRAIN_OCTAVE, n++) {
+    for (var a = 0; a < 3; a++) { var x = u[a] * km / lam, whole = Math.floor(x); cell[3 * n + a] = whole; oct[4 * n + a] = x - whole; }
+    oct[4 * n + 3] = lam;
+    amp[n] = b.fbm.amp * Math.pow(lam / f.lam[0], f.H);
+  }
+  var east = [-Math.sin(lo), Math.cos(lo), 0], north = [-Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la)];
+  return { n: n, cell: cell, oct: oct, amp: amp, ridge: f.ridge || 0, rot: east.concat(north, u).map(function (v) { return v * km; }) };
+}
 // Craters, one octave of sizes at a time: the octave's radius r gets a grid of cells 7 r on a side, each holding a crater
-// with the body's probability, its centre in the middle of the cell, so only the point's own cell can reach it (a
-// crater's rim ends 1.3 radii out, which is under a fifth of the cell). A bowl, a raised rim, a soft apron.
+// with the body's probability, its centre in the cell's middle part, so only the point's own cell can reach it: the
+// biggest crater (1.2 radii, its apron out to AE_CRATER_REACH of that: 1.8 radii) ends inside the cell's margin (0.3 of 7 radii: 2.1),
+// so no crater is cut flat where its cell ends. A bowl, a raised rim, a soft apron.
 var AE_CRATER_CELL = 7, AE_CRATER_REACH = 1.5, AE_CRATER_RIM = 0.3, AE_CRATER_RIM_W = 0.3, AE_CRATER_MIN_KM = 0.004;
+var AE_CRATER_MARGIN = 0.3, AE_CRATER_JITTER = 0.4;   // the centre stands this far into its cell, and varies over this much of it
 function _aeCraterHeight(u, km, c, lodKm) {
   var px = u[0] * km, py = u[1] * km, pz = u[2] * km, sum = 0;
   for (var k = 0, r = c.rMax; r >= AE_CRATER_MIN_KM && r * 2 >= lodKm; k++, r *= 0.5) {
     var cell = AE_CRATER_CELL * r, ix = Math.floor(px / cell), iy = Math.floor(py / cell), iz = Math.floor(pz / cell), s = 101 + k;
     if (_aeHash3(ix, iy, iz, s) > c.density) continue;
-    var cx = (ix + 0.2 + 0.6 * _aeHash3(ix, iy, iz, s + 50)) * cell, cy = (iy + 0.2 + 0.6 * _aeHash3(ix, iy, iz, s + 51)) * cell, cz = (iz + 0.2 + 0.6 * _aeHash3(ix, iy, iz, s + 52)) * cell;
+    var cx = (ix + AE_CRATER_MARGIN + AE_CRATER_JITTER * _aeHash3(ix, iy, iz, s + 50)) * cell, cy = (iy + AE_CRATER_MARGIN + AE_CRATER_JITTER * _aeHash3(ix, iy, iz, s + 51)) * cell, cz = (iz + AE_CRATER_MARGIN + AE_CRATER_JITTER * _aeHash3(ix, iy, iz, s + 52)) * cell;
     var rr = r * (0.8 + 0.4 * _aeHash3(ix, iy, iz, s + 53)), x = Math.hypot(px - cx, py - cy, pz - cz) / rr;
     if (x > AE_CRATER_REACH) continue;
     var depth = rr * c.depth * (0.6 + 0.8 * _aeHash3(ix, iy, iz, s + 54)) * 1000;   // metres
@@ -262,39 +331,109 @@ function _aeCraterHeight(u, km, c, lodKm) {
   }
   return sum;
 }
-// How rough the real map is round a place: its distance from the mean of the four cells a step away (metres).
-var AE_TERRAIN_RELIEF_STEP_DEG = 0.7, AE_TERRAIN_RELIEF_SCALE = 400, AE_TERRAIN_RELIEF_MIN = 0.012, AE_TERRAIN_RELIEF_MAX = 3;
-var AE_TERRAIN_HIGHLAND_M = 1500, AE_TERRAIN_HIGHLAND_GAIN = 1.5;   // the Earth's relief grows by up to this much more as the coarse height rises to this many metres
-function _aeTerrainRelief(t, lat, lon) {
-  var s = AE_TERRAIN_RELIEF_STEP_DEG, c = _aeTerrainCoarse(t, lat, lon);
-  var m = (_aeTerrainCoarse(t, lat + s, lon) + _aeTerrainCoarse(t, lat - s, lon) + _aeTerrainCoarse(t, lat, lon + s) + _aeTerrainCoarse(t, lat, lon - s)) / 4;
-  // A plateau's edge is mountains the coarse map has averaged away (Boulder's cell is 1.7 km up with the Front Range beside it): the Earth's high ground is rougher.
-  var up = t.sea ? 1 + Math.min(AE_TERRAIN_HIGHLAND_GAIN, Math.max(0, c) / AE_TERRAIN_HIGHLAND_M) : 1;
-  return Math.min(AE_TERRAIN_RELIEF_MAX * up, Math.max(AE_TERRAIN_RELIEF_MIN, up * Math.abs(c - m) / AE_TERRAIN_RELIEF_SCALE));
+// How rough the real map is round a place: the root mean square of the height's change to the eight places one of the map's own cells away
+// (metres) over AE_TERRAIN_RELIEF_SCALE. A measured map's steepness at its finest scale is what its ground does below that scale: an even
+// mountainside is as broken as a jagged one, and a plateau or a plain is neither (a difference from the neighbours' mean called both smooth).
+// `at(lat, lon)` reads a height (null: not known there, and so the answer); a sea's floor counts as its surface.
+var AE_TERRAIN_RELIEF_SCALE = 400, AE_TERRAIN_RELIEF_MIN = 0.012, AE_TERRAIN_RELIEF_MAX = 3, AE_TERRAIN_RELIEF_MIN_COS = 0.2;
+var AE_TERRAIN_RELIEF_RING = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+function _aeTerrainRough(at, sea, lat, lon, stepDeg) {
+  var c = at(lat, lon), sum = 0, sx = stepDeg / Math.max(AE_TERRAIN_RELIEF_MIN_COS, Math.cos(lat * Math.PI / 180));
+  if (c === null) return null;
+  if (sea && c < 0) c = 0;
+  for (var i = 0; i < AE_TERRAIN_RELIEF_RING.length; i++) {
+    var v = at(Math.max(-90, Math.min(90, lat + AE_TERRAIN_RELIEF_RING[i][1] * stepDeg)), lon + AE_TERRAIN_RELIEF_RING[i][0] * sx);
+    if (v === null) return null;
+    if (sea && v < 0) v = 0;
+    sum += (v - c) * (v - c);
+  }
+  return Math.min(AE_TERRAIN_RELIEF_MAX, Math.max(AE_TERRAIN_RELIEF_MIN, Math.sqrt(sum / AE_TERRAIN_RELIEF_RING.length) / AE_TERRAIN_RELIEF_SCALE));
 }
-function _aeUnitVec(lat, lon) {
-  var la = lat * Math.PI / 180, lo = lon * Math.PI / 180, c = Math.cos(la);
-  return [c * Math.cos(lo), c * Math.sin(lo), Math.sin(la)];
+function _aeTerrainRelief(t, lat, lon) {
+  return _aeTerrainRough(function (la, lo) { return _aeTerrainCoarse(t, la, lo); }, t.sea, lat, lon, 180 / t.h);
+}
+// The same where Almanac HD's heights are in (null where they are not): the tiles hold every wavelength down to two of their cells, so the generated hills
+// begin there (`fbm`: the body's own fractal from that wavelength down) and take their size from the tiles' own steepness. Adding the body's longest
+// generated wavelengths on top of measured ground drew every range twice.
+function _aeTerrainHdRelief(b, t, lat, lon) {
+  var hd = t.hd, cellDeg = 180 / (Math.pow(2, hd.z) * (hd.px || AE_TERRAIN_HD_TILE));
+  var rel = _aeTerrainRough(function (la, lo) { return _aeTerrainHdCell(t, la, lo); }, t.sea, lat, lon, cellDeg);
+  if (rel === null) return null;
+  if (!hd.fbm || hd.fbm.of !== b.fbm) hd.fbm = { of: b.fbm, lam: [Math.min(b.fbm.lam[0], 2 * cellDeg * Math.PI / 180 * b.km), b.fbm.lam[1]], H: b.fbm.H, ridge: b.fbm.ridge };
+  return { rel: rel, fbm: hd.fbm };
+}
+// ── Titan's seas ──
+// Titan's two biggest seas, from Cassini's radar: each a level liquid (methane and ethane) lying below its banks. A sea's shape is not shipped (no public
+// height model of Titan exists): it is a disc of the area the surveys give, its shoreline drawn irregular as the radar shows them (rias and headlands), the
+// same every time. Where it is, the ground is the liquid's flat surface (the `sea` the Earth's oceans use); the land beside it stands a metre or so over the
+// liquid and joins the generated hills within a few kilometres.
+// The seas themselves (name, centre in degrees north and east as landmarks-v1.json has them, area in km2, the phases of the shoreline's lobes) and the bank's
+// height are the Almanac reference's constants: AE_PHEN.titanSeas and AE_PHEN.titanBankM (almanac-earth.js).
+function _aeTitanSeas() { return AE_PHEN.titanSeas; }
+var AE_TITAN_SHORE_WOBBLE = [[3, 0.12], [5, 0.08], [9, 0.05], [23, 0.012], [41, 0.01], [67, 0.006], [113, 0.003]];   // the shoreline's lobes: [per turn, share of the sea's radius]; the last three are the fine rias and headlands a radar image shows along a coast
+var AE_TITAN_BANK_KM = 3, AE_TITAN_SHORE_STEP_KM = 0.2, AE_TITAN_SHORE_OFFSET_KM = 0.004, AE_TITAN_SHORE_REACH = 1.4;   // the bank joins the hills this far from the shore; the shore's search step; how far outside the liquid a visit stands; how far (radii) a sea is looked for
+function _aeLakeRadiusKm(sea, bearing) {
+  var r = Math.sqrt(sea.areaKm2 / Math.PI), w = 1;
+  for (var i = 0; i < AE_TITAN_SHORE_WOBBLE.length; i++) w += AE_TITAN_SHORE_WOBBLE[i][1] * Math.sin(AE_TITAN_SHORE_WOBBLE[i][0] * bearing + sea.phase[i % sea.phase.length] * (1 + Math.floor(i / sea.phase.length) * 0.7) + i);   // (a sea's own four phases, turned again for the finer lobes)
+  return r * w;
+}
+// A place seen from a sea's centre: its distance d (km) and bearing (radians from north).
+function _aeLakeFrom(sea, lat, lon) { return _aeGreatCircle(sea.lat, sea.lon, lat, lon, AE_STAND_BODIES.titan.km); }
+// How far a place is outside the nearest sea's shore, km (negative inside it); Infinity far from both.
+function _aeLakeDistKm(key, lat, lon) {
+  if (key !== 'titan') return Infinity;
+  var best = Infinity;
+  for (var i = 0; i < _aeTitanSeas().length; i++) {
+    var s = _aeTitanSeas()[i], f = _aeLakeFrom(s, lat, lon);
+    if (f.d > Math.sqrt(s.areaKm2 / Math.PI) * 2 * AE_TITAN_SHORE_REACH) continue;
+    best = Math.min(best, f.d - _aeLakeRadiusKm(s, f.bearing));
+  }
+  return best;
+}
+// The ground a sea leaves a place with, given the generated height h and the distance dk from the shore.
+function _aeLakeBank(h, dk) {
+  if (dk >= AE_TITAN_BANK_KM) return h;
+  var u = dk / AE_TITAN_BANK_KM; u = u * u * (3 - 2 * u);
+  return AE_PHEN.titanBankM + (h - AE_PHEN.titanBankM) * u;
+}
+// Where a visit that starts at (lat, lon) in a sea stands instead: on its north shore, looking south across it (the way Stand faces by default at
+// these latitudes); null when the place is not in a sea.
+function _aeLakeShore(key, lat, lon) {
+  if (!(_aeLakeDistKm(key, lat, lon) < 0)) return null;
+  var host = null, hostKm = Infinity;
+  _aeTitanSeas().forEach(function (s) { var f = _aeLakeFrom(s, lat, lon); if (f.d < _aeLakeRadiusKm(s, f.bearing) && f.d < hostKm) { host = s; hostKm = f.d; } });
+  if (!host) return null;
+  var step = AE_TITAN_SHORE_STEP_KM / AE_STAND_BODIES.titan.km * 180 / Math.PI, lo = host.lat, hi = host.lat;
+  for (var n = 0; n < 5000 && _aeLakeDistKm(key, hi, host.lon) < AE_TITAN_SHORE_OFFSET_KM; n++) { lo = hi; hi += step; }
+  for (var i = 0; i < 24; i++) { var mid = (lo + hi) / 2; if (_aeLakeDistKm(key, mid, host.lon) < AE_TITAN_SHORE_OFFSET_KM) lo = mid; else hi = mid; }   // (the search steps are hundreds of metres, a visit stands a few from the liquid)
+  return { lat: hi, lon: host.lon };
 }
 // Metres above the body's mean radius at a place. lodKm: the finest wavelength the caller can show (0: all of it).
-// Returns { h, sea }: sea is true where the real map is below the water line (the height is then 0).
+// Returns { h, sea, rel, f }: sea is true where the real map is below the water line (the height is then 0); rel and f are the generated hills' size there
+// (a share of the body's amplitude) and their fractal.
 function _aeTerrainHeight(key, lat, lon, lodKm) {
   var b = AE_STAND_BODIES[key], t = _aeTerr[key];
-  if (!b) return { h: 0, sea: false };
-  var base = 0, ready = !!t && t.state === 'ready';
+  if (!b) return { h: 0, sea: false, rel: 0 };
+  var base = 0, ready = !!t && t.state === 'ready', dk = _aeLakeDistKm(key, lat, lon);
+  if (dk < 0) return { h: 0, sea: true, rel: 0 };   // a sea's own level
   if (ready) {
     var hd = t.hd ? _aeTerrainHdCell(t, lat, lon) : null;
     base = hd === null ? _aeTerrainCoarse(t, lat, lon) : hd;
   }
   if (b.sea && ready) {
     var lf = t.land ? _aeTerrainLandAt(t.land, lat, lon) : (base < 0 ? 0 : 1);
-    if (lf < 0.5) return { h: 0, sea: true };
+    if (lf < 0.5) return { h: 0, sea: true, rel: 0 };
     if (t.land) { var ru = Math.max(0, Math.min(1, (lf - 0.5) / (AE_TERRAIN_COAST_RISE - 0.5))); base = Math.max(base, AE_TERRAIN_COAST_M) * ru * ru * (3 - 2 * ru); }   // the land rises from the water line, not in a step
   }
-  var u = _aeUnitVec(lat, lon), amp = b.fbm.amp * (b.relief && ready ? _aeTerrainRelief(t, lat, lon) : 1);
-  var h = base + _aeFbmHeight(u, b.km, b.fbm, lodKm || 0, amp) + (b.craters ? _aeCraterHeight(u, b.km, b.craters, lodKm || 0) : 0);
+  var u = _aeUnitVec(lat, lon), f = b.fbm, rel = 1;
+  if (b.relief && ready) {
+    var fine = hd === null ? null : _aeTerrainHdRelief(b, t, lat, lon);
+    if (fine) { rel = fine.rel; f = fine.fbm; } else rel = _aeTerrainRelief(t, lat, lon);
+  }
+  var h = base + _aeFbmHeight(u, b.km, f, lodKm || 0, b.fbm.amp * rel) +(b.craters ? _aeCraterHeight(u, b.km, b.craters, lodKm || 0) : 0);
   if (b.sea && h < 0) h = 0;
-  return { h: h, sea: false };
+  if (dk < AE_TITAN_BANK_KM) h = _aeLakeBank(h, dk);
+  return { h: h, sea: false, rel: rel, f: f };
 }
 // What the models code (and anything that stands something on the ground) asks: metres above the body's reference
 // radius, 0 until the body's map is in (asking starts it loading).
@@ -327,7 +466,8 @@ function _aeTerrainHeightFlat(key, lat, lon, lodKm, h0, s, flat) {
   var th = _aeTerrainHeight(key, lat, lon, lodKm);
   if (flat && !th.sea && s < flat[1]) {
     var u = Math.max(0, Math.min(1, (s - flat[0]) / (flat[1] - flat[0])));
-    th = { h: h0 + (th.h - h0) * u * u * (3 - 2 * u), sea: th.sea };
+    var w = u * u * (3 - 2 * u);
+    th = { h: h0 + (th.h - h0) * w, sea: th.sea, rel: th.rel * w, f: th.f };
   }
   return th;
 }
@@ -337,31 +477,42 @@ function _aeTerrainHeightFlat(key, lat, lon, lodKm, h0, s, flat) {
 // highest point the camera starts from, so the same mesh serves the view from orbit and from the ground (every ring
 // is as fine as its distance asks). Built in slices (step(ms) -> done) so the flight to the place is never held up.
 var AE_MESH_RINGS = 220, AE_MESH_AZ = 180, AE_MESH_S0_M = 0.45, AE_MESH_CAP_MARGIN = 1.06;
+// The shortest wavelength (km) the ground holds at a place s metres from the viewer: a ring's spacing there is about 7% of s, and everything set on the
+// ground (the mesh, the grass, the trees and their shade, a site's ground) asks its height with the same one, so each stands on the mesh as drawn.
+var AE_TERRAIN_LOD_KM_PER_M = 0.0005;
+function _aeTerrainLodKm(s) { return s * AE_TERRAIN_LOD_KM_PER_M; }
 function _aeMeshCap(km, altKm) {
   var cap = Math.acos(km / (km + altKm)) * AE_MESH_CAP_MARGIN;
   return Math.min(cap, Math.PI * 0.95);
 }
+// A mesh vertex's share of liquid for a world whose sea has a mapped shore: 0.5 at the shore itself and a straight run to 0 and 1 over a cell either side, so the
+// 0.5 line the shader cuts at follows the shoreline through a cell, not the cell's corners (a ring's spacing is about 7% of its distance s, in metres).
+var AE_MESH_CELL_FRAC = 0.07;
+function _aeLakeSeaShare(lat, lon, s) {
+  var dk = _aeLakeDistKm('titan', lat, lon);
+  return Math.max(0, Math.min(1, 0.5 - dk * 1000 / (2 * Math.max(1, s * AE_MESH_CELL_FRAC))));
+}
 function _aeMeshBuilder(key, lat0, lon0, capRad, flat) {
   var b = AE_STAND_BODIES[key], R = b.km * 1000, nr = AE_MESH_RINGS, na = AE_MESH_AZ, count = 1 + nr * na;
-  var pos = new Float32Array(count * 3), dir = new Float32Array(count * 3), hgt = new Float32Array(count), sea = new Float32Array(count);
+  var pos = new Float32Array(count * 3), dir = new Float32Array(count * 3), hgt = new Float32Array(count), sea = new Float32Array(count), rel = new Float32Array(count);
   var sMax = capRad * R, g = Math.pow(sMax / AE_MESH_S0_M, 1 / (nr - 1));
-  var h0 = _aeTerrainHeight(key, lat0, lon0, 0).h;
+  var th0 = _aeTerrainHeight(key, lat0, lon0, 0), h0 = th0.h;
   var made = 0;
   function vertex(i, ring, j) {
     var theta = ring ? j / na * 2 * Math.PI : 0, s = ring ? AE_MESH_S0_M * Math.pow(g, ring - 1) : 0, sg = s / R;
     var d = ring ? _aeDestination(lat0, lon0, sg, theta) : { lat: lat0, lon: lon0 }, lat = d.lat, lon = d.lon;
-    var th = _aeTerrainHeightFlat(key, lat, lon, s * 0.0005, h0, s, flat);   // the wavelengths a ring's spacing (about 7% of s) can hold
-    if (flat && flat[2]) th = { h: th.h + _aeTerrainExtra(flat, s * Math.sin(theta), s * Math.cos(theta)), sea: th.sea };
+    var th = _aeTerrainHeightFlat(key, lat, lon, _aeTerrainLodKm(s), h0, s, flat);
+    if (flat && flat[2]) th = { h: th.h + _aeTerrainExtra(flat, s * Math.sin(theta), s * Math.cos(theta)), sea: th.sea, rel: th.rel };
     var rr = R + th.h, sin = Math.sin(sg);
     pos[3 * i] = rr * sin * Math.sin(theta);
     pos[3 * i + 1] = rr * sin * Math.cos(theta);
     pos[3 * i + 2] = rr * Math.cos(sg) - (R + h0);
     var u = _aeUnitVec(lat, ((lon + 540) % 360) - 180);
     dir[3 * i] = u[0]; dir[3 * i + 1] = u[1]; dir[3 * i + 2] = u[2];
-    hgt[i] = th.h; sea[i] = th.sea ? 1 : 0;
+    hgt[i] = th.h; rel[i] = th.rel; sea[i] = key === 'titan' ? _aeLakeSeaShare(lat, lon, s) : th.sea ? 1 : 0;
   }
   return {
-    count: count, pos: pos, dir: dir, hgt: hgt, sea: sea, h0: h0, nr: nr, na: na, sMax: sMax,
+    count: count, pos: pos, dir: dir, hgt: hgt, sea: sea, rel: rel, gen: _aeGenOctaves(b, th0.f || b.fbm, lat0, lon0), h0: h0, nr: nr, na: na, sMax: sMax,
     step: function (ms) {
       var t0 = typeof performance !== 'undefined' ? performance.now() : 0;
       if (!made) { vertex(0, 0, 0); made = 1; }
@@ -409,3 +560,26 @@ function _aeMeshFinisher(m) {
   return fin;
 }
 function _aeMeshFinish(m) { var fin = _aeMeshFinisher(m); fin.step(0); return fin.result; }
+// The height of a built mesh (its position array, local metres) at the place (x, y): the triangle of the polar grid the place falls in, as the GPU draws it.
+// Far from the middle a triangle is hundreds of metres across and the terrain's own height inside it differs from the flat face by tens of metres, so what
+// stands on the ground (a rover, the camera chasing it) asks this to stand on the ground that is seen. null past the last ring.
+function _aeMeshHeightAt(p, x, y) {
+  var nr = AE_MESH_RINGS, na = AE_MESH_AZ, s = Math.hypot(x, y);
+  if (p.length !== (1 + nr * na) * 3) return null;
+  var at = function (ring, j) { return ring ? 1 + (ring - 1) * na + ((j % na) + na) % na : 0; };
+  var radius = function (ring) { var i = 3 * at(ring, 0); return Math.hypot(p[i], p[i + 1]); };
+  if (s > radius(nr)) return null;
+  var lo = 1, hi = nr;   // the first ring at or past s
+  while (lo < hi) { var mid = (lo + hi) >> 1; if (radius(mid) < s) lo = mid + 1; else hi = mid; }
+  var th = Math.atan2(x, y), j = Math.floor((th < 0 ? th + 2 * Math.PI : th) / (2 * Math.PI) * na);
+  var tris = lo === 1 ? [[0, at(1, j + 1), at(1, j)]] : [[at(lo - 1, j), at(lo - 1, j + 1), at(lo, j)], [at(lo - 1, j + 1), at(lo, j + 1), at(lo, j)]];
+  var best = null, bestMin = -Infinity;
+  tris.forEach(function (t) {
+    var a = 3 * t[0], b = 3 * t[1], c = 3 * t[2], den = (p[b + 1] - p[c + 1]) * (p[a] - p[c]) + (p[c] - p[b]) * (p[a + 1] - p[c + 1]);
+    if (!den) return;
+    var l1 = ((p[b + 1] - p[c + 1]) * (x - p[c]) + (p[c] - p[b]) * (y - p[c + 1])) / den, l2 = ((p[c + 1] - p[a + 1]) * (x - p[c]) + (p[a] - p[c]) * (y - p[c + 1])) / den, l3 = 1 - l1 - l2;
+    var m = Math.min(l1, l2, l3);   // inside when every weight is >= 0; else the nearer face (a place just off a ring's true circle)
+    if (m > bestMin) { bestMin = m; best = l1 * p[a + 2] + l2 * p[b + 2] + l3 * p[c + 2]; }
+  });
+  return best;
+}

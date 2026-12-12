@@ -13,7 +13,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from test_almanac_corners_browser import _open, base  # noqa: E402,F401
+from tests.kit_almanac_corners_browser import _open, base  # noqa: E402,F401
 
 SHOT = os.environ.get("ALM_SHOTS", "")
 

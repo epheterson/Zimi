@@ -33,12 +33,11 @@ import logging
 import math
 import os
 import re
-import threading
 import time
-import urllib.request
 
 from zimi import satellites as _sat
 from zimi import server as _srv
+from zimi import snapcache
 
 log = logging.getLogger("zimi")
 
@@ -91,10 +90,7 @@ _RANGES = _sat._RANGES
 BSTAR_DIGITS = 5
 _EPOCH_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?Z?$")
 
-_lock = threading.Lock()
-_refreshing = False
-_last_fail = 0.0
-_memory = None
+_state = snapcache.RefreshState()
 _snapshot_cache = (None, None)  # (mtime, payload)
 _cache_seen = (None, None)  # ((path, mtime_ns, size), payload)
 
@@ -197,14 +193,7 @@ def join_satcat(rows, meta):
 
 
 def _open(url, limit):
-    req = urllib.request.Request(url, headers={"User-Agent": _sat._user_agent()})
-    with urllib.request.urlopen(
-        req, timeout=FETCH_TIMEOUT_S, context=_srv.SSL_CTX
-    ) as resp:
-        body = resp.read(limit + 1)
-    if len(body) > limit:
-        raise ValueError("response too large")
-    return body
+    return snapcache.fetch_bytes(url, limit, FETCH_TIMEOUT_S)
 
 
 def build_payload(rows, fetched_at, satcat_at):
@@ -316,39 +305,21 @@ def write_snapshot(path, payload):
 def refresh():
     """Fetch live and replace the cache. The payload, or None when the fetch
     failed or another refresh is running (the cache stays)."""
-    global _refreshing, _last_fail, _memory
-    with _lock:
-        if _refreshing:
-            return None
-        _refreshing = True
-    try:
-        payload = fetch_live(_newest(read_cache(), _memory, read_snapshot()))
-    except Exception as e:
-        _last_fail = time.time()
-        log.info("Satellite catalogue not refreshed: %s", e)
-        return None
-    finally:
-        with _lock:
-            _refreshing = False
-    _memory = payload
-    _srv._atomic_write_json(_cache_path(), payload)
-    log.info("Satellite catalogue refreshed: %d satellites", len(payload["sats"]))
-    return payload
+    return snapcache.refresh(
+        _state,
+        lambda: fetch_live(
+            snapcache.newest(read_cache(), _state.memory, read_snapshot())
+        ),
+        _cache_path(),
+        "Satellite catalogue",
+        lambda p: "%d satellites" % len(p["sats"]),
+    )
 
 
 def _kick_refresh():
-    if _sat._offline() or time.time() - _last_fail < FAIL_COOLDOWN_S:
-        return False
-    with _lock:
-        if _refreshing:
-            return True
-    threading.Thread(target=refresh, name="satellite-catalogue", daemon=True).start()
-    return True
-
-
-def _newest(*payloads):
-    have = [p for p in payloads if p]
-    return max(have, key=lambda p: p["fetched_at"]) if have else None
+    return snapcache.kick(
+        _state, _sat._offline(), FAIL_COOLDOWN_S, refresh, "satellite-catalogue"
+    )
 
 
 def get(allow_refresh=True):
@@ -356,14 +327,9 @@ def get(allow_refresh=True):
     ``source, fetched, cols, sats, stale, refreshing, mode, locked``. The
     refresh rules are satellites.get's."""
     mode, locked = _sat.update_mode()
-    live, snap = _newest(read_cache(), _memory), read_snapshot()
-    best, source = None, "none"
-    if live and (not snap or live["fetched_at"] >= snap["fetched_at"]):
-        best, source = live, "cache"
-    elif snap:
-        best, source = snap, "snapshot"
-    age = time.time() - best["fetched_at"] if best else float("inf")
-    stale = age > CACHE_TTL_S
+    best, source, stale = snapcache.pick(
+        snapcache.newest(read_cache(), _state.memory), read_snapshot(), CACHE_TTL_S
+    )
     refreshing = bool(
         allow_refresh and mode == _sat.UPDATE_AUTO and stale and _kick_refresh()
     )
@@ -382,27 +348,13 @@ def get(allow_refresh=True):
 def refresh_now():
     """An admin's Get fresh data for the catalogue: ``(payload, error)`` with
     satellites.refresh_now's meaning of "never" and "failed"."""
-    if _sat.update_mode()[0] == _sat.UPDATE_NEVER:
-        return None, "never"
-    current = get(allow_refresh=False)
-    if not current["stale"]:
-        return current, None
-    fetched = refresh()
-    after = get(allow_refresh=False)
-    if fetched is not None or not after["stale"]:
-        return after, None
-    with _lock:
-        running = _refreshing
-    if running:
-        after["refreshing"] = True
-        return after, None
-    return after, "failed"
+    return snapcache.refresh_now(
+        _state, _sat.update_mode()[0], get, refresh, _sat.UPDATE_NEVER
+    )
 
 
 def _reset_for_tests():
-    global _refreshing, _last_fail, _memory, _snapshot_cache, _cache_seen
-    _refreshing = False
-    _last_fail = 0.0
-    _memory = None
+    global _snapshot_cache, _cache_seen
+    _state.reset()
     _cache_seen = (None, None)
     _snapshot_cache = (None, None)

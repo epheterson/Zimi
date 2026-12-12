@@ -60,7 +60,7 @@ function _slGroundColour(cls, albedo, lit, hor) {
 var SL_LIT_GAIN = 1.7, SL_LIT_LIFT = 25, SL_LIT_SKY_MIX = 0.35, SL_SHADE_GAIN = 0.35, SL_DIM_LUMA = 0.45;   // the lit slope's colour from the ground's and its mix with the sky's horizon; the shaded one; the ground luminance under which the overlays fade
 var SL_RIDGE_SHADE = 0.5, SL_STRIP_PX = 3, SL_CREST_LAYERS = 5, SL_CREST_DEPTH = 1.6;   // the lit and shaded slopes' strongest overlay; strip width; layers of it down from the crest, and their depth in ridge heights
 function _slRidges(ctx, s, cls, albedo, lit, hor) {
-  var R = SL_RIDGES[cls] || SL_RIDGES.plain, W = s.W, H = s.H, yh = H * SKY_HORIZON_Y, dpr = s.dpr, rand = _osMulberry(_slSeed(s) + 7), e = s.eph;
+  var R = SL_RIDGES[cls] || SL_RIDGES.plain, W = s.W, H = s.H, yh = _skyYh(s), dpr = s.dpr, rand = _osMulberry(_slSeed(s) + 7), e = s.eph;
   var sunAlt = e.sunGeoAlt, contrast = SL_RIDGE_SHADE * _skyClamp(1.1 - sunAlt / 60, 0.25, 1) * (sunAlt > -2 ? 1 : 0), ground = _slGroundColour(cls, albedo, lit, hor);
   for (var k = 0; k < R.n; k++) {
     var d = (k + 1) / (R.n + 1), amp = _skyLerp(R.amp[0], R.amp[1], rand()) * H, per = _skyLerp(R.period[0], R.period[1], rand()) * W, ph = rand() * 6.28;
@@ -101,7 +101,7 @@ function _slRidges(ctx, s, cls, albedo, lit, hor) {
 function _slTrees(ctx, s, cls, lit, hor) {
   var T = SL_TREES[cls];
   if (!T || !T.n) return;
-  var W = s.W, H = s.H, yh = H * SKY_HORIZON_Y, rand = _osMulberry(_slSeed(s)), list = [], i;
+  var W = s.W, H = s.H, yh = _skyYh(s), rand = _osMulberry(_slSeed(s)), list = [], i;
   var tree = SL_TREE_ALBEDO[cls] || SL_TREE_ALBEDO.broadleaf;
   for (i = 0; i < T.n; i++) list.push({ az: rand() * 360, d: rand(), fir: rand() < T.fir, k: 0.7 + 0.6 * rand() });
   list.sort(function (a, b) { return a.d - b.d; });
@@ -116,7 +116,7 @@ function _slTrees(ctx, s, cls, lit, hor) {
 }
 // The land of a class (almanac-sky.js _skyPaintGround): the ground, its ridges, then what grows on it.
 function _skyPaintLand(ctx, s, cls) {
-  var W = s.W, H = s.H, yh = H * SKY_HORIZON_Y, e = s.eph;
+  var W = s.W, H = s.H, yh = _skyYh(s), e = s.eph;
   var lit = s.lit = _skyGroundLight(s), hor = s.ground ? s.ground.hor : _skyTone(e.sunGeoAlt).hor;
   var albedo = _slAlbedo(cls, cls === 'snow' ? null : s.land && s.land.rgb), ground = _slGroundColour(cls, albedo, lit, hor);
   var g = ctx.createLinearGradient(0, yh, 0, H), foot = ground.map(function (v) { return v * SL_NEAR_DARKEN; });

@@ -40,7 +40,7 @@ vm.runInContext(require("./sk.cjs")(), S);   // app.js SK, loaded before every A
 vm.runInContext('var _currentLang = "en"; function t(k, v) { var s = k; if (v) for (var x in v) s += "|" + v[x]; return s; } function tPlural(b, n) { return n + " " + b; } var _almanacOpen = false;', S);
 vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-orrery.js'), 'utf8'), S);
 vm.runInContext(require('./moon_model.cjs')(), S);
-for (const f of ['almanac.js', 'almanac-ephem.js', 'almanac-earth.js', 'almanac-navdata.js', 'almanac-reference.js', 'almanac-tables.js']) {
+for (const f of ['almanac.js', 'almanac-3dmath.js', 'almanac-earth.js', 'almanac-navdata.js', 'almanac-reference.js', 'almanac-tables.js']) {
   vm.runInContext(fs.readFileSync(path.join(STATIC, f), 'utf8'), S);
 }
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
@@ -167,7 +167,7 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
   vm.runInContext(fs.readFileSync(path.join(STATIC, 'almanac-tides.js'), 'utf8'), S);
   vm.runInContext(fs.readFileSync(path.join(STATIC, 'temml', 'temml.min.js'), 'utf8'), S);
   const en = Object.assign(JSON.parse(fs.readFileSync(path.join(STATIC, 'i18n', 'en.json'), 'utf8')), JSON.parse(fs.readFileSync(path.join(STATIC, 'i18n', 'almanac', 'en.json'), 'utf8')));
-  const src = ['almanac.js', 'almanac-ephem.js', 'almanac-earth.js', 'almanac-reference.js', 'almanac-tables.js', 'almanac-tides.js', 'app.js']
+  const src = ['almanac.js', 'almanac-3dmath.js', 'almanac-earth.js', 'almanac-reference.js', 'almanac-tables.js', 'almanac-tides.js', 'app.js']
     .map((f) => fs.readFileSync(path.join(STATIC, f), 'utf8')).join('\n');
   // A function's text, by name (its braces balanced), and every named constant's line.
   function fnText(name) {
@@ -215,6 +215,16 @@ const near = (a, b, tol) => Math.abs(a - b) <= tol;
   S._tb.id = 'tides';
   const tide = S.TB_EQ.tides(x), table = tide.filter((it) => it.table)[0];
   check(table && /M2/.test(table.table) && /S2/.test(table.table), 'the tide lists its station\'s constituents');
+}
+
+// ── Saturn's ring shading constants are in the constants pages, the values the shader is built from ──
+{
+  // The sky files are not loaded here: stand-ins for the other numbers on that page.
+  vm.runInContext('var SG_RAYLEIGH = [1, 1, 1], SG_RAYLEIGH_H = 1, SG_MIE_SCATTER = 1, SG_MIE_ABSORB = 1, SG_MIE_H = 1, SG_OZONE = [1, 1, 1], ' +
+    'SKY_PLANE_KM = [1, 2], SKY_PLANE_KM_S = [1, 2], SKY_HELI = { km: [1, 2], kms: [1, 2] }, SKY_HELI_BEACON_MS = 1;', S);
+  const rows = S.TB_CONST_ROWS.k_scene(), by = (k) => rows.filter((r) => r[0] === k)[0];
+  check(by('ring_shallow') && by('ring_shallow')[1] === S.AE_RING_SHALLOW, 'the ring shading at a shallow Sun is a constants row, read from the code');
+  check(by('ring_unlit') && by('ring_unlit')[1] === S.AE_RING_UNLIT, 'the ring shading on the unlit face is a constants row, read from the code');
 }
 
 if (failures) { console.error(failures + ' failure(s)'); process.exit(1); }

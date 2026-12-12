@@ -9,6 +9,7 @@ import os
 import threading
 
 import pytest
+from tests.phonekit import phone_context
 
 from browser_slots import KEEP_SOFTWARE_GL, WEBGL_ARGS
 
@@ -109,7 +110,7 @@ def test_Auto_keeps_the_view_open_on_software_drawing(page):
 
 def _almanac_with(page, served, init, idle_ms=6000):
     """Open the Almanac on a fresh context under `init` and wait out the quiet-time preload; whether almanac-earth.js came."""
-    ctx = page.context.browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, is_mobile=True, service_workers="block")
+    ctx = phone_context(page.context.browser, device_scale_factor=2, service_workers="block")
     try:
         ctx.add_init_script(init)
         pg = ctx.new_page()

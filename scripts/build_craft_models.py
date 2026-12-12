@@ -109,36 +109,81 @@ CRAFT = {
     'odyssey': (
         'Mars Odyssey/Mars Odyssey.glb',
         'NASA 3D Resources (no individual credit listed)',
-        6000,
+        4000,
         ("span", 8.2),
         ("long",),
     ),
     'mro': (
         'Mars Reconnaissance Orbiter (MRO) (A)/Mars Reconnaissance Orbiter (MRO) (A).glb',
         'NASA 3D Resources (no individual credit listed)',
-        7000,
+        4000,
         ("span", 13.6),
         ("long",),
     ),
     'maven': (
-        'Mars Atmosphere and Volatile EvolutioN (MAVEN) (A)/Mars Atmosphere and Volatile EvolutioN (MAVEN) (A).glb',
+        'Mars Atmosphere and Volatile EvolutioN (MAVEN) (B)/Mars Atmosphere and Volatile EvolutioN (MAVEN) (B).glb',
         'NASA 3D Resources (no individual credit listed)',
-        6000,
+        4000,
         ("span", 13.5),
         ("long",),
     ),
     'messenger': (
         'MErcury Surface, Space ENvironment, GEochemistry, and Ranging (MESSENGER)/MErcury Surface, Space ENvironment, GEochemistry, and Ranging (MESSENGER).glb',
         'NASA 3D Resources (no individual credit listed)',
-        6000,
+        4000,
         ("span", 7.0),
         ("long",),
     ),
     'magellan': (
         'Magellan/Magellan.glb',
         'NASA 3D Resources (no individual credit listed)',
-        5000,
+        3500,
         ("span", 8.9),
+        ("long",),
+    ),
+    'dawn': (
+        'Dawn/Dawn.glb',
+        'NASA 3D Resources (no individual credit listed)',
+        4000,
+        ("span", 19.7),
+        ("long",),
+    ),
+    # The comet, asteroid and Sun probes: Rosetta, Ulysses, Stardust and Deep Impact are NASA 3D Resources, DART is NASA/JPL's Eyes on
+    # the Solar System model (NASA 3D Resources holds only a 3D-print STL of it). BepiColombo and Hera have no model whose terms allow
+    # redistribution (ESA's 3D models carry no open licence): they are reconstructions written for Zimi (build_sent_models.py).
+    'rosetta': (
+        'Rosetta/Rosetta.glb',
+        'NASA 3D Resources (no individual credit listed)',
+        4000,
+        ("span", 32.0),  # the two arrays, tip to tip (ESA fact sheet)
+        ("part", "dish_AO"),
+    ),
+    'ulysses': (
+        'Ulysses/Ulysses.glb',
+        'NASA 3D Resources (no individual credit listed)',
+        4000,
+        ("span", 72.0),  # the radio-plasma dipole, two 36 m wires tip to tip (ESA/NASA)
+        ("part", "AO_dish"),
+    ),
+    'stardust': (
+        'Stardust/Stardust.glb',
+        'NASA 3D Resources (no individual credit listed)',
+        4000,
+        ("span", 4.8),  # the two arrays, tip to tip (NSSDC)
+        ("long",),
+    ),
+    'deepimpact': (
+        'Deep Impact (EPOXI)/EPOXI.glb',
+        'NASA 3D Resources (no individual credit listed)',
+        4000,
+        ("part", "dish_AO", 1.0),  # the high-gain dish: 1 m (NSSDC)
+        ("part", "dish_AO"),
+    ),
+    'dart': (
+        'sc_dart/dart.gltf',
+        'NASA/JPL, Eyes on the Solar System (eyes.nasa.gov)',
+        4000,
+        ("span", 18.8),  # two 8.5 m ROSA wings and the 1.8 m bus (NASA/APL)
         ("long",),
     ),
     'mir': (
@@ -307,6 +352,12 @@ CRAFT = {
 # chooser's, drawn in the standard Almanac only as a picture (sent-thumbs-v1.webp) and carried whole in the HD pack.
 STOCK = ("voyager", "pioneer", "juno", "parker", "webb", "galileo", "cassini", "kepler", "newhorizons",
          "clipper", "osirisrex", "psyche", "lucy", "hubble", "chandra")
+# The Mars, Mercury, Venus and Ceres orbiters the app ships beside them, each on a small triangle budget (CRAFT's third field).
+ORBITERS = ("mro", "odyssey", "maven", "messenger", "magellan", "dawn")
+# The comet, asteroid and Sun probes (their tracks are in space-tracks-v1.json): the NASA-sourced ones. BepiColombo and Hera are written
+# by scripts/build_sent_models.py (its STOCK).
+SMALL_BODY_PROBES = ("rosetta", "ulysses", "stardust", "deepimpact", "dart")
+STOCK = STOCK + ORBITERS + SMALL_BODY_PROBES
 MAX_PALETTE = 12  # the viewer's AE_CRAFT_PAL
 # Where a source colour misleads (Galileo's "bus:black" is blue in the file; Parker's heat shield is drawn black but
 # its sunward face is white alumina), the real one (linear): craft key -> {material substring: rgb}.
@@ -316,6 +367,9 @@ RECOLOUR = {
     # MRO's textures average to near black: its bus is gold foil over light grey structure
     "psyche": {"Psyche": ((0.04, 0.07, 0.2), 0.25, 0.2, cm.KIND_CELLS)},
     "mro": {"foil": (0.55, 0.38, 0.1), "default #2": (0.62, 0.62, 0.6), "parts": (0.4, 0.4, 0.42), "tower": (0.6, 0.6, 0.6), "cover": (0.6, 0.6, 0.58), "pole": (0.5, 0.5, 0.5), "rocket": (0.45, 0.45, 0.47), "lens": (0.1, 0.1, 0.12)},
+    # the sunshade is Nextel ceramic cloth, the cream-white fabric every picture of it shows; the file leaves it default grey, a part
+    # that reads as the bus's shadow rather than as the shield that keeps the probe alive
+    "messenger": {"heatshield": ((0.66, 0.58, 0.38), 0.85, 0.0, cm.KIND_QUILT)},
     # aluminised Kapton with a doped-silicon coating: silver with a magenta cast
     "webb": {"shld_silv": (0.74, 0.66, 0.76), "shld_pink": (0.72, 0.42, 0.62)},
 }
@@ -485,22 +539,16 @@ def dropped_specks(v, f):
     return v, f[keep[lab[f[:, 0]]]]
 
 
-def craft(glb, tris, size, aim, recolour=None, keep=(), per_prim=()):
-    j, blob, ps = cm.read_parts(glb)
-    names = [m.get("name", "") for m in j.get("materials", [])]
-    looks = material_looks(j, blob, recolour)
-    by_mat, faces_of, prims_of = {}, {}, {}
+def frame_of(ps, names, size, aim):
+    """A model's frame from its parts: the axis it points along, the one across it (its long dimension: a boom, a solar wing; the view
+    holds it in the ecliptic) and metres per source unit, from the CRAFT row's size and aim rules."""
+    by_mat = {}
     for p in ps:
-        prims_of.setdefault(p["mat"], []).append(p)
-        vs, fs = by_mat.setdefault(p["mat"], []), faces_of.setdefault(p["mat"], [])
-        fs.append(p["faces"] + sum(len(a) for a in vs))
-        vs.append(p["pos"])
+        by_mat.setdefault(p["mat"], []).append(p["pos"])
     by_mat = {k: np.vstack(v) for k, v in by_mat.items()}
-    faces_of = {k: np.vstack(f) for k, f in faces_of.items()}
     v_all = np.vstack(list(by_mat.values()))
     a = aim_axis(aim, v_all, by_mat, names)
     a /= np.linalg.norm(a)
-    # Across it, the craft's long dimension (a boom, a solar wing): the view holds it in the ecliptic.
     flat = v_all - np.outer((v_all - v_all.mean(0)) @ a, a)
     _, _, vt = np.linalg.svd(flat - flat.mean(0), full_matrices=False)
     across = vt[0] - np.dot(vt[0], a) * a
@@ -513,7 +561,23 @@ def craft(glb, tris, size, aim, recolour=None, keep=(), per_prim=()):
         )
         p = pts - np.outer(pts @ a, a)
         units = max(np.ptp(p @ across), np.ptp(p @ np.cross(a, across)))
-    metres = size[-1] / units
+    return a, across, size[-1] / units
+
+
+def craft(glb, tris, size, aim, recolour=None, keep=(), per_prim=()):
+    j, blob, ps = cm.read_parts(glb)
+    names = [m.get("name", "") for m in j.get("materials", [])]
+    looks = material_looks(j, blob, recolour)
+    by_mat, faces_of, prims_of = {}, {}, {}
+    for p in ps:
+        prims_of.setdefault(p["mat"], []).append(p)
+        vs, fs = by_mat.setdefault(p["mat"], []), faces_of.setdefault(p["mat"], [])
+        fs.append(p["faces"] + sum(len(a) for a in vs))
+        vs.append(p["pos"])
+    by_mat = {k: np.vstack(v) for k, v in by_mat.items()}
+    faces_of = {k: np.vstack(f) for k, f in faces_of.items()}
+    a, across, metres = frame_of(ps, names, size, aim)
+    v_all = np.vstack(list(by_mat.values()))
     nd = max(3, int(round(np.log10(WELD_STEPS / max(np.ptp(v_all, 0))))))
     weights = {i: len(f) for i, f in faces_of.items()}
     entry_of, entries = palette(looks, [weights.get(i, 0) for i in range(len(looks))])
@@ -744,15 +808,20 @@ def main():
         else:
             path, _credit, tris, size, aim = CRAFT[key]
             glb = source_glb(path, a.src)
-            data = craft(glb, tris, size, aim, RECOLOUR.get(key), KEEP_WHOLE.get(key, ()), PER_PRIM.get(key, ()))
-            for entry, look in PALETTE_FIX.get(key, {}).items():
-                data = cm.set_look(data, entry, *look)
             if key not in STOCK:
                 if not a.hd:
                     raise SystemExit("%s is not a stock model: give --hd (the HD craft folder)" % key)
-                cm.hd_add(a.hd, key, data, _credit)
-                print("  %s/%s.zcr2: %d bytes" % (a.hd, key, len(data)))
+                import build_craft_hd as hd   # (it imports this file: here, not at the top)
+
+                j, _blob, ps = cm.read_parts(glb)
+                a_axis, across, metres = frame_of(ps, [m.get("name", "") for m in j.get("materials", [])], size, aim)
+                data, files, n = hd.build(key, glb, RECOLOUR.get(key), (metres, a_axis, across), hd.MAX_TRIS_SENT)
+                hd.write(a.hd, key, data, files, n, _credit)
+                print("  %s/%s.zcr2: %d triangles, %d bytes" % (a.hd, key, n, len(data) + sum(len(b) for b in files.values())))
                 continue
+            data = craft(glb, tris, size, aim, RECOLOUR.get(key), KEEP_WHOLE.get(key, ()), PER_PRIM.get(key, ()))
+            for entry, look in PALETTE_FIX.get(key, {}).items():
+                data = cm.set_look(data, entry, *look)
             out = os.path.join(a.out, "craft-%s-v1.bin" % key)
         with open(out, "wb") as fh:
             fh.write(data)

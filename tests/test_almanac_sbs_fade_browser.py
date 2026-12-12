@@ -15,8 +15,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from test_almanac_planets_browser import served  # noqa: E402,F401  (a fixture)
-from test_almanac_worlds_browser import _settled, _to, page  # noqa: E402,F401  (a fixture)
+from tests.kit_almanac_planets_browser import served  # noqa: E402,F401  (a fixture)
+from tests.kit_almanac_worlds_browser import _settled, _to, page  # noqa: E402,F401  (a fixture)
+
+# Local gate: a cross-fade sampled on every frame.
+pytestmark = pytest.mark.local_gate
 
 FADE_MS = 300
 STEP_CAP_MS = 50   # AE_XFADE_MAX_STEP_MS: the longest a single frame counts toward the fade

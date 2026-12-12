@@ -8,7 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_bodyinfo_browser import page, served  # noqa: E402,F401
+from tests.kit_almanac_bodyinfo_browser import page, served  # noqa: E402,F401
 
 SETTLED = "() => !_ae.fly && !!document.getElementById('ah-info') && !document.getElementById('ah-info').hidden && !!document.getElementById('ah-info').children[0]._open"
 

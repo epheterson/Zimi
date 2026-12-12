@@ -62,11 +62,7 @@ var _pv = null;   // the view being shown: { id, cfg, m, P (the pad's frame and 
 // ── Loading ──
 function _pvLoadScript(src, ready) {
   if (ready()) return Promise.resolve();
-  return new Promise(function (resolve, reject) {
-    var s = document.createElement('script');
-    s.src = src; s.onload = resolve; s.onerror = function () { s.remove(); reject(new Error(src)); };
-    document.head.appendChild(s);
-  });
+  return _aeLoadJs(src).then(function (ok) { if (!ok) throw new Error(src); });
 }
 var PV_WAIT_MS = 50, PV_WAIT_TRIES = 400;
 function _pvWaitFor(test) {
@@ -81,11 +77,12 @@ function _pvLoadAll() {
     .then(function () { _aeSitesLoad(); return Promise.all(AE_SITES_JS.map(_aeLoadJs)); })
     .then(function () { return _pvLoadScript(PV_LAUNCH_JS, function () { return typeof _asPuffs === 'function'; }); })
     .then(function () { _aeLmLoad(); return _aeStandReady(); })
-    .then(function () { return _pvWaitFor(function () { return typeof _asData !== 'undefined' && _asData && _aeLm; }); });
+    .then(function () { return _pvWaitFor(function () { return typeof _asData !== 'undefined' && _asData && _aeLm; }); })
+    .then(function () { return _aeSiteGround('earth'); });   // the ground's terrain too: a mission handing over holds its picture only as long as that takes
 }
 
 // ── Geometry: the pad's frame ──
-var PV_WGS_A = 6378.137, PV_WGS_F = 1 / 298.257223563;
+var PV_WGS_A = AE_EARTH_RADIUS_KM, PV_WGS_F = AE_EARTH_FLATTENING;   // WGS84 (almanac-3dmath.js)
 // A point in the Earth-fixed frame (km) to its geodetic latitude and longitude (degrees): Bowring's iteration.
 function _pvGeodetic(p) {
   var e2 = PV_WGS_F * (2 - PV_WGS_F), r = Math.hypot(p[0], p[1]), lat = Math.atan2(p[2], r * (1 - e2)), h = 0;
@@ -145,9 +142,7 @@ function _pvBasis(P, v) {
   z = _aeLen(z) < 1e-6 ? _aeScale(P.heading, -1) : _aeNorm(z);
   return { x: _aeCross(f, z), y: f, z: z };
 }
-function _pvLocal(b, v) {
-  return [b.x[0] * v[0] + b.y[0] * v[1] + b.z[0] * v[2], b.x[1] * v[0] + b.y[1] * v[1] + b.z[1] * v[2], b.x[2] * v[0] + b.y[2] * v[1] + b.z[2] * v[2]];
-}
+function _pvLocal(b, v) { return _aeBasisApply(b, v); }
 
 // The count as the clock reads it: T-0:30 before zero, T+0:12 after (hours only when there are some).
 function _pvCountText(t) {
@@ -178,36 +173,40 @@ function _pvPrepare(cfg) {
 }
 
 // ── Entry ──
-// Stand at the pad of a mission's launch: id is a PV_PADS key; opts: { back: { where: the name the Back arrow gives, go: function }, atS: seconds from zero (default -PV_COUNT_S) }.
+// Stand at the pad of a mission's launch: id is a PV_PADS key; opts: { back: { where: the name the Back arrow gives, go: function (t) }, atS: seconds from zero
+// (default -PV_COUNT_S, never earlier), paused }. Opened from the mission's own flight, the launch goes on from the same second and the camera moves from where
+// the mission's was down to the pad (one scene: the mission is not restarted, the Earth is not left for orbit and come back to).
 function _aePadStart(id, opts) {
   var cfg = PV_PADS[id];
   if (!cfg || (_pv && _pv.id === id && _ae && _ae.site === _pv.st)) return Promise.resolve(false);
   if (typeof _aeIsOpen === 'undefined' || !_aeIsOpen) { openAlmanacEarth({ target: 'earth' }); }
   return _pvWaitOpen().then(function () { return _pvLoadAll(); }).then(function () {
     if (!_ae || !_ae.gl || typeof _asData === 'undefined' || !_asData) return false;
+    var held = _ae.mission && _ae.mission.pose ? Object.assign({}, _ae.mission.pose) : null;   // the mission's camera, read before the mission goes
     if (_ae.mission) _amStop(true);
     if (_ae.stand && typeof _aeStandClose === 'function') _aeStandClose();
     _pvTeardown();
-    var P = _pvPrepare(cfg), o = opts || {}, t0 = o.atS == null ? -PV_COUNT_S : o.atS;
-    P.vehicles.forEach(function (veh) { veh.parts.forEach(function (pd) { if (pd.from == null || pd.from < t0 + PV_PRELOAD_S) _aeCraftLoad(pd.m); }); });
+    var P = _pvPrepare(cfg), o = opts || {}, t0 = -PV_COUNT_S, at = o.atS == null ? t0 : Math.max(t0, o.atS);
+    P.vehicles.forEach(function (veh) { veh.parts.forEach(function (pd) { if (pd.from == null || pd.from < at + PV_PRELOAD_S) _aeCraftLoad(pd.m); }); });
     var def = { name: cfg.name + ' ' + cfg.pad, body: 'earth', pad: { lat: P.lat, lon: P.lon }, flat: [95, 170], parts: (PV_SITE_TOWERS[cfg.tower] || []).map(function (p) { return Object.assign({}, p); }),
       view: { dist: 100, el: 0.1, focus: cfg.heightM / 2 } };
     _asData.sites = _asData.sites.filter(function (s) { return s.name !== def.name; });
     _asData.sites.push(def);
     var row = [def.name, P.lat, P.lon, 'launch', '', 0, 5, 10050];
-    _pv = { id: id, cfg: cfg, m: P.m, P: P, def: def, row: row, t0: t0, zeroMs: P.m.zeroMs, back: o.back || null, parts: [], flames: [], fx: null, ready: false, started: false, lastT: null, eventAt: -1e9,
+    _pv = { id: id, cfg: cfg, m: P.m, P: P, def: def, row: row, t0: t0, zeroMs: P.m.zeroMs, back: o.back || null, held: !!o.paused, parts: [], flames: [], fx: null, ready: false, started: false, lastT: null, eventAt: -1e9,
       eye: { dist: cfg.viewM, step: 0 }, userAt: -1e9, pace: 0, last: 0 };
     // The clock as the pad found it, pace and all: leaving by any way puts it back (the visit's own clock0). Opened from a
     // mission, that is the clock the mission found, which the mission marks again if it is gone back to.
     var found = _ae.missionBack || Object.assign(_asClockMark(), { rate: typeof _almRate === 'number' ? _almRate : 1 });
     _ae.missionBack = null;
-    _aeGoTo(_pv.zeroMs + t0 * 1000);
+    _aeGoTo(_pv.zeroMs + at * 1000);
     if (typeof _almClockSetRate === 'function') _almClockSetRate(0);
     _aeSiteVisit('earth', row, false);
     var st = _pv.st = _ae.site;
     if (!st) { _asClockBack(found); return false; }
-    // Leaving a site the visit was on restored that site's clock, after the seek above: the pad's own countdown and held pace again.
-    _aeGoTo(_pv.zeroMs + t0 * 1000);
+    st.held = held;
+    // Leaving a site the visit was on restored that site's clock, after the seek above: the pad's own moment and held pace again.
+    _aeGoTo(_pv.zeroMs + at * 1000);
     if (typeof _almClockSetRate === 'function') _almClockSetRate(0);
     st.clock0 = found;
     st.camOverride = _pvCamera;
@@ -227,7 +226,15 @@ function _pvWaitOpen() {
 // The view is the site's: when the site is gone (the close button, the Back arrow, the 3D view shut), so is everything here.
 function _pvWatch() {
   if (!_pv) return;
-  if (!_ae || !_ae.site || _ae.site !== _pv.st) _pvTeardown();
+  if (!_ae || !_ae.site || _ae.site !== _pv.st) { _pvTeardown(); return; }
+  if (_pv.ready && _aeIsNowMs(_aeDisplayMs(), Date.now())) _pvLeaveForNow();
+}
+// Now (the time strip's, the key's) while at the pad: a launch is history, so Now leaves it for the Earth as it is now, the clock where it was put.
+function _pvLeaveForNow() {
+  _aeSiteLeave(true, false, true);
+  _pvTeardown();
+  if (typeof _almClockSetRate === 'function') _almClockSetRate(1);
+  _aePreset('earth');
 }
 function _pvTeardown() {
   var v = _pv;
@@ -249,11 +256,13 @@ function _pvTeardown() {
 function _pvBack() {
   var v = _pv;
   if (!v) return;
-  var go = v.back && v.back.go;
+  var go = v.back && v.back.go, t = _pvNowS(v);
   _aeSiteLeave(true);
   _pvTeardown();
-  if (go) go(); else { _aePreset('earth'); }
+  if (go) go(t); else { _aePreset('earth'); }
 }
+// The launch's second on the clock (T+, negative before zero).
+function _pvNowS(v) { return (_aeDisplayMs() - v.zeroMs) / 1000; }
 // Where the way out goes from the pad: the mission it was opened from, else the Earth.
 function _pvBackWhere() { return _pv && _pv.back && _pv.back.where || _aeInfoName('earth'); }
 
@@ -485,17 +494,18 @@ function _pvShake(v, t, fovRad) {
   var a = PV_SHAKE_SHARE * fovRad * v.cfg.shake * _amSmooth(0, 0.8, s) * (1 - _amSmooth(PV_SHAKE_S * 0.3, PV_SHAKE_S, s));
   return [a * (Math.sin(s * 41) + 0.6 * Math.sin(s * 67.3)), a * (Math.sin(s * 47.7 + 1) + 0.6 * Math.sin(s * 59 + 2))];
 }
-// What the frame does besides the camera: the vehicle, the exhaust, the count, the clock's start.
+// What the frame does besides the camera: the vehicle, the exhaust, the count, the clock's start. From the move down on (the drop): the vehicle
+// a mission hands over stays drawn on the way down to the pad, not an empty pad until the camera lands.
 function _pvTick(st, t, dt, now) {
   var v = _pv;
-  if (st.phase !== 'stand' || !st.placed || !st.host || !st.host.live) return;
+  if ((st.phase !== 'stand' && st.phase !== 'drop') || !st.placed || !st.host || !st.host.live) return;
   if (!v.ready) {
     v.waiting = false;
     _pvPlace(t);
     if (!v.waiting) {
       v.ready = true;
       if (!v.tower && !PV_SITE_TOWERS[v.cfg.tower].length) _pvTowerBuild(v);
-      if (typeof _almClockSetRate === 'function') _almClockSetRate(PV_PACES[v.pace]);
+      if (typeof _almClockSetRate === 'function') _almClockSetRate(v.held ? 0 : PV_PACES[v.pace]);   // a paused mission stays paused at the pad
       _ae.el.classList.add('ae-pad');
     }
     return;
@@ -557,7 +567,6 @@ function _pvTowerBuild(v) {
 var PV_ICON = {
   restart: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5v14M19 6l-10 6 10 6z"/></svg>',
   closer: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
-  follow: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>',
   back: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
   pad: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5c2.6 2.6 3.4 6 2.4 9.5H9.6C8.6 8.5 9.4 5.1 12 2.5zM9.6 12l-2.1 4.5h9L14.4 12M8 20h8"/></svg>'
 };
@@ -572,7 +581,11 @@ var PV_CSS = [
   '.pv-ctl{position:absolute;left:0;right:0;bottom:calc(' + (AH_EDGE_PX + (AE_HIT_PX - AH_MINOR_PX) / 2) + 'px + env(safe-area-inset-bottom));display:flex;justify-content:center;align-items:center;gap:' + AH_GAP_PX + 'px;pointer-events:none}',   // on the corner foot's centre line
   '.pv-ctl>*{pointer-events:auto}',
   '.pv-ctl .pv-pace{font-size:12px;min-width:44px;font-variant-numeric:tabular-nums}',
-  '.pv-ctl .pv-follow{padding:0 14px}',
+  // Follow the flight: the row's own glass at the discs' height, with the rocket and its words (an arrow alone does not say where it goes), hung from under the top band, clear of the corner's Leave circle and its words.
+  '.pv-follow{position:absolute;left:50%;top:calc(var(--ae-pin-h,0px) + ' + AH_GAP_PX + 'px);transform:translateX(-50%);pointer-events:auto;display:inline-flex;align-items:center;gap:6px;height:' + AH_MINOR_PX + 'px;padding:0 16px 0 12px;border-radius:' + (AH_MINOR_PX / 2) + 'px;border:1px solid var(--glass-line,rgba(255,255,255,.14));' +
+    'background:var(--glass-bg,rgba(14,14,16,.62));-webkit-backdrop-filter:var(--glass-blur,none);backdrop-filter:var(--glass-blur,none);color:var(--glass-ink,#e8e8ed);font-size:13px;font-weight:500;white-space:nowrap}',
+  '.pv-follow[hidden]{display:none}',
+  '.pv-follow svg{color:var(--amber);flex:none}',
   '@media (orientation:landscape) and (max-height:520px){.pv-clock b{font-size:30px}}'
 ].join('');
 function _pvHud(on) {
@@ -583,12 +596,12 @@ function _pvHud(on) {
   if (old) old.remove();
   var hud = document.createElement('div'), lab = function (k) { return _almEsc(_aeT(k)); };
   hud.className = 'pv-hud'; hud.id = PV_HUD_ID;
-  hud.innerHTML = '<div class="pv-clock" id="pv-count"><b id="pv-clock">T−0:30</b><span id="pv-event"></span></div>' +
+  hud.innerHTML = '<div class="pv-clock" id="pv-count"><b id="pv-clock">' + _pvCountText(Math.round(_pvNowS(_pv))) + '</b><span id="pv-event"></span></div>' +
     '<div class="pv-ctl"><button type="button" class="ae-btn ae-round" id="pv-restart" aria-label="' + lab('alm_pad_restart') + '" title="' + lab('alm_pad_restart') + '">' + PV_ICON.restart + '</button>' +
     '<button type="button" class="ae-btn ae-round" id="pv-play" aria-label="' + lab('alm_ms_play') + '"></button>' +
     '<button type="button" class="ae-btn ae-round pv-pace" id="pv-pace" aria-label="' + lab('alm_ms_pace') + '">×1</button>' +
-    '<button type="button" class="ae-btn ae-round" id="pv-closer" aria-label="' + lab('alm_pad_closer') + '" title="' + lab('alm_pad_closer') + '">' + PV_ICON.closer + '</button>' +
-    '<button type="button" class="ae-btn pv-follow" id="pv-follow" aria-label="' + lab('alm_pad_follow') + '" title="' + lab('alm_pad_follow') + '" hidden>' + PV_ICON.follow + '</button></div>';
+    '<button type="button" class="ae-btn ae-round" id="pv-closer" aria-label="' + lab('alm_pad_closer') + '" title="' + lab('alm_pad_closer') + '">' + PV_ICON.closer + '</button></div>' +
+    '<button type="button" class="ae-btn pv-follow" id="pv-follow" aria-label="' + lab('alm_pad_follow') + '" title="' + lab('alm_pad_follow') + '" hidden>' + PV_ICON.pad + '<span>' + lab('alm_pad_follow') + '</span></button>';
   el.appendChild(hud);
   Array.prototype.forEach.call(hud.querySelectorAll('.pv-ctl .ae-round'), function (b) { b.classList.add('ah-minor'); });   // the controls layer's small disc
   _aeHudOwn(_aeById('pv-count'));   // the countdown stands in the info corner, bottom left
@@ -639,9 +652,9 @@ function _pvHudTick(t, now) {
 function _pvFollowOn() {
   var v = _pv;
   if (!v) return;
-  var t = (_aeDisplayMs() - v.zeroMs) / 1000, id = v.cfg.mission, back = v.back;
+  var t = _pvNowS(v), id = v.cfg.mission, back = v.back, paused = typeof _almRate === 'number' && _almRate === 0;
   _aeSiteLeave(true);
   _pvTeardown();
-  if (typeof _aeMissionOpen === 'function') _aeMissionOpen(id, t, true);
+  if (typeof _aeMissionOpen === 'function') _aeMissionOpen(id, t, true, { paused: paused });   // playing at the pad, it goes on playing
   if (back && typeof _ae !== 'undefined' && _ae) _ae.backLabel = back.where;
 }

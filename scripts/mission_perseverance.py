@@ -303,7 +303,7 @@ def phases_and_events(t_ei, t_start, extra):
             1.0,
             3,
             "sky",
-            {"d": 16, "az": 90, "el": 4, "look": [0, 0, 4]},
+            {"d": 24, "az": 90, "el": 12, "look": [0, 0, -2]},
             far=False,
         ),
         ph(
@@ -313,7 +313,7 @@ def phases_and_events(t_ei, t_start, extra):
             0.5,
             1,
             "sky",
-            {"d": 12, "az": 70, "el": 6, "look": [0, 0, 2]},
+            {"d": 34, "az": 70, "el": 12, "look": [0, 0, -4]},
             far=False,
         ),
     ]
@@ -434,8 +434,10 @@ def build():
     # after the backshell lets go the descent stage carries the rover down on its own engines
     after = fx[fx[:, 0] >= t_bs - 1.0]
     sky = {"id": "sky", "on": t_bs, "off": fx[-1, 0] + 600.0, "dot": False, "legs": [dict(fixed_leg(after, att="level", sd=1), ref="mars")],
-           "parts": [dict(part("ms-m20-descent", 0.0, rx=90), at=[0.0, 0.0, 7.5], **{"to": fx[-1, 0] - 1.0}), part("site-perseverance-body", 0.0)] + [{"m": "site-perseverance-wheel", "at": w} for w in ROVER_WHEELS],
-           "flames": [{"from": t_bs + 4.0, "to": fx[-1, 0] - 1.0, "at": [0, 0, 6.2], "len": 6.0, "r": 0.7, "rx": 90}]}
+           "parts": [dict(part("ms-m20-descent", 0.0, rx=90), at=[0.0, 0.0, 7.5], anim=[{"t": fx[-1, 0] - 22.0, "at": [0.0, 0.0, 7.5], "rx": 90}, {"t": fx[-1, 0] - 6.0, "at": [0.0, 0.0, 20.0], "rx": 90}], **{"to": fx[-1, 0] + 1.0}), part("site-perseverance-body", 0.0)] + [{"m": "site-perseverance-wheel", "at": w} for w in ROVER_WHEELS],
+           "flames": [{"from": t_bs + 4.0, "to": fx[-1, 0] + 1.0, "at": [0, 0, 6.2], "anim": [{"t": fx[-1, 0] - 22.0, "at": [0, 0, 6.2]}, {"t": fx[-1, 0] - 6.0, "at": [0, 0, 18.7]}], "len": 6.0, "r": 0.7, "rx": 90}],
+           # the bridle: three cables from under the descent stage (its own frame, wherever it hangs) to the rover's top, from when the rover is let down
+           "cables": [{"part": 0, "top": [x, y, -0.8], "bottom": [x, y, 1.4], "from": fx[-1, 0] - 28.0, "to": fx[-1, 0] + 1.0} for x, y in ((0.0, 0.9), (-0.9, -0.9), (0.9, -0.9))]}
     # the heat shield and the backshell fall away from where they let go
     hs = {"id": "hs", "on": t_hs, "off": t_hs + 45.0, "dot": False, "legs": [fixed_leg(_fall(fx, t_hs, 45.0, drift=0.0, accel=0.004), att="level", sd=1)],
           "parts": [part("ms-m20-heatshield", 0.0, rx=90)], "flames": []}

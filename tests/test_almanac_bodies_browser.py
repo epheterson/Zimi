@@ -17,8 +17,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import test_almanac_hd_browser as hdb  # noqa: E402
-from test_almanac_hd_browser import _open_earth, _settle  # noqa: E402,F401
+import tests.kit_almanac_hd_browser as hdb  # noqa: E402
+from tests.kit_almanac_hd_browser import _open_earth, _settle  # noqa: E402,F401
 
 LAYERS = {"planets/pluto": 2, "planets/io": 2}
 SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts")

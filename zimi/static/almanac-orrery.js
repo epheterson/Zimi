@@ -75,8 +75,8 @@ function _planetPosition(name, T) {
 }
 
 // A body from the Sun in three dimensions (AU, J2000 ecliptic): where every view draws it (the sky, the orrery, the 3D view).
-// VSOP87D once its coefficients are here (almanac-vsop87.js, loaded with the ephemeris when the page goes quiet:
-// almanac-ephem.js _ephHelioPrecise); until then, and for a dwarf, the private fallback below. The Almanac's first paint never
+// VSOP87D once its coefficients are here (almanac-3dmath.js, loaded with the ephemeris when the page goes quiet:
+// almanac-3dmath.js _ephHelioPrecise); until then, and for a dwarf, the private fallback below. The Almanac's first paint never
 // waits for the coefficients and never needs them.
 function _planetHelio3D(name, T) {
   var h = typeof _ephHelioPrecise === 'function' ? _ephHelioPrecise(name, JD_J2000_ORR + T * DAYS_PER_CENTURY_ORR) : null;
@@ -1042,7 +1042,7 @@ function _ensureOrreryStars(W, dpr) {
 // _orreryDrawnOffset puts them. W is the drawing's width in device px, u one CSS px in it.
 // Where the drawing puts a body (the 3D view puts it in the same place, almanac-earth.js _aeUpdatePlanets): in its true
 // direction from the Sun, at the one squeeze (_solarSqueeze) of its true distance, seen from above the ecliptic. The
-// positions are the ephemeris's (almanac-ephem.js, the elements the Earth view reads) once that file is here. Offsets are
+// positions are the ephemeris's (almanac-3dmath.js, the elements the Earth view reads) once that file is here. Offsets are
 // shares of the drawing's width, east and north of the Sun.
 var JD_J2000_ORR = 2451545, DAYS_PER_CENTURY_ORR = 36525;
 function _orreryHelioAU(name, T) {

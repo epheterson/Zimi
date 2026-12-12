@@ -1,12 +1,12 @@
 """The planets' places for the Almanac: VSOP87D (Bretagnon and Francou 1988, IMCCE), heliocentric longitude, latitude and radius
-in the ecliptic and equinox of date, truncated for the view and written to zimi/static/almanac-vsop87.js.
+in the ecliptic and equinox of date, truncated for the view and written into zimi/static/almanac-3dmath.js (the block between BEGIN and END).
 
     python3 scripts/build_vsop87.py --src DIR     # DIR holds VSOP87D.ear, .mer ... .nep, from https://ftp.imcce.fr/pub/ephem/planets/vsop87/
                                                   # (the authors' institute; byte for byte CDS VI/81's: SHA256 below)
 
 Each series keeps its largest terms, the smallest kept set for which the truncated planet stays within TARGET_ARCSEC of the full
 series (in longitude, latitude, and radius as an angle, r times the arc) at every date of a grid over YEARS. The Earth's series,
-truncated the same way, is written into almanac-ephem.js itself (AE_VSOP_L, _B, _R: the Sun's place, which the page's other modules
+truncated the same way, is written into almanac-3dmath.js itself (AE_VSOP_L, _B, _R: the Sun's place, which the page's other modules
 and the tests read without this file).
 """
 
@@ -18,8 +18,10 @@ import os
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "zimi", "static", "almanac-vsop87.js")
-EPHEM = os.path.join(ROOT, "zimi", "static", "almanac-ephem.js")
+OUT = os.path.join(ROOT, "zimi", "static", "almanac-3dmath.js")
+BEGIN = '// ═══ GENERATED: VSOP87D planets (scripts/build_vsop87.py rewrites everything down to the END line) ═══\n'
+END = '// ═══ END GENERATED ═══\n'
+EPHEM = os.path.join(ROOT, "zimi", "static", "almanac-3dmath.js")
 PLANETS = [("Mercury", "mer"), ("Venus", "ven"), ("Mars", "mar"), ("Jupiter", "jup"), ("Saturn", "sat"), ("Uranus", "ura"), ("Neptune", "nep")]
 TARGET_ARCSEC = 1.0
 YEARS = (1500, 2500)   # the grid the truncation is held to (the Nautical Almanac tables' span); outside it the error grows slowly
@@ -98,7 +100,7 @@ def series_js(kept):
 
 
 def write_earth(src, tau):
-    """The Earth's L, B, R into almanac-ephem.js, between its AE_VSOP_L declaration and the end of AE_VSOP_R."""
+    """The Earth's L, B, R into almanac-3dmath.js, between its AE_VSOP_L declaration and the end of AE_VSOP_R."""
     full = parse(os.path.join(src, "VSOP87D.ear"))
     with open(EPHEM) as fh:
         js = fh.read()
@@ -132,15 +134,20 @@ def main():
             # A to 1e-11 (an amplitude's own rounding is under 0.002"), the phase to 1e-9 rad, the frequency to 1e-7 rad per millennium
             out.append("[" + ",".join("[" + ",".join("[%s,%s,%s]" % (fmt(t[0], 11), fmt(t[1], 9), fmt(t[2], 7)) for t in s) + "]" for s in kept) + "]")
         blocks.append("  %s: [%s]" % (name, ",\n    ".join(out)))
+    with open(OUT) as fh:
+        js = fh.read()
+    head = js[:js.index(BEGIN)]
     with open(OUT, "w") as fh:
+        fh.write(head + BEGIN)
         fh.write(
             "// The planets Mercury to Neptune from VSOP87D (Bretagnon and Francou 1988, A&A 202, 309; IMCCE), heliocentric longitude, latitude\n"
-            "// (radians) and radius (AU) in the ecliptic and equinox of date, each series [power of tau][term], a term [A, B, C] (almanac-ephem.js _aeVsopSum):\n"
+            "// (radians) and radius (AU) in the ecliptic and equinox of date, each series [power of tau][term], a term [A, B, C] (almanac-3dmath.js _aeVsopSum):\n"
             "// sum of A cos(B + C tau) times tau^power, tau in Julian millennia (TT) from J2000. Truncated by scripts/build_vsop87.py to the fewest\n"
-            "// terms within %g arcsecond of the full series over %d-%d (the Nautical Almanac pages' span, almanac-reference.js, read them too). Loaded with the ephemeris (almanac-ephem.js _ephBodyJ2000), never on a\n"
-            "// page's first paint. Generated: do not edit.\n"
+            "// terms within %g arcsecond of the full series over %d-%d (the Nautical Almanac pages' span, almanac-reference.js, read them too). Read by almanac-3dmath.js _ephBodyJ2000 (the file this block ends).\n"
+            "// Generated: do not edit.\n"
             "var EPH_VSOP87D = {\n%s\n};\n" % (TARGET_ARCSEC, YEARS[0], YEARS[1], ",\n".join(blocks))
         )
+        fh.write(END)
     print("\n".join(report))
     print("wrote %s, %d bytes" % (OUT, os.path.getsize(OUT)))
 

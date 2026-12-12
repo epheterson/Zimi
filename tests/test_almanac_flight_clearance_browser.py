@@ -11,8 +11,12 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_debug3d_browser import _open  # noqa: E402
-from test_almanac_fly_browser import READY_MS, served  # noqa: E402,F401
+from tests.kit_almanac_debug3d_browser import _open  # noqa: E402
+from tests.kit_almanac_fly_browser import READY_MS, served  # noqa: E402,F401
+import pytest
+
+# Local gate: every planned flight stepped through.
+pytestmark = pytest.mark.local_gate
 
 BODIES = [
     "earth",

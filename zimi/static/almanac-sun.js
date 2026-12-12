@@ -15,6 +15,96 @@
 //   - The surface: a second, finer granulation where the cells are wide enough on screen to show it, and the thin red
 //     chromosphere at the limb.
 
+// ── The spots: where each group stands ──
+// The cycle (how many: _aeSunspotNumber) and the constants stay in almanac-earth.js, which the tables and the sky read; where the groups
+// stand, and the shader's vectors for them, are here: they show only once the Sun is wide enough on screen to load this file.
+// The orrery's seeded generator (_lcgRand) from any number: the same day,
+// the same spots.
+function _aeSeeded(seed) {
+  return _lcgRand((Math.floor(seed) % 2147483646 + 2147483646) % 2147483646 + 1);
+}
+// Sidereal rotation (deg/day) at a heliographic latitude (degrees).
+function _aeSunRotation(latDeg) {
+  var s2 = Math.pow(Math.sin(latDeg * DEG_TO_RAD), 2);
+  return AE_SNODGRASS[0] + AE_SNODGRASS[1] * s2 + AE_SNODGRASS[2] * s2 * s2;
+}
+// The groups alive at ms: [{lat, lon (inertial, degrees from the solar
+// equator's node), r (degrees), born, life}], each a leader and a follower.
+function _aeSunSpots(ms) {
+  var day = Math.floor(ms / MS_PER_DAY), out = [];
+  for (var d = day - AE_SPOT_LIFE_DAYS[1]; d <= day; d++) {
+    var rnd = _aeSeeded(d * 7919 + 13);
+    var ssn = _aeSunspotNumber(_aeDecimalYear(d * MS_PER_DAY));
+    // Births enough to keep R x AE_SPOT_GROUP_PER_R groups alive at once
+    // (lives are min + span x u x u: a quarter of the span on average).
+    var rate = ssn.r * AE_SPOT_GROUP_PER_R / (AE_SPOT_LIFE_DAYS[0] + (AE_SPOT_LIFE_DAYS[1] - AE_SPOT_LIFE_DAYS[0]) / 4);
+    // Births that day: Poisson by Knuth's product of uniforms.
+    var L = Math.exp(-rate), p = rnd(), n = 0;
+    while (p > L && n < 12) { p *= rnd(); n++; }
+    for (var b = 0; b < n; b++) {
+      // Which cycle it belongs to, by each cycle's share that day.
+      var pick = rnd() * ssn.r, part = ssn.parts[0];
+      for (var c = 0; c < ssn.parts.length; c++) { part = ssn.parts[c]; if ((pick -= part.r) <= 0) break; }
+      var u1 = Math.max(rnd(), 1e-9), u2 = rnd();
+      var gauss = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+      var lat = AE_SPOT_LAT0_DEG * Math.exp(-part.age / AE_SPOT_LAT_DECAY_YEARS) + AE_SPOT_LAT_SPREAD_DEG * gauss;
+      lat = _aeClamp(Math.abs(lat), AE_SPOT_LAT_RANGE_DEG[0], AE_SPOT_LAT_RANGE_DEG[1]) * (rnd() < 0.5 ? -1 : 1);
+      var born = (d + rnd()) * MS_PER_DAY;
+      var life = AE_SPOT_LIFE_DAYS[0] + (AE_SPOT_LIFE_DAYS[1] - AE_SPOT_LIFE_DAYS[0]) * rnd() * rnd();
+      var carr = rnd() * 360, size = AE_SPOT_R_DEG[0] + (AE_SPOT_R_DEG[1] - AE_SPOT_R_DEG[0]) * Math.pow(rnd(), 1.5);
+      var sep = AE_SPOT_PAIR_DEG[0] + (AE_SPOT_PAIR_DEG[1] - AE_SPOT_PAIR_DEG[0]) * rnd();
+      var age = (ms - born) / MS_PER_DAY;
+      if (age < 0 || age > life) continue;
+      var grow = Math.min(1, age / AE_SPOT_GROW_DAYS) * (1 - age / life);
+      // Born at a Carrington longitude, then carried round at its own latitude's rate.
+      var bornDays = (born - Date.UTC(2000, 0, 1, 12)) / MS_PER_DAY;
+      var lon0 = AE_SUN_W0_DEG + AE_SUN_CARRINGTON_DEG_DAY * bornDays + carr;
+      out.push({ lat: lat, lon: (lon0 + _aeSunRotation(lat) * age) % 360, r: size * Math.sqrt(grow), born: born, life: life,
+        sep: sep, followerLat: lat + Math.sign(lat) * sep * Math.tan(AE_SPOT_JOY_DEG * Math.abs(Math.sin(lat * DEG_TO_RAD)) * DEG_TO_RAD) });
+    }
+  }
+  return out;
+}
+// The spots as the shader takes them: unit vectors in the scene's equatorial
+// frame and a radius (radians), leaders and followers, the largest first.
+var _aeSpotPole = null;
+// The solar frame in the scene's equatorial coordinates: the pole, the equator's ascending node, and the third axis.
+function _aeSolarFrame() {
+  if (!_aeSpotPole) {
+    var ra = AE_SUN_POLE_RA_DEG * DEG_TO_RAD, dec = AE_SUN_POLE_DEC_DEG * DEG_TO_RAD;
+    var P = [Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec)];
+    var Q = _aeNorm(_aeCross([0, 0, 1], P));                 // the solar equator's ascending node
+    _aeSpotPole = { P: P, Q: Q, R: _aeCross(P, Q) };
+  }
+  return _aeSpotPole;
+}
+// A heliographic place (latitude, longitude from the node, degrees) as a unit vector in that frame, with a radius
+// (degrees) turned to radians as the fourth number.
+function _aeSolarVec(latDeg, lonDeg, rDeg) {
+  var F = _aeSolarFrame(), la = latDeg * DEG_TO_RAD, lo = lonDeg * DEG_TO_RAD, cl = Math.cos(la);
+  return [cl * Math.cos(lo) * F.Q[0] + cl * Math.sin(lo) * F.R[0] + Math.sin(la) * F.P[0],
+    cl * Math.cos(lo) * F.Q[1] + cl * Math.sin(lo) * F.R[1] + Math.sin(la) * F.P[1],
+    cl * Math.cos(lo) * F.Q[2] + cl * Math.sin(lo) * F.R[2] + Math.sin(la) * F.P[2], rDeg * DEG_TO_RAD];
+}
+function _aeSpotVectors(ms) {
+  var groups = _aeSunSpots(ms), spots = [], vec = _aeSolarVec;
+  groups.sort(function (a, b) { return b.r - a.r; });
+  for (var i = 0; i < groups.length && spots.length < AE_SPOT_MAX; i++) {
+    var g = groups[i];
+    if (g.r <= 0) continue;
+    spots.push(vec(g.lat, g.lon, g.r));
+    // The follower trails (rotation carries spots toward increasing longitude).
+    if (spots.length < AE_SPOT_MAX) spots.push(vec(g.followerLat, g.lon - g.sep, g.r * 0.7));
+    // Between them, a few small pores, as a group has.
+    var rnd = _aeSeeded(g.born / 1000), pores = Math.floor(rnd() * 3);
+    for (var k = 0; k < pores && spots.length < AE_SPOT_MAX; k++) {
+      var f = 0.3 + 0.4 * rnd();
+      spots.push(vec(g.lat + (g.followerLat - g.lat) * f + (rnd() - 0.5) * 2, g.lon - g.sep * f, g.r * (0.25 + 0.2 * rnd())));
+    }
+  }
+  return spots;
+}
+
 var AE_SUNFX_PROMS = 8, AE_SUNFX_FLARES = 4, AE_SUNFX_ARCH_STEPS = 14;
 var AE_SUNFX_STEP_MS = 60000;                  // the events again after this much shown time (a flare lasts minutes)
 var AE_SUNFX_SLOT_DAYS = 6;                    // quiet prominences are born in slots this long

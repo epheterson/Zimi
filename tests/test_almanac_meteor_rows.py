@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from almanac_phone_kit import READY_MS, VIEW, browser, served  # noqa: E402,F401  (a served Zimi and a software-GL Chromium)
+from tests.phonekit import phone_args  # noqa: E402
 
 ROWS = """() => Array.from(document.querySelectorAll('#almanac-meteors .almanac-eclipse-row')).map(r => {
   var u = r.querySelector('.almanac-eclipse-until'), m = r.querySelector('.almanac-eclipse-moon'), lh = parseFloat(getComputedStyle(u).lineHeight) || 16;
@@ -18,7 +19,7 @@ ROWS = """() => Array.from(document.querySelectorAll('#almanac-meteors .almanac-
 
 
 def test_every_shower_row_keeps_its_countdown_on_one_line(browser, served):  # noqa: F811
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, service_workers="block", locale="en-US")
+    ctx = browser.new_context(**phone_args(VIEW), service_workers="block", locale="en-US")
     try:
         pg = ctx.new_page()
         pg.goto(served + "/#almanac", wait_until="load")

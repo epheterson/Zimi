@@ -15,7 +15,8 @@ var AS_SATURN = {
   tiltStartS: AE_SITE_FACTS.saturnTilt.startS, tiltPerS: AE_SITE_FACTS.saturnTilt.perS, tiltPow: AE_SITE_FACTS.saturnTilt.pow, tiltMaxDeg: AE_SITE_FACTS.saturnTilt.maxDeg,   // the pitch program: degrees from vertical after the tower is clear
   scaleHeightM: 7200, rho0: 1.225
 };
-var AS_LAUNCH_COUNT_S = 5;                  // the count, in seconds
+var AS_NOSE_FOLLOW_MS = [5, 40];            // the speed (m/s) from which the shown nose turns from the program's pitch to the way the rocket is moving, and where it is whole
+var AS_LAUNCH_COUNT_S = 5;                 // the count, in seconds
 var AS_LAUNCH_IGNITION_S = 1.6;             // the engines light this long before lift-off
 var AS_LAUNCH_STEP_S = 0.05;
 var AS_LAUNCH_MAX_S = 175;
@@ -25,8 +26,20 @@ var AS_LAUNCH_VIEW_DEG = [58, 16];          // the camera's field of view, wide 
 var AS_LAUNCH_ZOOM_S = 55;
 var AS_LAUNCH_WARP = [28, 70, 3.5];         // after this many seconds of flight, up to this many, the clock runs this much faster
 var AS_LAUNCH_SHAKE = { s: 9, deg: 0.22 };  // the ground's tremor in the camera at lift-off, and how long it lasts
-var AS_FLAME_MAX = 360, AS_SMOKE_MAX = 520;
+var AS_FLAME_MAX = 360, AS_SMOKE_MAX = 520, AS_CORE_MAX = 120;
 var AS_FLAME_LIFE_S = [0.25, 0.55];
+var AS_ROCKET_LEN_M = 110, AS_ROCKET_DIA_M = 10.1;   // the Saturn V's height with its escape tower and its first stage's width
+var AS_FLAME_DRAG = 0.8, AS_FLAME_GAIN = 0.55;         // the flame points slow by this much a second; how opaque each is (many overlap, so each is faint)
+var AS_FLAME_AIR_M = 9000;                            // the climb over which the air has thinned for the plume to open out
+// What one flame point is at a height: thrown at `speed` m/s, `size` m across, widening by `grow` m/s, living `lifeK` times a sea-level flame's life.
+// At the pad it is a short tight flame, a little wider than the rocket; in thin air it is a long, wide, pale plume.
+function _asFlameLook(thin) { return { speed: 110 + 290 * thin, size: 8 + 4 * thin, grow: 5 + 30 * thin, lifeK: 1 + 1.2 * thin, spread: 14 + 30 * thin }; }
+// How far from the engines a flame point of the longest life gets (m), and how wide it has grown by then.
+function _asFlameReach(thin) {
+  var f = _asFlameLook(thin), t = AS_FLAME_LIFE_S[1] * f.lifeK;
+  return { lengthM: f.speed / AS_FLAME_DRAG * (1 - Math.exp(-AS_FLAME_DRAG * t)), widthM: f.size + f.grow * t };
+}
+var AS_CORE_LIFE_S = [0.08, 0.16], AS_CORE_SIZE_M = 7, AS_CORE_RATE = 70, AS_CORE_GAIN = 0.95;   // the flame's bright core: short, small, at the nozzles, inside the plume
 var AS_SMOKE_LIFE_S = [30, 46];
 var AS_LAUNCH_AZIMUTH_FALLBACK = AE_SITE_FACTS.launchAzimuthDeg;
 
@@ -36,8 +49,16 @@ var AS_FLAME_FRAG = [
   'varying float vLife;',
   'void main() {',
   AS_GLSL_ROUND_POINT,
-  '  vec3 hot = mix(vec3(1.0, 0.45, 0.1), vec3(1.0, 0.95, 0.75), vLife);',
-  '  gl_FragColor = vec4(hot * (1.0 - r) * vLife * 1.4, fade);',
+  '  vec3 hot = mix(vec3(1.0, 0.4, 0.08), vec3(1.0, 0.85, 0.5), smoothstep(0.55, 1.0, vLife));',
+  '  gl_FragColor = vec4(hot, fade * (1.0 - r) * vLife * ' + AS_FLAME_GAIN.toFixed(2) + ');',
+  '}'
+].join('\n');
+var AS_CORE_FRAG = [
+  'uniform float fade;',
+  'varying float vLife;',
+  'void main() {',
+  AS_GLSL_ROUND_POINT,
+  '  gl_FragColor = vec4(1.0, 0.97, 0.78, fade * (1.0 - r * r) * min(1.0, vLife * 2.0) * ' + AS_CORE_GAIN.toFixed(2) + ');',
   '}'
 ].join('\n');
 var AS_SMOKE_FRAG = [
@@ -56,7 +77,10 @@ function _asLaunchFlight(azimuthDeg, padZ) {
   var pos = [0, 0, padZ], vel = [0, 0, 0], rows = [], t = 0, tiltDeg = 0;
   var mass = S.massKg;
   while (t <= AS_LAUNCH_MAX_S) {
-    rows.push({ t: t, x: pos[0], y: pos[1], z: pos[2], tilt: _aeRad(tiltDeg), v: Math.hypot(vel[0], vel[1], vel[2]) });
+    // The picture's nose is where the rocket is going once it is moving (the program's own pitch runs ahead of the path by up to a dozen
+    // degrees): the flame goes out of the nose's axis and the smoke is left along the path, so they only share a direction if the two agree.
+    var speed = Math.hypot(vel[0], vel[1], vel[2]), follow = _smoothstep(AS_NOSE_FOLLOW_MS[0], AS_NOSE_FOLLOW_MS[1], speed);
+    rows.push({ t: t, x: pos[0], y: pos[1], z: pos[2], tilt: _aeRad(tiltDeg) + (Math.acos(_aeClamp(vel[2] / Math.max(speed, 1e-9), -1, 1)) - _aeRad(tiltDeg)) * follow, v: speed });
     var alt = Math.max(0, pos[2] - padZ), burning = t < S.cutoffS;
     // The nose: straight up till the tower is clear, then pitched over to the east on the program.
     tiltDeg = t < S.tiltStartS ? 0 : Math.min(S.tiltMaxDeg, S.tiltPerS * Math.pow(t - S.tiltStartS, S.tiltPow));
@@ -120,7 +144,9 @@ function _asLaunchStart(st) {
   var cur = _asCameraLocal(st, 0).pos, bearing = Math.atan2(cur[1], cur[0]), dist = Math.max(AS_LAUNCH_WATCH_M, Math.hypot(cur[0], cur[1]));
   var vx = dist * Math.cos(bearing), vy = dist * Math.sin(bearing), vz = _asGroundAt(st, vx, vy, false) + AS_LAUNCH_EYE_M;
   st.launch = { phase: 'count', t: -AS_LAUNCH_COUNT_S, rows: _asLaunchFlight(L.azimuth || AS_LAUNCH_AZIMUTH_FALLBACK, L.z || 0), rocket: rocket, padZ: L.z || 0, az: _aeRad(L.azimuth || AS_LAUNCH_AZIMUTH_FALLBACK),
-    view: [vx, vy, vz], focus: [0, 0, 60], flame: _asPuffs(st, AS_FLAME_MAX, AS_FLAME_FRAG, true), smoke: _asPuffs(st, AS_SMOKE_MAX, AS_SMOKE_FRAG, false), fov: AS_LAUNCH_VIEW_DEG[0], acc: { flame: 0, smoke: 0 }, shake: 0, last: 0 };
+    view: [vx, vy, vz], focus: [0, 0, 60], flame: _asPuffs(st, AS_FLAME_MAX, AS_FLAME_FRAG, false), smoke: _asPuffs(st, AS_SMOKE_MAX, AS_SMOKE_FRAG, false), core: _asPuffs(st, AS_CORE_MAX, AS_CORE_FRAG, false), fov: AS_LAUNCH_VIEW_DEG[0], acc: { flame: 0, smoke: 0, core: 0 }, shake: 0, last: 0 };
+  st.launch.flame.mesh.renderOrder = 1;
+  st.launch.core.mesh.renderOrder = 2;   // over the plume it burns in   // after the smoke, so the cloud the engines make does not hide the fire in them
   st.camOverride = _asLaunchCamera;
   _asLaunchHud(st);
   return true;
@@ -128,8 +154,8 @@ function _asLaunchStart(st) {
 function _asLaunchReset(st) {
   var l = st.launch;
   if (!l) return;
-  st.group.remove(l.flame.mesh); st.group.remove(l.smoke.mesh);
-  l.flame.geo.dispose(); l.smoke.geo.dispose();
+  st.group.remove(l.flame.mesh); st.group.remove(l.smoke.mesh); st.group.remove(l.core.mesh);
+  l.flame.geo.dispose(); l.smoke.geo.dispose(); l.core.geo.dispose();
   st.launch = null; st.camOverride = null;
   _asPartPlace(st, l.rocket, 0, 0, l.padZ, 0, 0, 0, 0, l.padZ);
 }
@@ -160,23 +186,29 @@ function _asLaunchStep(st, dt) {
     if (l.t > AS_LAUNCH_MAX_S - 1) { l.phase = 'done'; _asLaunchHud(st); }
   }
   _asLaunchPlume(st, l, s, ign || flying, sd, flying);
-  _asPuffStep(l.flame, sd, 0.8);
+  _asPuffStep(l.flame, sd, AS_FLAME_DRAG);
+  _asPuffStep(l.core, sd, AS_FLAME_DRAG);
   _asPuffStep(l.smoke, sd, 0.25);
   var pxr = _aePxPerRad(_ae.gl.camera);
-  l.flame.uni.pxPerRad.value = l.smoke.uni.pxPerRad.value = pxr;
+  l.flame.uni.pxPerRad.value = l.smoke.uni.pxPerRad.value = l.core.uni.pxPerRad.value = pxr;
   _asLaunchCount(st, l);
 }
 // Flame: bright points from the nozzle, longer as the air thins. Smoke: at the pad a cloud thrown out along the ground, then a trail that stays where it was left.
 function _asLaunchPlume(st, l, s, on, sd, flying) {
   if (!on) return;
-  var alt = Math.max(0, s.z - l.padZ), thin = 1 - Math.exp(-alt / 9000), th = s.tilt, az = l.az;
+  var alt = Math.max(0, s.z - l.padZ), thin = 1 - Math.exp(-alt / AS_FLAME_AIR_M), th = s.tilt, az = l.az;
   var dir = [Math.sin(th) * Math.sin(az), Math.sin(th) * Math.cos(az), Math.cos(th)], base = [s.x - dir[0] * 2, s.y - dir[1] * 2, s.z - dir[2] * 2];
   var power = flying ? 1 : 0.5 + 0.5 * _smoothstep(-AS_LAUNCH_IGNITION_S, 0, l.t);
-  l.acc.flame += sd * 190 * power; l.acc.smoke += sd * 15 * power;
+  l.acc.flame += sd * 190 * power; l.acc.smoke += sd * 15 * power; l.acc.core += sd * AS_CORE_RATE * power;
   while (l.acc.flame >= 1) {
     l.acc.flame -= 1;
-    var life = AS_FLAME_LIFE_S[0] + Math.random() * (AS_FLAME_LIFE_S[1] - AS_FLAME_LIFE_S[0]), speed = 140 + 360 * thin + Math.random() * 60, spread = 14 + 30 * thin;
-    _asPuffEmit(l.flame, base[0] + (Math.random() - 0.5) * 8, base[1] + (Math.random() - 0.5) * 8, base[2], -dir[0] * speed + (Math.random() - 0.5) * spread, -dir[1] * speed + (Math.random() - 0.5) * spread, -dir[2] * speed + (Math.random() - 0.5) * spread, 14 + 12 * thin, 22 + 40 * thin, life * (1 + 1.2 * thin));
+    var f = _asFlameLook(thin), life = AS_FLAME_LIFE_S[0] + Math.random() * (AS_FLAME_LIFE_S[1] - AS_FLAME_LIFE_S[0]), speed = f.speed + Math.random() * 60, spread = f.spread;
+    _asPuffEmit(l.flame, base[0] + (Math.random() - 0.5) * 8, base[1] + (Math.random() - 0.5) * 8, base[2], -dir[0] * speed + (Math.random() - 0.5) * spread, -dir[1] * speed + (Math.random() - 0.5) * spread, -dir[2] * speed + (Math.random() - 0.5) * spread, f.size, f.grow, life * f.lifeK);
+  }
+  while (l.acc.core >= 1) {
+    l.acc.core -= 1;
+    var cf = _asFlameLook(thin), cs = cf.speed * 0.6;   // (slower and short-lived: a core a plume's length long is no core)
+    _asPuffEmit(l.core, base[0] + (Math.random() - 0.5) * 4, base[1] + (Math.random() - 0.5) * 4, base[2], -dir[0] * cs, -dir[1] * cs, -dir[2] * cs, AS_CORE_SIZE_M, 0, AS_CORE_LIFE_S[0] + Math.random() * (AS_CORE_LIFE_S[1] - AS_CORE_LIFE_S[0]));
   }
   while (l.acc.smoke >= 1) {
     l.acc.smoke -= 1;

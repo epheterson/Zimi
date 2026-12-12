@@ -18,7 +18,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
 
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+from tests.phonekit import phone_args  # noqa: E402
+
+# Local gate: the move into and out of a landing site.
+pytestmark = pytest.mark.local_gate
 READY_MS = 300_000
 MAX_STEP_DEG = 2.0   # between neighbouring fiftieths of the move (the whole swing is 27 degrees)
 STEPS = 50
@@ -62,7 +66,7 @@ def page(tmp_path_factory):
         with sync_playwright() as p:
             browser = p.chromium.launch(args=WEBGL_ARGS)
             try:
-                ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, service_workers="block")
+                ctx = browser.new_context(**phone_args(VIEW), service_workers="block")
                 pg = ctx.new_page()
                 pg.goto("http://127.0.0.1:%d/#almanac" % httpd.server_address[1], wait_until="load")
                 pg.wait_for_function("() => typeof openAlmanacEarth === 'function'", timeout=120_000)

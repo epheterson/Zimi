@@ -14,7 +14,10 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
+from tests.kit_almanac_iss_browser import _browser, _open, served  # noqa: E402,F401
+
+# Local gate: a flight out to a far probe and its trail beside it.
+pytestmark = pytest.mark.local_gate
 
 
 def test_the_trail_stands_at_the_craft_and_its_points_are_relative_to_it(served):

@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS
-PORTRAIT = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PORTRAIT  # noqa: E402
 LANDSCAPE = {"width": 844, "height": 390}
 MAX_OFF_PX = 2.0
 MAX_POS_PX = 0.4
@@ -162,6 +162,7 @@ def test_first_3d_frame_is_the_last_flat_frame(browser, served, view):
     assert not errors, errors
 
 
+@pytest.mark.local_gate  # the pull-out and the way back settling frame by frame
 def test_the_way_back_settles_onto_the_orrery(browser, served):
     pg, errors = _almanac(browser, served)
     pg.evaluate(FIRST_FRAME, "neptune")
@@ -178,6 +179,7 @@ def test_the_way_back_settles_onto_the_orrery(browser, served):
     assert not errors, errors
 
 
+@pytest.mark.local_gate  # the pull-out and the way back settling frame by frame
 def test_the_planets_view_pulled_out_settles_onto_the_orrery(browser, served):
     pg, errors = _almanac(browser, served)
     pg.evaluate(FIRST_FRAME, "earth")

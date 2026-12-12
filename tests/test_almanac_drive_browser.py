@@ -15,8 +15,11 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_almanac_sites_browser as base  # noqa: E402
+import tests.kit_almanac_sites_browser as base  # noqa: E402
 from hit_area import undersized  # noqa: E402
+
+# Local gate: driving rovers: distance for speed, wheels on the ground, chase cameras.
+pytestmark = pytest.mark.local_gate
 
 base.GL_ARGS.append("--disable-accelerated-2d-canvas")
 served = base.served
@@ -173,13 +176,14 @@ def test_the_site_card_is_its_face_name_and_year_with_stand_here_and_its_rover_a
     page.evaluate("() => _aeLmOpen('moon', _aeLm.moon.filter(r => r[0] === 'Apollo 15')[0])")
     page.wait_for_function("() => !!document.getElementById('as-drive') && !!document.getElementById('as-visit')", timeout=120_000, polling=250)
     got = page.evaluate(
-        """() => { var c = document.getElementById('ae-card'), d = document.getElementById('as-drive').getBoundingClientRect(), v = document.getElementById('as-visit').getBoundingClientRect(), r = c.getBoundingClientRect();
-          return { text: c.innerText.replace(/\\s+/g, ' '), x: !!document.getElementById('ae-card-x'), site: !!c.querySelector('.ae-sitecard'), face: !!c.querySelector('.ae-sc-face'), h: r.height, w: r.width,
+        """() => { var c = document.getElementById('ae-card'), d = document.getElementById('as-drive').getBoundingClientRect(), v = document.getElementById('as-visit').getBoundingClientRect(), r = c.getBoundingClientRect(), sibs = c.querySelectorAll('.ae-lm-sib');
+          return { text: c.innerText.replace(/\\s+/g, ' '), x: !!document.getElementById('ae-card-x'), site: !!c.querySelector('.ae-sitecard'), face: !!c.querySelector('.ae-sc-face'), h: r.height, w: r.width, sibs: sibs.length,
             drive: [d.width, d.height, getComputedStyle(document.getElementById('as-drive')).backgroundColor], walk: [v.width, v.height] }; }"""
     )
     assert got["site"] and got["face"] and not got["x"] and "Apollo 15" in got["text"] and "1971" in got["text"], got
     assert "Landing site" not in got["text"] and "Landed" not in got["text"], got   # no kind line, no long date
-    assert got["drive"][:2] == [44, 44] and got["walk"][1] == 44 and got["walk"][0] > 44 and got["h"] <= 90, got   # See it is a word; the rover a round button
+    assert got["drive"][:2] == [44, 44] and got["walk"][1] == 44 and got["walk"][0] > 44, got   # See it is a word; the rover a round button
+    assert got["sibs"] >= 2 and "11" in got["text"] and got["h"] <= 124, got   # the programme's row of small numbers sits under the name, and the whole card stays a strip (under 15% of a phone's height)
     assert "See it" in got["text"] and "Stand here" not in got["text"], got
     page.evaluate("() => { _ae.lm = null; _aeRenderCard(); }")
 
@@ -681,7 +685,12 @@ def test_space_is_a_wheelie_e_is_nothing_and_v_and_escape_work(page):
     page.keyboard.press("v")
     assert page.evaluate("() => _ae.site.view || 0") != seat, "V swaps the camera"
     page.keyboard.press("Escape")
-    page.wait_for_function("() => !_ae.site", timeout=60_000, polling=200)
+    try:
+        page.wait_for_function("() => !_ae.site", timeout=60_000, polling=200)
+    except Exception:   # (what the site was doing instead, for a failure seen only on a runner)
+        raise AssertionError(("Escape leaves the site", page.evaluate(
+            "() => { var s = _ae.site; return s && { phase: s.phase, eye: !!(s.eye && s.eye.on), drone: !!(s.eye && s.eye.drone), view: s.view, focus: document.activeElement && document.activeElement.id, mode: _aeMode(), moved: performance.now() - (s.t0 || 0) }; }"
+        )))
 
 
 def test_keys_do_not_drive_while_a_text_field_has_focus(page):
@@ -935,9 +944,9 @@ def test_a_hand_on_the_stick_mid_journey_lands_where_the_vehicle_has_got_to(page
     lat = st["lat"] + 600_000 / per_deg
     assert page.evaluate("(t) => _aeDriveGoTo({ lat: t[0], lon: t[1] })", [lat, st["lon"]])["trip"]
     page.evaluate("() => _aeSiteAdvance(8)")
-    gone = page.evaluate("() => { var T = _ae.site.auto.trip; return T.total - T.left; }")
+    # The journey keeps going on the page's own frames, so how far it has got is read in the same turn the stick is taken.
+    gone = page.evaluate("() => { var T = _ae.site.auto.trip, g = T.total - T.left; _ae.site.input.sy = 1; _aeSiteAdvance(0.1); _ae.site.input.sy = 0; return g; }")
     assert gone > 1000
-    page.evaluate("() => { _ae.site.input.sy = 1; _aeSiteAdvance(0.1); _ae.site.input.sy = 0; }")
     _land(page, st["lat"] + (gone / per_deg))
     now = page.evaluate("() => _aeSiteState()")
     assert abs(_haversine_m(now["rover"]["lat"], now["rover"]["lon"], st["lat"], st["lon"]) - gone) < 100, "where the great circle had brought it"

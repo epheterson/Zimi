@@ -28,78 +28,35 @@
 // Frames and units: the scene is geocentric, in Earth equatorial radii, on
 // the true equator and equinox of date (x toward the equinox, z toward the
 // north celestial pole). The Earth turns in it by Greenwich apparent sidereal
-// time. The pure functions below take and return plain numbers so the tests
+// time. The pure functions (almanac-3dmath.js) take and return plain numbers so the tests
 // (tests/test_almanac_earth.cjs) can check them against published values.
+//
+// ── The layers: file -> responsibility -> public functions ──
+// All of these share one global scope, loaded in this order (zimi/almanacfiles.py SCRIPTS):
+//   almanac-3dmath.js    pure maths, no DOM, no GL: the ephemeris (_aeSun, _aeMoon, _ephBodyJ2000), the frames and WGS84 geodesy
+//                        (_aeGeodeticToFixed, _aeSceneToFixed, _aeRayEllipsoid), eclipses (_aeSolarShadow, _aeLunarShadow,
+//                        _aeEclipseNow), the satellites' clock and standing (_aeGpsClockRates, _aeSatStanding), and the VSOP87D table
+//   almanac-3dinput.js   what a pointer, a touch, a wheel or a key does: _aeBindCanvas, _aeBindKeys, _aeInputReset, and the four moves
+//                        a gesture ends in (_aeTurnBy, _aePanBy, _aeZoomBy, _aeZoomPast)
+//   almanac-earth.js     this file: the scene core (three.js scene, shaders, bodies, probes, landmarks, satellites), the camera
+//                        (_aeViewCam, _aePoseOf, _aePlaceCamera), the clock, the per-frame loop, open and close, and the HUD chrome
+//   lazy, on first use   almanac-3dui.js (the Go to sheet and its search, the place and landmark cards, the settings builder: each has a one-line stub
+//                        in this file under the same name that fetches it on the first call), almanac-sun.js, -hd.js, -info.js,
+//                        -places.js, -craft.js, ... (each says what it is)
+//   the movers           almanac-fly.js (the UFO), almanac-sites*.js (a visit and the rover), almanac-missions*.js, almanac-stand*.js
+//                        (Stand here, the walk)
+//
+// The movers' camera contract. _aePlaceCamera builds the camera description c = { tp, az, el, dist, tanHalf, roll, frame, pose? }
+// from the orbit view, then each mover that is up (the registry AE_MOVERS: { active, cam, nearActive, near }) replaces it, in the order of that
+// list (site, ship, mission), with ONE function of its own, and sets the near
+// plane with a second:
+//   site (a visit, the rover)   _aeSiteCam(c) -> c      _aeSiteNear(near) -> near      almanac-sites.js
+//   mission                     _aeMissionCam(c) -> c   _aeMissionNear(near) -> near  almanac-missions.js
+//   ship (the UFO)              _aeShipCam(c) -> c      _aeShipNear(near) -> near      almanac-fly.js (its way out: _afExitCam, _afExitNear)
+// A mover never touches the three.js camera: it returns a description (tp = where it looks, pose = { pos, up, look } where it
+// stands) and this file places the camera once a frame. Stand here is the one that does not: it draws its own scene with its own
+// camera in the local metre frame (almanac-stand.js _aeStandGl).
 
-// ── Physical constants ──
-// The AU, the speed of light and the day in seconds are the orrery's
-// (almanac-orrery.js AU_KM, SPEED_OF_LIGHT_KM_S, SECONDS_PER_DAY); the
-// Julian Day is almanac.js's _dateToJD. They share this global scope.
-var AE_EARTH_RADIUS_KM = 6378.137;            // WGS84 equatorial radius
-var AE_EARTH_FLATTENING = 1 / 298.257223563;  // WGS84
-var AE_EARTH_E2 = AE_EARTH_FLATTENING * (2 - AE_EARTH_FLATTENING); // first eccentricity squared
-var AE_MOON_RADIUS_KM = 1737.4;               // IAU mean radius
-var AE_SUN_RADIUS_KM = 695700;                // IAU 2015 nominal solar radius
-var AE_GM_EARTH = 398600.4418;                // km^3/s^2, WGS84 / IERS
-// L_G: the rate by which a clock on the geoid (Earth's rotation included)
-// runs slow against one far from the Earth, W0/c^2 (IAU 2000 Resolution B1.9).
-var AE_L_G = 6.969290134e-10;
-var AE_MICRO = 1e6;
-var AE_NANO = 1e9;
-// The Earth's shadow is wider than the solid Earth: the atmosphere blocks
-// sunlight too. Chauvenet's rule enlarges it by 1/50 (Meeus ch. 54).
-var AE_SHADOW_ENLARGE = 1.02;
-// Everything the view draws for one instant, in scene units (Earth radii).
-// ms is a JS time (UTC).
-function _aeSceneAt(ms) {
-  var jd = _dateToJD(ms);
-  var jde = jd + _aeDeltaTDays(jd);
-  var sun = _aeSun(jde), moon = _aeMoon(jde);
-  return {
-    ms: ms, jd: jd, jde: jde,
-    sun: _aeEqVec(sun.ra, sun.dec, sun.distKm / AE_EARTH_RADIUS_KM),
-    moon: _aeEqVec(moon.ra, moon.dec, moon.distKm / AE_EARTH_RADIUS_KM),
-    sunEq: sun, moonEq: moon,
-    gast: _aeGast(jd, sun.nut)
-  };
-}
-
-// Where the Sun is drawn (AE_SUN_SHOW_DIST): its true direction, nearer.
-function _aeSunShown(scene) {
-  return _aeScale(_aeNorm(scene.sun), AE_SUN_SHOW_DIST);
-}
-
-// ── Geodesy (WGS84): Earth-fixed position <-> latitude and longitude ──
-// Earth-fixed position (Earth radii) of a surface point, geodetic degrees.
-function _aeGeodeticToFixed(latDeg, lonDeg) {
-  var la = _aeRad(latDeg), lo = _aeRad(lonDeg);
-  var N = 1 / Math.sqrt(1 - AE_EARTH_E2 * Math.sin(la) * Math.sin(la));
-  return [N * Math.cos(la) * Math.cos(lo), N * Math.cos(la) * Math.sin(lo), N * (1 - AE_EARTH_E2) * Math.sin(la)];
-}
-// Geodetic latitude/longitude (degrees) of a point on the ellipsoid surface.
-function _aeFixedToGeodetic(p) {
-  var lon = _aeDeg(Math.atan2(p[1], p[0]));
-  var lat = _aeDeg(Math.atan2(p[2], (1 - AE_EARTH_E2) * Math.sqrt(p[0] * p[0] + p[1] * p[1])));
-  return { lat: lat, lon: lon };
-}
-// Scene position -> Earth-fixed, and back, for an instant's sidereal angle.
-function _aeSceneToFixed(v, gast) { return _aeRotZ(v, -gast); }
-function _aeFixedToScene(v, gast) { return _aeRotZ(v, gast); }
-
-// Where a ray first meets the ellipsoid, or null. Scaling z by 1/(1-f) turns
-// the ellipsoid into the unit sphere.
-function _aeRayEllipsoid(origin, dir) {
-  var k = 1 / (1 - AE_EARTH_FLATTENING);
-  var o = [origin[0], origin[1], origin[2] * k], d = [dir[0], dir[1], dir[2] * k];
-  var a = _aeDot(d, d), b = 2 * _aeDot(o, d), c = _aeDot(o, o) - 1;
-  var disc = b * b - 4 * a * c;
-  if (disc < 0) return null;
-  var t = (-b - Math.sqrt(disc)) / (2 * a);
-  if (t < 0) return null;
-  return [origin[0] + t * dir[0], origin[1] + t * dir[1], origin[2] + t * dir[2]];
-}
-
-// (These two are the orbit view's own: the info corner reads the place under the picture's centre before the ground's code is in.)
 // The orbit view's body now: its frame (body-fixed to scene) from what the view has drawn.
 function _aeStBodyNow(key) {
   var S = _ae.gl, e;
@@ -130,204 +87,6 @@ function _aeStHit(body, x, y) {
   if (t < 0) return null;
   var q = _aeNorm(toFixed(_aeAdd(oc, _aeScale(d, t))));
   return _aeLatLonOf(q);
-}
-
-// The point on the Earth with the Sun overhead: latitude = the Sun's
-// declination, longitude from the Earth's turning.
-function _aeSubsolarPoint(scene) {
-  return _aeFixedToGeodeticDirection(_aeSceneToFixed(scene.sun, scene.gast));
-}
-// Latitude/longitude of the surface point straight below a direction (the
-// geodetic point whose normal points along it).
-function _aeFixedToGeodeticDirection(v) {
-  var n = _aeNorm(v);
-  return { lat: _aeDeg(Math.asin(n[2])), lon: _aeDeg(Math.atan2(n[1], n[0])) };
-}
-
-// ── Eclipses: how much of the Sun's disc a body covers ──
-// Fraction of a disc of angular radius r1 covered by a disc of radius r2
-// whose centre is d away (all in the same angular unit). Flat-disc geometry,
-// fine at half a degree; the Sun's limb darkening is ignored. The GLSL twin
-// in the view's shaders (AE_GLSL_OVERLAP) is this same formula.
-function _aeDiscOverlap(r1, r2, d) {
-  if (d >= r1 + r2) return 0;
-  if (d <= Math.abs(r1 - r2)) return r2 >= r1 ? 1 : (r2 * r2) / (r1 * r1);
-  var a1 = r1 * r1 * Math.acos(_aeClamp((d * d + r1 * r1 - r2 * r2) / (2 * d * r1), -1, 1));
-  var a2 = r2 * r2 * Math.acos(_aeClamp((d * d + r2 * r2 - r1 * r1) / (2 * d * r2), -1, 1));
-  var tri = 0.5 * Math.sqrt(Math.max(0, (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2)));
-  return (a1 + a2 - tri) / (Math.PI * r1 * r1);
-}
-
-// Fraction of the Sun's light reaching `point` (scene units) with a body of
-// radius `occR` at `occ` in the way. 1 = full sunlight, 0 = inside the umbra.
-function _aeSunlightAt(point, sun, occ, occR) {
-  var toSun = _aeSub(sun, point), toOcc = _aeSub(occ, point);
-  var dSun = _aeLen(toSun), dOcc = _aeLen(toOcc);
-  var rSun = Math.asin(Math.min(1, AE_SUN_RADIUS_KM / AE_EARTH_RADIUS_KM / dSun));
-  var rOcc = Math.asin(Math.min(1, occR / dOcc));
-  if (_aeDot(toSun, toOcc) <= 0) return 1;   // the body is behind the point
-  return 1 - _aeDiscOverlap(rSun, rOcc, _aeAngle(toSun, toOcc));
-}
-
-var AE_MOON_RADIUS_RE = AE_MOON_RADIUS_KM / AE_EARTH_RADIUS_KM;
-var AE_SUN_RADIUS_RE = AE_SUN_RADIUS_KM / AE_EARTH_RADIUS_KM;
-
-// The Moon's shadow on the Earth. gamma: the shadow axis's least distance
-// from the Earth's centre in Earth radii (Besselian gamma, signed north
-// positive); hit: where the axis meets the ground (geodetic), or null when it
-// passes the Earth by. umbra: the axis carries the umbra (total) rather than
-// the antumbra (annular) at the Earth.
-function _aeSolarShadow(scene) {
-  var axis = _aeNorm(_aeSub(scene.moon, scene.sun));       // Sun -> Moon, the shadow's way
-  var along = _aeDot(_aeScale(scene.moon, -1), axis);     // Earth centre's distance down the axis
-  var closest = [scene.moon[0] + axis[0] * along, scene.moon[1] + axis[1] * along, scene.moon[2] + axis[2] * along];
-  var gamma = _aeLen(closest) * (closest[2] >= 0 ? 1 : -1);
-  var hitScene = _aeRayEllipsoid(scene.moon, axis);
-  var hit = hitScene ? _aeFixedToGeodetic(_aeSceneToFixed(hitScene, scene.gast)) : null;
-  // Umbra length: the cone of the Sun's and Moon's radii converges this far
-  // behind the Moon (similar triangles).
-  var sunMoon = _aeLen(_aeSub(scene.moon, scene.sun));
-  var umbraLen = sunMoon * AE_MOON_RADIUS_RE / (AE_SUN_RADIUS_RE - AE_MOON_RADIUS_RE);
-  var toGround = hitScene ? _aeLen(_aeSub(hitScene, scene.moon)) : along;
-  return { gamma: gamma, hit: hit, umbra: toGround < umbraLen, axis: axis };
-}
-
-// The Earth's shadow on the Moon, in the classical geocentric angles (Meeus
-// ch. 54, Chauvenet's 1/50 enlargement). gamma: the Moon centre's distance
-// from the shadow axis in Earth radii; magnitudes: the fraction of the Moon's
-// diameter inside the umbra and the penumbra (negative = clear of it).
-function _aeLunarShadow(scene) {
-  var dMoon = _aeLen(scene.moon), dSun = _aeLen(scene.sun);
-  var piMoon = Math.asin(1 / dMoon);                    // Moon's horizontal parallax
-  var piSun = Math.asin(1 / dSun);                      // Sun's horizontal parallax
-  var sSun = Math.asin(AE_SUN_RADIUS_RE / dSun);        // Sun's semi-diameter
-  var sMoon = Math.asin(AE_MOON_RADIUS_RE / dMoon);     // Moon's semi-diameter
-  var umbraR = AE_SHADOW_ENLARGE * (piMoon + piSun - sSun);
-  var penumbraR = AE_SHADOW_ENLARGE * (piMoon + piSun + sSun);
-  var anti = _aeScale(_aeNorm(scene.sun), -1);
-  var sep = _aeAngle(anti, scene.moon);                 // Moon centre from the shadow axis
-  var axisDist = dMoon * Math.sin(sep);
-  var north = _aeDot(_aeSub(_aeNorm(scene.moon), anti), [0, 0, 1]) >= 0 ? 1 : -1;
-  return {
-    gamma: axisDist * north,
-    umbralMag: (umbraR + sMoon - sep) / (2 * sMoon),
-    penumbralMag: (penumbraR + sMoon - sep) / (2 * sMoon),
-    umbraR: umbraR, penumbraR: penumbraR, sMoon: sMoon, sep: sep
-  };
-}
-
-// The instant (ms) near `ms` where f(ms) is least, by golden-section search
-// over +/- spanMs. f must be unimodal there (an eclipse's axis distance is).
-var AE_GOLDEN = (Math.sqrt(5) - 1) / 2;
-var AE_MIN_SEARCH_TOL_MS = 1000;
-function _aeMinimize(f, ms, spanMs) {
-  var a = ms - spanMs, b = ms + spanMs;
-  var c = b - AE_GOLDEN * (b - a), d = a + AE_GOLDEN * (b - a);
-  var fc = f(c), fd = f(d);
-  while (b - a > AE_MIN_SEARCH_TOL_MS) {
-    if (fc < fd) { b = d; d = c; fd = fc; c = b - AE_GOLDEN * (b - a); fc = f(c); }
-    else { a = c; c = d; fc = fd; d = a + AE_GOLDEN * (b - a); fd = f(d); }
-  }
-  return (a + b) / 2;
-}
-
-// Greatest eclipse near `ms`: the instant the shadow axis passes closest to
-// the Earth's centre (solar) or the Moon's centre is closest to the Earth's
-// shadow axis (lunar). Search +/- a day and a half, enough to cover the
-// local-date slack of the Almanac's eclipse list.
-var AE_ECLIPSE_SEARCH_MS = 1.5 * MS_PER_DAY;
-function _aeGreatestEclipse(ms, solar) {
-  var f = solar
-    ? function (t) { return Math.abs(_aeSolarShadow(_aeSceneAt(t)).gamma); }
-    : function (t) { return Math.abs(_aeLunarShadow(_aeSceneAt(t)).gamma); };
-  // Coarse hourly scan first, then the golden section inside the best hour:
-  // the guess can sit a day off the eclipse, and over three days the distance
-  // need not fall steadily toward it from both ends.
-  var best = ms, bestV = Infinity, step = MS_PER_DAY / 24;
-  for (var t = ms - AE_ECLIPSE_SEARCH_MS; t <= ms + AE_ECLIPSE_SEARCH_MS; t += step) {
-    var v = f(t);
-    if (v < bestV) { bestV = v; best = t; }
-  }
-  return _aeMinimize(f, best, step);
-}
-
-// ── Satellites: the GPS clock's relativity ──
-// A GPS satellite's clock against a clock on the ground, as fractional
-// rates: gravity is weaker up there, so it runs fast by (W0 - GM/r)/c^2; it
-// moves, so it runs slow by v^2/(2 c^2). r in km, v in km/s (inertial).
-function _aeGpsClockRates(rKm, vKmS) {
-  var c2 = SPEED_OF_LIGHT_KM_S * SPEED_OF_LIGHT_KM_S;
-  var grav = AE_L_G - AE_GM_EARTH / (rKm * c2);
-  var speed = -(vKmS * vKmS) / (2 * c2);
-  return { grav: grav, speed: speed, net: grav + speed };
-}
-// Microseconds a day for a fractional rate, and the ranging error it becomes
-// in a day if ignored (the clock error times the speed of light), km.
-function _aeMicrosPerDay(rate) { return rate * SECONDS_PER_DAY * AE_MICRO; }
-function _aeKmPerDay(rate) { return rate * SECONDS_PER_DAY * SPEED_OF_LIGHT_KM_S; }
-
-// ── Satellites: what the data supports ──
-// Elements are drawn only near the instant they describe. GPS orbits hold
-// their shape for months at this scale. The ISS's orbit does too (SGP4 keeps
-// its plane well), but drag and reboosts move its place along the orbit:
-// past AE_ISS_EXACT_DAYS its dot fades and is labelled approximate, and past
-// AE_ISS_DOT_DAYS, when that place could be anywhere round the orbit (2-3
-// weeks of unmodelled reboosts), only the orbit is drawn, with a dated note.
-var AE_SAT_WINDOW_DAYS = 180;
-// Past that a GPS satellite keeps its dot, faded and marked approximate, rather than vanishing, out to AE_SAT_APPROX_DAYS. The window is SGP4's error growth: with no drag at 20,000 km
-// what grows is the along-track error of the mean motion, about 1.5 km a day (the unmodelled slot changes of a constellation that keeps station add to it), so 1,100 days is about
-// 1,650 km, a hundredth of the orbit's circumference, 0.26 Earth radii on the screen: still where the constellation was, to a dot's eye. Past it the planes have changed more than that
-// (satellites retired, others launched) and nothing is drawn. The dot's strength falls in a straight line between the two.
-var AE_SAT_APPROX_DAYS = 1100, AE_SAT_APPROX_ALPHA_FROM = 0.6, AE_SAT_APPROX_ALPHA_TO = 0.12;
-function _aeSatApproxAlpha(ageDays) { return AE_SAT_APPROX_ALPHA_FROM + (AE_SAT_APPROX_ALPHA_TO - AE_SAT_APPROX_ALPHA_FROM) * _aeClamp((Math.abs(ageDays) - AE_SAT_WINDOW_DAYS) / (AE_SAT_APPROX_DAYS - AE_SAT_WINDOW_DAYS), 0, 1); }
-var AE_ISS_EXACT_DAYS = 3;
-var AE_ISS_DOT_DAYS = 14;
-var AE_MINUTES_PER_DAY = 1440;
-var AE_MS_PER_MINUTE = 60000;
-
-// JS time of an element set's epoch, from satellite.js's Julian date.
-function _aeSatEpochMs(satrec) { return (satrec.jdsatepoch - JD_UNIX_EPOCH) * MS_PER_DAY; }
-
-// How an element set this many days from the displayed instant (either
-// direction) is drawn: 'exact', 'approximate' (a faded dot), 'orbit' (the
-// ISS's ring alone) or 'none'.
-// `watched`: time running fast, or the view on the station. Then the ISS keeps its (approximate) dot past
-// AE_ISS_DOT_DAYS: at an hour a second a fortnight passes in six minutes and the station went out like a light, and a
-// flight to it had nothing to follow. Where along its orbit is the guess the faded dot and its label already own.
-function _aeSatStanding(ageDays, isIss, watched) {
-  var a = Math.abs(ageDays);
-  if (!isIss) return a <= AE_SAT_WINDOW_DAYS ? 'exact' : a <= AE_SAT_APPROX_DAYS ? 'approximate' : 'none';
-  if (a > AE_SAT_WINDOW_DAYS) return 'none';
-  if (a <= AE_ISS_EXACT_DAYS) return 'exact';
-  return a <= AE_ISS_DOT_DAYS || watched ? 'approximate' : 'orbit';
-}
-
-// SGP4 answers in TEME (true equator, mean equinox); the scene is on the
-// true equinox, a turn of the equation of the equinoxes away. km -> Earth radii.
-function _aeTemeToScene(pKm, eqeq) {
-  return _aeScale(_aeRotZ(_aeXyz(pKm), eqeq), 1 / AE_EARTH_RADIUS_KM);
-}
-// The equation of the equinoxes (radians) for a scene.
-function _aeEqEq(scene) {
-  return _aeRad(scene.sunEq.nut.dpsi * Math.cos(_aeRad(scene.sunEq.nut.eps)));
-}
-
-// What is being eclipsed right now, for the status line: a solar eclipse
-// while the Moon's penumbra touches the Earth, a lunar one while the Moon is
-// in the Earth's penumbra. The penumbra's half-width at the Earth: the cone
-// through the Sun's and Moon's limbs, crossed, widening past the Moon.
-function _aeEclipseNow(scene) {
-  var facing = _aeDot(scene.moon, scene.sun) > 0;
-  if (facing) {
-    var sol = _aeSolarShadow(scene);
-    var sunMoon = _aeLen(_aeSub(scene.moon, scene.sun));
-    var penHalf = AE_MOON_RADIUS_RE + (AE_SUN_RADIUS_RE + AE_MOON_RADIUS_RE) * _aeLen(scene.moon) / sunMoon;
-    if (Math.abs(sol.gamma) < 1 + penHalf) return { solar: true, central: !!sol.hit, total: sol.umbra, hit: sol.hit };
-    return null;
-  }
-  var lun = _aeLunarShadow(scene);
-  if (lun.penumbralMag > 0) return { solar: false, total: lun.umbralMag >= 1, partial: lun.umbralMag > 0, umbralMag: lun.umbralMag };
-  return null;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -376,10 +135,12 @@ var AE_MIN_DIST_MOON = AE_MOON_RADIUS_RE * 1.25;
 var AE_MAX_DIST = 420;                // wide enough to hold the Moon's whole orbit
 var AE_MAX_ELEVATION = _aeRad(85);    // north stays up; never flip over a pole
 var AE_START_MAX_LAT = _aeRad(50);    // the opening view leans no further toward a pole
-var AE_DRAG_RAD_PER_PX = 0.02;        // the fastest a drag turns (a disc too small to follow the finger)
+var AE_DRAG_RAD_PER_PX = _aeRad(0.4); // the calm rate: the fastest a drag turns on either axis, anywhere on the screen (a whole phone's width is under half a turn)
 var AE_WHEEL_ZOOM = 0.0015;           // log-distance per wheel unit
-var AE_KEY_TURN = _aeRad(5);
+var AE_KEY_TURN_RATE = _aeRad(120);   // a held key's full pace, radians a second
+var AE_KEY_EASE_MS = 140;   // its easing's time constant
 var AE_KEY_ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };   // as a one-pixel drag
+var AE_KEY_WASD = { a: 'ArrowLeft', d: 'ArrowRight', w: 'ArrowUp', s: 'ArrowDown' };
 var AE_KEY_ZOOM = 1.15;
 // A flight's length grows with how far it goes, as a multiple of the scale
 // it leaves or arrives at (log, so the Moon is not ten times the trip to the
@@ -412,6 +173,8 @@ var AE_RING_MARGIN_PX = 5, AE_RING_MIN_R_PX = 11, AE_RING_FADE_FROM = 0.7;
 // A flight's ring eases toward shown or not with this time constant (it popped on and off while the camera swung round the
 // corner of the approach), and the dot and name take over from it over AE_RING_HANDOFF_MS (they popped in at arrival).
 var AE_RING_EASE_MS = 90, AE_RING_HANDOFF_MS = 350;
+// A value moved the share k of the way to its goal, and set on it once within eps (an ease never quite arrives on its own).
+function _aeEaseTo(from, to, k, eps) { return Math.abs(to - from) < eps ? to : from + (to - from) * k; }
 function _aeRingEase(el, want) {
   var now = performance.now(), gap = now - (el._aeEaseAt || 0), dt = gap < 250 ? gap : 16, op = el._aeRingOp || 0;   // (a ring begun after a pause starts from nothing)
   if (gap >= 250) op = 0;
@@ -515,7 +278,8 @@ var AE_ISS_FADED_ALPHA = 0.45;
 var AE_SUN_SHOW_DIST = 3000;
 var AE_SUN_SHOW_R = 40;               // ~0.76 degrees as seen from the Earth (real: 0.27); the Sun's true radius is 109 Earth radii (AE_SUN_RADIUS_RE): drawn at this size until decided
 var AE_SUN_SEGMENTS = [48, 24];
-var AE_SUN_GLOW_SCALE = 7;            // the glow's width, in the disc's radii
+var AE_SUN_HAZE_FADE = [1.35, 1.8];  // the eye's distance from the Sun's centre, in its radii, under which the bloom and corona glare are gone and over which they are whole
+var AE_SUN_GLOW_SCALE = 7;           // the glow's width, in the disc's radii
 var AE_GRANULES_PER_RADIUS = 160;     // the granulation's cells (real: ~700, too fine to draw)
 var AE_GRANULE_CONTRAST = 0.24;       // bright cells against dark lanes, at the disc's centre
 var AE_GRANULE_LIFE_S = 600;          // a granule lives about ten minutes, on the page's clock
@@ -525,7 +289,6 @@ var AE_FIT_SUN = AE_SUN_SHOW_R * 2.2; // the disc and the glow nearest it
 var AE_MIN_DIST_SUN = AE_SUN_SHOW_R * 1.3;
 var AE_MAX_DIST_SUN = 100000;         // out from the Sun far enough to hold every planet's orbit as shown, on a phone
 var AE_FLY_FAR_MS = 1600;             // the longest flight: to or from the Sun, 3,000 Earth radii
-var AE_HINT_MS = 4500;
 var AE_SHEET_SHUT_MS = 300;   // a tap this soon after a sheet closed is the tap that closed it
 var AE_NORTH_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" class="ae-north-needle"><path d="M12 3l4 9h-8z" fill="currentColor"/><path d="M12 21l-4-9h8z" fill="currentColor" opacity=".45"/></svg>', AE_NORTH_MIN_RAD = 0.05;   // a way back to north-up after a twist: a white needle (its north end solid) that turns with it
 var AE_MINI_PX = 96;   // the minimap's size (CSS px), as v1.15.7 ships it
@@ -536,19 +299,22 @@ var AE_FIND_ROOM_PX = 12 + 44 + AE_FIND_GAP_PX - AE_FOOT_PAD_PX;   // what the r
 var AE_TRACK_RING_PX = 4;   // room at the track's start for the ring round the world in view
 var AE_TRACK_FADE_PX = 28;   // a world passing either end of the track fades out over this, so none is cut by a hard edge
 var AE_DRAWER_MAX = '40%';   // the drawer reaches this far down the view, and scrolls beyond
+var AE_GO_SPAN_SHARE = 0.7;   // a panel wider than this share of the view spans it, and the frame keeps clear above or below it
 var AE_GO_STRIP_PX = 80;   // the search sheet on a portrait phone opens tall: this much of the 3D view stays under the band, above the sheet's top edge ("open that view way more")
 var AE_HIT_PX = 44, AE_BAR_PX = 56;   // a finger's reach: every control of the 3D screen is at least this
+var AE_BAND_BOTTOM_PX = AE_HIT_PX + 16;   // where the top band ends: 8 px above it, the band, 8 px below
+var AE_CHIP_SIDE_PX = 2 * (12 + AE_HIT_PX + 8);   // the shut time chip leaves room for the Back and UFO circles (12 px in from the edge) and 8 px off each
 var AE_TOPBAR_PX = 56;   // the page header's own height (app.css --under-topbar, less the notch)
 var AE_BODY_CLASS = 'ae-3d';   // on the page's body while the view is open: the header floats over the picture
 var AE_BARE_CLASS = 'ae-bare', AE_BARE_ANIM_CLASS = 'ae-bare-anim', AE_BARE_FADE_MS = 220;
 // Show where I am: a crosshair, the mark every map uses for "locate me".
 var AE_LOCATE_SVG = typeof ALM_LOCATE_SVG === 'string' ? ALM_LOCATE_SVG : '';   // almanac.js
 // The info i as a type designer draws it: a dot, a flag to the left at the top of the stem, and a foot (a bare stroke
-// read as a tick, Eric 2026-11-08: "the I button still doesn't feel right").
+// reads as a tick, not an i).
 var AE_INFO_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12.4" cy="5.6" r="1.6" fill="currentColor" stroke="none"/><path d="M9.6 10h3v8.6M9.4 18.6h6"/></svg>';
 // The view's two switches, as round buttons: a pin for the names of places, a ringed circle for the orbits.
 var AE_PIN_SVG = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 21.5s-6.5-6.2-6.5-11.3a6.5 6.5 0 0 1 13 0c0 5.1-6.5 11.3-6.5 11.3z"/><circle cx="12" cy="10.2" r="2.3"/></svg>';
-// Orbits as a gyroscope: the body, its ring, and the axis straight up through them (Eric 2026-11-08).
+// Orbits as a gyroscope: the body, its ring, and the axis straight up through them.
 var AE_ORBIT_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="6"/><ellipse cx="12" cy="12" rx="10" ry="3.2"/><path d="M12 1.5v21"/></svg>';
 // Every active satellite (almanac-sats.js, loaded on the button's first press): a ring with dots on it.
 var AE_SATS_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" opacity=".55"/><circle cx="6.5" cy="7" r="1.5" fill="currentColor" stroke="none"/><circle cx="16" cy="5.8" r="1.5" fill="currentColor" stroke="none"/><circle cx="18.2" cy="14.5" r="1.5" fill="currentColor" stroke="none"/><circle cx="9.5" cy="17.5" r="1.5" fill="currentColor" stroke="none"/><circle cx="11.8" cy="11.2" r="1.5" fill="currentColor" stroke="none"/></svg>';
@@ -567,6 +333,63 @@ var AE_SATS_REF = {
   trainGapS: 150, trainRaanDeg: 3,      // Starlinks this close in time and orbital plane (RAAN) are one train
   gpsMinEl: 5,                          // a GPS satellite is "overhead" above this elevation
   leoGoneDays: 14                       // a low-orbit satellite's elements run back to a date older than this are not drawn (drag and manoeuvres), well before the 45 days
+};
+// Moments (almanac-moments.js, loaded on the first press of its button): the model that draws a Starlink train in its first days.
+var AE_MOMENTS_JS = _almAsset('/static/almanac-moments.js');
+var AE_MOMENT_REF = {
+  lostIds: ['sl-9-3'],                  // launches whose satellites never kept their orbit: no train (Starlink 9-3: the second stage failed, the satellites were released at 140 by 266 km and came down)
+  partialLosses: {                      // launches that lost part of the train after release: how many kept their orbit, the catalogued decay days, and the span the uncatalogued rest came down across
+    'sl-4-7': { kept: 11, fromDays: 2.9, toDays: 9, decayDays: [2.9, 2.94, 3.16, 3.99, 5.24, 8.95] }   // Starlink Group 4-7 (3 February 2022): a geomagnetic storm raised the drag on the 210 by 340 km release orbit and 38 of the 49 were lost (SpaceX update, 8 February 2022). decayDays: the catalogued decay dates in days after lift-off (6 February 15:48, 16:19 and 21:38, 7 February 17:31, 9 February 00:06, 12 February 17:08 UTC); the other 32 were never catalogued, so they are spread across the same span
+  },
+  launchPitchDeg: 15,                   // a launch Moment looks this far above the horizon
+  zenithAltDeg: 75, shadowHeadingDeg: 90,   // an eclipse body this high has no useful bearing; the view then heads east, the way the shadow travels
+  lookFovDeg: 90,                       // the lens a Moment that looks up draws through
+  lossStride: 17,                       // which satellites come down first: k times this, modulo the count, so the losses are spread along the train (coprime with 49)
+  tailShare: 0.5,                       // a train's points draw a tail no longer than this share of the gap to the next, so the points stay separate when close
+  recentLaunches: 5, searchMax: 40,     // the Moments sheet lists this many of the latest launches before "more" (which adds twice as many), and at most this many matches of a search
+  eclipseCount: 10, eclipseBackDays: 400,   // the eclipses the sheet lists: this many, from this many days back
+  trainDays: 10,                        // a train is modelled for this many days after its launch; past it the satellites are spread over the whole shell
+  insertAfterS: 900,                    // the satellites are released this long after lift-off (the first missions' announced deployment, about T+15 min)
+  insertArcDeg: 35,                     // the angle round the orbit from the pad to the release point (about 4,000 km downrange)
+  holdDays: 2,                          // they stay at the release height this long, then climb (below), up to the working shell of their inclination
+  eras: [                               // the climb a day by the era of the launch: the 2019-2021 missions raised from about 280 km, later ones from lower insertions, 210 to 330 km
+    { fromMs: Date.UTC(2019, 0, 1), raiseKmDay: 3 },
+    { fromMs: Date.UTC(2021, 5, 1), raiseKmDay: 5 }
+  ],
+  shells: [                             // the working shell (km) of each inclination (degrees); a launch takes the nearest inclination
+    { incDeg: 43, km: 530 }, { incDeg: 53, km: 550 }, { incDeg: 53.2, km: 540 }, { incDeg: 70, km: 570 }, { incDeg: 97.6, km: 560 }
+  ],
+  elementDays: 3,                       // at a past Moment the GPS satellites and the station are drawn only with elements made within this many days of it
+  spacingStartDeg: 0.004, spacingDegPerDay: 0.04,   // the gap between neighbours along the orbit (degrees of orbit angle): small at release, wider every day
+  eccentricity: 0.0001, bucketS: 900, stepS: 600,   // the near-circular orbit, how often the elements are made again, the step the climb is added up in
+  magRefKm: 550, magAt550: 4.5,                    // a Starlink seen at 550 km: a new train is reported at magnitude 2 to 4 over a place (about 3 at 290 km), before the satellites are darkened
+  earthRadiusKm: AE_EARTH_RADIUS_KM, muKm3S2: AE_GM_EARTH, j2: 0.00108263,   // WGS 84 equatorial radius, Earth's GM (almanac-3dmath.js), J2 (EGM96)
+  // Trains of satellites released by any launch (not only Starlink's): which releases are modelled, and when they let go.
+  trainMinN: 3, trainMaxN: 200,         // a release of this many to this many payloads is a train (fewer is a lone satellite)
+  trainMinKm: 160, trainMaxKm: 2000, trainMaxEccKm: 150,   // released into a near-circular low orbit: mean height in this range and apogee no more than this above perigee
+  releaseAfterOtherS: 1800,             // the release of a rideshare or constellation batch other than Starlink's, after lift-off (the catalogue dates orbits to the day only)
+  magAt550Other: 6.5,                   // a small satellite (a cubesat or a bus of a few square metres) at 550 km: at the naked eye's limit
+  colorOther: [0.93, 0.93, 0.9],        // such a train in the 3D view (almanac-sats.js AS_GROUP_COLOR.other)
+  // Relive a night (almanac-moments.js): how a place's night is searched.
+  relive: {
+    rocketReachKm: 150,                 // a rocket seen from afar is a plume at about this height: it shows over the horizon out to sqrt(2 R h) (1,380 km)
+    rocketViewKm: 100,                  // the height it is looked at (the pitch of the view)
+    nearKm: 100, farViewS: 150,         // within this of the pad the lift-off is the moment; farther, the plume clears the horizon about this long after
+    launchMaxSunAlt: -3,                // a launch is shown from a place whose Sun is below this (a rocket's plume is lit and seen against the sky in twilight and after)
+    releaseViewS: 60,                   // a release is looked at this long after it lets go, the satellites still one clump
+    minEl: 5, magLimit: 6.5,            // a satellite counts when it is higher than this and no fainter than this (a dark sky's naked-eye limit)
+    timeAroundMin: 120,                 // a rough time is a window this far either side of it
+    fallbackFromH: 18, fallbackToH: 6,  // where the Sun does not set or rise that day, the night is local 18:00 to 06:00
+    sunsetAlt: -0.833,                  // the night starts and ends here (the Sun's centre at sunrise and sunset)
+    stepMin: 20, edgeStepMin: 10,       // the sky is read this often over the night (planets, radiants), and the Sun's setting found to this
+    leadMin: 10,                        // a launch this long before the window still shows its plume into it
+    solarReachKm: 3500,                 // a solar eclipse is shown from places up to this far from its greatest point (the penumbra's radius is about 3,500 km)
+    eclipseSlackH: 1,                   // an eclipse's greatest instant within this of the window
+    meteorDays: 1, radiantMinAlt: 20, meteorSunAlt: -12,   // a shower within a day of its peak; its radiant at least this high in a sky this dark
+    conjDeg: 3, planetMinAlt: 5, conjSunAlt: -6,   // two bodies this close, both above this height, in a sky this dark
+    score: { launch: 60, launchSpan: 40, moonAscent: 75, release: 70, train: 50, trainSpan: 30, eclipseTotal: 90, eclipsePartial: 40, meteor: 30, meteorSpan: 30, conj: 35, conjSpan: 15 },   // the ranking: a base by kind, and what closeness, size or ZHR adds
+    listMax: 12                         // the longest ranked list
+  }
 };
 // Fly (almanac-fly.js, loaded on the button's first press): a ship you steer through the solar system.
 // The corner glyphs are one family: a 24 box, a stroke of 2 with round ends, the ink centred on the box (AH_CSS draws them at one size).
@@ -589,7 +412,8 @@ var AE_FLY_REF = {
   flareDegS: 60,                        // and turns no faster than this
   reanchorM: 300, reanchorHeights: 4    // flown on low, the ground is built again under the craft once it is this far, and this many of its own heights, from where the last was built
 };
-// What the ground under a craft is drawn by (almanac-stand.js, almanac-standgl.js, almanac-standhost.js), kept here for the same pages.
+// What the ground under a craft is drawn by (almanac-stand.js, almanac-standgl.js, almanac-standhost.js), kept here for the same pages; where a line
+// says nothing, the file that reads it does.
 var AE_GROUND_REF = {
   prep: 3, keep: 2,                     // built once the craft is within this many times the height it starts to show at, and let go this many times farther again
   lateMs: 700,                          // a ground built late (the craft already in the band) comes in over this long
@@ -600,20 +424,23 @@ var AE_GROUND_REF = {
   exposureTarget: 0.5,                  // 1 - exp(-L k) of the reference ground: about 0.65 on screen
   nightFloor: 1.5e-6,                   // the faintest light the eye is set to (the Sun at the Earth being 1)
   nightGlow: 9e-7,                      // the least light the ground has (starlight and airglow): a dark-adapted eye makes out the ground and its horizon
-  matchPx: 8, matchEveryMs: 3000,       // the globe's picture of the place and the ground's are each read from a square of this side, again this often while the globe still shows
+  matchPx: 8, matchEveryMs: 3000,
   matchFloor: 4 / 255,                  // added to both before a ratio: night's near-black is not a ratio of noise
   matchK: [1 / 32, 4], matchHue: 2,     // the match changes the exposure by no more than this either way, and the colour left over by no more than this
-  matchWhite: 0.98,                     // a mean brighter than this is clipped: its true brightness cannot be read from it
+  matchWhite: 0.98,
   luma: [0.2126, 0.7152, 0.0722],       // Rec. 709
-  settleDecades: 2,                     // the ground is at its own exposure and colour this many tenfolds of height below the top of the band (400 m over the Earth)
-  hdPx: 1024,                           // Almanac HD's tiles round the place, as two pictures of this side
+  settleDecades: 2,
+  hdPx: 1024,
   hdFar: 1.5, hdNearShare: 1 / 8,       // the far one reaches this many times the horizon's angle from the top of the band, the near one this share of that
-  hdEveryMs: 500, hdRecentre: 0.5,      // looked at again this often, the near one drawn again once the craft is this share of its half-width from its middle
-  hdMinCos: 0.2,                        // a picture's width in longitude grows with latitude no further than this cosine's
+  hdEveryMs: 500, hdRecentre: 0.5,
+  hdMinCos: 0.2,
   warmPx: 8, warmMs: 4000,              // what a ground's first pictures need is made ahead on targets of this side, a step a frame, for no longer than this
-  sliceMs: 8, sliceIdleMs: 40,          // building is done in slices of this long beside a flight, and this long once nothing else moves
+  sliceMs: 8, sliceIdleMs: 40,
   treesMax: 3200, treeChunk: 400,       // the Earth's trees round a place: at most, and to a mesh
-  treesRangeM: [60, 4500]               // and how near and how far they stand
+  treesRangeM: [60, 4500],              // and how near and how far they stand
+  airVeil: { along: 2, down: 0.08, steep: 0.35, sea: 0.6, thick: [0.1, 0.6] }, airNearKm: 0.3,
+  genOctaves: 13, genPixels: [0.025, 0.1], genCrest: 0.04, bounce: 0.2, cavity: [0.45, 0.1, 0.5], rockSlope: [0.64, 0.85],
+  biome: { lod: 4, edge: 0.08, wood: 2, field: [0.05, 0.25, 0.75] }, crownFarM: [250, 900], grassThin: [[5, 4, 1.25], [9, 3, 1.5]]
 };
 // What is being moved, told in one shape whatever moves it (the craft, a walk, a rover), for the view's own readouts: `_ae.move`, null when nothing is.
 // vehicle 'ufo' | 'walk' | 'rover'; near: the world it is at (and nearM, its height over it); to and toM: where it is going and how far is left (null with no
@@ -661,14 +488,6 @@ function _aeT(key, vars) { return (typeof t === 'function') ? t(key, vars) : key
 function _aeReduceMotion() { return _ae && _ae.snapFly ? true : (typeof _almReduceMotion === 'function') ? _almReduceMotion() : false; }   // snapFly: a preset taken at once, no flight (the orrery's lift sets its end)
 function _aeLink(key, html) { return window.AlmanacLinks ? window.AlmanacLinks.wrap(key, html) : html; }
 function _aeLinked(key) { return !!(window.AlmanacLinks && window.AlmanacLinks.linkFor(key)); }
-function _aeClamp(x, lo, hi) { return Math.max(lo, Math.min(hi, x)); }
-// A three.js vector as an array; a unit vector's latitude and longitude (degrees).
-function _aeXyz(v) { return [v.x, v.y, v.z]; }
-function _aeLatLonOf(q) { return { lat: _aeDeg(Math.asin(_aeClamp(q[2], -1, 1))), lon: _aeDeg(Math.atan2(q[1], q[0])) }; }
-function _aeEaseOut(p) { return 1 - Math.pow(1 - p, 3); }
-// A flight speeds up, cruises and slows to arrive: cubic in and out.
-// Zero speed and zero acceleration at both ends: a turn eased with it starts and stops without a step in its rate.
-function _aeSmoother(p) { p = _aeClamp(p, 0, 1); return p * p * p * (p * (6 * p - 15) + 10); }
 // Isolated left-to-right (U+2066 ... U+2069): inside a right-to-left
 // sentence the bidi algorithm otherwise reorders its runs ("S, 48.5° W 31.3°").
 var AE_LTR_ISOLATE = '\u2066', AE_POP_ISOLATE = '\u2069';
@@ -693,6 +512,15 @@ function _aeFmtWhen(ms) {
   }
   return _aeDateFormatter('ae-when', AE_WHEN_OPTS).format(d);
 }
+// A moment at a place on the Earth: in that place's own zone, named ("7:33 AM MST"), since the clock over it keeps the Almanac's zone
+// and the two can disagree. Elsewhere (another world, a year before 1, no zone known) it is _aeFmtWhen's.
+function _aeFmtWhenAt(ms, body, lat, lon) {
+  var tz = body === 'earth' && typeof _almTzForLocation === 'function' ? _almTzForLocation(lat, lon) : null;
+  if (!tz || new Date(ms).getFullYear() <= 0) return _aeFmtWhen(ms);
+  try {
+    return _aeDateFormatter('ae-when-tz|' + tz, Object.assign({ timeZone: tz, timeZoneName: 'short' }, AE_WHEN_OPTS)).format(new Date(ms));
+  } catch (e) { return _aeFmtWhen(ms); }
+}
 function _aeById(id) { return document.getElementById(id); }
 // A stylesheet put in the page once, by its id.
 function _aeCss(id, text) {
@@ -701,24 +529,35 @@ function _aeCss(id, text) {
   st.id = id; st.textContent = text;
   document.head.appendChild(st);
 }
-// A file of the view's fetched when first needed: one <script> per file however many ask, resolving true once it ran and
-// false when it could not be fetched (and the next ask tries again).
+// A file of the view's fetched when first needed: one ask per file however many want it, resolving true once it ran and
+// false when it could not be had (and the next ask tries again). The second try, the reload into a newer build and the
+// words when it does not come are the Almanac's (almanac.js _almScript).
 var _aeScripts = {};
 function _aeLoadJs(src) {
-  if (!_aeScripts[src]) _aeScripts[src] = new Promise(function (resolve) {
-    var el = document.createElement('script');
-    el.src = src;
-    el.onload = function () { resolve(true); };
-    el.onerror = function () { delete _aeScripts[src]; el.remove(); resolve(false); };
-    document.head.appendChild(el);
-  });
+  if (!_aeScripts[src]) _aeScripts[src] = _almScript(src).then(function (ok) { if (!ok) delete _aeScripts[src]; return ok; });
   return _aeScripts[src];
 }
-// The same for a file whose first ask alone acts on it: an ask while it loads (or once it ran) is dropped.
+// The same for a file whose first ask alone acts on it: an ask while it loads is dropped, and an ask once it ran acts at once.
+var _aeScriptsRan = {};
 function _aeLoadJsOnce(src, then, failed) {
+  if (_aeScriptsRan[src]) { then(); return; }
   if (_aeScripts[src]) return;
-  _aeLoadJs(src).then(function (ok) { if (ok) then(); else if (failed) failed(); });
+  _aeLoadJs(src).then(function (ok) { if (ok) { _aeScriptsRan[src] = true; then(); } else if (failed) failed(); });
 }
+// The sheets and cards a tap opens (almanac-3dui.js). Each name it declares has a one-line stub here that calls this: it fetches the file once, and
+// the same call then runs the real function, which has replaced the stub in the shared global scope. Calls made while it loads run in order; if it
+// does not come, they are dropped and the next call asks again.
+var AE_UI_JS = _almAsset('/static/almanac-3dui.js');
+function _aeUiThen(name, args) {
+  _aeLoadJs(AE_UI_JS).then(function (ok) {
+    if (ok && _aeUiReady(name)) globalThis[name].apply(null, args);
+  });
+}
+// The file is fetched when the browser is first idle after the view opens (not on the way to the first frame), so a tap on a sheet's button finds the
+// sheet built and it opens at once; the stubs still hold and replay a call made sooner.
+function _aeWarmUi() { _aeLoadJs(AE_UI_JS); }
+// Whether the file has replaced the stub of `name` (a stub is the one function whose source calls _aeUiThen).
+function _aeUiReady(name) { return typeof globalThis[name] === 'function' && String(globalThis[name]).indexOf('_aeUiThen') < 0; }
 // The picture held where the ship left it (almanac-fly.js) lets go when the view is touched, zoomed, turned or sent somewhere.
 function _aeLetGo() { if (_ae && _ae.shipExit && typeof _afExitRelease === 'function') _afExitRelease(); }
 // ── The 3D debug log: off by default, one flag. Open Zimi with ?debug3d=1 once to turn it on on this device (?debug3d=0 turns it off); while on, the Almanac keeps the
@@ -738,22 +577,6 @@ function _aeDbg(kind, note) {
   if (_aeDbgLog.length > AE_DEBUG_MAX) _aeDbgLog.shift();
   if (window._dbl) _dbl.rec('3d', { w: kind, n: note }); // the server's debug log (debuglog.js) takes it too
 }
-// What the log tells of the view now, in one line: whatever differs from the last line is logged with the function that was running.
-function _aeDbgSnap() {
-  var a = _ae, b = _aeById('ae-fly-btn'), sh = a.ship, cr = (sh && sh.craft) || (a.shipParked && a.shipParked.craft), mv = a.move, cam = a.gl && a.gl.camera, st = a.stand || a.standPending;
-  return [
-    'mode=' + _aeMode(), 'target=' + a.target, 'preset=' + a.preset,
-    'ship=' + (sh ? 1 : 0), 'parked=' + (a.shipParked ? 1 : 0), 'landed=' + (a.shipLanded ? 1 : 0),
-    'craft=' + (cr ? (cr.root.visible ? 'shown' : 'hidden') + (cr.root.parent ? '' : '/detached') : 'none'),
-    'ufoBtn=' + (b ? (b.hidden ? 'hidden' : 'shown') : 'none') + '/can' + (_aeHudCanNow(AH_UFO_BTN) ? 1 : 0) + '/able' + (_aeFlyAble() ? 1 : 0),
-    'stand=' + (st ? st.key + (st.mode ? ':' + st.mode : '') : '-'), 'site=' + (a.site ? a.site.body + ':' + a.site.phase + (a.site.drive ? ':drive' : '') + (a.site.outOf ? ':outOf' : '') + (a.site.calledUp ? ':calledUp' : '') + (a.site.atEye ? ':atEye' : '') + (a.site.rover ? (a.site.rover.airborne ? ':air' : ':grounded') : '') : '-'),
-    'rate=' + (typeof _almRate === 'number' ? _almRate : '-'),
-    'mission=' + (a.mission ? 1 : 0), 'hand=' + (a.hand ? 1 : 0), 'spin=' + (a.spin ? 1 : 0),
-    'move=' + (mv ? mv.vehicle + '@' + Math.round(mv.speedMS) + 'm/s' : '-'),
-    'cam=' + (cam ? [cam.position.x, cam.position.y, cam.position.z].map(function (v) { return v.toPrecision(3); }).join(',') : '-'),
-    'time=' + new Date(_aeDisplayMs()).toISOString().slice(0, 19)
-  ].join(' ');
-}
 // What a fit was made of, so a view that opens on a body too far to see says why.
 function _aeDbgFit(what) {
   if (!_aeDbgOn || !_ae) return;
@@ -761,25 +584,13 @@ function _aeDbgFit(what) {
   _aeDbg('fit', what + ' ' + _ae.target + ' w=' + _ae.w + ' h=' + _ae.h + ' aspect=' + (_ae.w && _ae.h ? (_ae.w / _ae.h).toFixed(3) : '-') +
     ' dist=' + (+_ae.dist).toFixed(2) + ' min=' + t.min + ' stop=' + t.stop);
 }
-function _aeDbgState(why) {
-  if (!_aeDbgOn || typeof _ae === 'undefined' || !_ae) return;
-  try {
-    var s = _aeDbgSnap(), cur = s.split(' '), prev = _aeDbgLast ? _aeDbgLast.split(' ') : [], quiet = function (f) { return f.indexOf('cam=') === 0 || f.indexOf('time=') === 0; };
-    var changed = cur.filter(function (f, i) { return f !== prev[i] && !quiet(f); });
-    if (prev.length && !changed.length) return;   // (only the camera and the clock moved: that is the frame's business, not a change)
-    var from = why === 'frame' ? '' : ' <' + String(new Error().stack || '').split('\n').slice(2, 5).map(function (l) { return l.trim().replace(/^at /, '').replace(/\(?https?:[^)]*\/([^/)]+)\)?/, '$1'); }).join(' < ');   // (what called: the log says why, not only what)
-    _aeDbg('state', (why || '') + from + ' | ' + (prev.length ? changed.join(' ') + ' ' + cur.filter(quiet).join(' ') : s));
-    _aeDbgLast = s;
-  } catch (e) { _aeDbg('error', String(e && e.message)); }
-}
+// What changed in the view, with the call that changed it (almanac-debug3d.js, loaded whenever the log is on; until it is, nothing).
+function _aeDbgState(why) { if (_aeDbgOn && typeof _adState === 'function') _adState(why); }
 // The frame's own look, a few times a second: a change nothing announced (the UFO that vanished) shows here, with the camera that moved.
 function _aeDbgFrame(now) {
   if (!_aeDbgOn || now - _aeDbgAt < AE_DEBUG_TICK_MS) return;
   _aeDbgAt = now;
   _aeDbgState('frame');
-}
-function _aeDbgText() {
-  return _aeDbgLog.map(function (e) { return new Date(e.t).toISOString().slice(11, 23) + ' ' + e.k + ' ' + e.n; }).join('\n') + (_aeDbgOn ? '\n' + _aeDbgSnap() : '');
 }
 // A key held when the window loses the focus (Alt-Tab, another tab) never sends its keyup here: whoever listens for keys lets go of them all then. Returns the way to stop listening.
 function _aeOnFocusLost(letGo) {
@@ -805,6 +616,7 @@ var AE_GO_DISC_KEYS = ['sun', 'earth', 'moon', 'mercury', 'venus', 'mars', 'jupi
   'ganymede', 'callisto', 'titan', 'mimas', 'enceladus', 'tethys', 'dione', 'rhea', 'iapetus', 'triton', 'charon', 'phobos'];
 var AE_GO_DISC_COLS = 7, AE_GO_DISC_ROWS = 4;   // the sprite's disc is 116 px of its 120 px cell, the row's 40 px at 3x (scripts/build_go_discs.py)
 var AE_NAME_ROOM_PX = 28;   // under the time chip: the name's one line (16) with its gap above (4) and clear air below (8)
+var AE_SAID_GAP_PX = 8;   // a switch's word (#ae-said) under the time chip's band: the gap the ground's night line keeps there too
 var AE_CSS = [
   // The glass every control stands on: dark enough to read over a bright sky (Mars, the Moon's day side), with the hairline edge.
   '.ae-view{--ae-chip-bg:rgba(20,20,24,.8);--ae-chip-line:rgba(255,255,255,.26)}',
@@ -871,12 +683,12 @@ var AE_CSS = [
   '.ae-set-sep{height:1px;margin:6px 4px;background:var(--border)}',
   '.ae-status{position:absolute;left:16px;right:16px;top:calc(66px + var(--ae-pin-h,0px));text-align:center;font-size:13px;line-height:1.4;color:' + AE_AMBER_HEX + ';pointer-events:none;text-shadow:0 1px 3px #000}',
   '.ae-bottom{position:absolute;left:0;right:0;bottom:0;padding:28px ' + AE_FOOT_PAD_PX + 'px calc(12px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:8px;align-items:center;background:linear-gradient(transparent,rgba(0,0,0,.72));pointer-events:none}',
-  // A phone on its side in Safari has about 250 px under its bars (Eric 2026-11-08: "line interactive things along left
-  // edge instead of bottom keep only time on the bottom"): the row stands down the left edge, the foot is the date and
+  // A phone on its side in Safari has about 250 px under its bars, too little for the controls along the bottom: the
+  // interactive row stands down the left edge, the foot is the date and
   // time alone (the slider with the clock opened by a tap), and the minimap and the satellite note stand aside.
   '@media (orientation:landscape) and (max-height:460px){' +
     '.ae-bottom{top:0;justify-content:flex-end;padding:8px 12px calc(8px + env(safe-area-inset-bottom));gap:3px;background:linear-gradient(transparent 75%,rgba(0,0,0,.6))}' +
-    '.ae-bottom>#ae-views{position:absolute;inset-inline-start:calc(' + (12 + (AE_HIT_PX - AE_ROW_DISC_PX) / 2 - 5) + 'px + env(safe-area-inset-left));padding-inline:5px;box-sizing:content-box;top:calc(' + (8 + AE_HIT_PX + 16) + 'px + var(--sat,0px));bottom:calc(' + (12 + AE_HIT_PX + AE_FIND_GAP_PX) + 'px + env(safe-area-inset-bottom));align-self:normal;min-height:0;max-height:none;flex-direction:column;align-items:flex-start;gap:4px;max-width:none;margin:0;overflow-y:auto;overscroll-behavior:contain}' +
+    '.ae-bottom>#ae-views{position:absolute;inset-inline-start:calc(' + (12 + (AE_HIT_PX - AE_ROW_DISC_PX) / 2 - 5) + 'px + env(safe-area-inset-left));padding-inline:5px;box-sizing:content-box;top:calc(' + (8 + AE_BAND_BOTTOM_PX) + 'px + var(--sat,0px));bottom:calc(' + (12 + AE_HIT_PX + AE_FIND_GAP_PX) + 'px + env(safe-area-inset-bottom));align-self:normal;min-height:0;max-height:none;flex-direction:column;align-items:flex-start;gap:4px;max-width:none;margin:0;overflow-y:auto;overscroll-behavior:contain}' +
     '#ae-views .ae-chips{flex-direction:column;align-items:flex-start;justify-content:flex-start;overflow-x:hidden;overflow-y:auto;gap:4px;max-height:100%;padding:' + AE_ROW_CLIP_PX + 'px 5px;margin-inline:-5px;--ah-way:to bottom}' +
     '.ae-spintools{flex-direction:column;gap:4px}' +
     '.ae-bottom .ae-note{display:none}' +
@@ -884,7 +696,7 @@ var AE_CSS = [
     // The strip is one row, the clock alone, between the chips down the left and the tools down the right.
     '.alm-pin.ae-pin{display:flex;align-items:center;padding-inline:calc(112px + env(safe-area-inset-left)) calc(76px + env(safe-area-inset-right))}' +
     '.ae-pin .alm-pin-clock,.ae-pin .alm-pin-clock:has(.alm-ck-rest){flex:1 1 auto;min-width:0;height:auto;min-height:44px;padding:0;display:flex;flex-direction:column;justify-content:center}' +
-    '.ae-bottom .ae-hint{top:calc(var(--ae-pin-h,0px) + ' + AE_NAME_ROOM_PX + 'px);bottom:auto}' +
+    '.ae-bottom .ae-hint{top:calc(var(--ae-pin-h,0px) + ' + AE_NAME_ROOM_PX + 'px);bottom:auto}.ae-carded :is(.ae-hint,.ae-said){display:none}' +   // (the card hangs where they would stand: the switch's own lit state says it)
   '}',
   '.ae-row{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;pointer-events:auto}',
   // The row's discs: the body in view is larger, and marked by a thin ring.
@@ -905,12 +717,14 @@ var AE_CSS = [
   '.ae-chips.ah-run{--ah-in:' + AE_TRACK_FADE_PX + 'px}',
   '.ae-disc-moon{--s:32px;margin-inline:6px 2px}',   // a moon: smaller, joined to the world before it by a thin amber line (the margins leave its 44 px finger room beside its neighbours')
   '.ae-disc-moon::before{content:"";position:absolute;inset-inline-end:100%;top:50%;width:8px;height:2px;margin-top:-1px;background:var(--amber);opacity:.8}',
-  '.ae-mini{position:absolute;inset-inline-start:12px;bottom:calc(var(--ae-rim-b,calc(12px + env(safe-area-inset-bottom))) + ' + (AE_HIT_PX + 16) + 'px);z-index:1;width:' + AE_MINI_PX + 'px;height:' + AE_MINI_PX + 'px;padding:0;border:1px solid var(--border);border-radius:50%;background:rgba(0,0,0,.55);overflow:hidden;cursor:pointer;opacity:var(--ae-ui,1)}',
+  '.ae-mini{position:absolute;inset-inline-start:12px;bottom:calc(var(--ae-rim-b,calc(12px + env(safe-area-inset-bottom))) + ' + AE_BAND_BOTTOM_PX + 'px);z-index:1;width:' + AE_MINI_PX + 'px;height:' + AE_MINI_PX + 'px;padding:0;border:1px solid var(--border);border-radius:50%;background:rgba(0,0,0,.55);overflow:hidden;cursor:pointer;opacity:var(--ae-ui,1)}',
   '.ae-mini[hidden]{display:none}.ae-mini canvas{width:100%;height:100%;display:block}.ae-mini:focus-visible{outline:2px solid var(--amber);outline-offset:2px}',
-  '@media (orientation:landscape) and (max-height:460px){.ae-mini{inset-inline-start:76px;bottom:calc(12px + env(safe-area-inset-bottom));width:72px;height:72px}}',   // landscape: beside the strip's column, not over it
+  '@media (orientation:landscape) and (max-height:460px){.ae-mini{inset-inline-start:calc(76px + env(safe-area-inset-left));bottom:calc(12px + env(safe-area-inset-bottom));width:72px;height:72px}}',   // landscape: beside the strip's column, not over it
   '.ae-flying .ae-mini,.ae-driving .ae-mini,.ae-spinning .ae-mini,.ae-view.ae-bare .ae-mini{opacity:0;visibility:hidden}',
   '.ae-standing .ae-mini,.ae-site .ae-mini,.ae-mission .ae-mini{display:none}',
   '.ae-disc:focus-visible{outline:2px solid var(--amber);outline-offset:2px}',
+  '.ae-tip{position:absolute;z-index:60;box-sizing:border-box;max-width:min(320px,calc(100% - 16px));padding:6px 10px;border-radius:12px;background:rgba(14,14,16,.92);border:1px solid var(--border);color:var(--text);font-size:12px;line-height:1.35;pointer-events:none;display:flex;flex-direction:column;gap:2px}',
+  '.ae-tip[hidden]{display:none}.ae-tip b{font-weight:600}.ae-tip span{color:var(--text2)}',
   '.ae-disc-now{box-shadow:0 0 0 2px var(--amber)}',
   '.ae-chips{align-items:center}',
   // Go to: a sheet over the controls, tall enough that where you are, the search, the pills and the first row (Sun, Solar system, Side by side) all show as it opens; its places in groups, each with its small disc.
@@ -935,15 +749,24 @@ var AE_CSS = [
   '@media (max-width:370px){#ae-views,.ae-chips{gap:3px}#ae-views .ae-btn{font-size:12px}#ae-views .ae-btn:not(.ae-round){padding-inline:5px}#ae-views .ae-round{width:30px;height:30px}}',
   // Short landscape (a phone on its side, 390 high): the sheet takes the height, short of the control column, so a list of places shows
   // six rows, not one and a half.
-  '@media (orientation:landscape) and (max-height:460px){.ae-go{inset-inline:68px 68px;top:calc(8px + var(--sat,0px));bottom:calc(8px + env(safe-area-inset-bottom));height:auto}.ae-go-head{display:flex;align-items:center}.ae-go-find{flex:0 0 min(300px,40%)}.ae-go-pills.pills-row{flex:1;min-width:0;width:auto;padding-bottom:0}}',
+  '@media (orientation:landscape) and (max-height:460px){.ae-go{inset-inline:68px 68px;top:calc(var(--sat,0px) + ' + AE_BAND_BOTTOM_PX + 'px);bottom:calc(8px + env(safe-area-inset-bottom));height:auto}.ae-go::before{display:none}.ae-go-head{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px}.ae-go-find{flex:1 1 260px}.ae-go-nav{display:contents}.ae-go-tabs{flex:1 1 240px;margin-bottom:0}html .ae-go-tab{height:36px}.ae-go-tab::after{content:"";position:absolute;inset:-4px 0}.ae-go-pills.pills-row{flex:1 1 100%;min-width:0;width:auto;padding-bottom:0}}',
   '.ae-go-head{flex:none;border-bottom:1px solid var(--border);padding:0 6px 6px}',
-  '.ae-go-body>.ae-go-head{position:sticky;top:-4px;z-index:2;margin:0 -12px 4px;padding:6px 12px;background:' + AE_PANEL_BG + '}',   // opaque: the rows scroll under it and must not show through   // the field and the pills stay at the top as the rows scroll under them; edge to edge, so no band is cut at the sheet's sides  '.night-red .ae-go-body>.ae-go-head{background:' + AE_PANEL_BG_RED + '}',
+  '.ae-go-body>.ae-go-head{position:sticky;top:0;z-index:2;margin:0 -12px 4px;padding:6px 12px 6px;background:' + AE_PANEL_BG + '}',   // opaque: the rows scroll under it and must not show through   // the field and the pills stay at the top as the rows scroll under them; edge to edge, so no band is cut at the sheet's sides  '.night-red .ae-go-body>.ae-go-head{background:' + AE_PANEL_BG_RED + '}',
   // A wide screen: the sheet is a tall column over the search button, not a band across the whole width.
   '@media (min-width:760px) and (min-height:600px){.ae-go{right:auto;width:min(560px,calc(100% - 24px));height:min(85vh,880px,var(--sheet-room,100vh))}[dir="rtl"] .ae-go{left:auto;right:12px}}',
   '.ae-go-pills.pills-row{flex-wrap:nowrap;overflow-x:auto}',   // one row, scrolled sideways like every other in Zimi
-  '.ae-go-head>.ae-go-find{margin:0 -2px 6px}',
+  '.ae-go-head>.ae-go-find{margin:0 -2px 4px}',
   '@media (orientation:landscape) and (max-height:460px){.ae-go-body>.ae-go-head{padding-block:2px;margin-bottom:0}.ae-go-head>.ae-go-find{margin-bottom:0}}',   // (field and pills share one line there: the head is as tall as the field)
-  '.ae-go h4:has(.ae-go-seg){display:flex;align-items:center;justify-content:space-between;gap:8px;margin-block:6px 4px}.ae-go h4 .ae-go-seg{text-transform:none;letter-spacing:0}',   // the selector on the first section's line, at its end
+  // The three tabs sit right under the search field; the tab's pills (its section heads) right under them.
+  '.ae-go-tabs{display:flex;gap:2px;margin-bottom:6px;padding:2px;border-radius:12px;background:rgba(255,255,255,.07)}',
+  '.ae-go-tab{position:relative;flex:1;min-width:0;height:36px;padding:0 8px;border:0;border-radius:9px;background:none;color:var(--text2);font:inherit;font-size:var(--fs-body,15px);font-weight:500;white-space:nowrap;cursor:pointer}',
+  '@media (pointer:coarse){.ae-go-tab{height:' + AE_HIT_PX + 'px}}',   // (a finger's height)
+  '.ae-go-tab[aria-selected="true"]{background:rgba(255,255,255,.12);color:var(--text);font-weight:600}',   // (amber means one thing: drawn now, or where you are)
+  '.ae-go-tab:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}',
+  '.ae-go-seeking .ae-go-pills{display:none}',   // typing: the answers come from all three tabs, so no tab's sections
+  '.ae-go-noseg .ae-go-seg{visibility:hidden}',   // Moments has no grid, and a search is a list: the field keeps its width
+  '.ae-go-list.ae-go-hits{grid-template-columns:minmax(0,1fr)}',   // the answers: one a line, each with its tab at its end
+  '.ae-go-tag{margin-inline-start:auto;flex:none;font-style:normal;font-size:var(--fs-caption,11px);color:var(--text3)}',
   '.ae-go-find{display:flex;align-items:center;gap:8px;min-height:48px;padding:0 4px 0 12px;color:var(--text3);background:rgba(255,255,255,.07);border-radius:14px}',
   '.ae-go-find input{flex:1;min-width:0;height:44px;border:0;background:none;color:var(--text);font:inherit;font-size:16px;outline:none;-webkit-user-select:text;user-select:text;-webkit-appearance:none;appearance:none}',
   '.ae-go-find input::-webkit-search-cancel-button{-webkit-appearance:none}',
@@ -955,10 +778,10 @@ var AE_CSS = [
   '.ae-go-seg button:focus-visible,.ae-go-pills .pill:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}',
   '.ae-go-pills.pills-row{padding:0 2px 2px}',
   // A finger's hit area: the pills clip their own box as they scroll, so the row takes the room above and below and gives it back in margin; the Grid and List buttons grow outward, past the frame they sit in.
-  '@media (pointer:coarse){.ae-go-pills.pills-row{padding:8px 2px 10px;margin-block:-8px}.ae-go-find{min-height:58px}.ae-go-seg{overflow:visible}.ae-go-seg button{position:relative}.ae-go-seg button:first-child{border-radius:19px 0 0 19px}.ae-go-seg button:last-child{border-radius:0 19px 19px 0}.ae-go-seg button::after{content:"";position:absolute;inset:-6px 0}.ae-go-seg button:first-child::after{inset-inline-start:-4px}.ae-go-seg button:last-child::after{inset-inline-end:-4px}}',
+  '@media (pointer:coarse){.ae-go-pills.pills-row{padding:8px 2px 8px;margin-block:-8px}.ae-go-find{min-height:50px}.ae-go-seg{overflow:visible}.ae-go-seg button{position:relative}.ae-go-seg button:first-child{border-radius:19px 0 0 19px}.ae-go-seg button:last-child{border-radius:0 19px 19px 0}.ae-go-seg button::after{content:"";position:absolute;inset:-6px 0}.ae-go-seg button:first-child::after{inset-inline-start:-4px}.ae-go-seg button:last-child::after{inset-inline-end:-4px}}',
   '.ae-go-pills .pill{flex:none;position:relative}',
   '.ae-go-pills .pill::after{content:"";position:absolute;inset:-8px -3px}',
-  '.ae-go-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 12px 8px}',
+  '.ae-go-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 12px ' + (AE_HIT_PX + 24) + 'px}',
   '.ae-go-pills.pills-row{-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}',   // more to scroll to: the last pill fades, not cut
   '.ae-go-found .ae-go-row span:not(.ae-go-thumb){min-width:0;overflow-wrap:break-word;hyphens:auto}',   // a name wraps, never cut
   '.ae-go-town{background:var(--text3);color:var(--text3)}',
@@ -987,14 +810,10 @@ var AE_CSS = [
   '.ae-go-glyph{display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.06);color:var(--gc,' + AE_PROBE_HEX + ')}',
   '.ae-go-glyph svg{width:62%;height:62%}',
   '.ae-go-thumb .ae-sent-img{display:block;width:100%;height:100%}',
-  '.ae-sent-top{display:flex;align-items:center;gap:8px}.ae-sent-top b{margin-inline-start:auto;font-weight:600;color:var(--text3)}',
-  '.ae-sent-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}',
-  '.ae-sent-tile[aria-expanded="true"]{color:var(--amber)}.ae-sent-choose{grid-column:1/-1;margin:0 0 6px;padding:4px 0;border-block:1px solid var(--border)}',   // a tile of several, opened: its rows under it
-  '.ae-sent-tile{flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;text-align:center;padding:6px 2px;min-height:' + (AE_HIT_PX + 36) + 'px;font-size:var(--fs-caption,11px)}',
-  '.ae-sent-tile .ae-sent-img,.ae-sent-tile .ae-sent-sil{width:56px;height:56px}',
   '.ae-go-top3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:4px 0 2px}',
   '.ae-go-top3 .ae-go-cell{flex-direction:column;align-items:center;justify-content:flex-start;gap:6px;text-align:center;min-height:' + (AE_HIT_PX + 40) + 'px;padding:6px 4px}',
   '.ae-go-top3 .ae-go-thumb{--s:48px;width:48px;height:48px}',
+  '#ae-go-top .ae-go-list{padding:2px 0 0;grid-template-columns:minmax(0,1fr)}.ae-go-list .ae-go-three{width:28px;gap:2px}.ae-go-list .ae-go-three .ae-go-thumb{--s:8px;width:8px;height:8px}',   // the same three, as rows (in the list view)
   '.ae-go-orrery{display:flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid var(--border);color:var(--amber)}',
   '.ae-go-orrery svg{width:100%;height:100%}',
   '.ae-go-three{display:flex;align-items:center;justify-content:center;gap:2px;width:48px}',
@@ -1004,12 +823,11 @@ var AE_CSS = [
   '.ae-go-grid .ae-go-list{grid-template-columns:repeat(auto-fill,minmax(76px,1fr));gap:4px 2px}',
   '.ae-go-grid .ae-go-thumb{--s:56px}',
   '.ae-go-grid .ae-go-row{flex-direction:column;justify-content:flex-start;gap:5px;min-height:84px;padding:6px 0;text-align:center;font-size:var(--fs-small,13px);line-height:1.2}',
-  '.ae-go-grid .ae-go-row span:not(.ae-go-thumb){min-width:0;overflow-wrap:break-word;hyphens:auto}',   // a name wraps, never cut
+  '.ae-go-grid .ae-go-row span:not(.ae-go-thumb){min-width:0;overflow-wrap:break-word;hyphens:manual;text-wrap:balance}',   // a name wraps, never cut
   '.ae-go-grid .ae-go-wait,.ae-go-grid h4{grid-column:1/-1}',
-  '.ae-sent-choose{display:flex;flex-wrap:wrap;gap:6px;padding:8px 2px}.ae-sent-pick span{color:var(--text2);font-variant-numeric:tabular-nums}',   // a tile's several, chosen from: a chip each, name and year
   '#ae-go-groups:not(.ae-go-grid) .ae-go-row>span:not(.ae-go-thumb){min-width:0;overflow-wrap:break-word;hyphens:auto;padding-block:4px}',   // two lines or more, never an ellipsis
   // Short landscape: the head is tighter and the list's rows touch, so six of them show.
-  '@media (orientation:landscape) and (max-height:460px){.ae-go-head{padding-bottom:2px}.ae-go-find{min-height:44px}.ae-go-body{padding-top:0}#ae-go-groups:not(.ae-go-grid) .ae-go-list{gap:0}}',
+  '@media (orientation:landscape) and (max-height:460px){.ae-go-head{padding-bottom:2px}.ae-go-find{min-height:44px}.ae-go-body{padding-top:0}#ae-go-groups:not(.ae-go-grid) .ae-go-list{gap:0}.ae-go-grid .ae-go-row .ae-go-thumb,.ae-sent-tile .ae-sent-img,.ae-sent-tile .ae-sent-sil{--s:32px;width:32px;height:32px}.ae-go-grid .ae-go-row{min-height:56px;gap:2px;padding-block:3px;font-size:var(--fs-caption,11px)}.ae-sent-tile{min-height:56px}.ae-go-top3 .ae-go-cell{min-height:54px;gap:2px;padding-block:3px}.ae-go-top3 .ae-go-thumb{--s:30px;width:30px;height:30px}.ae-go-grid h4{margin-block:6px 2px}.ae-go h4.ae-go-sec{margin-block:8px 2px;padding-top:4px}}',   // (a grid cell is a smaller picture too: two rows of cells show, not one and a half)
   '.night-red .ae-go,.night-red .ae-go-find{background:' + AE_PANEL_BG_RED + '}',
   // Where you are among the planets, in a corner while near one: tap for the whole system.
   // On a phone the sheet lifts the picture into the minimap's corner: the minimap steps aside while it is up.
@@ -1034,14 +852,6 @@ var AE_CSS = [
   '.ae-spinning .ae-spin{display:block}',
   '.ae-spinning .ae-canvas{cursor:default}',
   '.ae-spinning .ae-labels,.ae-spinning .ae-lms,.ae-spinning .ae-hint,.ae-spinning .ae-card,.ae-spinning .ae-status{display:none!important}',
-  '.ae-sp{position:absolute;box-sizing:border-box;pointer-events:auto;display:flex;flex-direction:column;justify-content:flex-start;align-items:center;gap:1px;padding:0 2px;margin:0;border:0;background:none;font:inherit;color:#dfe6f0;text-align:center;cursor:pointer;border-radius:10px;overflow:hidden}',
-  '.ae-sp b{font-size:13px;font-weight:600;color:#f1f4f9;line-height:1.3}',
-  '.ae-sp span{font-size:10.5px;line-height:1.25;color:rgba(223,230,240,.72)}',
-  '.ae-sp .ae-sp-back{color:' + AE_AMBER_HEX + '}',
-  '.ae-sp i{font-style:normal}',
-  '.ae-sp span{white-space:nowrap;letter-spacing:-.01em}',
-  '.ae-sp:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}',
-  '.night-red .ae-sp,.night-red .ae-sp b,.night-red .ae-sp span{color:var(--text)}',
   // Full screen: the planets and their short names, nothing else but the two small tools in the corner. The Fullscreen API
   // where the browser has it; this covering the viewport where it does not (an iPhone), inside its safe areas (_aeSpinRoom).
   '.ae-spin-full{position:fixed;inset:0;z-index:10000}',
@@ -1055,8 +865,6 @@ var AE_CSS = [
   'body.ae-3d.chrome-held .topbar:not(:focus-within){opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s,visibility 0s .2s}',
   'body.ae-3d .almanac-view{transition:none}',
   '@media (prefers-reduced-motion:reduce){body.ae-3d .topbar,body.ae-3d.chrome-held .topbar{transition:none}}',
-  '.ae-spin-full .ae-sp b{font-size:15px}',
-  '.ae-spin-full .ae-sp span{display:none}',
   '.ae-fullbar{position:absolute;top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));display:none;gap:8px;z-index:3;opacity:.8}',
   '.ae-spin-full .ae-fullbar{display:flex}',
   '.ae-safe{position:absolute;inset:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}',
@@ -1069,7 +877,7 @@ var AE_CSS = [
   '.ae-lm::before{content:"";position:absolute;left:6px;top:50%;width:6px;height:6px;border-radius:50%;background:currentColor;transform:translateY(-50%);box-shadow:0 0 3px #000}',
   '.ae-lm.ae-lm-left{padding:calc(6px + var(--hit,0px)) 18px calc(6px + var(--hit,0px)) 8px}.ae-lm.ae-lm-left::before{left:auto;right:6px}',
   '.ae-lm:focus-visible{outline:2px solid var(--amber);outline-offset:-2px;border-radius:6px}',
-  '.ae-lm[hidden]{display:none}',
+  '.ae-lm[hidden]{display:none}.ae-lm-far{pointer-events:none!important}',
   '.ae-lm-landing{color:' + AE_AMBER_HEX + '}',
   '.night-red .ae-lm,.night-red .ae-lm-landing{color:var(--text)}',
   '.ae-card .ae-lm-line{display:flex;align-items:center;justify-content:space-between;gap:10px}',
@@ -1130,7 +938,7 @@ var AE_CSS = [
   // opens Go to. The picture shows through it; it does not mind a card, which stands at the foot.
   '.alm-pin.ae-pin{position:absolute;top:var(--ae-hdr,0px);inset-inline:0;z-index:1;background:linear-gradient(rgba(0,0,0,.72),rgba(0,0,0,0));border:0;box-shadow:none;animation:none}',
   '.ae-pin .alm-pin-clock:has(.alm-ck-rest){height:36px}',
-  '.ae-pin .alm-spd{--spd-up:9px;--spd-down:9px}',   // 26 drawn, 44 to a finger: nothing under it in the 3D view takes the taps
+  '.ae-pin .alm-spd{--spd-up:9px;--spd-down:9px;margin-top:0;padding-bottom:8px}',   // 26 drawn, 44 to a finger: nothing under it in the 3D view takes the taps. The date line's 44 px is the room above it (the page's own 10 px more left a gap over the slider and none under its marks)
   // One time bar in every mode, the same whole strip: standing and flying have the ground's caption or the readout under it.
   '.ae-view.ae-bare .af-read{opacity:0;visibility:hidden}',
   '.ae-flying .af-read{top:calc(var(--ae-pin-h,0px) + 6px);inset-inline:16px}',   // under the strip, not under the header   // the ship's own speed readout: the strip's is the only one
@@ -1159,14 +967,14 @@ var AE_CSS = [
   '.ae-band{position:absolute;top:calc(8px + var(--sat,0px));inset-inline:calc(12px + env(safe-area-inset-left)) calc(12px + env(safe-area-inset-right));height:' + AE_HIT_PX + 'px;display:flex;align-items:center;gap:6px;z-index:' + AH_TOP_Z + '}',
   '.ae-band[hidden]{display:none}',
   // The one drawer, under the band: the satellites' filters and passes, or the settings, one at a time (the sheet drops to its search row while it is up).
-  '.ae-drawer{position:absolute;z-index:' + AH_TOP_Z + ';top:calc(var(--sat,0px) + ' + (AE_HIT_PX + 16) + 'px);inset-inline:calc(12px + env(safe-area-inset-left)) calc(12px + env(safe-area-inset-right));max-height:' + AE_DRAWER_MAX + ';overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;padding:var(--sp-3,12px);font-size:var(--fs-small,13px);line-height:1.45;color:var(--text2)}',
+  '.ae-drawer{position:absolute;z-index:' + AH_TOP_Z + ';top:calc(var(--sat,0px) + ' + AE_BAND_BOTTOM_PX + 'px);inset-inline:calc(12px + env(safe-area-inset-left)) calc(12px + env(safe-area-inset-right));max-height:' + AE_DRAWER_MAX + ';overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;padding:var(--sp-3,12px);font-size:var(--fs-small,13px);line-height:1.45;color:var(--text2)}',
   '.ae-drawer[hidden]{display:none}',
   '@media (min-width:760px) and (min-height:600px){.ae-drawer{inset-inline-end:auto;width:min(560px,calc(100% - 24px))}}',
-  '.ae-drawer-up .ae-go :is(.ae-go-pills,#ae-go-groups,#ae-go-top,#ae-go-found,#ae-go-none){display:none}',
+  '.ae-drawer-up .ae-go :is(.ae-go-nav,#ae-go-groups,#ae-go-top,#ae-go-found,#ae-go-none){display:none}',
   // Under a drawer the sheet is its search bar and nothing else, on every screen; a tap on the bar brings the rest back (_aeGoBarTap).
   '.ae-go-up.ae-drawer-up .ae-go{height:auto}.ae-go-up.ae-drawer-up .ae-go-body{padding-bottom:0;overflow:hidden}',
   '@media (max-width:759px) and (orientation:portrait){.ae-go-up.ae-drawer-up .ae-go-body>.ae-go-head{padding-inline-start:' + (12 + AE_HIT_PX + 8) + 'px}}',   // (the sheet's X circle stands at its foot's start: the bar begins beside it)
-  '@media (max-width:759px) and (orientation:portrait){.ae-go-up.ae-drawer-up .ae-go{top:auto}.ae-go-up.ae-typing .ae-go{top:calc(var(--sat,0px) + ' + (AE_HIT_PX + 16) + 'px)}}',
+  '@media (max-width:759px) and (orientation:portrait){.ae-go-up.ae-drawer-up .ae-go{top:auto}.ae-go-up.ae-typing .ae-go{top:calc(var(--sat,0px) + ' + AE_BAND_BOTTOM_PX + 'px)}}',
   '@media (orientation:landscape) and (max-height:460px){html .ae-view.ae-go-up.ae-drawer-up .ae-go:not([hidden]){display:none!important}.ae-drawer{max-height:calc(100% - var(--sat,0px) - ' + (AE_HIT_PX + 24) + 'px - env(safe-area-inset-bottom))}}',   // (too little height for a search row too: the drawer has the room)
   '.ae-band .ae-round{--round:' + AE_HIT_PX + 'px;flex:none}',
   '.ae-band-name{flex:1;min-width:0;height:' + AE_HIT_PX + 'px;border:0;background:none;color:var(--text);font:inherit;font-size:20px;font-weight:650;letter-spacing:-.01em;text-align:start;padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 6px rgba(0,0,0,.8);cursor:pointer}',
@@ -1194,9 +1002,10 @@ var AE_CSS = [
   '.ae-go-up .ae-find .ae-find-x{opacity:1;transform:none}.ae-go-up .ae-find .ae-find-mag{opacity:0;transform:rotate(90deg) scale(.6)}',
   '@media (prefers-reduced-motion:reduce){.ae-find svg{transition:none}}',
   // Under the circle, the portrait sheet's last row can scroll clear of it.
-  '@media (max-width:759px) and (orientation:portrait){.ae-go-up .ae-go-body{padding-bottom:' + (AE_HIT_PX + 24) + 'px}}',
-  '@media (max-width:759px) and (orientation:portrait){.ae-go-up .ae-bottom{top:0;background:none;padding:0}.ae-go-up .ae-go{left:0;right:0;bottom:0;top:calc(var(--sat,0px) + ' + (AE_HIT_PX + 16 + AE_GO_STRIP_PX) + 'px);height:auto;border-radius:22px 22px 0 0;border-inline:0;border-bottom:0;padding-bottom:env(safe-area-inset-bottom)}}',
+  '@media (max-width:759px) and (orientation:portrait){.ae-go-up .ae-go-body{padding-bottom:12px}}',   // (the list ends above the circle's strip, so no row ever scrolls under it)
+  '@media (max-width:759px) and (orientation:portrait){.ae-go-up .ae-bottom{top:0;background:none;padding:0}.ae-go-up .ae-go{left:0;right:0;bottom:0;top:calc(var(--sat,0px) + ' + (AE_BAND_BOTTOM_PX + AE_GO_STRIP_PX) + 'px);height:auto;border-radius:22px 22px 0 0;border-inline:0;border-bottom:0;padding-bottom:calc(' + (AE_HIT_PX + 12) + 'px + env(safe-area-inset-bottom))}.ae-go-up.ae-drawer-up .ae-go{padding-bottom:env(safe-area-inset-bottom)}}',
   '.ae-pin .alm-ck-z,.ae-pin .alm-ck-zn,.ae-pin .alm-ck-pl{display:none!important}',   // the bar is the date, the time, Now and the slider: the zone does not fit between the circles
+  '.ae-view.ae-tz-other .ae-pin .alm-ck-z{display:flex!important}.ae-view.ae-tz-other .ae-pin .alm-ck-zn{display:inline!important}',   // except standing in another zone: then which zone the clock keeps is said (almanac-stand.js _aeStandTzMark)
   // The rate (while the time runs or is not real time) stands beside Now on the date and time's line, as in the collapsed chip.
   'html .ae-pin .alm-clock .alm-ck-l{flex-wrap:wrap;justify-content:center;row-gap:0;height:auto;overflow:visible;align-content:center}',
   '.ae-pin .alm-ck-r{order:1;flex:none;margin:0;margin-inline-start:12px;display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;line-height:16px;color:var(--amber)}',
@@ -1214,8 +1023,12 @@ var AE_CSS = [
   // The time unit is a glass chip (capsule B): live the time alone; off now or running the date, the rate and Now; a tap on it opens the
   // capsule (slider, where line, rate) for scrubbing, a tap away or on it closes it again. The two circles stand beside it, glass too.
   '.alm-pin.ae-pin:not(.ae-pin-open){background:none!important;border:0!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;pointer-events:none;padding:0!important;top:calc(8px + var(--sat,0px));inset-inline:0;display:flex;justify-content:center;align-items:flex-start}',
+  '.alm-pin.ae-pin:not(.ae-pin-open) #ae-clock{max-width:calc(100% - ' + AE_CHIP_SIDE_PX + 'px)}',
   '.ae-pin:not(.ae-pin-open) .alm-pin-clock,.ae-pin:not(.ae-pin-open) .alm-pin-clock:has(.alm-ck-rest){pointer-events:auto;flex:0 1 auto;width:max-content;min-width:0;max-width:calc(100% - ' + (2 * (12 + AE_HIT_PX + 6)) + 'px);height:auto;min-height:' + AE_HIT_PX + 'px;padding:0 15px;border-radius:' + (AE_HIT_PX / 2) + 'px;border:1px solid var(--ae-chip-line,rgba(255,255,255,.24));background:var(--ae-chip-bg,rgba(255,255,255,.08));-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 1px 8px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;cursor:pointer}',
-  '.ae-pin:not(.ae-pin-open) .alm-clock{width:auto}',
+  '.ae-pin:not(.ae-pin-open) .alm-clock{width:auto;min-width:0;max-width:100%}',
+  // A Moment's line is the closed capsule's first line, cut short inside it (no pill in a pill).
+  '.ae-pin:not(.ae-pin-open) .alm-ck-moment{justify-content:center;margin:0;padding:4px 0 0;border:0;border-radius:0;background:none}',
+  '.ae-pin:not(.ae-pin-open) .alm-ck-moment-t{flex:0 1 auto}',
   '.ae-pin:not(.ae-pin-open) .alm-clock .ep{text-decoration:none!important;pointer-events:none}.ae-pin:not(.ae-pin-open) .alm-clock .ep::before{display:none}',   // the chip is one tap; its parts are typed only in the open capsule (nor do their finger-wide hit areas stand past its end)
   '.ae-pin:not(.ae-pin-open) .alm-ck-note,.ae-pin:not(.ae-pin-open) .alm-spd{display:none!important}',
   'html .ae-pin:not(.ae-pin-open) .alm-clock .alm-ck-l{flex-wrap:wrap;justify-content:center;align-items:center;column-gap:5px;row-gap:2px;min-height:' + (AE_HIT_PX - 2) + 'px;height:auto;margin:0;padding:3px 0;overflow:visible}',
@@ -1261,15 +1074,16 @@ var AE_CSS = [
   '.ae-info-blurb{margin:-4px 0 10px;font-size:var(--fs-body,15px);line-height:1.45;color:var(--text2)}',
   '.ae-info-now{margin:0 0 8px;font-size:13px;color:var(--text3)}',
   '.ae-info-now+.ae-info-read{margin:0 0 10px}',
-  '.ae-info-read a[data-ae-open]{color:var(--amber);text-decoration:none}',
+  '.ae-info-read a,.ae-info h2 a,.ae-info .alm-link{color:var(--amber);text-decoration:none;cursor:pointer}',   // (an article's link: one look in cards and sheets)
   '.ae-same{font-size:18px;font-weight:600;line-height:1}',
-  '.ae-info .alm-link{color:var(--amber);text-decoration:none;cursor:pointer}',
-  '.ae-info .alm-link:hover,.ae-info .alm-link:focus-visible{text-decoration:underline}',
+  '.ae-info-read a:hover,.ae-info h2 a:hover,.ae-info .alm-link:hover,.ae-info-read a:focus-visible,.ae-info h2 a:focus-visible,.ae-info .alm-link:focus-visible{text-decoration:underline}',
   '@media (min-width:760px){.ae-info{inset-inline:0;margin-inline:auto;width:min(480px,100%);top:auto;bottom:0;max-height:min(62%,520px);border-radius:16px 16px 0 0;border-inline-end:1px solid var(--border);transform:translateY(105%)}.ae-info.in{transform:none}}',
+  // A phone on its side: the sheet is a panel at the inline end, from under the band to the foot, inside the notch and home-bar insets (it scrolls inside), so the world stays in view beside it.
+  '@media (orientation:landscape) and (max-height:460px){.ae-info{top:calc(var(--sat,0px) + ' + AE_BAND_BOTTOM_PX + 'px);bottom:0;max-height:none;left:auto;right:calc(8px + env(safe-area-inset-right));margin-inline:0;width:min(380px,calc(100% - 16px - env(safe-area-inset-left) - env(safe-area-inset-right)));border-inline-end:1px solid var(--border)}[dir="rtl"] .ae-info{right:auto;left:calc(8px + env(safe-area-inset-left))}}',
   '.night-red .ae-info{background:' + AE_PANEL_BG_RED + '}',
     '.ae-place-preview{display:flex;gap:10px;align-items:flex-start;margin-top:6px;color:inherit;text-decoration:none}',
-  '.ae-card h3 .ae-place-open{color:var(--amber);text-decoration:none}',
-  '.ae-card .ae-place-open:hover,.ae-card .ae-place-open:focus-visible{text-decoration:underline}',
+  '.ae-card h3 a,.ae-card h3 .alm-link,.ae-card .ae-sc-text a{color:var(--amber);text-decoration:none}',
+  '.ae-card .ae-place-open:hover,.ae-card .ae-place-open:focus-visible,.ae-card h3 a:hover,.ae-card h3 a:focus-visible,.ae-card .ae-sc-text a:hover,.ae-card .ae-sc-text a:focus-visible{text-decoration:underline}',
   '.ae-place-preview img{flex:0 0 auto;width:56px;height:56px;object-fit:cover;border-radius:8px;background:var(--surface2)}',
   '.ae-place-preview b{display:block;color:var(--text);font-weight:600}',
   '.ae-place-snip{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}',
@@ -1291,18 +1105,27 @@ var AE_CSS = [
   '.ae-view.ae-veil .ae-canvas{visibility:hidden}',   // the way back to a place on the ground: the Earth and the flight to it are not shown, the ground is
   '.ae-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:var(--text2);font-size:14px;pointer-events:none}',
   '.ae-msg[hidden]{display:none}',
-  '.ae-static .ae-tools .ae-btn:not(.ae-gear),.ae-static .ae-bottom,.ae-static .ae-labels,.ae-static .ae-fullbar{display:none}',
+  '.ae-static .ae-tools .ae-btn:not(.ae-gear),.ae-static .ae-bottom,.ae-static .ae-labels,.ae-static .ae-lms,.ae-static .ae-pick,.ae-static #af-refs,.ae-static .am-mark,.ae-static .ae-fullbar{display:none}',   // (the live scene's names go with it: the still Earth is not the world they name)
   '.ae-static .ae-msg{justify-content:flex-end;padding-bottom:16vh}',
   '.ae-static-globe{position:absolute;left:50%;top:36%;transform:translate(-50%,-50%);width:min(66vw,46vh,440px);height:auto;aspect-ratio:1;pointer-events:none}',
   '.ae-msg{flex-direction:column;gap:14px}',
   '.ae-msg-line{margin:0;max-width:30em}',
   '.ae-msg-try{pointer-events:auto;font-size:13px;padding:9px 16px;min-height:36px}',
   '.ae-view.ae-blank .ae-bottom,.ae-view.ae-blank .ae-status{display:none}',
-  '.ae-hint{position:absolute;left:50%;bottom:calc(100% - 18px);transform:translateX(-50%);box-sizing:border-box;width:max-content;max-width:calc(100% - 232px);padding:8px 14px;border-radius:16px;background:rgba(0,0,0,.86);color:var(--text2);font-size:12px;line-height:1.4;text-align:center;pointer-events:none;opacity:0;transition:opacity .6s}',
-  '.ae-hint.ae-show{opacity:1}',
+  '.ae-hint,.ae-said{position:absolute;left:50%;bottom:calc(100% - 18px);transform:translateX(-50%);box-sizing:border-box;width:max-content;max-width:calc(100% - 232px);padding:8px 14px;border-radius:16px;background:rgba(0,0,0,.86);color:var(--text2);font-size:12px;line-height:1.4;text-align:center;pointer-events:none;opacity:0;transition:opacity .6s}',
+  '.ae-hint.ae-show,.ae-said.ae-show{opacity:1}',
+  // A switch's word stands in one place in every view: just under the time, in the corners' glass. While it shows, it is the one line
+  // of words: the eclipse line and the caption slot (which stands there too on the ground) wait; with a sheet up, the time capsule
+  // open or the view bare it is not said over them.
+  '.ae-said{top:calc(var(--ae-pin-h,0px) + ' + AE_SAID_GAP_PX + 'px);bottom:auto;max-width:calc(100% - 32px);font-size:13px;padding:6px 14px}',
+  '.ae-view:has(.ae-said.ae-show) :is(.ae-status,.ae-hint){visibility:hidden}',
+  '.ae-go-up .ae-said,.ae-view.ae-bare .ae-said,.ae-view:has(.ae-pin.ae-pin-open) .ae-said{display:none}',
+  '@media (prefers-reduced-motion: reduce){.ae-hint,.ae-said{transition:none}}',
+  // Over a card that is up (a landmark's night: "said above the card, not in it"), the card's width; html: over the band's own place for the line.
+  'html .ae-view.ae-carded .ae-bottom .ae-hint{bottom:calc(100% - 18px + var(--ae-card-h,0px) + 8px);max-width:min(420px,calc(100% - 32px))}',
   '.ae-hint.ae-tap.ae-show{pointer-events:auto;cursor:pointer;min-height:44px;display:flex;align-items:center;text-align:start}',
-  '@media (prefers-reduced-motion: reduce){.ae-hint{transition:none}}',
-  '@media (max-width:420px){.ae-btn{font-size:12px;padding:7px 10px;min-height:32px}.ae-status{top:60px;font-size:12px}}',
+  '.ae-hint .ae-hint-go{display:inline-block;margin-inline-start:4px;color:var(--amber);font-weight:600;white-space:nowrap;text-decoration:underline;text-underline-offset:2px}',   // what the tap does, a link on one line
+  '@media (max-width:420px){.ae-btn{font-size:12px;padding:7px 10px;min-height:32px}.ae-status{top:calc(var(--ae-pin-h,60px) + 6px);font-size:12px}}',
   // The round buttons, one look from the tokens (tokens.css): 32 drawn, a 44 hit area (a transparent box, so nothing drawn or laid out moves),
   // glass over the scene, the glass ink. Selected is an outline in amber; solid amber is only for a view's one action (.at-primary).
   // html raises the specificity over a module's own size for its round buttons (the launches' 38, the drive buttons' 44).
@@ -1402,7 +1225,7 @@ function _aeGoGlyph(inner, color) { return '<i class="ae-go-glyph"' + (color ? '
 var AE_GO_MS_SENT = { apollo11: 'apollo-11', perseverance: 'perseverance', voyager1: 'voyager1', voyager2: 'voyager2' };   // a mission's id to its object's
 function _aeGoCraftObj(key) {
   if (!_aeSent) return null;
-  var id = key === 'iss' || _aeIsOrbiter(key) ? key : key.indexOf(AE_GO_MS) === 0 ? AE_GO_MS_SENT[key.slice(AE_GO_MS.length)] : null, o = id ? _aeSent.byId[id] : null, i, rows, row;
+  var id = _aeIsEarthCraft(key) ? key : key.indexOf(AE_GO_MS) === 0 ? AE_GO_MS_SENT[key.slice(AE_GO_MS.length)] : null, o = id ? _aeSent.byId[id] : null, i, rows, row;
   if (o) return o;
   if (_aeIsProbe(key)) { for (i = 0; i < _aeSent.objects.length; i++) if (_aeSent.objects[i].where && _aeSent.objects[i].where.track === key) return _aeSent.objects[i]; }
   if (_aeGoLmRow(key) && _aeLm) {
@@ -1432,42 +1255,21 @@ function _aeGoThumbArt(key) {
   if (_aeIsCraft(key)) return _aeGoGlyph(AE_GLYPH_CRAFT);
   return _aeGoDisc(key);
 }
-var AE_GO_LOADING = '…';   // a group's place while its table loads (never a body's key)
-// The pills: what each shows. 'all' keeps the groups under their headings.
-var AE_GO_PILLS = [['all', 'all'], ['planets', 'alm_go_planets'], ['moons', 'alm_go_moons'], ['small', 'alm_go_small'], ['sent', 'alm_go_sent'], ['landings', 'alm_go_landings']];
-var AE_GO_GROUP_PILL = { alm_go_landings: 'landings' };   // the Moon's Landings chip opens the sheet on that pill
+var AE_GO_LOADING = '…', AE_GO_FAILED = '!';   // a group's place while its table loads, and once it failed (never a body's key)
+// The sheet's three tabs: the bodies, the craft that were sent to them, and the moments in time. Each tab's pills are its own section heads (the headings carry data-pill).
+var AE_GO_TABS = [['masses', 'alm_go_masses'], ['missions', 'alm_go_missions'], ['moments', 'alm_mom_title']];
+var AE_GO_GROUP_PILL = { alm_go_landings: ['missions', 'moon'], moments: ['moments'] };   // the Moon's Landings chip opens Missions at the Moon; openAlmanacGo('moments') opens Moments
 var AE_GO_VIEW_KEY = 'zimi_go_view';                       // 'grid' (little models) or 'list'; the device's own
 var AE_GO_VIEWS = ['grid', 'list'];
-var _aeGoFilter = 'all';                                   // 'all' (the one list, its pills its sections) or 'sent' (that pill's own list), kept for as long as the page lives
-function _aeGoView() {
-  var v = _rawGet(AE_GO_VIEW_KEY);
-  return AE_GO_VIEWS.indexOf(v) >= 0 ? v : AE_GO_VIEWS[0];
-}
-function _aeGoSetView(v) { try { localStorage.setItem(AE_GO_VIEW_KEY, v); } catch (e) {} }
-// [group label key, its keys, its pill when the whole group has one]; Earth and Moon split across Planets and Moons.
+var _aeGoTab = AE_GO_TABS[0][0];                           // the tab showing, kept for as long as the page lives
+function _aeGoSetView(v) { try { localStorage.setItem(AE_GO_VIEW_KEY, v); } catch (e) {} }   // (kept here, not with the sheet: a setting made at once is stored at once)
+// The Masses tab's parts: [group label key, its keys]. The Sun and Side by side lead the sheet (a view of them all, not a section);
+// the craft are the Missions tab's, the places to stand and the launches the Moments'.
 function _aeGoGroups() {
-  // The Sun first, Side by side last: a view of them all, not a body, so it closes the list.
-  var planets = ['sun'].concat(AE_PLANETS.filter(function (b) { return !b.parent && !b.track; }).map(function (b) { return b.key; }), [AE_SPIN_KEY]);
+  var planets = AE_PLANETS.filter(function (b) { return !b.parent && !b.track; }).map(function (b) { return b.key; });
   var moons = AE_PLANETS.filter(function (b) { return b.parent; }).map(function (b) { return b.key; });
   var dwarfs = AE_PLANETS.filter(function (b) { return b.track; }).map(function (b) { return b.key; });
-  // The spacecraft flying on the shown date: one whose table ends (Cassini into Saturn, Galileo into Jupiter) or has
-  // not begun is not a place to go then.
-  var jd = (_ae.scene ? _ae.scene.ms : Date.now()) / MS_PER_DAY + JD_UNIX_EPOCH;
-  var craft = (_ae.issPos ? ['iss'] : []).concat(Object.keys(AE_ORBITERS).filter(function (k) { return !!_aeOrbiter[k]; }), _aeTracks ? _aeTracks.probes.filter(function (k) { return !!AE_CRAFT_MODEL[k] && !!_aeTrackAt(_aeTracks.tracks[k], jd); }) : []);
-  // Every landing site by name (the Moon's first, then Mars's, Venus's and Titan's): flown to, each shows its own label
-  // and card whether or not Landmarks is on.
-  var landings = [];
-  if (_aeLm) _aeLmBodyKeys().forEach(function (k) {
-    _aeLm[k].forEach(function (r, i) { if (r[3] === 'landing') landings.push(AE_GO_LM + k + ':' + i); });
-  });
-  // A group whose table is still on its way shows where it will be, quietly, rather than being missing until it lands.
-  if (!_aeTracks && _aeTracksLoading) craft.push(AE_GO_LOADING);
-  if (!_aeLm && _aeLmLoading) landings.push(AE_GO_LOADING);
-  var missions = AE_MISSION_IDS.map(function (id) { return AE_GO_MS + id; }), pads = AE_PAD_IDS.map(function (id) { return AE_GO_PAD + id; });
-  // Three plain parts, each one outcome: things to fly to and see (the bodies, then the spacecraft; the Sent grid closes them), places to
-  // stand (landing sites, then the launch pads), launches to watch (a mission opens at its liftoff).
-  return [['alm_go_earth_moon', ['earth', 'moon'], null], ['alm_go_planets', planets, 'planets'], ['alm_go_moons', moons, 'moons'],
-    ['alm_go_dwarfs', dwarfs, 'small'], ['alm_go_craft', craft, null], ['alm_go_landings', landings, 'landings'], ['alm_pad_at', pads, null], ['alm_go_missions', missions, null]]   // (the pills' order)
+  return [['alm_go_earth_moon', ['earth', 'moon']], ['alm_go_planets', planets], ['alm_go_moons', moons], ['alm_go_dwarfs', dwarfs]]
     .filter(function (g) { return g[1].length; });
 }
 function _aeGoName(key) {
@@ -1486,174 +1288,41 @@ function _aeGoName(key) {
   var b = _aePlanetBody(key);
   return b ? _aeBodyName(b) : key;
 }
-// The name a body has in English whatever the language: what is typed in one language still finds it by the other.
-function _aeGoEnglish(key) {
-  if (key.indexOf(AE_SENT) === 0) return _aeSentObj(key).name;
-  if (key.indexOf(AE_GO_MS) === 0) return key.slice(AE_GO_MS.length);
-  if (_aeGoPadId(key)) return _aeGoPadId(key) + ' launch pad';
-  if (key.indexOf(AE_GO_LM) === 0) return _aeGoName(key);
-  var b = _aePlanetBody(key);
-  return b ? b.eph || key : key === 'iss' ? 'ISS' : key;
-}
-// The rows (keys) that answer what is typed, best match first: by the name in the language shown or the English one.
-function _aeGoFind(typed) {
-  if (_aeGoFilter === 'sent') { _aeSentStart(); return _aeSent ? _aeSentFind(typed) : []; }   // typed inside the Sent pill: its rows, by name, year and world
-  var hits = [];
-  var take = function (k) {
-    if (k === AE_GO_LOADING) return;
-    var m = Math.min.apply(null, [_aeGoName(k), _aeGoEnglish(k)].map(function (n) { var r = _aePlaceMatch(typed, n); return r < 0 ? 99 : r; }));
-    if (m < 99) hits.push({ key: k, match: m, at: hits.length });
-  };
-  _aeGoGroups().forEach(function (g) { g[1].forEach(take); });
-  _aeSentGone().forEach(take);   // what ended or was lost has no other row
-  hits.sort(function (a, b) { return a.match - b.match || a.at - b.at; });
-  return hits.map(function (h) { return h.key; });
-}
 var AE_GRID_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>';
 var AE_LIST_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>';
-// Two rows of one name (the mission and its landing site) say which is which, in the group names the sheet already uses.
-function _aeGoKindTag(k) { return k.indexOf(AE_GO_MS) === 0 ? _aeT('alm_go_launches') : _aeGoPadId(k) ? _aeT('alm_pad_at') : k.indexOf(AE_GO_LM) === 0 ? _aeT('alm_go_landings') : ''; }
+// The tab a found row belongs to, said quietly at the row's end (a landing site, which no tab lists, says what it is).
+var AE_GO_MOM = 'mom:', AE_GO_MINE = 'mine:';   // a launch and a person's own Moment, as found rows (almanac-moments.js)
+function _aeGoTabOf(k) {
+  if (k.indexOf(AE_SENT) === 0) return 'alm_go_missions';
+  if (k.indexOf(AE_GO_MS) === 0 || _aeGoPadId(k) || k.indexOf(AE_GO_MOM) === 0 || k.indexOf(AE_GO_MINE) === 0) return 'alm_mom_title';
+  return k.indexOf(AE_GO_LM) === 0 ? 'alm_go_landings' : 'alm_go_masses';
+}
+function _aeGoTag(k) { return '<i class="ae-go-tag">' + _almEsc(_aeT(_aeGoTabOf(k))) + '</i>'; }
+// `tagged`: a found row, which names its tab.
 function _aeGoRow(k, tagged) {
   if (k === AE_GO_LOADING) return '<span class="ae-go-wait" role="status">' + _almEsc(_aeT('loading')) + '</span>';
-  if (k.indexOf(AE_SENT) === 0) return _aeSentRow(k);
-  return '<button type="button" class="ae-go-row" data-ae-go="' + k + '" aria-current="' + (k === _ae.target) + '">' + _aeGoThumb(k) + '<span>' + _almEsc(_aeGoName(k) + (tagged ? ' \u00b7 ' + _aeGoKindTag(k) : '')) + '</span></button>';
+  if (k === AE_GO_FAILED) return '<span class="ae-go-wait" role="status">' + _almEsc(_aeT('app_loading_failed')) + ' <button type="button" class="pill" data-ae-go-retry>' + _almEsc(_aeT('retry')) + '</button></span>';
+  if (k.indexOf(AE_SENT) === 0) return _aeSentRow(k, tagged);
+  var rideId = k.indexOf(AE_GO_MS) === 0 && tagged ? AE_GO_MS_SENT[k.slice(AE_GO_MS.length)] : null;   // a mission to ride, found: the craft's own row (picture, words), the tap still its flight
+  if (rideId && _aeSent && _aeSent.byId[rideId] && typeof _aeSentRow === 'function') return _aeSentRow(AE_SENT + rideId, true, k);
+  return '<button type="button" class="ae-go-row" data-ae-go="' + k + '" aria-current="' + (k === _ae.target) + '">' + _aeGoThumb(k) + '<span>' + _almEsc(_aeGoName(k)) + '</span>' + (tagged ? _aeGoTag(k) : '') + '</button>';
 }
 function _aeGoLow() { return typeof ZimiCap !== 'undefined' && ZimiCap.level() === 'low'; }
 // The bodies' place in the sheet: what is typed (every row that answers), else the pill showing (All: the groups under
 // their headings; any other: that kind alone).
 // The grid's first row, unlabelled by a heading: the Sun, the Solar system (the overview the little orrery opened) and Side by side.
 var AE_ORRERY_SVG = '<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="3.5" fill="currentColor" stroke="none"/><circle cx="20" cy="20" r="9" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".7"/><circle cx="20" cy="20" r="15.5" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".5"/><circle cx="29" cy="20" r="1.8" fill="currentColor" stroke="none"/><circle cx="8" cy="12" r="1.8" fill="currentColor" stroke="none"/></svg>';
-function _aeGoTop3Html() {
-  var cells = [
-    ['sun', _aeGoName('sun'), _aeGoThumb('sun')],
-    ['planets', _aeT('alm_earth_view_planets'), '<span class="ae-go-thumb ae-go-orrery">' + AE_ORRERY_SVG + '</span>'],
-    [AE_SPIN_KEY, _aeT('alm_spin_view'), '<span class="ae-go-thumb ae-go-three">' + ['mercury', 'earth', 'jupiter'].map(function (b) { return '<span class="ae-go-thumb">' + _aeGoDisc(b) + '</span>'; }).join('') + '</span>']
-  ];
-  return '<div class="ae-go-top3">' + cells.map(function (c) {
-    return '<button type="button" class="ae-go-row ae-go-cell" data-ae-go="' + c[0] + '" aria-current="' + (c[0] === _ae.target) + '">' + c[2] + '<span>' + _almEsc(c[1]) + '</span></button>';
-  }).join('') + '</div>';
-}
-function _aeGoRender() {
-  var sheet = _aeById('ae-go'), host = _aeById('ae-go-groups');
-  if (!sheet || sheet.hidden || !host) return;
-  var typed = _aeGoTyped(), html = '', groups = _aeGoGroups();
-  host.className = (_aeGoView() === 'grid' && _aeGoFilter !== 'sent' ? 'ae-go-grid' : '') + (_aeGoLow() ? ' ae-go-flat' : '');
-  _ae.goHits = [];
-  sheet.classList.toggle('ae-go-listonly', _aeGoFilter === 'sent');   // the Sent pill is a list: its rows are read by name and place
-  if (typed) {
-    _ae.goHits = _aeGoFind(typed);
-    var seen = {};
-    _ae.goHits.forEach(function (k) { var n = _aeGoName(k); seen[n] = (seen[n] || 0) + 1; });
-    html = _ae.goHits.length ? '<div class="ae-go-list">' + _ae.goHits.map(function (k) { return _aeGoRow(k, seen[_aeGoName(k)] > 1); }).join('') + '</div>' : '';
-  } else if (_aeGoFilter === 'all') {
-    var gridded = _aeGoView() === 'grid';
-    var sent = '', sentSites = '';
-    if (gridded) { if (_aeSent && typeof _aeSentGrid === 'function') { sent = _aeSentGrid(); sentSites = _aeSentGrid(true); } else _aeSentStart(); }
-    html = '<h4 class="ae-go-sec"><span>' + _almEsc(_aeT('alm_go_fly')) + '</span></h4>' + groups.map(function (g) {
-      if (gridded && g[0] === 'alm_go_planets') g = [g[0], g[1].filter(function (k) { return k !== 'sun' && k !== AE_SPIN_KEY; }), g[2]];   // the first row has them
-      var sec = AE_GO_SECTION_HEAD[g[0]];   // the places to stand and the launches each start their part under its own heading
-      return (g[0] === 'alm_go_landings' ? sent : '') + '<h4 data-g="' + g[0] + '"' + (sec ? ' class="ae-go-sec"' : '') + '><span>' + _almEsc(_aeT(sec || g[0])) + '</span></h4><div class="ae-go-list">' + g[1].map(function (k) { return _aeGoRow(k); }).join('') + '</div>' + (g[0] === 'alm_go_landings' ? sentSites : '');   // (the landers standing on their worlds close the places to stand)
-    }).join('') + (groups.some(function (g) { return g[0] === 'alm_go_landings'; }) ? '' : sent);   // (the Sent grid closes the things to fly to, before the places to stand: the pills light in their own order as the list scrolls)
-  } else html = _aeGoSentList();   // (Sent is the one pill that is a list of its own; the rest are places in this one)
-  host.innerHTML = html;
-  var top = _aeById('ae-go-top'), showTop = !typed && _aeGoFilter === 'all' && _aeGoView() === 'grid';   // the Sun, the Solar system and Side by side lead the sheet, above this place's own rows
-  if (top) { top.hidden = !showTop; top.innerHTML = showTop ? _aeGoTop3Html() : ''; }
-  _aeBandPaint();
-  _aeGoNone();
-  _aeGoLight(_aeGoFilter === 'all' ? _aeGoSectionNow() : _aeGoFilter);
-  Array.prototype.forEach.call(sheet.querySelectorAll('[data-ae-gomode]'), function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-ae-gomode') === _aeGoView())); });
-}
+function _aeGoRender() { var s = _aeById('ae-go'); if (!s || s.hidden || !_aeById('ae-go-groups')) return; _aeUiThen("_aeGoRender", arguments); }
 // The pills are the list's sections, as on the Almanac's own page: a tap goes to that section of the one list (Sent is a
 // list of its own), and as the list scrolls the pill of the section under the head is lit. The section is whichever
 // heading last crossed the body's top (read on scroll, at most once a frame by the browser's own pace).
-var AE_GO_SECTION_PILL = { alm_go_earth_moon: 'all', alm_go_planets: 'planets', alm_go_moons: 'moons', alm_go_dwarfs: 'small', alm_go_craft: 'sent', alm_go_landings: 'landings', alm_pad_at: 'landings', alm_go_missions: 'landings' };   // (the pads and the launches follow the places to stand: no pill of their own)
-var AE_GO_SECTION_HEAD = { alm_go_landings: 'alm_go_landings', alm_go_missions: 'alm_go_launches' };   // the group that opens a part of the sheet: its heading's words
+var AE_GO_SECTION_PILL = { alm_go_earth_moon: 'earth', alm_go_planets: 'planets', alm_go_moons: 'moons', alm_go_dwarfs: 'small' };   // Masses: a group's pill (the comets join Small worlds: almanac-small.js)
+var AE_GO_PILL_LABEL = { earth: 'alm_go_earth_moon', planets: 'alm_go_planets', moons: 'alm_go_moons', small: 'alm_go_small' };   // the pill's words
+var AE_GO_JUMP_GAP_PX = 10;   // a jumped-to heading stands this far under the sticky head
 var AE_GO_LINE_PX = 24;   // a heading this close under the body's top (about its own height) counts as reached
-function _aeGoBody() { var sheet = _aeById('ae-go'); return sheet ? sheet.querySelector('.ae-go-body') : null; }
-// Where the list shows from: under the pills where they stick, else the body's top.
-function _aeGoUnder(body) { var h = body.querySelector('.ae-go-head'), b = body.getBoundingClientRect().top; return h ? Math.max(b, h.getBoundingClientRect().bottom) : b; }
-function _aeGoHeads(body) {
-  return Array.prototype.filter.call(body.querySelectorAll('#ae-go-groups h4'), function (h) { return h.hasAttribute('data-g') && AE_GO_SECTION_PILL[h.getAttribute('data-g')] || h.classList.contains('ae-sent-top'); });
-}
-function _aeGoPillOf(h) { return h.classList.contains('ae-sent-top') ? 'sent' : AE_GO_SECTION_PILL[h.getAttribute('data-g')]; }
-function _aeGoSectionNow() {
-  var body = _aeGoBody(), pill = 'all';
-  if (!body || _aeGoTyped()) return pill;
-  var line = _aeGoUnder(body) + AE_GO_LINE_PX;
-  _aeGoHeads(body).forEach(function (h) { if (h.getBoundingClientRect().top <= line) pill = _aeGoPillOf(h); });
-  if (body.scrollTop + body.clientHeight >= body.scrollHeight - 1 && _aeGoHeads(body).length) pill = _aeGoPillOf(_aeGoHeads(body).slice(-1)[0]);   // the end reached: its section, however short
-  return pill;
-}
-function _aeGoLight(pill) {
-  var sheet = _aeById('ae-go'), typed = _aeGoTyped();
-  if (!sheet) return;
-  Array.prototype.forEach.call(sheet.querySelectorAll('[data-ae-pill]'), function (b) {
-    var on = b.getAttribute('data-ae-pill') === pill && !typed;
-    if (b.classList.contains('active') === on) return;
-    b.classList.toggle('active', on);
-    b.setAttribute('aria-pressed', String(on));
-    if (on) { var row = b.parentNode, l = b.offsetLeft - row.offsetLeft; if (l < row.scrollLeft || l + b.offsetWidth > row.scrollLeft + row.clientWidth) row.scrollLeft = l - (row.clientWidth - b.offsetWidth) / 2; }   // the lit pill kept in the row's sight
-  });
-}
-function _aeGoTrack() { if (_aeGoFilter === 'all') _aeGoLight(_aeGoSectionNow()); }
-// A pill taken: its section of the one list to the top (the field and the selector scroll away above it), or the Sent list.
-function _aeGoJump(pill) {
-  var q = _aeGoField();
-  if (q && q.value) { q.value = ''; _aePlaceShow([]); }   // a pill taken ends the search
-  _aeGoFilter = pill === 'sent' ? 'sent' : 'all';
-  _aeGoRender();
-  var body = _aeGoBody();
-  if (!body) return;
-  if (pill === 'sent' || pill === 'all') { body.scrollTop = 0; _aeGoLight(pill); return; }
-  var to = _aeGoHeads(body).filter(function (h) { return _aeGoPillOf(h) === pill; })[0];
-  if (!to) { body.scrollTop = 0; _aeGoLight(pill); return; }
-  body.scrollTop += to.getBoundingClientRect().top - body.getBoundingClientRect().top;   // its heading to the top, then out from under the pills that stick there
-  body.scrollTop += to.getBoundingClientRect().top - _aeGoUnder(body);
-  _aeGoLight(pill);
-}
-// A body or landing or mission picked: the sheet put away, the view flies there.
-function _aeGoPick(key) {
-  _aeShowGo(false);
-  _aeHudLeaveGround();
-  var lmRow = _aeGoLmRow(key);
-  if (key.indexOf(AE_SENT) === 0) { _aeSentPick(key); return; }
-  if (key.indexOf(AE_GO_MS) === 0) { _aeMissionStart(key.slice(AE_GO_MS.length)); return; }
-  if (_aeGoPadId(key)) { _aeGoPad(_aeGoPadId(key)); return; }
-  if (lmRow) { _aeGoVisit(lmRow); return; }
-  _aePreset(key);
-}
-// A landing site picked: the view comes to its world with the site in the middle and its card up ("give me context
-// even showing the entire body would be fine I can always zoom in myself or pop to surface in one click"): the card's Visit is the one tap down.
-function _aeGoVisit(lmRow) {
-  _aeLmOpen(lmRow.body, lmRow.row);
-  _aeLmFly(lmRow.body, lmRow.row, 'wide');
-}
-// `group`: open on that group's pill (the Moon's Landings chip), now or as soon as its table is there. `focus`: the field is raised at once (a tap on the search pill is a touch on a field).
-function _aeShowGo(on, group, focus) {
-  var sheet = _aeById('ae-go'), q = _aeGoField();
-  if (!sheet) return;
-  if (on) _aeSheetClaim('go'); else _aeDrawerShut();   // (the drawer hangs under the band: it goes with it)
-  sheet.hidden = !on;
-  _aeBandShow(!!on);
-  _aeHudRender();
-  _aeMeasureFoot();
-  _ae.dirty = true; _aeKick();   // (the picture glides to the room above the sheet, or back)
-  if (on) _aeBare(false); else _ae.sheetShutAt = performance.now();
-  if (!on) {
-    _aeFootDown();
-  }
-  if (on) {
-    _aeGoShell(sheet);
-    q = _aeGoField();   // (the field is made with the sheet, the first time)
-    if (group) _aeGoFilter = 'all';
-    // A sheet opened afresh shows the bodies, not the last search.
-    if (q && q.value) { q.value = ''; _aePlaceShow([]); }
-    _aeTracksLoad(); _aeLmLoad(); _aeGoRender();
-    if (group && AE_GO_GROUP_PILL[group]) _aeGoJump(AE_GO_GROUP_PILL[group]);
-    // The keyboard is the phone's to raise: on a touch screen the sheet never focuses the field (not even for the search pill); only a finger on it does.
-    if (q && !(window.matchMedia && matchMedia('(pointer:coarse)').matches) && document.activeElement !== q) q.focus();
-  }
-}
+function _aeGoJump() { _aeUiThen("_aeGoJump", arguments); }
+function _aeGoPick() { _aeUiThen("_aeGoPick", arguments); }
+function _aeShowGo() { _aeUiThen("_aeShowGo", arguments); }
 // The page's header over the picture (hidden by CSS) for as long as the view is open (_aeChromeOn). The view's search is its own field in the Go sheet.
 function _aeChromeOn(on) {
   document.body.classList.toggle(AE_BODY_CLASS, on);
@@ -1662,47 +1331,10 @@ function _aeChromeOn(on) {
 function _aeGoField() { return _aeById('ae-go-q'); }
 function _aeGoTyped() { var q = _aeGoField(); return q ? q.value.trim() : ''; }
 var _aeGoTimer = 0;
-function _aeGoInput() {
-  var typed = _aeGoTyped();
-  if (typed && _aeById('ae-go') && _aeById('ae-go').hidden) _aeShowGo(true);
-  clearTimeout(_aeGoTimer);
-  // The landmarks show with the keystroke; the towns after a short pause. An answer still coming for what was typed
-  // before is dropped now, not when the next question goes.
-  _ae.placeTowns = null;
-  _ae.placeSeq = (_ae.placeSeq || 0) + 1;
-  if (_ae.placeAbort) _ae.placeAbort.abort();
-  _aePlaceShow(_aePlaceMerge(typed, _aePlaceLocal(typed), []));
-  _aeGoRender();
-  _aeGoTimer = setTimeout(function () { _aePlaceSearch(typed); }, AE_PLACE_DELAY_MS);
-}
-// Enter takes the best answer; Escape (with the sheet up) puts it away. True when the key was spent here.
-function _aeGoKey(e) {
-  var sheet = _aeById('ae-go');
-  if (e.key === 'Escape' && sheet && !sheet.hidden) { _aeShowGo(false); return true; }
-  if (e.key !== 'Enter') return false;
-  e.preventDefault();
-  if (_ae.goHits && _ae.goHits.length) _aeGoPick(_ae.goHits[0]);   // a body by that name first, then a place
-  else if (_ae.placeFound && _ae.placeFound.length) _aePlacePick(_ae.placeFound[0]);
-  return true;
-}
 // A phone's keyboard covers the foot of the screen: while the field has the focus, the foot stands above it.
 // The sheet rises to the band while typing (the picture has little room left, the answers all of it).
 // It lets go a moment after the field does: the touch that blurs the field is often a tap on a row, which must still be under the finger.
 var AE_TYPING_HOLD_MS = 400, _aeTypingTimer = 0;
-function _aeGoTyping(on) {
-  clearTimeout(_aeTypingTimer);
-  var set = function () { if (_ae.el) _ae.el.classList.toggle('ae-typing', !!on); _ae.dirty = true; _aeKick(); };
-  if (on) set(); else _aeTypingTimer = setTimeout(set, AE_TYPING_HOLD_MS);
-}
-function _aeGoFieldFocus() {
-  var sheet = _aeById('ae-go');
-  _aeGoBarTap();   // (the field is the bar's heart: a finger on it under a drawer brings the sheet back)
-  _aeGoTyping(true);
-  if (sheet && typeof _sheetAboveKeyboard === 'function' && !_ae.placeUnfit) {
-    var off = _sheetAboveKeyboard(sheet);
-    _ae.placeUnfit = function () { off(); sheet.style.bottom = ''; sheet.style.maxHeight = ''; };   // the sheet back to the foot
-  }
-}
 var AE_MAP_SVG = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></svg>';
 var AE_BACK_SVG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11.5 5.5 5 12l6.5 6.5"/></svg>';
 var AE_FIND_SVG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.75" cy="10.75" r="6.25"/><path d="M15.4 15.4 19.5 19.5"/></svg>';
@@ -1722,227 +1354,16 @@ var AE_PLACE_CANDIDATES = 4;       // articles of the place's name looked into
 var AE_PLACE_MATCH = { exact: 0, prefix: 1, word: 2, inside: 3 };   // how a name meets what was typed, best first
 var AE_PLACE_ACCENTS = /[̀-ͯ]/g;
 function _aePlaceNorm(s) { return String(s || '').normalize('NFD').replace(AE_PLACE_ACCENTS, '').toLowerCase().replace(/\s+/g, ' ').trim(); }
-// How `name` meets what was typed (both folded: no accents, no case), or -1.
-function _aePlaceMatch(typed, name) {
-  var q = _aePlaceNorm(typed), n = _aePlaceNorm(name);
-  if (!q || !n) return -1;
-  if (n === q) return AE_PLACE_MATCH.exact;
-  if (n.indexOf(q) === 0) return AE_PLACE_MATCH.prefix;
-  if (n.indexOf(' ' + q) >= 0) return AE_PLACE_MATCH.word;
-  return n.indexOf(q) >= 0 ? AE_PLACE_MATCH.inside : -1;
-}
-// The Earth's landmarks that answer `typed`, as places: { name, label, lat, lon, kind: 'landmark', qid, match }.
-function _aePlaceLandmarks(typed) {
-  var out = [];
-  if (_aePlaceNorm(typed)) _aeLmEarthLoad();
-  ((_aeLm && _aeLm.earth) || []).forEach(function (r, i) {
-    var m = _aePlaceMatch(typed, r[0]);
-    if (m >= 0) out.push({ name: r[0], label: r[0], lat: r[1], lon: r[2], kind: 'landmark', qid: r[4], match: m, at: i });
-  });
-  return out;
-}
-// The world's big cities the Almanac carries for its place picker (almanac.js _MAP_CITIES), as places: found with no map
-// installed ("Los Angeles, California, United States" answers "Los Angeles").
-function _aePlaceCities(typed) {
-  var out = [];
-  (typeof _MAP_CITIES !== 'undefined' ? _MAP_CITIES : []).forEach(function (c, i) {
-    var name = c.name.split(',')[0], m = _aePlaceMatch(typed, name);
-    if (m >= 0) out.push({ name: name, label: c.name, lat: c.lat, lon: c.lon, kind: 'town', match: m, at: i });
-  });
-  return out;
-}
-// What answers `typed` without asking the server: the Earth's landmarks, then the big cities.
-function _aePlaceLocal(typed) { return _aePlaceLandmarks(typed).concat(_aePlaceCities(typed)); }
-// A town the server offered, as a place. A name the typed words reach through where it is ("Springfield, IL") has no
-// match of its own: the server's answer stands for it as a prefix.
-function _aePlaceTown(typed, p, i) {
-  var m = _aePlaceMatch(typed, p.name);
-  return { name: p.name, label: p.label, lat: p.lat, lon: p.lng, kind: 'town', match: m < 0 ? AE_PLACE_MATCH.prefix : m, at: i };
-}
-// Landmarks and towns together: best match first; at an equal match a landmark first; then each list's own order (the
-// towns largest first, as the server gives them). Two of one name and spot are one.
-function _aePlaceMerge(typed, landmarks, towns) {
-  var all = landmarks.concat(towns.map(function (p, i) { return _aePlaceTown(typed, p, i); }));
-  all.sort(function (a, b) {
-    return a.match - b.match || (a.kind === b.kind ? 0 : a.kind === 'landmark' ? -1 : 1) || a.at - b.at;
-  });
-  var out = [];
-  all.forEach(function (p) {
-    var same = null;
-    out.forEach(function (q) { if (!same && _aePlaceNorm(q.name) === _aePlaceNorm(p.name) && _aePlaceKm(q, p) < AE_PLACE_ARTICLE_KM) same = q; });
-    if (!same) out.push(p);
-    else if (p.label.length > same.label.length) out[out.indexOf(same)] = p;   // a city the landmarks also list: the town, in the landmark's place (its name says where it is, its card previews its article)
-  });
-  return out.slice(0, AE_PLACE_MAX);
-}
 // Kilometres between two places (haversine, on the mean sphere).
 function _aePlaceKm(a, b) {
   var la = _aeRad(a.lat), lb = _aeRad(b.lat), dl = _aeRad(b.lon - a.lon);
   var h = Math.pow(Math.sin((lb - la) / 2), 2) + Math.cos(la) * Math.cos(lb) * Math.pow(Math.sin(dl / 2), 2);
   return 2 * AE_EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(h)));
 }
-// What is typed: the landmarks at once, the towns when the server has answered (none: no map, offline, or none by that name).
-function _aePlaceSearch(typed) {
-  var seq = _ae.placeSeq = (_ae.placeSeq || 0) + 1;
-  if (_ae.placeAbort) _ae.placeAbort.abort();
-  typed = typed.replace(/\s+/g, ' ').trim();
-  if (!typed) { _aePlaceShow([]); return; }
-  _aePlaceShow(_aePlaceMerge(typed, _aePlaceLocal(typed), []));
-  _ae.placeAbort = typeof AbortController === 'function' ? new AbortController() : null;
-  _aeFetch(AE_PLACE_SUGGEST_URL + '?q=' + encodeURIComponent(typed) + '&limit=' + AE_PLACE_MAX, _ae.placeAbort ? { signal: _ae.placeAbort.signal } : undefined)
-    .then(_aeJson).then(function (d) {
-      if (seq !== _ae.placeSeq) return;
-      _ae.placeTowns = (d.places || []).filter(function (p) { return _almValidLatLon(p.lat, p.lng); });
-      _aePlaceRefresh();
-    }).catch(function (e) {
-      if (seq !== _ae.placeSeq || (e && e.name === 'AbortError')) return;
-      _ae.placeTowns = [];   // no answer (offline, no maps): what was found here is all there is
-      _aePlaceRefresh();
-    });
-}
-// What is found for what is in the field now, from the landmarks and the towns last offered (the landmarks' file may
-// arrive after the first keys).
-function _aePlaceRefresh() {
-  var typed = _aeGoTyped();
-  if (typed) _aePlaceShow(_aePlaceMerge(typed, _aePlaceLocal(typed), _ae.placeTowns || []));
-}
-function _aePlaceShow(list) {
-  _ae.placeFound = list;
-  var box = _aeById('ae-go-found');
-  if (!box) return;
-  box.hidden = !list.length;
-  box.innerHTML = list.map(function (p, i) {
-    var dot = '<i class="ae-go-dot ae-go-probe' + (p.kind === 'landmark' ? '' : ' ae-go-town') + '"></i>';
-    return '<span class="ae-go-item"><button type="button" class="ae-go-row" data-ae-place="' + i + '">' + dot + '<span>' + _almEsc(p.label) + '</span></button>' + _aeGoMapBtn(i) + '</span>';
-  }).join('');
-  _aeGoNone();
-}
-// Nothing by that name, once the towns have answered too (no body, landmark, city or town): one line says so, not a
-// blank sheet. While something is typed the groups give way to what it finds (_aeGoRender).
-function _aeGoNone() {
-  var none = _aeById('ae-go-none'), typed = _aeGoTyped();
-  if (none) none.hidden = !typed || !_ae.placeTowns || !!(_ae.placeFound && _ae.placeFound.length) || !!(_ae.goHits && _ae.goHits.length);
-}
-// A place's map (mapflow.js through the app shell: its installed map, or the one worth downloading), as an icon beside
-// the row; absent where the shell is (the Almanac ZIM on its own).
-function _aeGoMapBtn(i) {
-  return _aeMapsShell() ? '<button type="button" class="ae-go-map" data-ae-map="' + i + '" aria-label="' + _almEsc(_aeT('map_here')) + '">' + AE_MAP_SVG + '</button>' : '';
-}
-function _aePlaceSpot(p) { return { lat: p.lat, lng: p.lon, label: p.name }; }
-// The place card's map button: added once the shared flow is in, shown once the place has a map to open or offer.
-function _aeCardMapBtn(card, p) {
-  if (!_aeMapsShell()) return;
-  _mapHere().then(function (m) {
-    if (!m || _ae.place !== p || card.querySelector('.ae-card-map')) return;
-    card.insertAdjacentHTML('afterbegin', m.buttonHtml('ae-card-map'));
-    m.bind(card.querySelector('.ae-card-map'), _aePlaceSpot(p));
-  });
-}
-// The sheet's two places (what was found; the groups) and the search field under them: made once, the groups drawn
-// afresh by _aeGoRender without taking the field's focus.
-function _aeGoShell(sheet) {
-  if (_aeById('ae-go-groups')) return;
-  var pills = AE_GO_PILLS.map(function (p) {
-    return '<button type="button" class="pill" data-ae-pill="' + p[0] + '" aria-pressed="false">' + _almEsc(_aeT(p[1])) + '</button>';
-  }).join('');
-  var seg = [['grid', AE_GRID_SVG, 'go_view_grid'], ['list', AE_LIST_SVG, 'go_view_list']].map(function (v) {
-    return '<button type="button" data-ae-gomode="' + v[0] + '" aria-pressed="false" aria-label="' + _almEsc(_aeT(v[2])) + '">' + v[1] + '</button>';
-  }).join('');
-  var own = AE_SEARCH_SVG + '<input type="search" id="ae-go-q" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="' + _almEsc(_aeT('search')) + '" aria-label="' + _almEsc(_aeT('search')) + '">';
-  var segHtml = '<div class="ae-go-seg" role="group">' + seg + '</div>';   // Grid or List, at the search field's end: with the field it scrolls away, and it is never half under the pills that stick
-  // Top to bottom: where you are, the search and the pills (both stay at the top once the list scrolls under them; "I should always be somewhere in that order and list"), the rows.
-  sheet.innerHTML = '<div class="ae-go-body"><div class="ae-go-head"><div class="ae-go-find">' + own + segHtml + '</div><div class="pills-row ae-go-pills">' + pills + '</div></div>' +
-    '<div id="ae-go-top" hidden></div><div class="ae-go-wait" id="ae-go-none" role="status" hidden>' + _almEsc(_aeT('no_results')) + '</div><div id="ae-go-groups"></div><div class="ae-go-list ae-go-found" id="ae-go-found" hidden></div></div>';
-  var q = _aeById('ae-go-q');
-  var gobody = sheet.querySelector('.ae-go-body');
-  gobody.addEventListener('scroll', _aeGoTrack, { passive: true });
-  _aeSwipeShut(sheet, function () { return gobody.scrollTop > 0 || (document.activeElement && document.activeElement.id === 'ae-go-q'); }, function () { _aeShowGo(false); });
-  if (!q) return;
-  q.oninput = _aeGoInput;
-  q.onkeydown = function (e) { _aeGoKey(e); };
-  q.onfocus = _aeGoFieldFocus;
-  q.onblur = _aeFootDown;
-  gobody.querySelector('.ae-go-head').addEventListener('click', _aeGoBarTap);
-}
-// Under a drawer the sheet is only its search bar: a tap on it puts the drawer away and the whole sheet is back.
-function _aeGoBarTap() { if (_aeGoDrawerUp()) _aeDrawerShut(); }
-// The foot back at the bottom: the field left, or the sheet put away with the field still focused (a hidden field is
-// not always told it lost the focus, and the foot stayed raised over a keyboard that had gone).
-function _aeFootDown() {
-  _aeGoTyping(false);
-  var foot = _ae.el && _ae.el.querySelector ? _ae.el.querySelector('.ae-bottom') : null;
-  if (_ae.placeUnfit) { _ae.placeUnfit(); _ae.placeUnfit = null; }
-  if (foot) { foot.style.bottom = ''; foot.style.maxHeight = ''; }
-}
-// A place picked: down over it, marked, its card up.
-function _aePlacePick(p) {
-  _aeShowGo(false);
-  _aeHudLeaveGround();
-  var sc = _ae.scene || _aeSceneAt(_aeDisplayMs());
-  _ae.place = { name: p.name, label: p.label, lat: p.lat, lon: p.lon, kind: p.kind, qid: p.qid || null, article: null };
-  _ae.lm = null; _ae.sent = null; _ae.selected = null; _ae.arrived = null; _ae.pick = null;
-  if (_ae.spin) _aeLeaveSpin();
-  _ae.preset = 'earth';
-  _aeFlyTo('earth', AE_PLACE_DIST, _aeAzElOf(_aeFixedToScene(_aeGeodeticToFixed(p.lat, p.lon), sc.gast)));
-  _aeMarkViews();
-  _aeRenderCard();
-  _aePlaceArticle(_ae.place);
-}
-// The place's article in the library: a landmark's by its Q-ID (the Almanac's own links), a town's by its name among the
-// search's first answers, the one whose page says it stands near the place. { zim, path, title, snippet, thumbnail }
-// into place.article, the card drawn again. None (no library, no such page, one about another place) is no preview.
-function _aePlaceArticle(place) {
-  var done = function (a) { if (_ae.place === place) { place.article = a || false; _aeRenderCard(); } };
-  var snippet = function (hit) {
-    return _aeFetch(AE_PLACE_SNIPPET_URL + '?zim=' + encodeURIComponent(hit.zim) + '&path=' + encodeURIComponent(hit.path)).then(_aeJson).then(function (s) {
-      return { zim: hit.zim, path: hit.path, title: hit.title, snippet: s.snippet || '', thumbnail: s.thumbnail || '', position: s.position || null };
-    });
-  };
-  var found;
-  if (place.qid && window.AlmanacLinks && AlmanacLinks.resolve) {
-    found = AlmanacLinks.resolve([place.qid]).then(function (links) { return links[place.qid] ? snippet(links[place.qid]) : null; });
-  } else {
-    found = _aeFetch(AE_PLACE_SEARCH_URL + '?q=' + encodeURIComponent(place.name) + '&limit=' + AE_PLACE_CANDIDATES * 2).then(_aeJson).then(function (d) {
-      var want = _aePlaceNorm(place.name);
-      // Pages named for the place (the name alone, or with what tells it from others: "Paris (Texas)"), each looked into.
-      var named = (d.results || []).filter(function (r) { var n = _aePlaceNorm(r.title); return n === want || n.indexOf(want + ' (') === 0 || n.indexOf(want + ',') === 0; })
-        .slice(0, AE_PLACE_CANDIDATES);
-      return Promise.all(named.map(function (r) { return snippet(r).catch(function () { return null; }); })).then(function (list) {
-        return _aePlaceBest(place, list.filter(Boolean));
-      });
-    });
-  }
-  found.then(done).catch(function () { done(null); });
-}
-// Of the candidate articles, the one that stands nearest the place within AE_PLACE_ARTICLE_KM; if none says where it
-// stands, the first, unless another says it is elsewhere.
-function _aePlaceBest(place, list) {
-  var best = null, bestKm = Infinity, unplaced = null;
-  list.forEach(function (a) {
-    if (!a.position) { unplaced = unplaced || a; return; }
-    var km = _aePlaceKm(place, { lat: a.position.lat, lon: a.position.lng });
-    if (km < AE_PLACE_ARTICLE_KM && km < bestKm) { best = a; bestKm = km; }
-  });
-  return best || (list.every(function (a) { return !a.position; }) ? unplaced : null);
-}
-function _aeRenderPlaceCard(card) {
-  var p = _ae.place, a = p.article;
-  // A town's label is its name and where it is: the name is the heading, where it is the line under it.
-  var where = p.kind === 'landmark' ? '' : p.label.slice(p.name.length).replace(/^,\s*/, '');
-  var head = '<h3>' + (a ? '<a href="#" class="ae-place-open" data-ae-place-open>' + _almEsc(p.name) + '</a>' : _almEsc(p.name)) + '</h3>' + (where ? '<p class="ae-lm-line"><span>' + _almEsc(where) + '</span></p>' : '');
-  // The preview: its picture and the start of the article (its title too, when it is not the place's own name).
-  var named = a && _aePlaceNorm(a.title) !== _aePlaceNorm(p.name);
-  var body = a && (a.thumbnail || a.snippet) ? '<a href="#" class="ae-place-open ae-place-preview" data-ae-place-open>' + (a.thumbnail ? '<img src="' + _almEsc(a.thumbnail) + '" alt="" loading="lazy">' : '') +
-    '<span>' + (named ? '<b>' + _almEsc(a.title) + '</b>' : '') + (a.snippet ? '<span class="ae-place-snip">' + _almEsc(a.snippet) + '</span>' : '') + '</span></a>' : '';
-  card.innerHTML = '<button type="button" class="ae-card-x" id="ae-card-x" aria-label="' + _almEsc(_aeT('alm_tm_close')) + '">×</button>' + head + body;
-  card.hidden = false;
-  _aeById("ae-card-x").onclick = _aeCardClear;
-  _aeCardMapBtn(card, p);
-  Array.prototype.forEach.call(card.querySelectorAll('[data-ae-place-open]'), function (open) {
-    open.onclick = function (e) { e.preventDefault(); AlmanacLinks.openHit(a); };
-  });
-}
-// THE ROW is the system as a line (the owner, 2026-11-12): the Sun first, then the body in view (larger), then its own moons in
+function _aePlaceRefresh() { if (!_aeGoTyped()) return; _aeUiThen("_aePlaceRefresh", arguments); }
+function _aePlacePick() { _aeUiThen("_aePlacePick", arguments); }
+function _aeRenderPlaceCard() { _aeUiThen("_aeRenderPlaceCard", arguments); }
+// THE ROW is the system as a line: the Sun first, then the body in view (larger), then its own moons in
 // order of distance, smaller. A moon in view has its planet before it, so the way up is one tap. At the Sun the line is the planets.
 // A thin ring marks the body in view; its name is the where line's. A disc is a hop: a tap goes there.
 var AE_ROW_PLANETS = ['mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune'];
@@ -1957,11 +1378,11 @@ function _aeGroundBody() {
 function _aeFactsKey() {
   var t = _ae && _ae.target, g = _aeGroundBody();
   if (g && _aeHasFacts(g)) return g;
-  return _ae.arrived || (t && (t === 'iss' || _aeIsCraft(t)) && _aeHasFacts(t) ? t : _aeRowBody());
+  return _ae.arrived || (t && (_aeIsCraftOrIss(t)) && _aeHasFacts(t) ? t : _aeRowBody());
 }
 function _aeRowBody() {
   var t = _ae && _ae.target;
-  if (!t || t === 'earth' || t === 'iss' || _aeIsOrbiter(t)) return 'earth';
+  if (!t || t === 'earth' || _aeIsEarthCraft(t)) return 'earth';
   return t;
 }
 // The body a probe is near (Juno: Ganymede or Jupiter), or none: the same reach its flight frames by.
@@ -2040,21 +1461,23 @@ function _aeRenderRow() {
   if (!chips) return;
   var c = _ae.spin ? 'sun' : _aeRowBody(), keys = _aeRowKeys().join(',');
   if (_ae.rowKeys === keys) {   // the same worlds: only which one is lit and which view is on move, on the discs already there (a rebuilt disc shows unlit until repainted)
-    var moved = false;
+    var moved = false, pressed = false;
     chips.querySelectorAll('[data-ae-view]').forEach(function (b) {
       var k = b.getAttribute('data-ae-view'), now = k === c && k !== AE_SPIN_KEY, on = k === _ae.preset;
-      if (b.getAttribute('aria-pressed') !== String(on)) b.setAttribute('aria-pressed', on);
+      if (b.getAttribute('aria-pressed') !== String(on)) { b.setAttribute('aria-pressed', on); pressed = true; }
       if (b.classList.contains('ae-disc-now') !== now && k !== AE_SPIN_KEY) {
         b.classList.toggle('ae-disc-now', now);
         if (now) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
         moved = true;
       }
     });
+    if (moved || pressed) _aeRowTipHide();   // the label named a row that is no longer there: a still mouse sends no pointerout
     if (moved) _aeRowReveal(chips);
     _aeChipsEdge(chips);
     return;
   }
   var wasL = chips.scrollLeft, wasT = chips.scrollTop;
+  _aeRowTipHide();
   chips.innerHTML = _aeRowHtml();
   chips.scrollLeft = wasL; chips.scrollTop = wasT;
   _aeRowReveal(chips);
@@ -2218,6 +1641,7 @@ function _aeRowLitPaint() {
   for (var i = 0; i < cvs.length; i++) {
     var cv = cvs[i], k = cv.getAttribute('data-lit'), css = cv.parentNode.clientWidth, n = Math.round(css * dpr);
     if (!n) continue;
+    if (low) { cv.classList.remove('ae-lit-on'); cv._lit = null; continue; }   // a stepped-down device keeps the sprite's real picture: the flat-coloured lit disc would cover it
     var g = _aeRowGeom(k, jd, earthH, low);
     if (!g) continue;
     var mode = (low ? 'l' : _aeRowMaps ? 'm' : 'f') + n, st = mode + '|' + _aeRowLitState(g, n / 2);
@@ -2231,7 +1655,7 @@ function _aeRowLitPaint() {
   _ae.rowLitMs = (_ae.rowLitMs || 0) + performance.now() - t0;   // the row's own cost and how often it was looked at, kept for the tests
   _ae.rowLitN = (_ae.rowLitN || 0) + 1;
 }
-// Side by side is a grid of dots, round like the other tools (Eric 2026-11-08); its name is its label.
+// Side by side is a grid of dots, round like the other tools; its name is its label.
 // Eight dots in two rows of four: the eight planets.
 // Side by side as a corner glyph: six dots, three across and two down.
 var AE_SBS_SVG = '<svg class="ah-solid" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">' +
@@ -2245,7 +1669,43 @@ function _aeChipHtml(key, name, on, now) {
   }
   var moon = key === 'moon' || (_aePlanetBody(key) || {}).parent ? ' ae-disc-moon' : '';
   return '<button type="button" class="ae-disc' + moon + (now ? ' ae-disc-now' : '') + '" data-ae-view="' + key + '" aria-pressed="' + !!on + '"' + (now ? ' aria-current="true"' : '') +
-    ' aria-label="' + _almEsc(name) + '" title="' + _almEsc(name) + '">' + _aeGoThumb(key).replace(/<\/span>$/, _aeRowLitKey(key) ? '<canvas class="ae-disc-lit" data-lit="' + key + '" aria-hidden="true"></canvas></span>' : '</span>') + '</button>';
+    ' aria-label="' + _almEsc(name) + '">' + _aeGoThumb(key).replace(/<\/span>$/, _aeRowLitKey(key) ? '<canvas class="ae-disc-lit" data-lit="' + key + '" aria-hidden="true"></canvas></span>' : '</span>') + '</button>';
+}
+// ── A world's name and how far it is, over its disc in the row ──
+// For a mouse only: a finger has no hover, and nothing changes on touch. The distance is the card's own line (almanac-info.js, asked for the first
+// time a disc is hovered), worked out when the pointer arrives and never while the row is only looked at.
+var AE_ROW_TIP_GAP_PX = 8, AE_ROW_TIP_EDGE_PX = 8;
+function _aeRowTipHide() { var t = _aeById('ae-tip'); if (t) t.hidden = true; }
+function _aeRowTipWhere(k) {
+  if (!_ae.scene || !_aeHasFacts(k)) return '';
+  if (typeof _aeArrival !== 'function') return null;   // the card's file has not come yet
+  return _aeArrival(k, _aeDisplayMs()).where || '';
+}
+function _aeRowTipShow(btn) {
+  var t = _aeById('ae-tip'), k = btn.getAttribute('data-ae-view'), where = _aeRowTipWhere(k);
+  if (!t) return;
+  if (where === null) { _aeLoadJs(AE_INFO_JS).then(function (ok) { if (ok && btn.matches(':hover')) _aeRowTipShow(btn); }); where = ''; }
+  t.innerHTML = '<b>' + _almEsc(_aeRowName(k)) + '</b>' + (where ? '<span>' + _almEsc(where) + '</span>' : '');
+  t.hidden = false;
+  var box = _ae.el.getBoundingClientRect(), d = btn.getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
+  var side = getComputedStyle(btn.parentNode).flexDirection === 'column';   // standing on its side the row runs down the start edge: the label goes to its inner side
+  var rtl = getComputedStyle(btn).direction === 'rtl', x = side ? (rtl ? d.left - AE_ROW_TIP_GAP_PX - w : d.right + AE_ROW_TIP_GAP_PX) : d.left + d.width / 2 - w / 2, y = side ? d.top + d.height / 2 - h / 2 : d.top - AE_ROW_TIP_GAP_PX - h;
+  var left = _aeClamp(x - box.left, AE_ROW_TIP_EDGE_PX, box.width - w - AE_ROW_TIP_EDGE_PX), top = _aeClamp(y - box.top, AE_ROW_TIP_EDGE_PX, (side ? btn.parentNode.getBoundingClientRect().bottom - box.top : box.height) - h - AE_ROW_TIP_EDGE_PX);   // (down its column the row ends where the screen's own safe edge does)
+  var loc = _aeById('ae-locate'), l = loc && !loc.hidden ? loc.getBoundingClientRect() : null;   // the label near the row's end stands beside the locate button, not under it
+  if (l && l.width && left + box.left < l.right && left + box.left + w > l.left && top + box.top < l.bottom && top + box.top + h > l.top) {   // beside it, on the side with room
+    var before = l.left - AE_ROW_TIP_GAP_PX - w - box.left, after = l.right + AE_ROW_TIP_GAP_PX - box.left;
+    left = before >= AE_ROW_TIP_EDGE_PX && (after + w > box.width - AE_ROW_TIP_EDGE_PX || Math.abs(before - left) <= Math.abs(after - left)) ? before : after;
+  }
+  t.style.left = left + 'px';
+  t.style.top = top + 'px';
+}
+function _aeRowTipWire(chips) {
+  var disc = function (e) { return e.pointerType === 'mouse' && e.target.closest ? e.target.closest('.ae-disc') : null; };
+  chips.addEventListener('pointerover', function (e) { var b = disc(e); if (b) _aeRowTipShow(b); });
+  chips.addEventListener('pointerout', function (e) { var b = disc(e); if (b && !b.contains(e.relatedTarget)) _aeRowTipHide(); });
+  chips.addEventListener('pointerdown', _aeRowTipHide);
+  chips.addEventListener('scroll', _aeRowTipHide, { passive: true });
+  if (typeof MutationObserver === 'function' && _ae.el) new MutationObserver(_aeRowTipHide).observe(_ae.el, { attributes: true, attributeFilter: ['class'] });   // a mission, a flight, a full-screen step: the view's mode changed under a mouse that did not move
 }
 function _aeBodyName(b) { return b.parent ? b.key.charAt(0).toUpperCase() + b.key.slice(1) : _tp(b.eph); }
 function _aeMarkHtml(m) {
@@ -2286,7 +1746,7 @@ function _aeBuildDom() {
         '<button type="button" class="ae-btn ae-round ah-hero ah-tr ae-ufo" id="ae-fly-btn" aria-pressed="false" aria-label="' + _almEsc(_aeT('alm_fly')) + '" title="' + _almEsc(_aeT('alm_fly')) + '">' + AE_FLY_SVG + '</button>' +
     '<button type="button" class="ae-btn ae-round ae-youbtn" id="ae-locate" hidden aria-pressed="false"' +
       ' aria-label="' + _almEsc(locateLabel) + '" title="' + _almEsc(locateLabel) + '">' + AE_LOCATE_SVG + '</button>' +
-    _almPinHtml(' ae-pin', ' id="ae-pin"', ' id="ae-clock"', '') +
+    _almPinHtml(' ae-pin', ' id="ae-pin"', ' id="ae-clock"', '', true) +
       '<button type="button" class="ae-btn ae-round ae-north" id="ae-north" hidden aria-label="' + _almEsc(_aeT('alm_north_up')) + '" title="' + _almEsc(_aeT('alm_north_up')) + '">' + AE_NORTH_SVG + '</button>' +
       '<button type="button" class="ae-mini" id="ae-mini" hidden aria-label="' + _almEsc(_aeT('alm_earth_view_planets')) + '"><canvas id="ae-mini-c"></canvas></button>' +
       '<button type="button" class="ae-btn ae-round ae-sbs" id="ae-sbs" data-ae-sbs hidden aria-label="' + _almEsc(_aeT('alm_spin_view')) + '" title="' + _almEsc(_aeT('alm_spin_view')) + '">' + AE_SBS_SVG + '</button>' +
@@ -2315,6 +1775,8 @@ function _aeBuildDom() {
       '<button type="button" class="ae-fresh" id="ae-fresh"></button></p></div></div>' +
     '<div class="ae-info" id="ae-info" role="dialog" aria-labelledby="ae-info-title"></div>' +
     '<div class="ae-status" id="ae-status" aria-live="polite"></div>' +
+    '<div class="ae-said" id="ae-said" aria-live="polite"></div>' +
+    '<div class="ae-tip" id="ae-tip" role="tooltip" hidden></div>' +
     '<div class="ae-bottom">' +
       '<div class="ae-hint" id="ae-hint"></div>' +
       '<div class="ae-card" id="ae-card" hidden></div>' +
@@ -2329,7 +1791,7 @@ function _aeBuildDom() {
         '<span id="ae-hd" hidden><span class="ae-ask-text" id="ae-hd-text"></span> <span id="ae-hd-act">' +
           '<button type="button" class="ae-fresh" id="ae-hd-get">' + _almEsc(_aeT('alm_hd_get')) + '</button><span aria-hidden="true"> · </span>' +
           '<button type="button" class="ae-fresh" id="ae-hd-later">' + _almEsc(_aeT('alm_hd_later')) + '</button></span><br></span>' +
-        '<span id="ae-note"></span><button type="button" class="ae-fresh" id="ae-note-fresh" hidden></button>' +
+        '<span id="ae-note"></span>' +
       '</div>' +
     '</div>';
   host.appendChild(el);
@@ -2713,101 +2175,15 @@ function _aeSunspotNumber(year) {
   }
   return { r: total, parts: parts };
 }
-// The orrery's seeded generator (_lcgRand) from any number: the same day,
-// the same spots.
-function _aeSeeded(seed) {
-  return _lcgRand((Math.floor(seed) % 2147483646 + 2147483646) % 2147483646 + 1);
-}
-// Sidereal rotation (deg/day) at a heliographic latitude (degrees).
-function _aeSunRotation(latDeg) {
-  var s2 = Math.pow(Math.sin(latDeg * DEG_TO_RAD), 2);
-  return AE_SNODGRASS[0] + AE_SNODGRASS[1] * s2 + AE_SNODGRASS[2] * s2 * s2;
-}
 var AE_MS_PER_YEAR = 365.25 * MS_PER_DAY;
 function _aeDecimalYear(ms) { return 2000 + (ms - Date.UTC(2000, 0, 1, 12)) / AE_MS_PER_YEAR; }
-// The groups alive at ms: [{lat, lon (inertial, degrees from the solar
-// equator's node), r (degrees), born, life}], each a leader and a follower.
-function _aeSunSpots(ms) {
-  var day = Math.floor(ms / MS_PER_DAY), out = [];
-  for (var d = day - AE_SPOT_LIFE_DAYS[1]; d <= day; d++) {
-    var rnd = _aeSeeded(d * 7919 + 13);
-    var ssn = _aeSunspotNumber(_aeDecimalYear(d * MS_PER_DAY));
-    // Births enough to keep R x AE_SPOT_GROUP_PER_R groups alive at once
-    // (lives are min + span x u x u: a quarter of the span on average).
-    var rate = ssn.r * AE_SPOT_GROUP_PER_R / (AE_SPOT_LIFE_DAYS[0] + (AE_SPOT_LIFE_DAYS[1] - AE_SPOT_LIFE_DAYS[0]) / 4);
-    // Births that day: Poisson by Knuth's product of uniforms.
-    var L = Math.exp(-rate), p = rnd(), n = 0;
-    while (p > L && n < 12) { p *= rnd(); n++; }
-    for (var b = 0; b < n; b++) {
-      // Which cycle it belongs to, by each cycle's share that day.
-      var pick = rnd() * ssn.r, part = ssn.parts[0];
-      for (var c = 0; c < ssn.parts.length; c++) { part = ssn.parts[c]; if ((pick -= part.r) <= 0) break; }
-      var u1 = Math.max(rnd(), 1e-9), u2 = rnd();
-      var gauss = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-      var lat = AE_SPOT_LAT0_DEG * Math.exp(-part.age / AE_SPOT_LAT_DECAY_YEARS) + AE_SPOT_LAT_SPREAD_DEG * gauss;
-      lat = _aeClamp(Math.abs(lat), AE_SPOT_LAT_RANGE_DEG[0], AE_SPOT_LAT_RANGE_DEG[1]) * (rnd() < 0.5 ? -1 : 1);
-      var born = (d + rnd()) * MS_PER_DAY;
-      var life = AE_SPOT_LIFE_DAYS[0] + (AE_SPOT_LIFE_DAYS[1] - AE_SPOT_LIFE_DAYS[0]) * rnd() * rnd();
-      var carr = rnd() * 360, size = AE_SPOT_R_DEG[0] + (AE_SPOT_R_DEG[1] - AE_SPOT_R_DEG[0]) * Math.pow(rnd(), 1.5);
-      var sep = AE_SPOT_PAIR_DEG[0] + (AE_SPOT_PAIR_DEG[1] - AE_SPOT_PAIR_DEG[0]) * rnd();
-      var age = (ms - born) / MS_PER_DAY;
-      if (age < 0 || age > life) continue;
-      var grow = Math.min(1, age / AE_SPOT_GROW_DAYS) * (1 - age / life);
-      // Born at a Carrington longitude, then carried round at its own latitude's rate.
-      var bornDays = (born - Date.UTC(2000, 0, 1, 12)) / MS_PER_DAY;
-      var lon0 = AE_SUN_W0_DEG + AE_SUN_CARRINGTON_DEG_DAY * bornDays + carr;
-      out.push({ lat: lat, lon: (lon0 + _aeSunRotation(lat) * age) % 360, r: size * Math.sqrt(grow), born: born, life: life,
-        sep: sep, followerLat: lat + Math.sign(lat) * sep * Math.tan(AE_SPOT_JOY_DEG * Math.abs(Math.sin(lat * DEG_TO_RAD)) * DEG_TO_RAD) });
-    }
-  }
-  return out;
-}
-// The spots as the shader takes them: unit vectors in the scene's equatorial
-// frame and a radius (radians), leaders and followers, the largest first.
-var _aeSpotPole = null;
-// The solar frame in the scene's equatorial coordinates: the pole, the equator's ascending node, and the third axis.
-function _aeSolarFrame() {
-  if (!_aeSpotPole) {
-    var ra = AE_SUN_POLE_RA_DEG * DEG_TO_RAD, dec = AE_SUN_POLE_DEC_DEG * DEG_TO_RAD;
-    var P = [Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec)];
-    var Q = _aeNorm(_aeCross([0, 0, 1], P));                 // the solar equator's ascending node
-    _aeSpotPole = { P: P, Q: Q, R: _aeCross(P, Q) };
-  }
-  return _aeSpotPole;
-}
-// A heliographic place (latitude, longitude from the node, degrees) as a unit vector in that frame, with a radius
-// (degrees) turned to radians as the fourth number.
-function _aeSolarVec(latDeg, lonDeg, rDeg) {
-  var F = _aeSolarFrame(), la = latDeg * DEG_TO_RAD, lo = lonDeg * DEG_TO_RAD, cl = Math.cos(la);
-  return [cl * Math.cos(lo) * F.Q[0] + cl * Math.sin(lo) * F.R[0] + Math.sin(la) * F.P[0],
-    cl * Math.cos(lo) * F.Q[1] + cl * Math.sin(lo) * F.R[1] + Math.sin(la) * F.P[1],
-    cl * Math.cos(lo) * F.Q[2] + cl * Math.sin(lo) * F.R[2] + Math.sin(la) * F.P[2], rDeg * DEG_TO_RAD];
-}
-function _aeSpotVectors(ms) {
-  var groups = _aeSunSpots(ms), spots = [], vec = _aeSolarVec;
-  groups.sort(function (a, b) { return b.r - a.r; });
-  for (var i = 0; i < groups.length && spots.length < AE_SPOT_MAX; i++) {
-    var g = groups[i];
-    if (g.r <= 0) continue;
-    spots.push(vec(g.lat, g.lon, g.r));
-    // The follower trails (rotation carries spots toward increasing longitude).
-    if (spots.length < AE_SPOT_MAX) spots.push(vec(g.followerLat, g.lon - g.sep, g.r * 0.7));
-    // Between them, a few small pores, as a group has.
-    var rnd = _aeSeeded(g.born / 1000), pores = Math.floor(rnd() * 3);
-    for (var k = 0; k < pores && spots.length < AE_SPOT_MAX; k++) {
-      var f = 0.3 + 0.4 * rnd();
-      spots.push(vec(g.lat + (g.followerLat - g.lat) * f + (rnd() - 0.5) * 2, g.lon - g.sep * f, g.r * (0.25 + 0.2 * rnd())));
-    }
-  }
-  return spots;
-}
-
 // Into the Sun's shader: again whenever the shown time has moved on by more
 // than a spot turns in a fraction of a pixel (a few minutes), so real time
-// costs nothing and an hour a second turns them smoothly.
+// costs nothing and an hour a second turns them smoothly. Where they stand is the Sun close up's (almanac-sun.js): until
+// it is loaded the Sun is a small disc and draws none.
 var AE_SPOT_STEP_MS = 5 * 60000;
 function _aeUpdateSpots(S, ms) {
-  if (S.spotsAt != null && Math.abs(ms - S.spotsAt) < AE_SPOT_STEP_MS) return;
+  if (typeof _aeSpotVectors !== 'function' || (S.spotsAt != null && Math.abs(ms - S.spotsAt) < AE_SPOT_STEP_MS)) return;
   S.spotsAt = ms;
   var v = _aeSpotVectors(ms), u = S.sunSpots.value;
   u.fill(0);
@@ -2921,12 +2297,15 @@ var AE_SUN_GLOW_FRAG = [
   '  vec3 side = normalize(cross(toC, vec3(0.0, 0.0, 1.0)) + vec3(1e-6));',
   '  vec2 dir = normalize(vec2(dot(off, side), dot(off, normalize(cross(side, toC)))));',
   '  float fall = 1.0 - r / edge;',
-  '  float bloom = 0.5 / (1.0 + 6.0 * (r - 1.0) * (r - 1.0)) * smoothstep(0.98, 1.0, r);',
+  // Close to the photosphere the sky above the limb is black space, not a haze as bright as the disc: the bloom and the corona's
+  // glare belong to a view from afar and go out as the eye comes down to the surface (the nearest the view or the craft goes is 1.3 radii).
+  '  float haze = smoothstep(' + AE_SUN_HAZE_FADE[0].toFixed(2) + ', ' + AE_SUN_HAZE_FADE[1].toFixed(2) + ', length(toC) / radius);',
+  '  float bloom = 0.5 / (1.0 + 6.0 * (r - 1.0) * (r - 1.0)) * smoothstep(0.98, 1.0, r) * haze;',
   '  float streak = aeNoise2(dir * 2.2 + 7.0) * 0.65 + aeNoise2(dir * 6.0 + 3.0) * 0.35;',
   '  float corona = step(1.0, r) * 0.45 * pow(r, -7.0) + 0.3 * pow(r, -2.5) * mix(0.25, 1.0, streak) * mix(1.0, 0.4, dir.y * dir.y);',
   '  float h = aeNoise2(dir * 9.0 + vec2(floor(uT * 0.05), 1.3));',
   '  float prom = smoothstep(0.78, 0.92, h) * (1.0 - smoothstep(1.0, 1.0 + 0.05 * h + 1e-4, r)) * smoothstep(1.0, 1.006, r);',
-  '  vec3 col = vec3(1.0, 0.72, 0.42) * bloom + vec3(1.0, 0.95, 0.9) * corona + vec3(1.0, 0.38, 0.45) * prom * 0.6;',
+  '  vec3 col = vec3(1.0, 0.72, 0.42) * bloom + vec3(1.0, 0.95, 0.9) * corona * haze + vec3(1.0, 0.38, 0.45) * prom * 0.6;',
   '  // @sunfx-prominences',
   '  vec3 light = col * fall * fade;',
   AE_GLSL_LIGHT_OUT,
@@ -3300,7 +2679,7 @@ function _aeLoadMaps(S) {
     S.moonUni.moonMapped.value = 1;
     _aeMoonHiWanted(S);   // the 4096 one at once if the Moon is what the view opens on; else when it is wanted (each frame)
   });
-  if (_ae.hdInstalled && !S.hdAsked) { S.hdAsked = true; _aeHdLoad(S); }   // a view built again (it gives the GPU back)
+  if (_ae.hdInstalled && !S.hdAsked) _aeHdStart(S);   // a view built again (it gives the GPU back)
   return _aeLoadMap(S, S.earthUni.dayMap, AE_TEX_DAY);
 }
 
@@ -3312,6 +2691,16 @@ function _aeLoadMaps(S) {
 // Where the tiles are: the server says (the HD flavour of the Almanac, /w/<name>/hd/, or the 1.15.3 tile
 // ZIM, below) or the Almanac ZIM's own answer (hd/, a path from its page, so Kiwix finds them beside it).
 var AE_HD_BASE_LEGACY = '/w/zimi_almanac_hd/';
+// The tile engine is its own file (almanac-hd.js), fetched only once the server says the Almanac HD ZIM is installed.
+var AE_HD_JS = _almAsset('/static/almanac-hd.js');
+function _aeHdStart(S) {
+  S.hdAsked = true;
+  // Each scene waits on the one load (a scene built again while it loads gets its HD too); the answer goes to the scene still drawn.
+  _aeLoadJs(AE_HD_JS).then(function (ok) {
+    if (!ok) { S.hdAsked = false; return; }   // not there: the next ask tries again
+    if (_ae && _ae.gl === S && _ae.hdInstalled) _aeHdLoad(S);
+  });
+}
 function _aeHdBase() { return (_ae.hdSt && _ae.hdSt.base) || AE_HD_BASE_LEGACY; }
 // The ZIMs that hold the tiles: the main one (the Almanac's HD flavour, or 1.15.3's tile ZIM) and, when the set is split
 // (a layer too big for one file), each part installed beside it. Each layer's folder is read from the ZIM that lists it.
@@ -3383,77 +2772,10 @@ function _aeSphereLatLon(x, y, z, flat) {
   return { lat: _aeDeg(Math.atan2(z, k * Math.hypot(x, y))), lon: _aeDeg(Math.atan2(y, x)) };
 }
 
-// Each body's tiled layers: the sampler each fills in the body's own shader, and the layer's folder in the ZIM.
-function _aeHdBodies(S) {
-  return [
-    { key: 'earth', parent: S.earth, radius: 1, frag: AE_EARTH_FRAG, uni: S.earthUni,
-      maps: [{ uni: 'dayMap', layer: 'earth/day' }, { uni: 'nightMap', layer: 'earth/night', red: true }],
-      minDist: 1 + AE_HD_MIN_ALT_KM / AE_EARTH_RADIUS_KM },
-    { key: 'moon', parent: S.moon, radius: AE_MOON_RADIUS_RE, frag: AE_MOON_FRAG, uni: S.moonUni,
-      maps: [{ uni: 'moonMap', layer: 'moon/albedo', red: true }, { uni: 'reliefMap', layer: 'moon/relief', optional: true }],
-      extra: { moonMapped: { value: 1 }, moonPole: { value: S.vz } }, relief: true,
-      minDist: AE_MIN_DIST_MOON }
-  ].concat(AE_PLANETS.filter(function (b) { return S.planets && S.planets[b.key]; }).map(function (b) {
-    var p = S.planets[b.key];
-    return { key: b.key, parent: p.mesh, radius: b.r, frag: AE_PLANET_FRAG, uni: p.uni, cc: !!b.ccHd,
-      maps: [{ uni: 'map', layer: 'planets/' + b.key }], extra: { mapped: { value: 1 } }, minDist: AE_TARGETS[b.key].min };
-  }));
-}
-// Reads the ZIM's list of layers once the server says it is installed (the satellites answer, _aeHdShow: the library
-// lists it nowhere, server.DATA_PACKS); a body whose layers are all there is drawn in tiles from then on.
-function _aeHdLoad(S) {
-  if (S.hd) return;
-  S.hd = null;
-  if (typeof fetch !== 'function') return;
-  _aeHdManifestOnce().then(function (man) {
-    if (_ae.gl !== S || !man || !man.layers) return;
-    var bodies = _aeHdBodies(S).filter(function (b) {
-      b.maps = b.maps.filter(function (m) { return man.layers[m.layer] || !m.optional; });
-      return b.maps.every(function (m) { return man.layers[m.layer]; });
-    });
-    if (!bodies.length) return;
-    S.hd = { man: man, bodies: bodies, queue: [], loading: 0, gpu: 0, frame: 0, fresh: [], budget: _aeHdBudget() };   // gpu: bytes held
-    bodies.forEach(function (b) {
-      b.max = man.layers[b.maps[0].layer].max;
-      b.maps.forEach(function (m) {
-        m.max = man.layers[m.layer].max;
-        m.base = man.layers[m.layer].base;
-        m.deep = man.layers[m.layer].deep;
-        // Inserts: tiles past the layer's max, only round some places (the Apollo sites), by level.
-        m.ins = {};
-        (man.layers[m.layer].inserts || []).forEach(function (e) { (m.ins[e.z] = m.ins[e.z] || []).push(e); });
-      });
-      b.nodes = {};
-      b.drawn = [];
-      b.holes = 0;
-      b.ref = bodies.indexOf(b) + 1;
-      _aeHdMask(b.parent.material, b.ref, false);
-      b.frag = _aeHdFrag(b.relief && b.maps.some(function (m) { return m.uni === 'reliefMap'; }) ? _aeReliefFrag(b.frag) : b.frag, b.maps);
-      AE_TARGETS[b.key].min = Math.min(AE_TARGETS[b.key].min, b.minDist);
-    });
-    _aeRedraw();
-  }).catch(function () {});
-}
 // A body's one map is always drawn, under its tiles: a tile marks the pixels it covers with its body's number (the
 // stencil) and the one map is refused exactly those. So the globe is closed whatever the tiles are doing: on their way,
 // failed, chosen for a camera that has since moved, or turned off.
 var AE_THREE_NOT_EQUAL_STENCIL = 517, AE_THREE_ALWAYS_STENCIL = 519, AE_THREE_KEEP_STENCIL = 7680, AE_THREE_REPLACE_STENCIL = 7681;   // three's, not exported by name by the tree-shaken build
-function _aeHdMask(mat, ref, tile) {
-  mat.stencilWrite = ref > 0;   // three's switch for the stencil test
-  mat.stencilRef = ref;
-  mat.stencilFunc = tile ? AE_THREE_ALWAYS_STENCIL : AE_THREE_NOT_EQUAL_STENCIL;
-  mat.stencilZPass = tile ? AE_THREE_REPLACE_STENCIL : AE_THREE_KEEP_STENCIL;
-}
-// The body's shader with each map read through its tile's box: (offset u, offset v, width, height) of the tile in the
-// whole map's uv, so a tile is drawn by the same lighting as the one map was.
-function _aeHdFrag(frag, maps) {
-  var decl = maps.map(function (m) { return 'uniform vec4 uBox_' + m.uni + ';'; }).join(' ');
-  var out = frag.replace('precision highp float;', 'precision highp float;\n' + decl);
-  maps.forEach(function (m) {
-    out = out.split('texture2D(' + m.uni + ', vUv)').join('texture2D(' + m.uni + ', (vUv - uBox_' + m.uni + '.xy) / uBox_' + m.uni + '.zw)');
-  });
-  return out;
-}
 // The Moon's relief (LOLA, as normals: east and north tilt in red and green): each pixel's surface turned by its
 // slope before the light is reckoned, so crater walls and ridges catch the Sun of the moment and cast no light past
 // the terminator (the sphere's own horizon still decides day and night: a tilt does not raise a peak into sunlight).
@@ -3472,139 +2794,38 @@ function _aeReliefFrag(frag) {
     '  float sun = aeLunarLambert(max(dot(N, L), 0.0), mu, aeLunarL(dot(L, V))) * smoothstep(-' + AE_RELIEF_TWILIGHT + ', ' + AE_RELIEF_TWILIGHT + ', dot(N0, L));');
   return out;
 }
-// A phone-sized device (a touch screen, or little memory) keeps fewer tiles.
-function _aeHdBudget() {
-  var phone = false;
-  try { phone = (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) || (navigator.deviceMemory || 8) <= 4; } catch (e) {}
-  return Math.min(phone ? AE_HD_GPU_MB_PHONE : AE_HD_GPU_MB_DESKTOP, _aeCapGet('hdMemMB', 1e9)) * 1048576;
-}
-// A layer's deepest level may be stored at its source's own size, smaller than AE_HD_TILE_PX (build_almanac_hd.py
-// native_px): a tile is mapped by its box, so only what it holds on the GPU is counted from its own size.
-function _aeHdTexBytes(tx, red) {
-  var px = (tx.image && tx.image.width) || AE_HD_TILE_PX;
-  return Math.round(px * px * (red ? 1 : AE_HD_RGBA_BYTES) * AE_HD_MIP_FACTOR);
-}
-function _aeHdKey(z, x, y) { return z + '/' + x + '/' + y; }
-function _aeHdSpan(z) { return 180 / Math.pow(2, z); }
-// A tile's box in the whole map's uv (u from longitude -180, v from latitude -90).
-function _aeHdBox(z, x, y) {
-  var w = 1 / Math.pow(2, z + 1), h = 1 / Math.pow(2, z);
-  return [x * w, 1 - (y + 1) * h, w, h];
-}
-// One tile's patch of sphere, with the whole map's uv (the shader picks the tile's part), and a skirt round its edges.
-function _aeHdGeometry(THREE, z, x, y, radius, flat) {
-  var span = _aeHdSpan(z), n = Math.max(AE_HD_MIN_SEG, Math.ceil(span / AE_HD_SEG_DEG));
-  var lon0 = -180 + x * span, lat0 = 90 - y * span;
-  var pos = [], nor = [], uv = [], idx = [];
-  var vert = function (lat, lon, r) {
-    var p = _aeLatLonVec(lat, lon, flat);
-    pos.push(p[0] * r, p[1] * r, p[2] * r);
-    nor.push(p[0], p[1], p[2]);
-    uv.push((lon + 180) / 360, (lat + 90) / 180);
-    return pos.length / 3 - 1;
-  };
-  var grid = [];
-  for (var i = 0; i <= n; i++) {
-    grid.push([]);
-    for (var j = 0; j <= n; j++) grid[i].push(vert(lat0 - span * i / n, lon0 + span * j / n, radius));
-  }
-  for (i = 0; i < n; i++) {
-    for (j = 0; j < n; j++) {
-      var a = grid[i][j], b = grid[i + 1][j], c = grid[i + 1][j + 1], d = grid[i][j + 1];
-      idx.push(a, b, d, b, c, d);
-    }
-  }
-  // The skirt: each edge again, hung below the surface, joined to the edge.
-  var edges = [
-    grid[0].slice(),
-    grid.map(function (row) { return row[n]; }),
-    grid[n].slice().reverse(),
-    grid.map(function (row) { return row[0]; }).reverse()
-  ];
-  var low = radius * (1 - AE_HD_SKIRT);
-  edges.forEach(function (edge) {
-    var under = edge.map(function (k) {
-      var u = uv[2 * k], v = uv[2 * k + 1];
-      return vert(v * 180 - 90, u * 360 - 180, low);
-    });
-    for (var k = 0; k < edge.length - 1; k++) idx.push(edge[k], under[k], edge[k + 1], under[k], under[k + 1], edge[k + 1]);
-  });
-  var g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2));
-  g.setIndex(idx);
-  return g;
-}
-function _aeHdNode(b, z, x, y) {
-  var key = _aeHdKey(z, x, y), n = b.nodes[key];
-  if (!n) n = b.nodes[key] = { z: z, x: x, y: y, key: key, tex: {}, mesh: null, used: 0 };
-  return n;
-}
-// A layer's tile for node n: the node's own, or (past the layer's deepest level) the ancestor's at that level.
-function _aeHdLayerNode(b, n, m) {
-  if (n.z <= m.max || _aeHdInInsert(m, n.z, n.x, n.y)) return n;
-  var up = n.z - m.max;
-  return _aeHdNode(b, m.max, n.x >> up, n.y >> up);
-}
-function _aeHdInInsert(m, z, x, y) {
-  var list = m.ins && m.ins[z];
-  if (!list) return false;
-  for (var i = 0; i < list.length; i++) { var e = list[i]; if (x >= e.x0 && x <= e.x1 && y >= e.y0 && y <= e.y1) return e; }
-  return false;
-}
-// A tile gives way to its four when they are there: below the layer's max everywhere, past it inside an insert.
-function _aeHdCanSplit(b, z, x, y) {
-  var m = b.maps[0];
-  if (z < b.max) return true;
-  for (var k = 0; k < 4; k++) if (!_aeHdInInsert(m, z + 1, 2 * x + (k & 1), 2 * y + (k >> 1))) return false;
-  return true;
-}
-// The body in view: its closest approach is the one over the point below the camera, and a camera that has moved off
-// an insert is eased back out to the body's own limit.
-function _aeHdKeepAbove(S, b) {
-  var inv = new S.THREE.Matrix4().copy(b.parent.matrixWorld).invert();
-  var c = S.camera.position.clone().applyMatrix4(inv), r = Math.hypot(c.x, c.y, c.z);
-  if (!(r > 0)) return;   // the camera has no place yet (the first frames): there is no point below it
-  var min = _aeHdMinOver(b, _aeDeg(Math.asin(_aeClamp(c.z / r, -1, 1))), _aeDeg(Math.atan2(c.y, c.x)));
-  if (!isFinite(min)) return;
-  if (b.key === 'earth') min = Math.min(min, _aeMapsMin());
-  min = Math.min(min, _aeStopCap(b.key));
-  AE_TARGETS[b.key].min = min;
-  if (_ae.dist < min) { _ae.dist = min; _ae.dirty = true; }
-}
 // ── The installed map on the Earth (almanac-maps.js, fetched the first time the camera is this low) ──
 // An installed map's roads and names fade in over the globe as the camera comes down, and over such a map the camera may
 // come much nearer: the lines stay sharp where the picture of the ground blurs. Needs the app shell (the map is a ZIM
 // of the library); the Almanac ZIM on its own has none, and then nothing here runs.
 var AE_MAPS_SRC = _almAsset('/static/almanac-maps.js');
-// Off in 1.16: the roads on the globe, the map chip and the 3D view's map buttons wait for 1.16.1 (the code stays, unreached).
-var AE_MAPS_ON = false;
-// The shared map flow (app.js _mapHere), where the 3D view may use it: the shell is there and the maps are on.
-function _aeMapsShell() { return AE_MAPS_ON && typeof _mapHere === 'function'; }
+// The shared map flow (app.js _mapHere), where the 3D view may use it: the shell is there.
+function _aeMapsShell() { return typeof _mapHere === 'function'; }
 var AE_MAPS = {
-  loadDist: 1.6,        // Earth radii from the centre: the module is fetched below this (or held at the one map's stop: _aeCloseStop)
-  startKm: 3000,        // altitude where the roads and names begin to show ...
-  fullKm: 1200,         // ... and are fully there
-  hintKm: 1500,         // the chip (the map here, or the one to get) is offered below this
-  minKm: 50,            // the nearest the camera may come over an installed map
+  loadDist: 1.6,        // Earth radii from the centre: the module is fetched below this (or held at the one map's stop: _aeCloseStop; never on the first paint)
+  fadeRatio: 10,        // the roads arrive over a decade of height above where the Earth's one picture blurs (_aeSharpMin)
+  rideKm: 3000,         // below this altitude the camera rides the ground
   tilePx: 320           // CSS pixels a map tile is drawn across
 };
 var _aeMapsAsked = false;
 function _aeMapsFrame(S) {
+  if (_ae.pushIn) _ae.mapsAsk = true;   // pushing in against the stop: the map there is wanted (not before: nothing new on first paint)
   if (window.AlmanacMaps) {
     AlmanacMaps.frame(S);
     if (!S.hd) AE_TARGETS.earth.min = _aeMapsMin();
     return;
   }
-  if (_aeMapsAsked || _ae.target !== 'earth' || (_ae.dist >= AE_MAPS.loadDist && !_ae.mapsWatch) || !_aeMapsShell() || typeof _loadScript !== 'function') return;
+  if (_ae.target === 'earth' && (_ae.dist < AE_MAPS.loadDist || (_ae.atStop && _ae.mapsAsk))) _aeMapsLoad();
+}
+// The map module and the shell's map flow, fetched once (the globe asks below 1.6 Re, a ground asks when it is made).
+function _aeMapsLoad() {
+  if (_aeMapsAsked || !_aeMapsShell() || typeof _loadScript !== 'function') return;
   _aeMapsAsked = true;
   Promise.all([_mapHere(), _loadScript(AE_MAPS_SRC)]).then(function (got) {
     if (!got[0] || !got[1]) { _aeMapsAsked = false; return; }
     _aeRedraw();
   });
 }
-// The Earth's closest approach: the usual, or over an installed map the map's own.
 // The closest stop over a body drawn from its one base map: its texels (a map W across the equator) are AE_CLOSE_TEXEL_PX pixels
 // across, never nearer than the body's own limit (so an installed HD or map, which sets its own, goes closer: _aeHdMinOver, _aeMapsMin).
 var AE_EARTH_MAP_W = 2048, AE_BODY_MAP_W = 1024;
@@ -3622,7 +2843,7 @@ var AE_AT_STOP = 1.02;    // within this share the camera is held at it: what wo
 function _aeCloseStop(S) {
   var key = _ae.target, t = AE_TARGETS[key];
   _ae.nearStop = _ae.atStop = _ae.mapsWatch = false;
-  if (!t || !t.surface || key === 'sun' || key === 'iss' || _aeIsProbe(key) || AE_CRAFT_MODEL[key] || _ae.fly || _ae.site || _ae.stand || _ae.spin) return;
+  if (!t || !t.surface || key === 'sun' || key === 'iss' || _aeIsProbe(key) || AE_CRAFT_MODEL[key] || _ae.spotCraft || _ae.fly || _ae.site || _ae.stand || _ae.spin) return;
   if (t.floor === undefined) t.floor = t.min;   // the body's own limit, before any map sets a nearer one
   var hdBody = !!(S.hd && S.hd.bodies && S.hd.bodies.some(function (b) { return b.key === key; })), covered = key === 'earth' && window.AlmanacMaps && AlmanacMaps.under();
   if (!hdBody && (key === 'earth' || key === 'moon' || _aePlanetBody(key))) {
@@ -3646,79 +2867,20 @@ function _aeHdSharper() {
   return Object.keys(offers).some(function (k) { return (rank[k] || 0) > have; });
 }
 function _aeCloseHint(key, t) {
-  if (!_ae.atStop || !_aeHdSharper()) return;
+  if (!_ae.atStop || !_aeHdSharper() || _aeBareOn()) return;   // (a person who put the controls away is not given them back by an offer: it waits for them)
   var seen = _ae.closeHinted || (_ae.closeHinted = {});
   if (seen[key]) return;
   seen[key] = true;
   _aeShowHint(_aeT('alm_hd_closer_hint'), function () { _aeShowSettings(true); });
 }
+// The Earth's closest approach: the usual, or over an installed map the map's own (where its deepest tile is drawn at its own size).
 function _aeMapsMin() {
-  return window.AlmanacMaps && AlmanacMaps.covers() ? Math.min(AE_MIN_DIST_EARTH, 1 + AE_MAPS.minKm / AE_EARTH_RADIUS_KM) : AE_MIN_DIST_EARTH;
+  return window.AlmanacMaps ? Math.min(AE_MIN_DIST_EARTH, AlmanacMaps.floor()) : AE_MIN_DIST_EARTH;
 }
 // How near the camera may come over a place: the closest at which the deepest tile there is still two or three device
 // pixels a texel (the body's own deepest level where there is no insert), never nearer than the body's own limit.
 var AE_CLOSE_TEXEL_PX = 1.5;   // the closest stop: a texel of the best map loaded is this many device pixels across (the owner: stop where it is still sharp)
 var AE_HD_TEXEL_PX = AE_CLOSE_TEXEL_PX, AE_HD_INSERT_MIN_ALT_KM = 0.5;
-function _aeHdTexelMin(b, level) {
-  var texelKm = _aeRad(180 / Math.pow(2, level) / AE_HD_TILE_PX) * b.radius * AE_EARTH_RADIUS_KM;
-  var cam = _ae.gl.camera, hPx = _ae.h * _ae.gl.dpr;
-  var altKm = Math.max(AE_HD_INSERT_MIN_ALT_KM, texelKm * hPx / (AE_HD_TEXEL_PX * _aeRad(cam.fov)));
-  return Math.min(b.minDist, b.radius + altKm / AE_EARTH_RADIUS_KM);
-}
-function _aeHdMinOver(b, lat, lon) {
-  var m = b.maps[0], deepest = m.max;
-  for (var z in m.ins) {
-    var span = 180 / Math.pow(2, +z), x = Math.floor((lon + 180) / span), y = Math.floor((90 - lat) / span);
-    if (+z > deepest && _aeHdInInsert(m, +z, x, y)) deepest = +z;
-  }
-  return _aeHdTexelMin(b, deepest);
-}
-function _aeHdTileUrl(m, n) { return (m.deep && n.z >= m.deep.from ? m.deep.base : m.base || _aeHdBase()) + m.layer + '/' + n.z + '/' + n.x + '/' + n.y + '.webp'; }
-function _aeHdReady(b, n) {
-  return b.maps.every(function (m) { var t = _aeHdLayerNode(b, n, m).tex[m.layer]; return t && t.isTexture; });
-}
-// `until`: the last frame the ask holds for (the globe's own: this one). A keeper that asks before the frame's count moves on
-// (the ground under a craft, almanac-standhost.js) asks through the next, as it marks the tiles in use: its entries were
-// dropped as stale every frame and the ground never had its HD tiles.
-function _aeHdWant(S, b, n, pri, until) {
-  var seen = until === undefined ? S.hd.frame : until;
-  b.maps.forEach(function (m) {
-    var ln = _aeHdLayerNode(b, n, m);
-    var qe = ln.qe || (ln.qe = {});
-    if (ln.tex[m.layer] === undefined) {
-      ln.tex[m.layer] = 'queued';
-      qe[m.layer] = { b: b, n: ln, m: m, pri: pri, seen: seen };
-      S.hd.queue.push(qe[m.layer]);
-    } else if (ln.tex[m.layer] === 'queued' && qe[m.layer]) {
-      qe[m.layer].pri = Math.min(qe[m.layer].pri, pri);
-      qe[m.layer].seen = Math.max(qe[m.layer].seen, seen);
-    }
-  });
-}
-// Whether asking for this tile would add to the queue or keep an entry in it (not one already in, or failed, or missing).
-function _aeHdNeedsLoad(b, n) {
-  return b.maps.some(function (m) { var t = _aeHdLayerNode(b, n, m).tex[m.layer]; return t === undefined || t === 'queued'; });
-}
-// What the camera no longer wants is not loaded: an entry nobody asked for this frame goes (and is asked for again if the
-// view comes back to it). Near the horizon from the station the queue held 900 tiles for 28 s, most of them from where the
-// camera had been.
-function _aeHdDropStale(hd) {
-  hd.queue = hd.queue.filter(function (q) {
-    if (q.seen >= hd.frame) return true;
-    if (q.n.tex[q.m.layer] === 'queued') delete q.n.tex[q.m.layer];
-    if (q.n.qe) delete q.n.qe[q.m.layer];
-    return false;
-  });
-}
-// The server out of reach (the phone offline, the server down): no tile is asked for, and none spins, until it may be back.
-// navigator.onLine false waits for the browser's own 'online'; a network failure while online waits a doubling while.
-function _aeHdAway(hd) { return (typeof navigator !== 'undefined' && navigator.onLine === false) || performance.now() < (hd.waitUntil || 0); }
-function _aeHdUnreachable(hd) {
-  if (performance.now() < (hd.waitUntil || 0)) return;   // the other tiles of the same burst: one wait for all of them, not one doubling each
-  hd.away = Math.min(AE_HD_RETRY_MAX_MS, hd.away ? hd.away * 2 : AE_HD_RETRY_MS);
-  hd.waitUntil = performance.now() + hd.away;
-  setTimeout(function () { if (_ae && _ae.gl && _ae.gl.hd === hd) _aeRedraw(); }, hd.away + 30);
-}
 if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('online', function () {
     var hd = _ae && _ae.gl && _ae.gl.hd;
@@ -3726,235 +2888,9 @@ if (typeof window !== 'undefined' && window.addEventListener) {
     if (_ae && _ae.gl) _aeRedraw();
   });
 }
-function _aeHdPump(S) {
-  var hd = S.hd;
-  _aeHdDropStale(hd);
-  if (_aeHdAway(hd)) return;
-  hd.queue.sort(function (a, b) { return a.pri - b.pri; });
-  while (hd.loading < AE_HD_LOADS && hd.queue.length) {
-    var q = hd.queue.shift();
-    hd.loading++;
-    (function (q) {
-      _aeLoadTexture(S.THREE, _aeHdTileUrl(q.m, q.n)).then(function (tx) {
-        if (_ae.gl !== S) { tx.dispose(); return; }
-        tx.anisotropy = S.aniso;
-        if (q.m.red) tx.format = AE_THREE_RED_FORMAT;   // one channel on the GPU: a quarter of the memory
-        tx.userData = { bytes: _aeHdTexBytes(tx, q.m.red) };
-        q.n.tex[q.m.layer] = tx;
-        hd.gpu += tx.userData.bytes;
-        hd.fresh.push(tx);
-        if (q.n.fails) q.n.fails[q.m.layer] = 0;
-        hd.away = 0;
-      }, function (e) {
-        if (e && e.status === 404) q.n.tex[q.m.layer] = 'missing';   // not there: its parent's picture stands, and it is not asked for again
-        else {
-          _aeHdRetryLater(S, q.n, q.m);
-          if (!(e && e.status)) _aeHdUnreachable(hd);   // no answer at all: the server is out of reach, not this tile
-        }
-      }).then(function () {
-        hd.loading--;
-        if (_ae.gl !== S) return;
-        _aeRedraw();
-      });
-    })(q);
-  }
-}
-// A tile that did not come (the server restarting under a deploy, a dropped connection) is not gone for the session:
-// it is forgotten after a wait that doubles each time, and asked for again if the view still wants it then.
-function _aeHdRetryLater(S, n, m) {
-  var fails = n.fails || (n.fails = {});
-  fails[m.layer] = (fails[m.layer] || 0) + 1;
-  n.tex[m.layer] = 'failed';
-  setTimeout(function () {
-    if (n.tex[m.layer] === 'failed') delete n.tex[m.layer];
-    if (_ae && _ae.gl === S) _aeRedraw();
-  }, Math.min(AE_HD_RETRY_MAX_MS, AE_HD_RETRY_MS * Math.pow(2, fails[m.layer] - 1)));
-}
-function _aeHdMesh(S, b, n) {
-  if (n.mesh) return n.mesh;
-  var uniforms = {};
-  for (var k in b.uni) uniforms[k] = b.uni[k];
-  for (k in b.extra || {}) uniforms[k] = b.extra[k];
-  b.maps.forEach(function (m) {
-    var ln = _aeHdLayerNode(b, n, m);
-    uniforms[m.uni] = { value: ln.tex[m.layer] };
-    uniforms['uBox_' + m.uni] = { value: _aeHdBox(ln.z, ln.x, ln.y) };
-  });
-  n.mesh = new S.THREE.Mesh(_aeHdGeometry(S.THREE, n.z, n.x, n.y, b.radius, b.key === 'earth' ? AE_EARTH_FLATTENING : 0),
-    new S.THREE.ShaderMaterial({ uniforms: uniforms, vertexShader: AE_SPHERE_VERT, fragmentShader: b.frag }));
-  _aeHdMask(n.mesh.material, b.ref, true);
-  n.mesh.renderOrder = AE_HD_TILE_ORDER + n.z * AE_HD_Z_ORDER;   // (a finer tile drawn over a coarser one that stands in under it while it is not in)
-  n.mesh.visible = false;
-  b.parent.add(n.mesh);
-  return n.mesh;
-}
-function _aeHdFreeMesh(n) {
-  if (!n.mesh) return;
-  n.mesh.parent.remove(n.mesh);
-  n.mesh.geometry.dispose();
-  n.mesh.material.dispose();
-  n.mesh = null;
-}
-// The tiles to draw this frame for one body: walk down from level 0, past what is behind the body or off screen,
-// giving way to the four below while a tile covers more device pixels than it holds. A tile not in yet is stood in for
-// by its nearest ancestor that is (levels 0 and 1 always are, once in).
-function _aeHdSelect(S, b, ahead) {
-  var cam = ahead || S.camera, inv = new S.THREE.Matrix4().copy(b.parent.matrixWorld).invert();
-  var P = cam.position.clone().applyMatrix4(inv);
-  var fwd = cam.position.clone().add(cam.getWorldDirection(new S.THREE.Vector3())).applyMatrix4(inv).sub(P).normalize();
-  var p = [P.x / b.radius, P.y / b.radius, P.z / b.radius], d = _aeLen(p);
-  var horizon = d > 1 ? Math.acos(Math.min(1, 1 / d)) : Math.PI;
-  var focal = _aeFocalPx() * S.dpr;
-  var halfDiag = Math.atan(_aeTanHalf(cam.fov) * Math.sqrt(1 + cam.aspect * cam.aspect));
-  var leaves = [];
-  var visit = function (z, x, y) {
-    var span = _aeHdSpan(z), lon = _aeRad(-180 + (x + 0.5) * span), lat = _aeRad(90 - (y + 0.5) * span);
-    var c = [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)];
-    var reach = _aeRad(span) * AE_HD_TILE_REACH, chord = 2 * Math.sin(Math.min(reach, Math.PI / 2) / 2);
-    var ang = Math.acos(_aeClamp(_aeDot(c, p) / d, -1, 1));
-    if (z > 0 && ang - reach > horizon) return;                       // over the horizon
-    var v = _aeSub(c, p), dist = _aeLen(v);
-    if (z > 0 && dist > chord) {
-      var off = Math.acos(_aeClamp((v[0] * fwd.x + v[1] * fwd.y + v[2] * fwd.z) / dist, -1, 1)) - Math.asin(Math.min(1, chord / dist));
-      if (off > halfDiag) return;                                     // off the screen
-    }
-    var near = Math.max(dist - chord, (d - 1) * 0.5, 1e-6);
-    var px = _aeRad(span) / near * focal;
-    if (px > AE_HD_TILE_PX * AE_HD_SPLIT && _aeHdCanSplit(b, z, x, y)) {
-      for (var dy = 0; dy < 2; dy++) for (var dx = 0; dx < 2; dx++) visit(z + 1, 2 * x + dx, 2 * y + dy);
-      return;
-    }
-    leaves.push({ z: z, x: x, y: y, pri: z * 10 + near });
-  };
-  visit(0, 0, 0);
-  visit(0, 1, 0);
-  return leaves;
-}
-// What the last frame drew, by each ancestor it sits under: the finer tiles a coarser one that is not in yet must not take away.
-function _aeHdDrawnUnder(b) {
-  var under = {};
-  b.drawn.forEach(function (d) {
-    if (!d.mesh || !d.mesh.visible || !_aeHdReady(b, d)) return;
-    for (var z = d.z - 1; z >= 0; z--) {
-      var k = _aeHdKey(z, d.x >> (d.z - z), d.y >> (d.z - z));
-      (under[k] || (under[k] = [])).push(d);
-    }
-  });
-  return under;
-}
 // The tiles a camera that is not here yet will want (the one a move is flying to), asked for after every tile of this frame's own view, so
 // that they are in when it gets there and nothing pops in at the end of the move.
 var AE_HD_AHEAD_PRI = 1000;
-function _aeHdWantAhead(S, b, camera) {
-  var asked = 0;
-  _aeHdSelect(S, b, camera).sort(function (p, q) { return p.pri - q.pri; }).forEach(function (l) {
-    var n = _aeHdNode(b, l.z, l.x, l.y);
-    if (_aeHdNeedsLoad(b, n) && ++asked > AE_HD_WANT_MAX) return;
-    _aeHdWant(S, b, n, AE_HD_AHEAD_PRI + l.pri);
-    _aeHdTouch(b, n, S.hd.frame);
-  });
-}
-// A frame that asks for the tiles of the camera a move is flying to and loads them, with the globe itself not drawn (the ground covers it).
-function _aeHdWarm(S) {
-  var hd = S.hd;
-  if (!hd.ahead || !_aeCapGet('hdTiles', true)) return;
-  hd.frame++;
-  hd.bodies.forEach(function (b) {
-    if (b.key !== _ae.target || b.broken) return;
-    b.parent.updateMatrixWorld(true);
-    _aeHdWantAhead(S, b, hd.ahead);
-  });
-  _aeHdPump(S);
-}
-// In use this frame: the node, and the tiles of its other layers it reads (an ancestor's, past their deepest level).
-function _aeHdTouch(b, n, frame) {
-  b.maps.forEach(function (m) { _aeHdLayerNode(b, n, m).used = frame; });
-}
-// Whether the mesh's program has been tried and cannot run (three keeps what the driver said once it has drawn it).
-function _aeHdProgramBad(S, mesh) {
-  var pr = S.renderer.properties.get(mesh.material), cp = pr && pr.currentProgram;
-  return !!(cp && cp.diagnostics && cp.diagnostics.runnable === false);
-}
-// A body's tiles out of the picture: its one map, drawn under them all along, is what is left.
-function _aeHdHide(b) {
-  b.drawn.forEach(function (n) { if (n.mesh) n.mesh.visible = false; });
-  b.drawn = [];
-  b.holes = 0;
-}
-// The frame's tiles, or none: with the tiles turned off (the device's level stepped down, capability.js) they leave in
-// that frame. They are kept in memory, so they are back as soon as the level is.
-function _aeHdFrame(S) {
-  if (!S.hd || (_ae.site && _ae.site.pose)) return;   // on the ground at a landing site the tiles stay as they were
-  if (_aeCapGet('hdTiles', true)) _aeHdUpdate(S);
-  else S.hd.bodies.forEach(_aeHdHide);
-}
-function _aeHdUpdate(S) {
-  var hd = S.hd;
-  hd.frame++;
-  var cam = S.camera, eye = _aeXyz(cam.position), pxPerRad = _aePxPerRad(cam);
-  hd.bodies.forEach(function (b) {
-    var e = b.parent.matrixWorld.elements, c = [e[12], e[13], e[14]];
-    // A tile program the GPU would not link draws nothing: the body's one map, which the tiles replace, stays (a planet with only its grid showed).
-    if (!b.broken && b.drawn.some(function (n) { return n.mesh && _aeHdProgramBad(S, n.mesh); })) b.broken = true;
-    if (b.broken || !b.parent.visible || b.radius / Math.max(1e-9, _aeLen(_aeSub(c, eye))) * pxPerRad < AE_HD_MIN_BODY_PX) {
-      _aeHdHide(b);
-      return;
-    }
-    b.parent.updateMatrixWorld(true);
-    // Levels 0 and 1 first, wanted always: the stand-ins for everything else.
-    for (var z = 0; z <= AE_HD_KEEP_LEVEL; z++) {
-      for (var y = 0; y < Math.pow(2, z); y++) {
-        for (var x = 0; x < Math.pow(2, z + 1); x++) {
-          var keep = _aeHdNode(b, z, x, y);
-          _aeHdWant(S, b, keep, z - 10);
-          _aeHdTouch(b, keep, hd.frame);
-        }
-      }
-    }
-    var draw = {};
-    b.holes = 0;   // tiles in sight with nothing of their own to draw yet: the body's one map shows there
-    var asked = 0, held = null;
-    _aeHdSelect(S, b).sort(function (p, q) { return p.pri - q.pri; }).forEach(function (l) {
-      var n = _aeHdNode(b, l.z, l.x, l.y);
-      // Only so many new tiles asked for in a frame, the nearest and shallowest first: from the station the horizon alone
-      // wants hundreds, and the ones under the camera waited behind them.
-      if (!_aeHdNeedsLoad(b, n) || ++asked <= AE_HD_WANT_MAX) _aeHdWant(S, b, n, l.pri);
-      _aeHdTouch(b, n, hd.frame);
-      if (!_aeHdReady(b, n)) {
-        // A coarser tile that is not in yet does not take the finer ones drawn there away: they stay until it is.
-        var kept = (held || (held = _aeHdDrawnUnder(b)))[n.key];
-        if (kept) { kept.forEach(function (k) { draw[k.key] = k; _aeHdTouch(b, k, hd.frame); }); return; }
-      }
-      while (n && !_aeHdReady(b, n)) n = n.z ? _aeHdNode(b, n.z - 1, n.x >> 1, n.y >> 1) : null;
-      if (n) draw[n.key] = n;
-      else b.holes++;
-    });
-    if (hd.ahead) _aeHdWantAhead(S, b, hd.ahead);
-    // (An ancestor that stands in for a tile not in yet is drawn under the finer ones of its neighbours and the ones held over it: finer last, AE_HD_Z_ORDER.)
-    b.drawn.forEach(function (n) { if (!draw[n.key] && n.mesh) n.mesh.visible = false; });
-    b.drawn = [];
-    for (var k in draw) {
-      var n = draw[k];
-      _aeHdMesh(S, b, n).visible = true;
-      _aeHdTouch(b, n, hd.frame);
-      b.drawn.push(n);
-    }
-    if (_ae.target === b.key && !_ae.fly) _aeHdKeepAbove(S, b);
-  });
-  _aeHdPump(S);
-  _aeHdUpload(S);
-  _aeHdEvict(S);
-}
-// Decoded tiles reach the GPU a few a frame, in the order they came (three would upload each at the first frame that
-// draws it, all together): the pictures are already decoded off the main thread (createImageBitmap).
-function _aeHdUpload(S) {
-  var hd = S.hd, left = AE_HD_UPLOADS;
-  while (left-- > 0 && hd.fresh.length) {
-    var tx = hd.fresh.shift();
-    if (S.renderer.initTexture) S.renderer.initTexture(tx);
-  }
-  if (hd.fresh.length) _aeRedraw();
-}
 // ── The planets and their big moons ──
 // Each planet stands in its true direction from the Sun, lit by it, at its true size, but nearer to it, as the Sun is
 // drawn nearer the Earth: at the Almanac's one squeeze of its distance (_aeShownDist, the 2D orrery's radii). The Earth, at 1 AU, lands where it is, at the middle; the orbits stay round the Sun, the belt a ring; Neptune
@@ -3994,8 +2930,8 @@ var AE_PLANETS = [
   { key: 'mercury', eph: 'Mercury', km: 2439.7, map: 'mercury', color: [0.69, 0.63, 0.56], pole: [281.0103, 61.4155, 329.5988, 6.1385108] },
   { key: 'venus', eph: 'Venus', km: 6051.8, map: 'venus', color: [0.91, 0.78, 0.48], atmo: [1, 0.82, 0.5], pole: [272.76, 67.16, 160.20, -1.4813688] },
   { key: 'mars', eph: 'Mars', km: 3396.2, flat: 0.00589, map: 'mars', color: [0.77, 0.38, 0.25], atmo: [0.9, 0.55, 0.4], whiteFill: true, pole: [317.269202, 54.432516, 176.049863, 350.891982443297] },
-  { key: 'jupiter', eph: 'Jupiter', ccHd: true, km: 71492, flat: 0.06487, map: 'jupiter', color: [0.77, 0.6, 0.41], pole: [268.056595, 64.495303, 284.95, 870.536] },
-  { key: 'saturn', eph: 'Saturn', ccHd: true, km: 60268, flat: 0.09796, map: 'saturn', color: [0.83, 0.72, 0.47], pole: [40.589, 83.537, 38.90, 810.7939024], rings: [74500, 140220], cc: true },
+  { key: 'jupiter', eph: 'Jupiter', ccHd: true, km: 71492, flat: 0.06487, map: 'jupiter', color: [0.77, 0.6, 0.41], deck: true, pole: [268.056595, 64.495303, 284.95, 870.536] },
+  { key: 'saturn', eph: 'Saturn', ccHd: true, km: 60268, flat: 0.09796, map: 'saturn', color: [0.83, 0.72, 0.47], deck: true, pole: [40.589, 83.537, 38.90, 810.7939024], rings: [74500, 140220], cc: true },
   { key: 'uranus', eph: 'Uranus', km: 25559, flat: 0.0229, map: 'uranus', color: [0.47, 0.78, 0.78], atmo: [0.5, 0.85, 0.9], pole: [257.311, -15.175, 203.81, -501.1600928], cc: true },
   { key: 'neptune', eph: 'Neptune', km: 24764, flat: 0.0171, map: 'neptune', color: [0.22, 0.41, 0.78], atmo: [0.3, 0.45, 1], pole: [299.36, 43.46, 249.978, 541.1397757], cc: true },
   // The dwarf planets the probes visited, from the Horizons table (space-tracks-v1.json) while it covers the date.
@@ -4023,6 +2959,7 @@ var AE_PLANETS = [
 // Saturn's rings outward from the planet (km): alpha and brightness. C ring faint, B bright, the Cassini Division
 // nearly empty, the A ring between, the Encke gap near its edge.
 var AE_RING_SHALLOW = 0.7;   // the share of its light the lit face of the rings keeps with the Sun at the ring plane's edge
+var AE_RING_UNLIT = 0.35;    // the share it keeps on the face away from the Sun, lit only through the rings
 var AE_RING_PROFILE = [
   [74500, 92000, 0.12, 0.55], [92000, 117500, 0.82, 0.95], [117500, 122200, 0.05, 0.6],
   [122200, 133300, 0.55, 0.85], [133300, 133700, 0.06, 0.6], [133700, 136800, 0.5, 0.8], [136800, 140220, 0.07, 0.6]
@@ -4080,7 +3017,7 @@ var AE_RING_FRAG = [
   '  vec3 V = normalize(vView);',
   '  float sameSide = step(0.0, dot(ringN, sunDir) * dot(ringN, V));',
   // Their particles scatter, so a shallow Sun dims them far less than a flat sheet's cosine (which left them charcoal near edge-on).
-  '  float lit = mix(0.35, 1.0, sameSide) * (' + _aeGlslNum(AE_RING_SHALLOW) + ' + (1.0 - ' + _aeGlslNum(AE_RING_SHALLOW) + ') * abs(dot(ringN, sunDir)));',
+  '  float lit = mix(' + _aeGlslNum(AE_RING_UNLIT) + ', 1.0, sameSide) * (' + _aeGlslNum(AE_RING_SHALLOW) + ' + (1.0 - ' + _aeGlslNum(AE_RING_SHALLOW) + ') * abs(dot(ringN, sunDir)));',
   '  gl_FragColor = vec4(p.rgb * lit * 1.6 * shade * dim, p.a);',
   '}'
 ].join('\n');
@@ -4089,11 +3026,9 @@ function _aeIsPlanet(key) { return !!_aePlanetBody(key); }
 function _aePlanetMapUrl(b) { return _almAsset('/static/earth/' + b.map + '-v1.webp'); }
 // Each planet and moon becomes a place the view knows: a target to circle, a mark with its name. Once, before the
 // view's markup is built (the marks are made from AE_MARKED).
-var _aePlanetsKnown = false;
 function _aeKnowPlanets() {
-  if (_aePlanetsKnown) return;
-  _aePlanetsKnown = true;
   AE_PLANETS.forEach(function (b) {
+    if (b.r) return;   // (known already: the minor bodies come later, almanac-minor.js)
     b.r = b.km / AE_EARTH_RADIUS_KM;
     AE_TARGETS[b.key] = { min: b.r * AE_PLANET_MIN_RADII, max: AE_MAX_DIST, surface: b.r };
     AE_MARKED.push({ body: b.key, name: function () { return _aeBodyName(b); } });
@@ -4145,36 +3080,38 @@ function _aePlanetMesh(THREE, b, geo, radius, sunDir, ringMap) {
   }
   return { uni: uni, mesh: mesh, ring: ring };
 }
+function _aeBuildPlanet(S, b, ringMap) {
+  var THREE = S.THREE;
+  var geo = new THREE.SphereGeometry(b.r, AE_PLANET_SEGMENTS[0], AE_PLANET_SEGMENTS[1]);
+  geo.rotateX(Math.PI / 2);
+  var pm = _aePlanetMesh(THREE, b, geo, b.r, new THREE.Vector3(1, 0, 0), ringMap), mesh = pm.mesh, uni = pm.uni;
+  mesh.visible = false;
+  S.scene.add(mesh);
+  var p = { b: b, mesh: mesh, uni: uni, pos: [0, 0, 0], sun: [1, 0, 0], frame: null, asked: false };
+  if (pm.ring) {
+    uni.ringR.value = [b.rings[0] / AE_EARTH_RADIUS_KM, b.rings[1] / AE_EARTH_RADIUS_KM];
+    p.ring = pm.ring;
+    p.ring.visible = false;
+    S.scene.add(p.ring);
+  }
+  if (!b.parent && typeof _PLANETS !== 'undefined' && _PLANETS[b.eph]) {
+    p.orbit = _aeLine(THREE, THREE.LineLoop, AE_PLANET_ORBIT_POINTS, AE_PLANET_ORBIT_COLOR, AE_PLANET_ORBIT_ALPHA);
+    p.period = _aeYearDays(b.eph);
+    S.scene.add(p.orbit);
+  } else if (b.parent) {
+    // A moon's orbit round its planet, drawn when the row's Orbits is on.
+    p.orbit = _aeLine(THREE, THREE.LineLoop, AE_ORBIT_POINTS, AE_PLANET_ORBIT_COLOR, AE_PLANET_ORBIT_ALPHA);
+    p.orbit.visible = false;
+    S.scene.add(p.orbit);
+  }
+  S.planets[b.key] = p;
+}
 function _aeBuildPlanets(S) {
   _aeKnowPlanets();
   var THREE = S.THREE;
   var ringMap = { value: null };   // drawn from AE_RING_PROFILE the first time Saturn is near enough to show
   S.planets = {};
-  AE_PLANETS.forEach(function (b) {
-    var geo = new THREE.SphereGeometry(b.r, AE_PLANET_SEGMENTS[0], AE_PLANET_SEGMENTS[1]);
-    geo.rotateX(Math.PI / 2);
-    var pm = _aePlanetMesh(THREE, b, geo, b.r, new THREE.Vector3(1, 0, 0), ringMap), mesh = pm.mesh, uni = pm.uni;
-    mesh.visible = false;
-    S.scene.add(mesh);
-    var p = { b: b, mesh: mesh, uni: uni, pos: [0, 0, 0], sun: [1, 0, 0], frame: null, asked: false };
-    if (pm.ring) {
-      uni.ringR.value = [b.rings[0] / AE_EARTH_RADIUS_KM, b.rings[1] / AE_EARTH_RADIUS_KM];
-      p.ring = pm.ring;
-      p.ring.visible = false;
-      S.scene.add(p.ring);
-    }
-    if (!b.parent && typeof _PLANETS !== 'undefined' && _PLANETS[b.eph]) {
-      p.orbit = _aeLine(THREE, THREE.LineLoop, AE_PLANET_ORBIT_POINTS, AE_PLANET_ORBIT_COLOR, AE_PLANET_ORBIT_ALPHA);
-      p.period = _aeYearDays(b.eph);
-      S.scene.add(p.orbit);
-    } else if (b.parent) {
-      // A moon's orbit round its planet, drawn when the row's Orbits is on.
-      p.orbit = _aeLine(THREE, THREE.LineLoop, AE_ORBIT_POINTS, AE_PLANET_ORBIT_COLOR, AE_PLANET_ORBIT_ALPHA);
-      p.orbit.visible = false;
-      S.scene.add(p.orbit);
-    }
-    S.planets[b.key] = p;
-  });
+  AE_PLANETS.forEach(function (b) { _aeBuildPlanet(S, b, ringMap); });
   // The Earth is not one of AE_PLANETS (it is the scene's own globe), but its year round the Sun is a line like theirs.
   S.earthOrbit = { b: { key: 'earth', eph: 'Earth' }, orbit: _aeLine(THREE, THREE.LineLoop, AE_PLANET_ORBIT_POINTS, AE_PLANET_ORBIT_COLOR, AE_PLANET_ORBIT_ALPHA), period: _aeYearDays('Earth') };
   S.scene.add(S.earthOrbit.orbit);
@@ -4189,6 +3126,8 @@ var AE_ORBITS_KEY = SK.ALM_ORBITS, AE_ORBITS_ON = 'always', AE_ORBITS_FADE_MS = 
 // _almPrefsApplied): drawn again from storage.
 function _aePrefsApplied(keys) {
   if (keys.indexOf(AE_SPIN_FACES_KEY) >= 0 && _ae && _ae.spin) _aeSpinMarkFaces();
+  if (keys.indexOf(SK.ALM_BODY) >= 0 && typeof _aeWeightApplied === 'function') _aeWeightApplied();
+  if (keys.indexOf(SK.ALM_CRAFT_LIGHT) >= 0) { _aeCraftLightKept = null; if (_ae) { _aeRedraw(); _aeRenderSettings(); } }
   if (keys.indexOf(AE_ORBITS_KEY) < 0 && keys.indexOf(AE_LM_LAYER_KEY) < 0) return;
   _aeOrbitsKept = null;
   if (keys.indexOf(AE_LM_LAYER_KEY) >= 0 && _aeLmLayerOn()) _aeLmLoad();
@@ -4200,7 +3139,7 @@ function _aeOrbitsOn() {
   if (_aeOrbitsKept === null) _aeOrbitsKept = _rawGet(AE_ORBITS_KEY) === AE_ORBITS_ON;
   return _aeOrbitsKept;
 }
-function _aeHostOf(k) { var b = _aePlanetBody(k); return b ? b.parent || b.key : k === 'moon' || k === 'iss' || _aeIsOrbiter(k) ? 'earth' : k; }
+function _aeHostOf(k) { var b = _aePlanetBody(k); return b ? b.parent || b.key : k === 'moon' || _aeIsEarthCraft(k) ? 'earth' : k; }
 // How much of an orbit line shows now, 0..1, for every line the scene draws: `key` a planet (its path round the Sun),
 // a moon (round its planet), a probe (its path and ellipse), or 'moon' for the Earth's own (the Moon's path, the GPS
 // and station rings). Off is off everywhere, the Planets view too (the minimap keeps its own little rings).
@@ -4252,11 +3191,26 @@ function _aeSunLineFade() {
   if (_ae.target !== 'sun') return 1;
   return _aeClamp((_ae.dist / AE_SUN_SHOW_R - AE_SUN_LINES_GONE) / (AE_SUN_LINES_FULL - AE_SUN_LINES_GONE), 0, 1);
 }
+// The hosts the Planets view gives full weight: the body in view, the card open on one, and the two ends of a flight that is under way.
+function _aeOrbitChosen() {
+  var o = _ae.orbitFly, out = [];
+  [_ae.target, _ae.arrived, o && !o.endAt && o.from, o && !o.endAt && o.to].forEach(function (k) {
+    var host = k && k !== 'sun' ? _aeHostOf(k) : null;
+    if (host && out.indexOf(host) < 0) out.push(host);
+  });
+  return out;
+}
+var AE_ORBIT_THIN = 0.6;   // an orbit line nobody chose, in the Planets view: this share of a full one (at 0.3 a phone showed no line at all)
+function _aeWideOrbitWeight(key, b) {
+  var chosen = _aeOrbitChosen().indexOf(_aeHostOf(key)) >= 0;
+  if ((b && b.parent) || (b && b.track) || key === 'moon') return chosen ? 1 : 0;   // a moon's line is its planet's; a dwarf planet's is its own
+  return b || key === 'earth' ? (chosen ? 1 : AE_ORBIT_THIN) : 0;
+}
 function _aeOrbitShowRaw(key) {
   var b = _aePlanetBody(key);
-  // The Planets view is a map of the orbits: the planets' always show there, whatever the setting (Eric: Off hiding them
-  // there "is dumb"); the moons' never (they are drawn on their planets). The setting governs the scene near a body.
-  if (_aeWideView()) return (b && !b.parent) || key === 'earth' ? 1 : 0;
+  // The Planets view is a map of the orbits: the planets' always show there, whatever the setting, thin; the body chosen and its
+  // moons' stand out at full weight, and a dwarf planet's shows only when it is the one chosen. The setting governs the scene near a body.
+  if (_aeWideView()) return _aeWideOrbitWeight(key, b);
   var host = _aeHostOf(key);
   var mine = function (k) { return !!k && (k === key || _aeHostOf(k) === host); };
   // A flight shows the planets' own paths round the Sun too, wherever it goes (the map the camera is crossing), as well as the lines of the bodies it leaves and reaches.
@@ -4374,8 +3328,8 @@ function _aeUpdatePlanets(sc) {
       var par = S.planets[b.parent], pb = par.b, o = b.orbit;
       if (!par.pos) { p.pos = null; p.mesh.visible = false; return; }   // its planet is a dwarf whose table has not come (Pluto, for Charon)
       var pole = _aePlanetFrameEcl(pb, jd).z, ax = _aeNorm(_aeCross([0, 0, 1], pole)), ay = _aeCross(pole, ax);
-      var lam = _aeRad(o[1] + o[2] * (jd - JD_J2000)), r = o[0] / AE_EARTH_RADIUS_KM;
-      var off = _aeAdd(_aeScale(ax, Math.cos(lam)), _aeScale(ay, Math.sin(lam)));
+      var v3 = b.at && b.at(jd), lam = _aeRad(o[1] + o[2] * (jd - JD_J2000)), r = (v3 ? _aeLen(v3) : o[0]) / AE_EARTH_RADIUS_KM;   // b.at: an eccentric or tilted orbit (almanac-minor.js)
+      var off = v3 ? _aeNorm(v3) : _aeAdd(_aeScale(ax, Math.cos(lam)), _aeScale(ay, Math.sin(lam)));
       pos = _aeAdd(par.pos, _aeScale(toScene(off), r));
       sun = par.sun;
       _aeDrawMoonOrbit(p, b, par.pos, ax, ay, r, toScene);
@@ -4403,6 +3357,8 @@ function _aeUpdatePlanets(sc) {
     var px = p.px = b.r / Math.max(1e-9, _aeLen(_aeSub(pos, eye))) * pxPerRad;
     var show = (px >= AE_PLANET_MAP_MIN_PX / 3 || _ae.target === b.key) && !_aeBehindAny(b.key, pos);
     p.mesh.visible = show;
+    if (b.key === 'io' && show && px >= AE_PLANET_CREDIT_PX) { if (typeof _aePlumeOrbit === 'function') _aePlumeOrbit(p, sun); else _aeLoadJsOnce(AE_PLUME_JS, _aeRedraw); }   // Io's plumes (almanac-plumes.js)
+    if (b.deck && show && px >= AE_PLANET_CREDIT_PX) { if (typeof _aeGiantDress === 'function') _aeGiantDress(p); else _aeLoadJsOnce(AE_GIANT_JS, _aeRedraw); }   // a gas world's cloud-top look (almanac-giants.js)
     if (p.ring) p.ring.visible = show;
     var bound = !!_ae.orbitFly && _ae.orbitFly.to === b.key && !_ae.orbitFly.endAt;   // the flight's goal: its map is fetched while the way is crossed, not on arrival
     if (((show && px >= AE_PLANET_MAP_MIN_PX) || bound) && !p.asked) {
@@ -4422,15 +3378,6 @@ function _aeUpdatePlanets(sc) {
   S.placeNear = placeNear;   // this frame's: a mission's Sun-centred leg is drawn the probes' way (almanac-missions.js _amHelioRaw)
   _aeUpdateProbes(jd, placeNear, near);
 }
-// ── Planets side by side ──
-// Mercury to Neptune in rows, each turning at its real sidereal rate (the IAU rotation AE_PLANETS places the maps by) for
-// the shown date, which the time row runs: an hour a second shows Jupiter and the Earth spinning, Venus barely moving.
-// Every planet stands in one frame, up the normal of its own orbit, so each tilt is drawn as it is to that orbit, leaning
-// right: a thin line through the poles (the north end, the IAU pole the maps are placed by, as in the main view, in amber
-// with an arrowhead) and a ring in the plane of its orbit. Seen from its arrowhead each planet turns counter-clockwise,
-// except Venus and Uranus, which turn backwards (their spin vectors lie 177 and 98 degrees from the orbit's normal); the
-// sense of every turn is the one seen from the north ecliptic pole. Sizes are true
-// (equatorial radii), or the same for all; the rows are packed to make the planets biggest (_aeSpinLayout).
 var AE_SPIN_KEY = 'spin';
 var AE_SPIN_ORDER = ['mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune'];
 // The Earth is not among AE_PLANETS (it has its own scene), so its pole and turn stand here in the same form: the pole on the
@@ -4440,38 +3387,12 @@ var AE_SPIN_EARTH = {
   key: 'earth', eph: 'Earth', km: AE_EARTH_RADIUS_KM, flat: AE_EARTH_FLATTENING, mapUrl: AE_TEX_DAY,
   color: [0.29, 0.56, 0.85], atmo: [0.35, 0.55, 1], pole: [0, 90, 190.46061837, 360.98564736629]
 };
-var AE_SPIN_SPEED = 3600;                // what the view starts at from real time: an hour a second
-var AE_SPIN_ELEV_DEG = 20;               // the camera stands this far above every orbital plane
-var AE_SPIN_CAM_DIST = 20000;            // px: far enough that the perspective camera is, for a sphere, an orthographic one
-var AE_SPIN_SUN = [-0.35, 0.3, 0.89];    // the light, one for all, from the camera's side so the art shows whole
 var AE_SPIN_NORMAL_DAYS = 2;             // an orbit's normal is the cross product of the planet's places this far either side
 var AE_SPIN_AXIS_R = 1.45, AE_SPIN_PLANE_R = 1.3;   // the axis line's and the orbital-plane line's reach, in planet radii
 var AE_SPIN_RING_PAD = 1.08, AE_SPIN_RING_TILT = 0.75;   // the plane line beyond Saturn's rings; their share of a cell's height
 var AE_SPIN_BARB = 0.14, AE_SPIN_BARB_DEG = 25;
 var AE_SPIN_AXIS_COLOR = 0xffb347, AE_SPIN_AXIS_ALPHA = 0.95, AE_SPIN_AXIS_S_ALPHA = 0.6, AE_SPIN_PLANE_ALPHA = 0.55;
-var AE_SPIN_LABEL_W = 112, AE_SPIN_LABEL_H = 46, AE_SPIN_GAP = 8;   // px: a cell's least width, the name and its line under it, between cells
-var AE_SPIN_MAX_ROWS = 4, AE_SPIN_NARROW_PX = 600, AE_SPIN_TOP_MIN_PX = 48;
-var AE_SPIN_FIT_ITER = 50, AE_SPIN_FIT_MAX = 1e4;
-var AE_SPIN_ROW_TOLERANCE = 0.08;       // a layout this near the biggest is as good: fewer rows, then more even ones, are preferred
-var AE_SPIN_SAME_KEY = 'zimi_ae_spin_same';
-var AE_SPIN_HOURS_BELOW = 100;           // a day shorter than this many hours is told in hours, else in days
-var AE_SPIN_YEARS_ABOVE_DAYS = 730;      // a year longer than this is told in years
-var AE_SPIN_DECIMALS_BELOW = 30;         // years are told with a decimal below this many
 var AE_SPIN_FACES_KEY = SK.ALM_SPIN_FACES, AE_FULL_ROOT_CLASS = 'ae-full-on';
-var AE_SPIN_METRICS = { labelW: AE_SPIN_LABEL_W, labelH: AE_SPIN_LABEL_H, gap: AE_SPIN_GAP };
-var AE_SPIN_FULL_METRICS = { labelW: 56, labelH: 30, gap: 6 };   // full screen: the name alone under each planet
-var AE_SPIN_FULL_TOOL_PX = 46;           // the corner tools' strip, taken from the side with room to spare
-var AE_FACE_PX = 512;                     // the face texture's side; it spans the planet's disc (2 radii) seen square on
-var AE_FACE_LIFT = 1.004;                 // the face's shell, in radii: just off the surface it is painted on
-var AE_FACE_ORDER = 1, AE_FACE_RING_ORDER = 2;   // drawn after the planet, before the rings: painted on it, under the ring that crosses it
-var AE_FACE_BLINK_MS = 150, AE_FACE_BLINK_GAP_MS = [2200, 5200];
-// Each planet's own silly face: eyes (round, googly, crossed, wink, spiral) and mouth (smile, tongue, o, teeth).
-var AE_FACE_LOOKS = {
-  mercury: { eyes: 'googly', mouth: 'teeth' }, venus: { eyes: 'round', mouth: 'tongue' }, earth: { eyes: 'round', mouth: 'smile' },
-  mars: { eyes: 'cross', mouth: 'tongue' }, jupiter: { eyes: 'googly', mouth: 'o' }, saturn: { eyes: 'wink', mouth: 'smile' },
-  uranus: { eyes: 'spiral', mouth: 'o' }, neptune: { eyes: 'round', mouth: 'teeth' }
-};
-var AE_FACE_INK = '#2a1620', AE_FACE_MOUTH = '#6a2233', AE_FACE_TONGUE = '#f08aa0', AE_FACE_CHEEK = 'rgba(255,120,150,.55)';
 var AE_TOOL_SVG_OPEN = '<svg class="ae-tool-svg" viewBox="0 0 24 24" aria-hidden="true">';
 var AE_FACES_SVG = AE_TOOL_SVG_OPEN + '<circle cx="12" cy="12" r="9"/><circle class="ae-dot" cx="9" cy="10" r="1.2"/><circle class="ae-dot" cx="15" cy="10" r="1.2"/><path d="M8 14.2c1 1.9 2.4 2.8 4 2.8s3-.9 4-2.8"/></svg>';
 var AE_FULL_SVG = AE_TOOL_SVG_OPEN + '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>';
@@ -4484,7 +3405,6 @@ function _aeSpinToolsHtml(inRow) {
 }
 function _aeSpinBody(key) { return key === 'earth' ? AE_SPIN_EARTH : _aePlanetBody(key); }
 function _aeYearDays(eph) { return 36525 * 360 / _PLANETS[eph].dL; }   // days, from the orrery's mean motion
-function _aeSpinMapUrl(b) { return b.mapUrl || _aePlanetMapUrl(b); }
 // What the labels say, from the same numbers the view turns by: the sidereal turn in seconds (negative: backwards, as the
 // fact sheets sign it), the tilt of the spin vector from its orbit's normal, the year in days.
 function _aeSpinFacts(b, jd) {
@@ -4507,284 +3427,6 @@ function _aeSpinGeometry(b, jd) {
     day: day, to: to, pole: to(f.z), axis: to(spin), tiltDeg: _aeDeg(Math.acos(_aeClamp(_aeDot(spin, up), -1, 1)))
   });
 }
-// A span as it reads on a label: hours with a decimal, days, or years.
-function _aeSpinDuration(sec) {
-  var h = sec / SECONDS_PER_HOUR, d = sec / SECONDS_PER_DAY;
-  if (h < AE_SPIN_HOURS_BELOW) return _orrNum(h, 'hour', 1);
-  if (d < AE_SPIN_YEARS_ABOVE_DAYS) return _orrNum(d, 'day');
-  var y = d / 365.25;
-  return _orrNum(y, 'year', y < AE_SPIN_DECIMALS_BELOW ? 1 : 0);
-}
-// The words (for a screen reader) and the one short line under the planet: the turn, the year, the tilt, as
-// "23.9h · 365d · 23.4°"; a planet that turns backwards ends it with ↺ in amber instead of saying so.
-var AE_SPIN_TURN_BACK = '↺';
-function _aeSpinNarrow(sec) {
-  var h = sec / SECONDS_PER_HOUR, d = sec / SECONDS_PER_DAY, y = d / 365.25;
-  var v = h < AE_SPIN_HOURS_BELOW ? [h, 'hour', 1] : d < AE_SPIN_YEARS_ABOVE_DAYS ? [d, 'day', 0] : [y, 'year', y < AE_SPIN_DECIMALS_BELOW ? 1 : 0];
-  try { return new Intl.NumberFormat(_orrLang(), { style: 'unit', unit: v[1], unitDisplay: 'narrow', maximumFractionDigits: v[2] }).format(v[0]); }
-  catch (e) { return _aeSpinDuration(sec); }
-}
-function _aeSpinLines(b, jd) {
-  var f = _aeSpinFacts(b, jd), d = f.tiltDeg < 1 ? 2 : 1, back = f.periodS < 0;
-  var tilt = (typeof fmtNum === 'function' ? fmtNum(f.tiltDeg, { minimumFractionDigits: d, maximumFractionDigits: d }) : f.tiltDeg.toFixed(d)) + '°';
-  var words = [_aeT('alm_spin_day', { v: _aeSpinDuration(Math.abs(f.periodS)) })];
-  words.push(_aeT('alm_spin_year', { v: _aeSpinDuration(f.yearDays * SECONDS_PER_DAY) }));
-  words.push(_aeT('alm_spin_tilt', { v: tilt }));
-  if (back) words.push(_aeT('alm_spin_retro'));
-  var parts = [_almEsc(_aeSpinNarrow(Math.abs(f.periodS))), _almEsc(_aeSpinNarrow(f.yearDays * SECONDS_PER_DAY)), _almEsc(tilt)];
-  var html = parts.join('\u2009·\u2009') + (back ? '\u2009<i class="ae-sp-back">' + AE_SPIN_TURN_BACK + '</i>' : '');
-  return { words: words, html: html };   // thin spaces: one line under a phone's cell
-}
-function _aeSpinSame() {
-  var v = _rawGet(AE_SPIN_SAME_KEY);
-  if (v === '1' || v === '0') return v === '1';
-  return _ae.w < AE_SPIN_NARROW_PX || _aeFullOn();   // a phone's width cannot hold the true sizes: the small planets would be specks
-}
-function _aeSpinSetSame(on) {
-  try { localStorage.setItem(AE_SPIN_SAME_KEY, on ? '1' : '0'); } catch (e) {}
-  _aeSpinMarkSame();
-  _aeRedraw();
-}
-function _aeSpinMarkSame() {
-  var btn = _aeById('ae-spin-same');
-  if (btn) btn.setAttribute('aria-pressed', String(_aeSpinSame()));
-}
-// What a planet occupies, in the layout's unit (km, or radii when all are the same size): its radius, its rings, and the
-// half width and height of the picture round it (the plane line, the axis line, the rings).
-function _aeSpinSize(b, same) {
-  var rad = same ? 1 : b.km, ring = b.rings ? b.rings[1] / b.km * rad : 0;
-  return { rad: rad, ring: ring, plane: Math.max(AE_SPIN_PLANE_R * rad, ring * AE_SPIN_RING_PAD),
-    hh: Math.max(AE_SPIN_AXIS_R * rad, ring * AE_SPIN_RING_TILT) };
-}
-// Whether rows (lists of sizes) fit the room at s px a unit.
-function _aeSpinFits(rows, s, W, H, m) {
-  var total = -m.gap;
-  for (var r = 0; r < rows.length; r++) {
-    var w = -m.gap, tall = 0;
-    for (var i = 0; i < rows[r].length; i++) {
-      w += Math.max(2 * rows[r][i].plane * s, m.labelW) + m.gap;
-      tall = Math.max(tall, 2 * rows[r][i].hh * s);
-    }
-    if (w > W) return false;
-    total += tall + m.labelH + m.gap;
-  }
-  return total <= H;
-}
-// The planets, in order, in rows: of every split of the order into up to AE_SPIN_MAX_ROWS runs, those that make the planets
-// biggest (within AE_SPIN_ROW_TOLERANCE of the most), then the fewest rows, then the most even. Returns the scale (px a
-// unit) and a cell per planet: { left, top, width, height, cx, cy, r, labelTop } in px from the room's corner (r: the
-// planet's radius). A row's planets stand on one line; each name hangs under its own planet.
-function _aeSpinLayout(sizes, W, H, m) {
-  var n = sizes.length, found = [];
-  for (var mask = 0; mask < 1 << (n - 1); mask++) {
-    var runs = [[0]];
-    for (var i = 1; i < n; i++) { if ((mask >> (i - 1)) & 1) runs.push([i]); else runs[runs.length - 1].push(i); }
-    if (runs.length > AE_SPIN_MAX_ROWS) continue;
-    var rows = runs.map(function (run) { return run.map(function (k) { return sizes[k]; }); });
-    var lo = 0, hi = AE_SPIN_FIT_MAX;
-    for (var it = 0; it < AE_SPIN_FIT_ITER; it++) {
-      var mid = (lo + hi) / 2;
-      if (_aeSpinFits(rows, mid, W, H, m)) lo = mid; else hi = mid;
-    }
-    var lens = runs.map(function (r) { return r.length; });
-    found.push({ s: lo, runs: runs, uneven: Math.max.apply(null, lens) - Math.min.apply(null, lens) });
-  }
-  var top = Math.max.apply(null, found.map(function (f) { return f.s; }));
-  var best = found.filter(function (f) { return f.s >= top * (1 - AE_SPIN_ROW_TOLERANCE); }).sort(function (a, b) {
-    return a.runs.length - b.runs.length || a.uneven - b.uneven || b.s - a.s;
-  })[0];
-  var s = best.s || 1 / AE_SPIN_FIT_MAX, cells = [];
-  var heights = best.runs.map(function (run) { return Math.max.apply(null, run.map(function (k) { return 2 * sizes[k].hh * s; })); });
-  var total = heights.reduce(function (a, h) { return a + h + m.labelH; }, 0) + m.gap * (best.runs.length - 1);
-  var y = Math.max(0, (H - total) / 2);
-  best.runs.forEach(function (run, r) {
-    var widths = run.map(function (k) { return Math.max(2 * sizes[k].plane * s, m.labelW); });
-    var x = (W - widths.reduce(function (a, w) { return a + w; }, 0) - m.gap * (run.length - 1)) / 2;
-    run.forEach(function (k, j) {
-      var half = sizes[k].hh * s, cy = y + heights[r] / 2;
-      cells[k] = { left: x, top: cy - half, width: widths[j], height: 2 * half + m.labelH, cx: x + widths[j] / 2, cy: cy, r: sizes[k].rad * s };
-      x += widths[j] + m.gap;
-    });
-    y += heights[r] + m.labelH + m.gap;
-  });
-  return { s: s, cells: cells };
-}
-// The scene (once, with the context): a planet's sphere, its rings, its axis and its orbital plane, in a group tipped to
-// the camera's elevation; its label a button over it. Maps come as the planets' own do.
-// A face, as a square canvas that spans a planet's disc seen square on (a radius is half the side): `look` from
-// AE_FACE_LOOKS. White eyes with dark pupils read on pale Venus and deep Neptune alike. ``blink``: the eyes shut.
-function _aeFaceCanvas(look, blink) {
-  var c = document.createElement('canvas'), n = AE_FACE_PX, k = n / 2;
-  c.width = c.height = n;
-  var g = c.getContext('2d');
-  var X = function (u) { return k + u * k; }, Y = function (v) { return k - v * k; };   // in radii from the middle, up positive
-  var ink = function (w) { g.strokeStyle = AE_FACE_INK; g.lineWidth = w * k; g.lineCap = g.lineJoin = 'round'; };
-  var dot = function (x, y, r, fill) { g.fillStyle = fill; g.beginPath(); g.arc(X(x), Y(y), r * k, 0, 2 * Math.PI); g.fill(); };
-  g.fillStyle = AE_FACE_CHEEK;
-  [-1, 1].forEach(function (sx) { g.beginPath(); g.ellipse(X(sx * 0.5), Y(-0.1), 0.11 * k, 0.075 * k, 0, 0, 2 * Math.PI); g.fill(); });
-  [-1, 1].forEach(function (sx) {
-    var ex = sx * 0.3, ey = 0.17, big = look.eyes === 'googly' ? 0.21 : 0.17;
-    var shut = blink || (look.eyes === 'wink' && sx > 0);
-    if (shut) { ink(0.06); g.beginPath(); g.arc(X(ex), Y(ey + 0.04), 0.13 * k, 0.15 * Math.PI, 0.85 * Math.PI); g.stroke(); return; }
-    g.fillStyle = '#fff'; ink(0.03);
-    g.beginPath(); g.arc(X(ex), Y(ey), big * k, 0, 2 * Math.PI); g.fill(); g.stroke();
-    if (look.eyes === 'spiral') {
-      ink(0.028); g.beginPath();
-      for (var a = 0; a < 5.5 * Math.PI; a += 0.2) { var rr = 0.012 + a * 0.0085; g.lineTo(X(ex + sx * rr * Math.cos(a)), Y(ey + rr * Math.sin(a))); }
-      g.stroke(); return;
-    }
-    // Where each pupil looks: in the middle, crossed toward the nose, or googly (each its own way).
-    var px = look.eyes === 'cross' ? -sx * 0.07 : look.eyes === 'googly' ? (sx < 0 ? -0.07 : 0.05) : sx * -0.02;
-    var py = look.eyes === 'googly' ? (sx < 0 ? 0.06 : -0.08) : -0.015;
-    dot(ex + px, ey + py, 0.095, AE_FACE_INK);
-    dot(ex + px - 0.035, ey + py + 0.04, 0.032, '#fff');
-  });
-  var mouth = function () {
-    g.beginPath();
-    if (look.mouth === 'o') { g.ellipse(X(0), Y(-0.3), 0.12 * k, 0.15 * k, 0, 0, 2 * Math.PI); return; }
-    g.moveTo(X(-0.27), Y(-0.17)); g.quadraticCurveTo(X(0), Y(-0.2), X(0.27), Y(-0.17));
-    g.bezierCurveTo(X(0.25), Y(-0.45), X(-0.25), Y(-0.45), X(-0.27), Y(-0.17)); g.closePath();
-  };
-  mouth(); g.fillStyle = AE_FACE_MOUTH; g.fill();
-  g.save(); g.clip();
-  if (look.mouth === 'teeth') { g.fillStyle = '#fff'; g.fillRect(X(-0.12), Y(-0.17), 0.11 * k, 0.11 * k); g.fillRect(X(0.01), Y(-0.17), 0.11 * k, 0.11 * k); }
-  else if (look.mouth !== 'tongue') { g.fillStyle = AE_FACE_TONGUE; g.beginPath(); g.ellipse(X(0), Y(-0.42), 0.15 * k, 0.1 * k, 0, 0, 2 * Math.PI); g.fill(); }
-  g.restore();
-  ink(0.04); mouth(); g.stroke();
-  if (look.mouth === 'teeth') { ink(0.025); g.beginPath(); g.moveTo(X(0.005), Y(-0.18)); g.lineTo(X(0.005), Y(-0.28)); g.stroke(); }
-  if (look.mouth === 'tongue') {
-    // Sticking out, past the lip: a raspberry.
-    g.fillStyle = AE_FACE_TONGUE; ink(0.03);
-    g.beginPath(); g.moveTo(X(-0.12), Y(-0.33)); g.lineTo(X(-0.12), Y(-0.48)); g.arc(X(0), Y(-0.48), 0.12 * k, Math.PI, 0, true); g.lineTo(X(0.12), Y(-0.33)); g.fill(); g.stroke();
-    g.beginPath(); g.moveTo(X(0), Y(-0.36)); g.lineTo(X(0), Y(-0.5)); g.stroke();
-  }
-  return c;
-}
-// The face is painted on the planet: a shell just off its surface, turning with it about its axis, upright to its north.
-// Seen square on at its longitude (lon, from +x in the sphere's own frame, north +z) it is the canvas; it slides round the limb
-// and away as the planet turns. Lit as the surface is, never quite dark, so it can be found on the night side.
-var AE_FACE_VERT = 'varying vec3 vLocal; varying vec3 vNormal; void main() { vLocal = position; vNormal = normalize(mat3(modelMatrix) * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
-var AE_FACE_FRAG = [
-  'uniform sampler2D map; uniform float tint; uniform vec3 sunDir; uniform float lon; uniform float up; varying vec3 vLocal; varying vec3 vNormal;',
-  'void main() {',
-  '  vec3 n = normalize(vLocal), d = vec3(cos(lon) * n.x + sin(lon) * n.y, (-sin(lon) * n.x + cos(lon) * n.y) * up, n.z * up);',
-  '  if (d.x <= 0.0) discard;',
-  '  vec4 t = texture2D(map, vec2(d.y, d.z) * 0.5 + 0.5);',
-  '  float light = 0.45 + 0.55 * max(dot(normalize(vNormal), sunDir), 0.0);',
-  '  gl_FragColor = vec4(t.rgb * light * tint, t.a * smoothstep(0.0, 0.15, d.x));',
-  '}'
-].join('\n');
-// Faces: the person's own choice (kept with them), else on in full screen only: a kid's view of the planets wants them, the
-// reference for the numbers (Day, Year, Tilt) does not.
-function _aeSpinFacesOn() {
-  var v = _rawGet(AE_SPIN_FACES_KEY);
-  if (v === '1' || v === '0') return v === '1';
-  return _aeFullOn();
-}
-function _aeSpinSetFaces(on) {
-  _prefWrite(AE_SPIN_FACES_KEY, on ? '1' : '0');
-  _aeSpinMarkFaces();
-}
-function _aeSpinMarkFaces() {
-  var on = String(_aeSpinFacesOn());
-  Array.prototype.forEach.call(document.querySelectorAll('[data-ae-faces]'), function (b) { b.setAttribute('aria-pressed', on); });
-  _aeSpinBlinkStart();
-  if (_ae) _aeRedraw();
-}
-// A blink now and then, one planet at a time (not under reduced motion): a timer, not a frame loop, so the view stays idle between.
-function _aeSpinBlinkStop() { var s = _ae && _ae.spin; if (s && s.blinkTimer) { clearTimeout(s.blinkTimer); s.blinkTimer = 0; } }
-function _aeSpinBlink(c) {
-  c.blinkUntil = performance.now() + AE_FACE_BLINK_MS;
-  _aeRedraw();
-  setTimeout(function () { if (_ae) _aeRedraw(); }, AE_FACE_BLINK_MS + 20);
-}
-function _aeSpinBlinkStart() {
-  var s = _ae && _ae.spin, sp = _ae && _ae.gl && _ae.gl.spin;
-  _aeSpinBlinkStop();
-  if (!s || !sp || !_aeSpinFacesOn() || _aeReduceMotion()) return;
-  var gap = AE_FACE_BLINK_GAP_MS;
-  s.blinkTimer = setTimeout(function () {
-    s.blinkTimer = 0;
-    _aeSpinBlink(sp.cells[Math.floor(Math.random() * sp.cells.length)]);
-    _aeSpinBlinkStart();
-  }, gap[0] + Math.random() * (gap[1] - gap[0]));
-}
-function _aeSpinBuild(S) {
-  var THREE = S.THREE, V = THREE.Vector3;
-  var sp = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(30, 1, AE_SPIN_CAM_DIST / 2, AE_SPIN_CAM_DIST * 1.5), cells: [], key: '', faces: false };
-  var geo = new THREE.SphereGeometry(1, AE_PLANET_SEGMENTS[0], AE_PLANET_SEGMENTS[1]);
-  geo.rotateX(Math.PI / 2);
-  var ringMap = { value: null }, sun = new V(AE_SPIN_SUN[0], AE_SPIN_SUN[1], AE_SPIN_SUN[2]).normalize();
-  sp.v = [new V(), new V(), new V()];
-  AE_SPIN_ORDER.forEach(function (key) {
-    var b = _aeSpinBody(key);
-    var G = new THREE.Group(), lines = new THREE.Group();
-    G.rotation.x = _aeRad(AE_SPIN_ELEV_DEG);
-    var pm = _aePlanetMesh(THREE, b, geo, 1, sun, ringMap), mesh = pm.mesh, uni = pm.uni;
-    G.add(mesh);
-    var cell = { b: b, G: G, mesh: mesh, uni: uni, lines: lines, plane: _aeSpinSize(b, false).plane / b.km };
-    if (pm.ring) {
-      cell.ring = pm.ring;
-      cell.ring.renderOrder = AE_FACE_RING_ORDER;
-      G.add(cell.ring);
-    }
-    // The face: its own silly one (open eyes, shut eyes), on a shell that turns with the planet; the rings cross it.
-    cell.faceTex = [null, null];
-    [false, true].forEach(function (blink, i) {
-      _aeLoadTexture(THREE, _aeFaceCanvas(AE_FACE_LOOKS[key], blink).toDataURL()).then(function (tx) {
-        if (_ae.gl !== S) { tx.dispose(); return; }
-        tx.anisotropy = S.aniso;
-        cell.faceTex[i] = tx; _aeRedraw();
-      });
-    });
-    cell.faceUni = { map: { value: null }, tint: { value: 1 }, sunDir: uni.sunDir, lon: { value: 0 }, up: { value: 1 } };   // up: toward the drawn north arrow (the IAU pole, for Venus and Uranus too)
-    cell.face = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: cell.faceUni, vertexShader: AE_FACE_VERT, fragmentShader: AE_FACE_FRAG,
-      transparent: true, depthWrite: false }));
-    cell.face.matrixAutoUpdate = false;
-    cell.face.renderOrder = AE_FACE_ORDER;
-    cell.face.visible = false;
-    G.add(cell.face);
-    // The orbital plane, edge on: one line through the planet in it (y is the orbit's normal), hidden where the planet
-    // stands in front. A ring here read as rings on Jupiter, Uranus and Neptune (Eric, 2026-11-06).
-    cell.orbit = _aeLine(THREE, THREE.Line, 2, AE_PLANET_ORBIT_COLOR, AE_SPIN_PLANE_ALPHA);
-    var pts = cell.orbit.geometry.attributes.position.array;
-    pts[0] = -cell.plane; pts[3] = cell.plane;
-    cell.orbit.geometry.setDrawRange(0, 2);
-    cell.south = _aeLine(THREE, THREE.Line, 2, AE_PLANET_ORBIT_COLOR, AE_SPIN_AXIS_S_ALPHA);
-    cell.north = _aeLine(THREE, THREE.LineSegments, 6, AE_SPIN_AXIS_COLOR, AE_SPIN_AXIS_ALPHA);
-    cell.south.geometry.setDrawRange(0, 2);
-    cell.north.geometry.setDrawRange(0, 6);
-    lines.add(cell.orbit); lines.add(cell.south); lines.add(cell.north);
-    G.add(lines);
-    sp.scene.add(G);
-    sp.cells.push(cell);
-    _aeLoadTexture(THREE, _aeSpinMapUrl(b)).then(function (tx) {
-      if (_ae.gl !== S) { tx.dispose(); return; }
-      tx.anisotropy = S.aniso;
-      uni.map.value = tx; uni.mapped.value = 1;
-      _aeRedraw();
-    }, function () {});
-  });
-  _aeLoadTexture(THREE, _aeRingCanvas().toDataURL()).then(function (tx) {
-    if (_ae.gl !== S) { tx.dispose(); return; }
-    ringMap.value = tx; _aeRedraw();
-  });
-  return sp;
-}
-// The axis line through a planet's poles and its north arrowhead, in planet radii, for the axis a (unit, in the frame's
-// xy plane).
-function _aeSpinSetAxis(cell, a) {
-  var R = AE_SPIN_AXIS_R, tip = [a[0] * R, a[1] * R], rad = _aeRad(AE_SPIN_BARB_DEG);
-  var barb = function (sign) {
-    var c = Math.cos(sign * rad), s = Math.sin(sign * rad);
-    return [tip[0] + AE_SPIN_BARB * (-a[0] * c + a[1] * s), tip[1] + AE_SPIN_BARB * (-a[0] * s - a[1] * c), 0];
-  };
-  cell.north.geometry.attributes.position.array.set([0, 0, 0, tip[0], tip[1], 0, tip[0], tip[1], 0].concat(barb(1), tip[0], tip[1], 0, barb(-1)));
-  cell.south.geometry.attributes.position.array.set([0, 0, 0, -tip[0], -tip[1], 0]);
-  cell.north.geometry.attributes.position.needsUpdate = true;
-  cell.south.geometry.attributes.position.needsUpdate = true;
-}
-// The room the planets have: under the controls at the top, above the foot.
 // The foot's height, and where the row stands at the side (a phone on its side): its right edge, else 0.
 function _aeSetVar(name, v) {   // written only when it changes (a style write is a style recalculation)
   var k = '_v' + name;
@@ -4805,101 +3447,6 @@ function _aeMeasureFoot() {
     var note = _aeById('ae-note'), box = note && note.parentNode;
     _ae.footPx = box && box.offsetParent ? foot.offsetHeight - box.offsetTop : 0;
   } else _ae.footPx = foot.offsetHeight;
-}
-function _aeSpinRoom() {
-  if (_aeFullOn()) return _aeSpinFullRoom();
-  // On its side the round tools are a strip at the right, not a band over the planets.
-  if (_ae.w > _ae.h) {
-    var right = Math.max.apply(null, [0].concat((_ae.topBoxes || []).filter(function (b) { return b[0] > _ae.w / 2; }).map(function (b) { return _ae.w - b[0]; })));
-    var left = (_ae.sidePx || 0) + AE_SPIN_GAP;
-    var under = Math.max(AE_SPIN_GAP, _ae.pinPx || 0);   // the strip runs along the top
-    return { x: left, y: under, w: Math.max(1, _ae.w - left - Math.max(AE_SPIN_GAP, right)), h: Math.max(1, _ae.h - _ae.footPx - under) };
-  }
-  var top = Math.max.apply(null, [AE_SPIN_TOP_MIN_PX].concat((_ae.topBoxes || []).filter(function (b) { return b[1] < _ae.h / 3; }).map(function (b) { return b[3]; })));
-  return { x: AE_SPIN_GAP, y: top, w: _ae.w - 2 * AE_SPIN_GAP, h: Math.max(1, _ae.h - _ae.footPx - top) };
-}
-// Full screen: the whole view inside its safe areas, less the corner tools' strip on the side with room (the top in
-// portrait, the right in landscape).
-function _aeSpinFullRoom() {
-  var m = AE_SPIN_FULL_METRICS, safe = _aeById('ae-safe'), cs = safe && getComputedStyle(safe), inset = function (side) { return cs ? parseFloat(cs['padding' + side]) || 0 : 0; };
-  var x = inset('Left') + m.gap, y = inset('Top'), w = _ae.w - x - inset('Right') - m.gap, h = _ae.h - y - inset('Bottom');
-  if (_ae.w > _ae.h) w -= AE_SPIN_FULL_TOOL_PX; else { y += AE_SPIN_FULL_TOOL_PX; h -= AE_SPIN_FULL_TOOL_PX; }
-  return { x: x, y: y, w: w, h: Math.max(1, h) };
-}
-// Lay the planets out again when what decides it has changed (size, setting, language), and write the labels.
-function _aeSpinFit(sp, jd) {
-  var room = _aeSpinRoom(), same = _aeSpinSame();
-  var full = _aeFullOn(), m = full ? AE_SPIN_FULL_METRICS : AE_SPIN_METRICS;
-  var key = [room.x, room.y, room.w, room.h, same, full, _orrLang()].join('|');
-  if (key === sp.key) return;
-  sp.key = key;
-  var fit = _aeSpinLayout(sp.cells.map(function (c) { return _aeSpinSize(c.b, same); }), room.w, room.h, m);
-  var cam = sp.camera;
-  cam.fov = _aeDeg(2 * Math.atan(_ae.h / 2 / AE_SPIN_CAM_DIST));
-  cam.aspect = _ae.w / _ae.h;
-  cam.position.set(_ae.w / 2, _ae.h / 2, AE_SPIN_CAM_DIST);
-  cam.updateProjectionMatrix();
-  var host = _aeById('ae-spin'), html = '';
-  sp.cells.forEach(function (c, i) {
-    var l = fit.cells[i], b = c.b, name = _aeBodyName(b), said = _aeSpinLines(b, jd);
-    c.r = l.r;
-    c.G.position.set(room.x + l.cx, _ae.h - (room.y + l.cy), 0);
-    c.lines.scale.set(l.r, l.r, l.r);
-    c.orbit.visible = true;
-    c.axisDay = null;
-    c.uni.center.value.copy(c.G.position);
-    c.uni.ringR.value = b.rings ? [b.rings[0] / b.km * l.r, b.rings[1] / b.km * l.r] : [0, 1];
-    html += '<button type="button" class="ae-sp" data-ae-spin="' + b.key + '" style="left:' + Math.round(room.x + l.left) + 'px;top:' + Math.round(room.y + l.top) +
-      'px;width:' + Math.round(l.width) + 'px;height:' + Math.round(l.height) + 'px;padding-top:' + Math.round(l.height - m.labelH) + 'px" aria-label="' + _almEsc([name].concat(said.words).join(', ')) + '"><b>' +
-      _almEsc(name) + '</b>' + (full ? '' : '<span aria-hidden="true">' + said.html + '</span>') + '</button>';
-  });
-  if (host) host.innerHTML = html;
-}
-// One planet this frame: its turn at the shown date, in the frame all stand in.
-function _aeSpinPlace(sp, c, jd) {
-  var b = c.b, g = _aeSpinGeometry(b, jd), f = _aePlanetFrameEcl(b, jd), v = sp.v, r = c.r;
-  var x = g.to(f.x), y = g.to(f.y), z = g.pole;
-  v[0].set(x[0], x[1], x[2]); v[1].set(y[0], y[1], y[2]); v[2].set(z[0], z[1], z[2]);
-  var m = c.mesh.matrix;
-  m.makeBasis(v[0], v[1], v[2]);
-  var e = m.elements, squash = b.flat ? 1 - b.flat : 1;
-  for (var i = 0; i < 3; i++) { e[i] *= r; e[4 + i] *= r; e[8 + i] *= r * squash; }
-  c.mesh.matrixWorldNeedsUpdate = true;
-  c.face.matrix.copy(m);
-  for (var j = 0; j < 12; j++) if (j % 4 !== 3) c.face.matrix.elements[j] *= AE_FACE_LIFT;
-  c.face.matrixWorldNeedsUpdate = true;
-  // Each face starts where the planet faces you when faces come on, then turns away with it (slow Venus keeps hers in view).
-  if (sp.faces && c.faceLon == null) {
-    var ce0 = Math.cos(_aeRad(AE_SPIN_ELEV_DEG)), se0 = Math.sin(_aeRad(AE_SPIN_ELEV_DEG));
-    var toCam = [0, se0, ce0];   // the camera's way (+z on screen) in the planet's tipped group
-    c.faceLon = Math.atan2(toCam[0] * v[1].x + toCam[1] * v[1].y + toCam[2] * v[1].z, toCam[0] * v[0].x + toCam[1] * v[0].y + toCam[2] * v[0].z);
-    c.faceUni.lon.value = c.faceLon;
-  }
-  if (!sp.faces) c.faceLon = null;
-  if (c.ring) {
-    c.ring.matrix.makeBasis(v[0], v[1], v[2]);
-    var re = c.ring.matrix.elements;
-    for (var k = 0; k < 12; k++) if (k % 4 !== 3) re[k] *= r;
-    c.ring.matrixWorldNeedsUpdate = true;
-  }
-  var ce = Math.cos(_aeRad(AE_SPIN_ELEV_DEG)), se = Math.sin(_aeRad(AE_SPIN_ELEV_DEG));
-  c.uni.ringN.value.set(z[0], z[1] * ce - z[2] * se, z[1] * se + z[2] * ce);
-  c.uni.dim.value = _aeRedOn() ? AE_RED_EARTH_LIGHT : 1;
-  if (c.axisDay !== g.day) { c.axisDay = g.day; _aeSpinSetAxis(c, g.pole); }   // the IAU north, as the main view draws it: Venus visibly turns backwards about it
-  var tx = c.faceTex[c.blinkUntil > performance.now() ? 1 : 0] || c.faceTex[0];
-  c.face.visible = sp.faces && !!tx;
-  c.faceUni.tint.value = c.uni.dim.value;
-  c.faceUni.map.value = tx;
-}
-function _aeSpinDraw() {
-  var S = _ae.gl, sp = S.spin || (S.spin = _aeSpinBuild(S));
-  var jd = _aeDisplayMs() / MS_PER_DAY + JD_UNIX_EPOCH;
-  sp.jd = jd;   // the date this was drawn at
-  _aeSpinFit(sp, jd);
-  sp.faces = _aeSpinFacesOn();
-  if (sp.faces && !_ae.spin.blinkTimer) _aeSpinBlinkStart();
-  sp.cells.forEach(function (c) { _aeSpinPlace(sp, c, jd); });
-  S.renderer.render(sp.scene, sp.camera);
 }
 // A copy of the canvas's last picture laid over it and faded away, so a change of view on the one canvas is a cross-fade, never a black
 // frame (the ground's way in and out, almanac-stand.js, and Side by side). It lives here, not in the ground's lazy file.
@@ -4929,129 +3476,26 @@ function _aeStandStillFade(el, ms) {
   a.onfinish = done; a.oncancel = done;
   setTimeout(done, ms + 200);
 }
-// Side by side opens and closes as a cross-fade of that copy over the first picture of the other layout: not a flight, the grid is a
-// layout and not a place. Reduced motion keeps the cut.
-var AE_SPIN_XFADE_MS = 300;
-function _aeSpinCross(change) {
-  var still = null;
-  if (_aeIsOpen && _ae.gl && !_aeReduceMotion()) {
-    try { _aeDraw(performance.now(), true); } catch (e) {}   // the copy is read off the canvas, blank unless drawn in this task
-    still = _aeStandStill();
-  }
-  change();
-  _aeStillFadeByFrames(still, AE_SPIN_XFADE_MS);
-}
-// The same fade, counted in frames: a frame that takes longer than AE_XFADE_MAX_STEP_MS (the change builds a scene, and on a slow
-// device or software GL that one frame is a quarter of a second) counts as that much, so the blend is seen, not skipped. A clock-timed
-// fade is over before the first frame of the new layout. (A hidden page gets no frames: the timer removes the copy.)
-var AE_XFADE_MAX_STEP_MS = 50;
-function _aeStillFadeByFrames(el, ms) {
-  if (!el) return;
-  var elapsed = 0, last = null;
-  var done = function () { if (el.parentNode) el.parentNode.removeChild(el); };
-  var step = function (now) {
-    if (!el.parentNode) return;
-    if (last !== null) elapsed += Math.min(now - last, AE_XFADE_MAX_STEP_MS);
-    last = now;
-    if (elapsed >= ms) { done(); return; }
-    var t = elapsed / ms;
-    el.style.opacity = String(1 - t * t * (3 - 2 * t));
-    requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
-  setTimeout(done, ms * 4 + 1000);
-}
-// `from`: the place the view stood at when it was chosen, where the way back goes.
-function _aeEnterSpin(from) {
-  if (_ae.spin || !_ae.gl) return;
-  _aeSpinCross(function () { _aeEnterSpinNow(from); });
-}
-function _aeEnterSpinNow(from) {
-  _ae.spin = { autoRun: false, prevFocus: null, from: from || 'planets' };
-  // From real time the clock starts at an hour a second, or nothing would seem to turn (the grid's default speed from real time;
-  // a speed the person already set, time travel included, stays as it is). Not under reduced motion. Leaving puts the date back unless
-  // the person touched the clock meanwhile.
-  if (_almRate === 1 && !_aeReduceMotion()) {
-    _ae.spin.prevFocus = _aeFocusSet() ? new Date(_almFocus) : null;
-    _ae.spin.autoRun = true;
-    _almClockSetRate(AE_SPIN_SPEED);
-  }
-  _ae.el.classList.add('ae-spinning');
-  _aeById('ae-spinrow').hidden = false;
-  _aeSpinMarkSame();
-  _aeSpinMarkFaces();
-  if (_ae.gl.spin) _ae.gl.spin.key = '';
-  _aeResize();   // the foot has a row more
-}
 // Full screen: the planets and their names, the chrome gone. The view's own class always (it covers the viewport where the
 // Fullscreen API is missing, as on an iPhone); the API too where there is one. Escape, the corner tool and the system back all leave.
 function _aeFullOn() { return !!(_ae && _ae.spin && _ae.spin.full); }
-function _aeFullApply(on) {
-  var s = _ae.spin;
-  s.full = on;
-  _ae.el.classList.toggle('ae-spin-full', on);
-  document.documentElement.classList.toggle(AE_FULL_ROOT_CLASS, on);
-  if (_ae.gl && _ae.gl.spin) _ae.gl.spin.key = '';
-  _aeSpinMarkFaces();
-  _aeSpinMarkSame();
-  _aeResize();
-  var focusId = on ? 'ae-fullbar' : 'ae-spin-same', target = on ? _ae.el.querySelector('#ae-fullbar [data-ae-full]') : _aeById(focusId);
-  if (target) target.focus({ preventScroll: true });
-}
-function _aeFullEnter() {
-  if (!_ae.spin || _ae.spin.full) return;
-  _aeShowSettings(false);
-  _aeFullApply(true);
-  _aeFullStepIn();
-  if (!_aeFullHeard) { _aeFullHeard = true; document.addEventListener('fullscreenchange', _aeFullChanged); }
-  try {
-    if (document.fullscreenEnabled && _ae.el.requestFullscreen) {
-      var p = _ae.el.requestFullscreen({ navigationUI: 'hide' });
-      if (p && p.catch) p.catch(function () {});
-    }
-  } catch (e) {}
-}
-// The browser's own full screen let go of, if the view holds it.
-function _aeFullscreenLeave() {
-  if (document.fullscreenElement === _ae.el && document.exitFullscreen) { var p = document.exitFullscreen(); if (p && p.catch) p.catch(function () {}); }
-}
-// Out of full screen by the person (the tool, Escape, the browser's own way out): ``history`` false when the back step has gone already.
-function _aeFullExit(history) {
-  if (!_aeFullOn()) return;
-  _aeFullApply(false);
-  _aeFullscreenLeave();
-  if (history !== false) _aeFullStepOut();
-}
-// The view leaving Side by side or closing: full screen undone without touching history (the caller does).
-function _aeFullDrop() {
-  if (!_aeFullOn()) return;
-  _ae.spin.full = false;
-  _ae.el.classList.remove('ae-spin-full');
-  document.documentElement.classList.remove(AE_FULL_ROOT_CLASS);
-  _aeFullscreenLeave();
-}
-// The browser's own way out (its Escape) ends full screen here too. Listened for from the first entry, not at load.
-var _aeFullHeard = false;
-function _aeFullChanged() {
-  if (!_ae || !_ae.spin) return;
-  if (document.fullscreenElement === _ae.el) _ae.spin.api = true;
-  else if (_ae.spin.api && _ae.spin.full) _aeFullExit();
-}
 function _aeLeaveSpin(cut) {   // cut: the view is closing, which has its own way out
   if (!(_ae && _ae.spin)) return;
   if (cut) _aeLeaveSpinNow(); else _aeSpinCross(_aeLeaveSpinNow);
 }
-function _aeLeaveSpinNow() {
-  var s = _ae && _ae.spin;
-  if (!s) return;
-  _aeSpinBlinkStop();
-  _aeFullDrop();
-  _ae.spin = null;
-  if (_ae.preset === AE_SPIN_KEY) _ae.preset = null;
-  _ae.el.classList.remove('ae-spinning');
-  _aeById('ae-spinrow').hidden = true;
-  if (s.autoRun && _almRate === AE_SPIN_SPEED) { if (s.prevFocus) _aeGoTo(s.prevFocus.getTime()); else _aeNow(); }
-  if (_ae.gl) _aeResize();
+// Side by side is its own file (almanac-spin.js: the layout, the faces, full screen), fetched with the first tap on it; nothing of it
+// runs until then. `from`: the place the view stood at when it was chosen, where the way back goes.
+var AE_SPIN_JS = _almAsset('/static/almanac-spin.js');
+// Chosen again while the file loads (from another place), the latest choice is the one entered, with its own way back.
+function _aeEnterSpin(from) {
+  if (_ae.spin || !_ae.gl) return;
+  var want = _ae.spinWant = { from: from };
+  var go = function () { if (_ae && _ae.gl && !_ae.spin && _ae.preset === AE_SPIN_KEY && _ae.spinWant === want) _aeSpinEnter(want.from); };
+  if (typeof _aeSpinEnter === 'function') { go(); return; }
+  _aeLoadJs(AE_SPIN_JS).then(function (ok) {
+    if (ok) { go(); return; }
+    if (_ae && _ae.spinWant === want && _ae.preset === AE_SPIN_KEY) { _ae.preset = want.from || null; _aeMarkViews(); }   // not there (offline, first visit): the view stays where it was
+  });
 }
 // ── Axes ──
 // Each body's rotation axis in the main view, as Side by side draws it: a thin line through the poles, the north end in
@@ -5170,13 +3614,12 @@ function _aeAstHelio(el, i, jde, epoch) {
   var a = el[i * 6], e = el[i * 6 + 1], inc = el[i * 6 + 2], om = el[i * 6 + 3], w = el[i * 6 + 4];
   var M = el[i * 6 + 5] + AE_AST_GAUSS_K / Math.pow(a, 1.5) * (jde - epoch), E = M;
   for (var k = 0; k < 5; k++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
-  var xv = a * (Math.cos(E) - e), yv = a * Math.sqrt(1 - e * e) * Math.sin(E);
-  var cw = Math.cos(w), sw = Math.sin(w), co = Math.cos(om), so = Math.sin(om), ci = Math.cos(inc), si = Math.sin(inc);
-  var xp = xv * cw - yv * sw, yp = xv * sw + yv * cw;
-  return [xp * co - yp * so * ci, xp * so + yp * co * ci, yp * si];
+  return _aeOrbitToEcl(a * (Math.cos(E) - e), a * Math.sqrt(1 - e * e) * Math.sin(E), w, om, inc);
 }
+// Whether the view is wide enough for the small bodies: a planet or the Sun in view, or far enough out to see the belt.
+function _aeAstWide() { return _aeIsPlanet(_ae.target) || _ae.target === 'sun' || _ae.dist > AE_AST_WIDE_DIST; }
 function _aeUpdateAsteroids(jde, around, sunAt) {
-  var S = _ae.gl, wide = _aeIsPlanet(_ae.target) || _ae.target === 'sun' || _ae.dist > AE_AST_WIDE_DIST;
+  var S = _ae.gl, wide = _aeAstWide();
   if (!wide && !(_aeAst && _aeAst.cloud && _aeAst.cloud.visible)) return;
   if (!_aeAst) { _aeAstLoad(); return; }
   if (!_aeAst.cloud || _aeAst.cloud.parent !== S.scene) {   // a view built again (it gives the GPU back) gets its own
@@ -5209,10 +3652,10 @@ function _aeUpdateAsteroids(jde, around, sunAt) {
 // beside them. Fetched when first out among the planets. Each probe flying on the shown date is a dot with its name
 // and the path it has flown, placed as the planets are; a tap flies there and its card says where it is and what it
 // last did.
-var AE_TRACKS_URL = _almAsset('/static/earth/space-tracks-v1.json');
+var AE_TRACKS_URL = _almAsset('/static/earth/space-tracks-v1.json'), AE_MINOR_JS = _almAsset('/static/almanac-minor.js');
 // How far round a planet (AU) a probe is placed in that planet's own frame rather than by the drawn scale.
-var AE_PROBE_REACH_AU = { earth: 0.05, mercury: 0.01, venus: 0.02, mars: 0.02, jupiter: 0.5, saturn: 0.4, uranus: 0.2, neptune: 0.3, pluto: 0.05 };
-var AE_PROBE_COLOR = [0.43, 0.9, 0.85] /* AE_PROBE_HEX */, AE_PROBE_PX = 5, AE_PROBE_CAPACITY = 16;
+var AE_PROBE_REACH_AU = { earth: 0.05, mercury: 0.01, venus: 0.02, mars: 0.02, jupiter: 0.5, saturn: 0.4, uranus: 0.2, neptune: 0.3, pluto: 0.05, ceres: 0.003, vesta: 0.003 };
+var AE_PROBE_COLOR = AE_PROBE_HEX.match(/\w\w/g).map(function (h) { return parseInt(h, 16) / 255; }), AE_PROBE_PX = 5, AE_PROBE_CAPACITY = 32;
 var AE_PROBE_SURFACE = 0.02;          // a probe is a point: the camera circles it this far in, at most
 var AE_PROBE_VIEW_DIST = 60;          // Earth radii: a flight to a probe ends this far from it
 var AE_PROBE_VIEW_LIFT = 0.35;        // and looks at it from this far above its path (tan of the angle)
@@ -5264,18 +3707,20 @@ function _aeSharpestTurn(t, times) {
   return worst;
 }
 var AE_PROBE_HEADING_DAYS = 30;
+function _aeAddProbe(k) {   // a probe of the table: a target to go to and a mark with its name
+  AE_TARGETS[k] = { min: AE_PROBE_SURFACE * 2, max: AE_PROBE_FRAME_MAX, surface: AE_PROBE_SURFACE };
+  var m = { body: k, name: function () { return _aeTracks.tracks[k].name; } };
+  AE_MARKED.push(m);
+  _aeAddMark(m);
+}
 function _aeTracksLoad() {
+  _aeLoadJs(AE_MINOR_JS);   // the far moons and dwarfs (almanac-minor.js), wherever the view is among the planets
   if (_aeTracks || _aeTracksLoading || typeof fetch !== 'function') return;
   _aeTracksLoading = fetch(AE_TRACKS_URL).then(function (r) { if (!r.ok) throw new Error('tracks'); return r.json(); }).then(function (d) {
     _aeTracks = { tracks: d.tracks || {}, planets: d.planets || {}, probes: [] };
     _aeTracks.probes = Object.keys(_aeTracks.tracks).filter(function (k) { return !_aePlanetBody(k); });
-    _aeTracks.probes.forEach(function (k) {
-      AE_TARGETS[k] = { min: AE_PROBE_SURFACE * 2, max: AE_PROBE_FRAME_MAX, surface: AE_PROBE_SURFACE };
-      var m = { body: k, name: function () { return _aeTracks.tracks[k].name; } };
-      AE_MARKED.push(m);
-      _aeAddMark(m);
-
-    });
+    _aeTracks.probes.forEach(_aeAddProbe);
+    if (typeof _aeWorldOrbitJoin === 'function') _aeWorldOrbitJoin();
     if (_ae) _aeRedraw();
     _aeGoRender();
     if (_ae && _ae.pendingPreset) { var go = _ae.pendingPreset; _ae.pendingPreset = null; _aePreset(go); }
@@ -5309,16 +3754,18 @@ function _aeHermite(a, b, jd) {
 // A table's place at jd (TDB, near enough the view's UT for a probe), or null outside its years.
 // A retired craft's table has "hold": past its end it stays at the place it ended (its last known place), unless `strict`.
 function _aeTrackAt(track, jd, strict) {
+  if (track && track.at) return track.at(jd);   // a craft round another world: worked out from its orbit (almanac-worldorbits.js)
   if (!track || jd < track.jd0) return null;
   if (jd > track.jd1) { if (!track.hold || strict) return null; jd = track.jd1; }
-  var s = track.s, lo = 0, hi = s.length - 1;
+  var s = track.s, lo = 0, hi = s ? s.length - 1 : 0;
+  if (hi < 1) return null;   // (a table with fewer than two places, or none yet: nowhere to read)
   while (hi - lo > 1) { var mid = (lo + hi) >> 1; if (s[mid][0] <= jd) lo = mid; else hi = mid; }
   return _aeHermite(s[lo], s[hi], jd);
 }
 // Whether the view is somewhere the table is needed: among the planets, on the Sun or a probe, or wide enough to see the belt. The Earth and
 // the Moon opened on do not need it (Pluto's place is asked for every frame, so a frame by itself does not count as a reason).
 function _aeTracksNeeded() {
-  return _aeIsPlanet(_ae.target) || _ae.target === 'sun' || _ae.dist > AE_AST_WIDE_DIST || _aeIsProbe(_ae.target);
+  return _aeAstWide() || _aeIsProbe(_ae.target);
 }
 function _aeTracked(b, jd) {
   if (!_aeTracks) { if (_aeTracksNeeded()) _aeTracksLoad(); return null; }
@@ -5411,7 +3858,7 @@ function _aeUpdateProbes(jd, place, near) {
       ring = out.orbits[k] = _aeLine(S.THREE, S.THREE.LineLoop, AE_ORBIT_POINTS, 0x6ee7d8, AE_TRAIL_ALPHA);
       S.scene.add(ring);
     }
-    if (!h) { trail.visible = ring.visible = false; return; }
+    if (!h || typeof AE_CTYPE_HIDE === 'object' && AE_CTYPE_HIDE[k]) { trail.visible = ring.visible = false; return; }   // (a craft with no model of its own is not shown: almanac-craft-types.js)
     var pos = _aeProbePos[k] = lift || place(h);
     var ahead = _aeTrackAt(t, (lift ? t.jd0 : jd) + AE_PROBE_HEADING_DAYS, true);   // where it will be: its heading as drawn (none for a retired craft held at its last place)
     _aeProbeHeading[k] = ahead ? _aeSub(place(ahead), lift ? place(h) : pos) : null;
@@ -5420,7 +3867,7 @@ function _aeUpdateProbes(jd, place, near) {
     // Only the path of the probe gone to: others' paths crossed the Planets view as stray lines, and near a body they
     // run past the camera. Its own stays beside its model, fading out as every orbit does (_aeOrbitShow).
     // The probe in view (flown to or selected) always shows the road it has travelled, whatever the Orbits setting; the Planets view and the Sun's own view are the exceptions.
-    var line = _aeOrbitShow(k) || (_ae.target === k && !_aeWideView() ? _aeSunLineFade() : 0), shown = _ae.target === k && line > 0;
+    var line = _aeOrbitShow(k) || (_ae.target === k && !_aeWideView() ? _aeSunLineFade() : 0), shown = _ae.target === k && line > 0 && !t.at;
     var alpha = (_ae.target === k ? AE_TRAIL_ALPHA : AE_TRAIL_FAINT) * _aeFadeU.value * line;
     trail.material.opacity = ring.material.opacity = alpha;
     // Which orbit it is on is worked out as it moves (a probe in a tight orbit, Juno's is a month, every fiftieth of it);
@@ -5470,94 +3917,9 @@ var AE_ISS_SUN_STEP_MS = 30000, AE_ISS_SUN_LOOK_MS = 2 * 3600000;   // how finel
 function _aeKmText(km) { return _aeLenText(km); }
 function _aeAuText(au) { return _orrNum(au, null, au < 10 ? 2 : 1) + ' AU'; }
 // The ISS is in the Earth's shadow when it is behind the Earth from the Sun and within its cylinder (Earth radii).
-function _aeInShadow(pos, sun) {
-  var s = _aeNorm(sun), along = _aeDot(pos, s);
-  return along < 0 && _aeLen(_aeSub(pos, _aeScale(s, along))) < 1;
-}
+// ── A body's facts ──
 // The satellite for the station, or a craft (`key`, AE_ORBITERS) among the elements now drawn.
 function _aeSatOf(key) { return _ae.sats && _ae.sats.list.filter(function (x) { return key ? x.craft === key : x.iss; })[0]; }
-// How long from ms until the satellite is out of the Earth's shadow (0 when it is in sunlight), or null when it is not within the look-ahead.
-function _aeSunlightIn(s, ms) {
-  var sc = _ae.scene;
-  if (!s || !sc) return null;
-  var eqeq = _aeEqEq(sc);
-  for (var t = ms; t <= ms + AE_ISS_SUN_LOOK_MS; t += AE_ISS_SUN_STEP_MS) {
-    var st = _aeSatAt(s, t, eqeq);
-    if (!st) return null;
-    if (!_aeInShadow(st.pos, sc.sun)) return t - ms;
-  }
-  return null;
-}
-// What a place's card says, compact on a phone (a third of the screen at most): its name, one line of what it is, one
-// of where it is from here, and what to do there. Every name links to its article where the library has it.
-function _aeArrival(k, ms) {
-  var jd = ms / MS_PER_DAY + JD_UNIX_EPOCH, sc = _ae.scene, out = { fact: '', where: '', note: '', links: [] };
-  var earthAU = typeof _ephBodyJ2000 === 'function' ? _ephBodyJ2000('Earth', jd) : null;
-  var far = function (au) { return _aeT('alm_card_from_earth', { d: _aeAuText(au) }) + ' · ' + _aeT('alm_card_light', { t: _orrFmtSpan(_lightDelaySeconds(au)) }); };
-  if (_aeIsProbe(k)) {
-    var t = _aeTracks.tracks[k], h = _aeTrackAt(t, jd), last = (t.events || []).filter(function (e) { return e[0] <= jd; }).slice(-1)[0];
-    if (last) out.fact = _aeT('alm_probe_ev_' + last[1], { body: last[2] ? (_tLookup('alm_planet_' + last[2].toLowerCase(), last[2])) : '' }) + ' · ' +
-      _aeFmtDate((last[0] - JD_UNIX_EPOCH) * MS_PER_DAY);
-    if (h) out.where = _aeT('alm_probe_from_sun', { au: _aeAuText(_aeLen(h)) });
-    if (AE_ARRIVAL_EXTRA[k]) out.links.push(AE_ARRIVAL_EXTRA[k]);
-    return out;
-  }
-  if (k === 'iss' || _aeIsOrbiter(k)) {   // the station, or a craft round the Earth: how long a lap takes, how high it is, whether the Earth shades it
-    var pos = k === 'iss' ? _ae.issPos : _aeCraftPosOf(k), sat = k === 'iss' ? _aeSatOf() : _aeSatOf(k);
-    if (!pos) return out;
-    var r = _aeLen(pos) * AE_EARTH_RADIUS_KM, period = sat && k !== 'iss' ? AE_MINUTES_PER_DAY * 60 / sat.omm.MEAN_MOTION : 2 * Math.PI * Math.sqrt(r * r * r / AE_GM_EARTH_KM3_S2);
-    out.fact = _aeT('alm_card_round_earth', { t: _orrFmtSpan(period) });
-    out.where = _aeT('alm_card_up', { d: _aeKmText(r - AE_EARTH_RADIUS_KM) });
-    if (sc && _aeInShadow(pos, sc.sun)) {
-      var back = _aeSunlightIn(sat, ms);
-      out.note = back == null ? _aeT('alm_card_shadow') : _aeT('alm_card_shadow_until', { t: _orrFmtSpan(back / 1000) });
-    }
-    return out;
-  }
-  if (k === 'moon') {
-    out.fact = _aeT('alm_card_across', { d: _aeKmText(2 * AE_MOON_RADIUS_KM) }) + ' · ' +
-      _aeT('alm_card_round_earth', { t: _orrFmtSpan(AE_MOON_SIDEREAL_DAYS * SECONDS_PER_DAY) });
-    if (sc) {
-      var km = _aeLen(sc.moon) * AE_EARTH_RADIUS_KM;
-      out.where = _aeT('alm_card_from_earth', { d: _aeKmText(km) }) + ' · ' + _aeT('alm_card_light', { t: _orrFmtSpan(km / AU_KM * LIGHT_SECONDS_PER_AU) });
-    }
-    return out;
-  }
-  if (k === 'earth') {
-    out.fact = _aeT('alm_card_across', { d: _aeKmText(2 * AE_EARTH_RADIUS_KM) }) + ' · ' +
-      _aeT('alm_card_round_sun', { t: _orrFmtSpan(_aeYearDays('Earth') * SECONDS_PER_DAY) });
-    if (earthAU) out.where = _aeT('alm_probe_from_sun', { au: _aeAuText(_aeLen(earthAU)) });
-    return out;
-  }
-  if (k === 'sun') {
-    out.fact = _aeT('alm_card_across', { d: _aeKmText(2 * AE_SUN_RADIUS_KM) });
-    if (earthAU) out.where = far(_aeLen(earthAU));
-    return out;
-  }
-  var b = _aePlanetBody(k);
-  if (!b) return out;
-  var parent = b.parent ? _aePlanetBody(b.parent) : null, orb = parent ? null : (typeof _PLANETS !== 'undefined' && _PLANETS[b.eph]);
-  out.fact = _aeT('alm_card_across', { d: _aeKmText(2 * b.km) });
-  if (parent) out.fact += ' · ' + _aeT('alm_card_circles', { body: _aeBodyName(parent), t: _orrFmtSpan(360 / b.orbit[2] * SECONDS_PER_DAY) });
-  else if (orb) out.fact += ' · ' + _aeT('alm_card_round_sun', { t: _orrFmtSpan(Math.pow(orb.a, 1.5) * SECONDS_PER_JULIAN_YEAR) });
-  var hh = _aeHelioOf(parent || b)(jd);
-  if (hh && earthAU) out.where = far(_aeLen(_aeSub(hh, earthAU)));
-  return out;
-}
-// A place's own article key: the planets, moons, dwarf planets, the Sun and Moon under planet:, the probes under probe:.
-function _aeArrivalKey(k) {
-  if (k === 'iss') return 'term:iss';
-  if (_aeIsOrbiter(k)) return AE_ORBITERS[k].link || 'probe:' + k;   // (its article, where the library has one)
-  if (_aeIsProbe(k)) return 'probe:' + k;
-  return 'planet:' + k;
-}
-// More to read from a card than its name: Voyager's record.
-// More from a card than its name: Voyager's record opens the Almanac's own Golden Record (its pictures and sounds),
-// the article only where that section is not here.
-var AE_GOLDEN_RECORD = { key: 'ev:goldenrecord', label: 'alm_card_golden_record', open: '_scrollToGoldenRecord' };
-var AE_ARRIVAL_EXTRA = { voyager1: AE_GOLDEN_RECORD, voyager2: AE_GOLDEN_RECORD };
-
-// ── A body's facts ──
 // The i opens a place's sheet (a bottom sheet on a phone, a side panel on a wide screen): size, mass,
 // gravity, escape velocity, day, year, tilt, where it is now, moons, temperature, air, who found it, and its article in
 // the library. Nothing is repeated that the view already knows: radii, poles, turning rates, orbits and the year are the
@@ -5600,7 +3962,7 @@ var AE_BODY_FACTS = {
   charon: { mass: 1.586e21, gravity: 0.288, escape: 0.58, tempC: -220, atmo: 'exo', found: { by: 'James Christy', year: 1978 } },
   phobos: { mass: 1.0659e16, gravity: 0.0057, escape: 0.0114, tempC: -4, atmo: 'exo', found: { by: 'Asaph Hall', year: 1877 } }
 };
-var AE_KM_PER_MILE = 1.609344, AE_G0 = 9.80665, AE_EARTH_MASS_KG = 5.9722e24;
+var AE_KM_PER_MILE = 1.609344, AE_KG_PER_LB = 0.45359237, AE_G0 = 9.80665, AE_EARTH_MASS_KG = 5.9722e24;
 var AE_ISS_LAUNCH_MS = Date.UTC(1998, 10, 20, 12);   // Zarya, the first module (a day is told at its noon, so it reads the same in every zone)
 // Miles where the Almanac's units are feet (the tides' setting, SK.ALM_UNITS, or its guess), kilometres elsewhere.
 function _aeImperial() {
@@ -5676,8 +4038,15 @@ function _aeFactBase(k) {
   return _aePlanetBody(k);
 }
 // Whether a key has a sheet: the Sun, the Earth and Moon, the planets, moons and dwarfs, the probes, the station.
+// The sheet's rows and page are their own file (almanac-info.js), fetched with the first sheet opened.
+var AE_INFO_JS = _almAsset('/static/almanac-info.js');
+function _aeRenderInfo() {
+  if (typeof _aeRenderInfoNow === 'function') { _aeRenderInfoNow(); return; }
+  _aeLoadJsOnce(AE_INFO_JS, function () { if (_ae && _ae.info) _aeRenderInfoNow(); },
+    function () { if (_ae && _ae.info) _aeCloseInfo(false); });   // not there (offline, first visit): the sheet does not stand open and empty
+}
 var AE_INFO_SITE = 'site-facts';   // the facts sheet's key for a visit's own (almanac-sites.js _asInfoHtml), not a body's
-function _aeHasFacts(k) { return !!k && (k === AE_INFO_SITE ? !!(_ae.site && _ae.site.def) : k === 'iss' || _aeIsCraft(k) || !!_aeFactBase(k)); }
+function _aeHasFacts(k) { return !!k && (k === AE_INFO_SITE ? !!(_ae.site && _ae.site.def) : _aeIsCraftOrIss(k) || !!_aeFactBase(k)); }
 function _aeInfoName(k) {
   if (k === 'iss') return _aeT('alm_earth_iss_name');
   if (_aeIsOrbiter(k)) return AE_ORBITERS[k].name;
@@ -5689,182 +4058,6 @@ function _aeInfoName(k) {
   return b ? _aeBodyName(b) : k;
 }
 // The rows of a body's sheet at ms: [{ id, label, html, live }] (html is built here, escaped; live: it changes with the date).
-function _aeInfoRows(k, ms) {
-  var rows = [], jd = ms / MS_PER_DAY + JD_UNIX_EPOCH;
-  var add = function (id, label, html, live) { if (html) rows.push({ id: id, label: label, html: html, live: !!live }); };
-  var esc = _almEsc, line = function (t) { return '<span>' + esc(t) + '</span>'; };
-  var far = function (km) { return esc(_aeFarText(km)); };
-  // How far it is from the Earth now, and what that is in light.
-  var fromEarth = function (au) {
-    return esc(_aeAuText(au)) + ' · ' + far(au * AU_KM) + line(_aeT('alm_card_light', { t: _orrFmtSpan(_lightDelaySeconds(au)) }));
-  };
-  var earthH = typeof _ephBodyJ2000 === 'function' ? _ephBodyJ2000('Earth', jd) : null;
-  if (k === 'iss' || _aeIsCraft(k)) { _aeProbeRows(k, jd, earthH, add, esc, line, far, fromEarth); return rows; }
-  var b = _aeFactBase(k), parent = b.parent ? _aePlanetBody(b.parent) : null, f = AE_BODY_FACTS[k] || {};
-  add('diameter', _aeT('alm_bi_diameter'), esc(_aeLenText(2 * b.km)));
-  if (f.mass) add('mass', _aeT('alm_bi_mass'), _aeMassHtml(f.mass));
-  if (f.gravity) add('gravity', _aeT('alm_bi_gravity'), esc(_aeSigText(f.gravity, 3) + ' m/s²') + line(_aeSigText(f.gravity / AE_G0, 3) + ' g'));
-  if (f.escape) add('escape', _aeT('alm_bi_escape'), esc(_aeSpeedText(f.escape, 1)));
-  // The day: the turn against the stars (a moon keeps one face to its planet: its orbit), and noon to noon where it differs.
-  var dayS = b.pole ? 360 / Math.abs(b.pole[3]) * SECONDS_PER_DAY : b.siderealDays ? b.siderealDays * SECONDS_PER_DAY : b.orbit ? 360 / b.orbit[2] * SECONDS_PER_DAY : 0;
-  if (dayS) {
-    var back = b.pole && b.pole[3] < 0;
-    add('day', _aeT('alm_bi_day'), esc(_aeT('alm_bi_day_sidereal', { t: _aeDayText(dayS) })) +
-      (f.solarDayH ? line(_aeT('alm_bi_day_solar', { t: _aeDayText(f.solarDayH * SECONDS_PER_HOUR) })) : '') + (back ? line(_aeT('alm_spin_retro')) : ''));
-  }
-  // The year, or for a moon its orbit: from the orrery's own elements, the table for the dwarfs.
-  if (parent) add('year', _aeT('alm_bi_orbit_of', { body: _aeBodyName(parent) }), esc(_orrFmtSpan(360 / b.orbit[2] * SECONDS_PER_DAY)));
-  else if (k === 'moon') add('year', _aeT('alm_bi_orbit_of', { body: _tp('Earth') }), esc(_orrFmtSpan(AE_MOON_SIDEREAL_DAYS * SECONDS_PER_DAY)));
-  else if (b.eph && typeof _PLANETS !== 'undefined' && _PLANETS[b.eph]) add('year', _aeT('alm_bi_year'), esc(_orrFmtSpan(_aeYearDays(b.eph) * SECONDS_PER_DAY)));
-  else if (f.yearDays) add('year', _aeT('alm_bi_year'), esc(_orrFmtSpan(f.yearDays * SECONDS_PER_DAY)));
-  // The tilt of the spin from the orbit's normal: worked out for the eight (the view's own, as Side by side), else the table's.
-  var tilt = f.tilt;
-  if (AE_SPIN_ORDER.indexOf(k) >= 0) { try { tilt = _aeSpinFacts(_aeSpinBody(k), jd).tiltDeg; } catch (e) {} }
-  if (typeof tilt === 'number') add('tilt', _aeT('alm_bi_tilt'), esc(_orrNum(tilt, null, tilt < 1 ? 2 : 1) + '°'));
-  // Where it is now. A moon is its planet's distance from the Sun and Earth, as its card says; its own is from the planet.
-  var host = parent || b, hh = k === 'moon' || k === 'earth' ? earthH : k === 'sun' ? [0, 0, 0] : _aeHelioOf(host)(jd);
-  if (parent) add('from_parent', _aeT('alm_bi_from_parent', { body: _aeBodyName(parent) }), esc(_aeLenText(b.orbit[0])));
-  if (k === 'moon' && _ae.scene) {
-    add('from_earth', _aeT('alm_bi_from_earth'), esc(_aeLenText(_aeLen(_ae.scene.moon) * AE_EARTH_RADIUS_KM)), true);
-    if (f.periKm) add('range', _aeT('alm_bi_range_earth'), esc(_aeLenText(f.periKm) + ' – ' + _aeLenText(f.apoKm)));
-  } else if (k === 'sun' && earthH) {
-    add('from_earth', _aeT('alm_bi_from_earth'), fromEarth(_aeLen(earthH)), true);
-  } else if (hh && k !== 'sun') {
-    add('from_sun', _aeT('alm_bi_from_sun'), esc(_aeAuText(_aeLen(hh))) + ' · ' + far(_aeLen(hh) * AU_KM), true);
-    if (f.periKm) add('range', _aeT('alm_bi_range_sun'), esc(_aeFarText(f.periKm) + ' – ' + _aeFarText(f.apoKm)));
-    if (k !== 'earth' && earthH) add('from_earth', _aeT('alm_bi_from_earth'), fromEarth(_aeLen(_aeSub(hh, earthH))), true);
-  }
-  if (typeof f.moons === 'number') add('moons', _aeT('alm_bi_moons'), esc(_orrNum(f.moons, null, 0)));
-  if (typeof f.tempC === 'number') add('temp', _aeT('alm_bi_temp'), esc(_aeTempText(f.tempC)));
-  if (f.atmo) add('atmo', _aeT('alm_bi_atmo'), esc(_aeT('alm_bi_atmo_' + f.atmo)));
-  if (f.found) add('found', _aeT('alm_bi_found'), esc(_aeT('alm_bi_found_by', { by: f.found.by, year: f.found.year })));
-  return rows;
-}
-// A probe's or the station's rows: launch, mission, where it is and how fast it goes now.
-function _aeProbeRows(k, jd, earthH, add, esc, line, far, fromEarth) {
-  if (k === 'iss' || _aeIsOrbiter(k)) {   // the station (a circle at its height) and the craft round the Earth (their own speed and lap)
-    var iss = k === 'iss', orb = iss ? null : _aeOrbiter[k], at = iss ? _ae.issPos : orb && orb.pos, sat = iss ? _aeSatOf() : _aeSatOf(k);
-    add('mission', _aeT('alm_bi_mission'), esc(_aeT('alm_bi_mission_' + k)));
-    _aeCraftRows(k, iss ? AE_ISS_LAUNCH_MS : AE_ORBITERS[k].launchMs, jd, add, esc);
-    if (at) {
-      var r = _aeLen(at) * AE_EARTH_RADIUS_KM, round = 2 * Math.PI * Math.sqrt(r * r * r / AE_GM_EARTH_KM3_S2);
-      add('height', _aeT('alm_bi_height'), esc(_aeLenText(r - AE_EARTH_RADIUS_KM)), true);
-      add('speed', _aeT('alm_bi_speed'), esc(_aeSpeedText(iss ? Math.sqrt(AE_GM_EARTH_KM3_S2 / r) : orb.speed, 2)), true);
-      add('orbit', _aeT('alm_bi_orbit_of', { body: _tp('Earth') }), esc(_orrFmtSpan(iss || !sat ? round : AE_MINUTES_PER_DAY * 60 / sat.omm.MEAN_MOTION)), true);
-      if (sat) add('data', _aeT('alm_bi_iss_data'), esc(sat.standing === 'approximate' ? _aeT('alm_earth_approx', { date: _aeFmtDate(sat.epochMs) }) : _aeFmtDate(sat.epochMs)));   // (its row is already named "Orbital data": the date alone, not the words again)
-    }
-    return;
-  }
-  var t = _aeTracks.tracks[k], ev = (t.events || []).filter(function (e) { return e[1] === 'launch'; })[0];
-  add('mission', _aeT('alm_bi_mission'), esc(_aeT('alm_bi_mission_' + k)));
-  if (ev) _aeCraftRows(k, (ev[0] + 0.5 - JD_UNIX_EPOCH) * MS_PER_DAY, jd, add, esc);
-  var h = _aeTrackAt(t, jd);
-  if (h) {
-    add('from_sun', _aeT('alm_bi_from_sun'), esc(_aeAuText(_aeLen(h))) + ' · ' + far(_aeLen(h) * AU_KM), true);
-    if (earthH) add('from_earth', _aeT('alm_bi_from_earth'), fromEarth(_aeLen(_aeSub(h, earthH))), true);
-    var st = _aeStateOf(function (x) { return _aeTrackAt(t, x); }, jd);
-    if (st) add('speed', _aeT('alm_bi_speed'), esc(_aeSpeedText(_aeLen(st.v) * AU_KM / SECONDS_PER_DAY, 1)) + line(_aeT('alm_bi_speed_sun')), true);
-  }
-}
-
-// What a craft's sheet says of the craft itself, as its Sent row has it (sent-v1.json: who flies it, its mass at launch): who, when
-// it went up and how long it has been gone at the shown date, and its mass. The Sent index is fetched the first time a sheet wants it.
-function _aeCraftRows(k, launchMs, jd, add, esc) {
-  var o = _aeSent ? _aeGoCraftObj(k) : (_aeSentStart(), null), ms = (jd - JD_UNIX_EPOCH) * MS_PER_DAY;
-  if (o) add('operator', _aeT('alm_bi_operator'), esc(o.agency));
-  add('launched', _aeT('alm_bi_launched'), esc(_aeFmtDate(launchMs)));
-  if (ms > launchMs) add('age', _aeT('alm_bi_age'), esc(_orrFmtSpan((ms - launchMs) / 1000)), true);
-  if (o && o.kg) add('craft_mass', _aeT('alm_bi_mass'), esc(_aeImperial() ? _orrNum(o.kg / AE_KG_PER_LB, 'pound') : _orrNum(o.kg, 'kilogram')));
-}
-var AE_KG_PER_LB = 0.45359237;
-// A probe's flight from its launch, played: the clock goes to its launch day and runs a year in AE_REPLAY_YEAR_S seconds, the
-// view stands over the whole system (the planets as they were and the probe on its real path, tables from JPL Horizons).
-var AE_REPLAY_YEAR_S = 12;
-function _aeLaunchMs(k) {
-  var t = _aeTracks && _aeTracks.tracks[k], ev = t && (t.events || []).filter(function (e) { return e[1] === 'launch'; })[0];
-  return ev ? (ev[0] + 0.5 - JD_UNIX_EPOCH) * MS_PER_DAY : null;
-}
-function _aeReplayLink(k) {
-  if (!_aeIsProbe(k) || _aeLaunchMs(k) === null) return '';
-  return '<p class="ae-info-read"><a href="#" data-ae-replay>' + _almEsc(_aeT('alm_probe_replay')) + '</a></p>';
-}
-// A probe with a mission (Voyager) replays from its launch phase, on the pad and followed; the others start at the first place of their
-// track with the probe itself in view and followed, the clock slow enough to watch the departure, then at the replay's own pace.
-var AE_REPLAY_START_RATE = 3600, AE_REPLAY_RAMP_MS = 20000;   // one hour a second to begin with, for twenty seconds
-function _aeReplayFrom(k) {
-  var ms = _aeLaunchMs(k);
-  if (ms === null) return;
-  _aeCloseInfo(true);
-  if (AE_MISSION_IDS.indexOf(k) >= 0) { _aeMissionStart(k, 0, { paused: false }); return; }
-  var t = _aeTracks.tracks[k];
-  _aeGoTo(Math.max(ms, (t.jd0 - JD_UNIX_EPOCH) * MS_PER_DAY));
-  _aePreset(k);
-  if (typeof _almClockSetRate !== 'function') return;
-  _almClockSetRate(AE_REPLAY_START_RATE);
-  setTimeout(function () {
-    if (_ae && _ae.target === k && _ae.preset === k && _almRate === AE_REPLAY_START_RATE) _almClockSetRate(AE_MS_PER_YEAR / 1000 / AE_REPLAY_YEAR_S);   // unless they have taken the clock since
-  }, AE_REPLAY_RAMP_MS);
-}
-
-// The sheet itself. It follows the place whose card is up (another body tapped or flown to takes it there; the card's × or
-// leaving for the satellites takes it away) and keeps its "now" rows up with the clock.
-function _aeInfoHtml(k, rows) {
-  var name = _almEsc(_aeInfoName(k)), a = _aeArrival(k, _aeDisplayMs()), blurb = _tLookup('alm_blurb_' + k, '');
-  var p = function (cls, text) { return text ? '<p class="' + cls + '">' + _almEsc(text) + '</p>' : ''; };
-  var links = a.links.map(function (l, i) {
-    if (l.open && typeof window[l.open] === 'function') return '<p class="ae-info-read"><a href="#" data-ae-open="' + i + '">' + _almEsc(_aeT(l.label)) + '</a></p>';
-    return _aeLinked(l.key) ? '<p class="ae-info-read">' + _aeLink(l.key, _almEsc(_aeT(l.label))) + '</p>' : '';
-  }).join('');
-  return '<button type="button" class="ae-card-x" id="ae-info-x" aria-label="' + _almEsc(_aeT('alm_tm_close')) + '">×</button>' +
-    '<div class="ae-info-grab" aria-hidden="true"></div><div class="ae-info-body"><h2 id="ae-info-title">' + _aeLink(_aeArrivalKey(k), name) + '</h2>' +
-    p('ae-info-blurb', blurb) + (_aeIsProbe(k) ? p('ae-info-now', a.fact) : '') + p('ae-info-now ae-card-note', a.note) + links + _aeReplayLink(k) + '<dl class="ae-info-dl">' +
-    rows.map(function (r) {
-      return '<div class="ae-info-row" data-bi="' + r.id + '"><dt>' + _almEsc(r.label) + '</dt><dd>' + r.html + '</dd></div>';
-    }).join('') + '</dl>' +
-    (_aeLinked(_aeArrivalKey(k)) ? '<p class="ae-info-read">' + _aeLink(_aeArrivalKey(k), _almEsc(_aeT('alm_bi_read', { body: _aeInfoName(k) }))) + '</p>' : '') +
-    (k === 'jwst' ? p('ae-info-credit', _aeT('alm_earth_webb_lit')) : '') +
-    p('ae-info-credit', [_aeT('alm_earth_credit'), _aePlanetCredit()].filter(Boolean).join(' · ')) + '</div>';
-}
-function _aeRenderInfo() {
-  var el = _aeById('ae-info'), k = _ae && _ae.info;
-  if (!el || !k) return;
-  if (k === AE_INFO_SITE) { _aeRenderSiteInfo(el); return; }
-  if (k !== 'iss' && _aeIsProbe(k) && !_aeTracks) return;
-  var ms = _aeDisplayMs(), body = el.querySelector('.ae-info-body'), scroll = body ? body.scrollTop : 0;
-  el.innerHTML = _aeInfoHtml(k, _aeInfoRows(k, ms));
-  if (el.querySelector('.ae-info-body')) el.querySelector('.ae-info-body').scrollTop = scroll;
-  _ae.infoAt = ms;
-  _aeById('ae-info-x').onclick = function () { _aeCloseInfo(true); };
-  var a = _aeArrival(k, ms);
-  var replay = el.querySelector('[data-ae-replay]');
-  if (replay) replay.onclick = function (e) { e.preventDefault(); _aeReplayFrom(k); };
-  Array.prototype.forEach.call(el.querySelectorAll('[data-ae-open]'), function (x) {
-    var l = a.links[+x.getAttribute('data-ae-open')];
-    x.onclick = function (e) { e.preventDefault(); _aeClose(); window[l.open](); };
-  });
-}
-// The visit's own sheet: drawn once (nothing in it moves with the clock), its article link opening the reader.
-function _aeRenderSiteInfo(el) {
-  var st = _ae.site;
-  if (!st || typeof _asInfoHtml !== 'function') return;
-  el.innerHTML = _asInfoHtml(st);
-  _aeById('ae-info-x').onclick = function () { _aeCloseInfo(true); };
-  var read = el.querySelector('[data-as-read]');
-  if (read) read.onclick = function (e) { e.preventDefault(); AlmanacLinks.openHit(st.hit); };
-}
-// The "now" rows redrawn in place (the focus and the scroll stay where they are).
-function _aeUpdateInfoLive(ms) {
-  var el = _aeById('ae-info');
-  if (!el || !_ae.info || _ae.info === AE_INFO_SITE || Math.abs(ms - (_ae.infoAt || 0)) < AE_ARRIVAL_REFRESH_MS) return;
-  _ae.infoAt = ms;
-  var note = el.querySelector('.ae-card-note'), said = _aeArrival(_ae.info, ms).note;
-  if (note ? note.textContent !== said : said) { _aeRenderInfo(); return; }
-  _aeInfoRows(_ae.info, ms).forEach(function (r) {
-    if (!r.live) return;
-    var dd = el.querySelector('[data-bi="' + r.id + '"] dd');
-    if (dd && dd.innerHTML !== r.html) dd.innerHTML = r.html;
-  });
-}
 // A swipe down on the sheet (from its top, or with its list at the top) shuts it, the sheet following the finger; a tap
 // anywhere in the view outside it and its button shuts it too.
 var AE_INFO_SWIPE_PX = 70;
@@ -5898,7 +4091,7 @@ function _aeBindInfo() {
 var AE_INFO_SHIFT_TAU_MS = 90, AE_INFO_SHIFT_SNAP_PX = 0.5, AE_INFO_SIDE_PANEL_PX = 760;
 // Where the room for the body begins with the search sheet up: under the band, or under the drawer when one is open (px from the view's top).
 function _aeGoTopEdge() {
-  var base = AE_HIT_PX + 16 + _aeSatPx(), d = _aeDrawerHost();
+  var base = AE_BAND_BOTTOM_PX + _aeSatPx(), d = _aeDrawerHost();
   if (!d || d.hidden || !_ae.el) return base;
   return Math.max(base, d.getBoundingClientRect().bottom - _ae.el.getBoundingClientRect().top + 8);
 }
@@ -5908,11 +4101,11 @@ var AE_GO_FRAME_GAP_PX = 12, AE_GO_FRAME_MIN = 0.12, AE_GO_SIDE_MQ = '(min-width
 function _aeGoDrawerUp() { return _aeGoUp() && !!_ae.el && _ae.el.classList.contains('ae-drawer-up'); }
 // The free room, in the view's px: a drawer or bar that spans the view takes the top or the foot; a column at the side (a wide screen) takes the side.
 function _aeGoFreeRect() {
-  var at = _ae.el.getBoundingClientRect(), r = { l: 0, t: AE_HIT_PX + 16 + _aeSatPx(), r: _ae.w, b: _ae.h };
+  var at = _ae.el.getBoundingClientRect(), r = { l: 0, t: AE_BAND_BOTTOM_PX + _aeSatPx(), r: _ae.w, b: _ae.h };
   [_aeById('ae-drawer'), _aeById('ae-go')].forEach(function (e) {
     if (!e || e.hidden || !e.offsetHeight) return;
     var b = e.getBoundingClientRect(), l = b.left - at.left, t = b.top - at.top, rr = b.right - at.left, bb = b.bottom - at.top;
-    if (b.width > _ae.w * 0.7) { if (t > _ae.h / 2) r.b = Math.min(r.b, t - AE_GO_FRAME_GAP_PX); else r.t = Math.max(r.t, bb + AE_GO_FRAME_GAP_PX); }
+    if (b.width > _ae.w * AE_GO_SPAN_SHARE) { if (t > _ae.h / 2) r.b = Math.min(r.b, t - AE_GO_FRAME_GAP_PX); else r.t = Math.max(r.t, bb + AE_GO_FRAME_GAP_PX); }
     else r.l = Math.max(r.l, rr + AE_GO_FRAME_GAP_PX);
   });
   return r;
@@ -5955,7 +4148,7 @@ function _aeStepGoDist(k, fr) {
   if (fr && !_ae.goDist0) _ae.goDist0 = _ae.dist;   // (where the person had it: the drawer never brings the camera nearer than that)
   var goal = fr ? Math.max(_ae.goDist0, fr.dist) : _ae.goDist0;
   var snap = _aeReduceMotion() || Math.abs(Math.log(goal / _ae.dist)) < AE_GO_DIST_SNAP;
-  if (_ae.dist !== goal) { _ae.dist = snap ? goal : Math.exp(Math.log(_ae.dist) + (Math.log(goal) - Math.log(_ae.dist)) * k); _ae.dirty = true; }
+  if (_ae.dist !== goal) { _ae.dist = snap ? goal : Math.exp(_aeEaseTo(Math.log(_ae.dist), Math.log(goal), k, 0)); _ae.dirty = true; }
   if (!fr && snap) _ae.goDist0 = 0;
   return !snap;
 }
@@ -5964,9 +4157,9 @@ function _aeStepInfoShift(dt) {
   var farther = _aeStepGoDist(Math.min(1, dt / AE_INFO_SHIFT_TAU_MS), fr);
   if (from === to && sFrom === sTo && xFrom === xTo) return farther;
   var snap = _aeReduceMotion(), k = Math.min(1, dt / AE_INFO_SHIFT_TAU_MS);
-  var next = snap || Math.abs(to - from) < AE_INFO_SHIFT_SNAP_PX ? to : from + (to - from) * k;
-  var sNext = snap || Math.abs(sTo - sFrom) < AE_GO_SCALE_SNAP ? sTo : sFrom + (sTo - sFrom) * k;
-  var xNext = snap || Math.abs(xTo - xFrom) < AE_INFO_SHIFT_SNAP_PX ? xTo : xFrom + (xTo - xFrom) * k;
+  var next = snap ? to : _aeEaseTo(from, to, k, AE_INFO_SHIFT_SNAP_PX);
+  var sNext = snap ? sTo : _aeEaseTo(sFrom, sTo, k, AE_GO_SCALE_SNAP);
+  var xNext = snap ? xTo : _aeEaseTo(xFrom, xTo, k, AE_INFO_SHIFT_SNAP_PX);
   _ae.infoShift = next;
   _ae.goS = sNext;
   _ae.goX = xNext;
@@ -6020,201 +4213,6 @@ function _aeSyncInfo() {
   if (!k) setTimeout(function () { if (_ae && _ae.info && !_aeGroundBody() && !_ae.arrived) _aeCloseInfo(false); }, 0);   // a flight clears the card, then arrives
 }
 
-// ── The sheet's numbers, listed ──
-// The Almanac's Constants pages "Bodies" and "Axes and orbits" (almanac-tables.js) list every number a sheet shows and
-// every constant the axes are drawn from, each with its source: rows [name key, value, digits, unit, source, name, id].
-// _aeInfoRefNeeds says, for each row of a sheet, which listed rows it stands on; the test fails on a row it cannot place or
-// a need the pages do not list.
-var AE_REF_ORDER = ['sun', 'mercury', 'venus', 'earth', 'moon', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'pluto', 'ceres', 'vesta',
-  'io', 'europa', 'ganymede', 'callisto', 'titan', 'mimas', 'enceladus', 'tethys', 'dione', 'rhea', 'iapetus', 'triton', 'charon', 'phobos'];
-var AE_REF_SRC_FACTS = 'NASA fact sheet', AE_REF_SRC_MOONCOUNT = 'NASA Science, read 2026-11-06', AE_REF_SRC_POLE = 'IAU WGCCRE 2015';
-var AE_REF_SRC_ELEMENTS = 'JPL (Standish) mean motion', AE_REF_SRC_MOONS = 'JPL Horizons fit';
-// A mass as scientific notation ("4.867e+24"): the constants tables set the power of ten as a real superscript (_tbConstVal).
-var AE_REF_MASS_DIGITS = 3;
-function _aeRefMass(kg) { var e = Math.floor(Math.log10(kg)); return (kg / Math.pow(10, e)).toFixed(AE_REF_MASS_DIGITS) + 'e' + (e < 0 ? '' : '+') + e; }
-function _aeRefName(k, nameKey) { return _aeInfoName(k) + ' · ' + _aeT(nameKey); }
-// What a sheet row stands on: the listed rows' ids, or null for a row nothing is known of.
-function _aeInfoRefNeeds(k, rowId) {
-  var b = _aeFactBase(k), f = AE_BODY_FACTS[k] || {}, probe = k === 'iss' || _aeIsProbe(k);
-  var own = function (s) { return [k + '.' + s]; };
-  var live = k === 'moon' ? 'live.moon' : b && b.track ? 'live.tracks' : 'live.planets';
-  switch (rowId) {
-    case 'diameter': return own('radius');
-    case 'mass': case 'gravity': case 'escape': case 'tilt': case 'moons': case 'temp': case 'atmo': case 'found': return own(rowId);
-    case 'day': return (b.pole ? own('rotation_rate') : k === 'moon' ? own('orbit_period') : own('orbit_rate')).concat(f.solarDayH ? own('solar_day') : []);
-    case 'year': return own('orbit_period');
-    case 'from_parent': return own('orbit_radius');
-    case 'range': return own('peri').concat(own('apo'));
-    case 'from_sun': case 'from_earth': return [probe ? 'live.tracks' : live];
-    case 'launched': return [k === 'iss' ? 'iss.launch' : _aeIsOrbiter(k) ? 'craft.sent' : 'probes.launch'];
-    case 'age': return [k === 'iss' ? 'iss.launch' : _aeIsOrbiter(k) ? 'craft.sent' : 'probes.launch'];   // the shown date less the launch
-    case 'operator': case 'craft_mass': return ['craft.sent'];
-    case 'speed': return [k === 'iss' || _aeIsOrbiter(k) ? 'live.iss' : 'live.tracks'];
-    case 'height': case 'orbit': case 'data': return ['live.iss'];
-    case 'mission': return [];   // prose, not a quantity
-  }
-  return null;
-}
-// "Bodies": the fact sheet's numbers, and the radius, orbit and day they stand beside.
-function _aeRefBodiesRows() {
-  var rows = [], jd = Date.now() / MS_PER_DAY + JD_UNIX_EPOCH;
-  var add = function (k, id, nameKey, value, unit, src) { rows.push([null, value, null, unit, src, _aeRefName(k, nameKey), k + '.' + id]); };
-  AE_REF_ORDER.forEach(function (k) {
-    var b = _aeFactBase(k), f = AE_BODY_FACTS[k] || {}, parent = b.parent;
-    add(k, 'radius', 'tb_kn_eq_radius', b.km, 'km', k === 'sun' ? 'IAU 2015' : 'IAU');
-    if (f.mass) add(k, 'mass', 'alm_bi_mass', _aeRefMass(f.mass), 'kg', AE_REF_SRC_FACTS);
-    if (f.gravity) add(k, 'gravity', 'alm_bi_gravity', f.gravity, 'm/s²', AE_REF_SRC_FACTS);
-    if (f.escape) add(k, 'escape', 'alm_bi_escape', f.escape, 'km/s', AE_REF_SRC_FACTS);
-    if (f.solarDayH) add(k, 'solar_day', 'tb_kn_solar_day', f.solarDayH, 'h', AE_REF_SRC_FACTS);
-    if (f.periKm) add(k, 'peri', 'tb_kn_peri', f.periKm, 'km', AE_REF_SRC_FACTS);
-    if (f.apoKm) add(k, 'apo', 'tb_kn_apo', f.apoKm, 'km', AE_REF_SRC_FACTS);
-    if (AE_SPIN_ORDER.indexOf(k) >= 0) {
-      var g = _aeSpinFacts(_aeSpinBody(k), jd);
-      add(k, 'tilt', 'alm_bi_tilt', g.tiltDeg, '°', 'IAU pole, orbit plane (worked out)');
-    } else if (typeof f.tilt === 'number') add(k, 'tilt', 'alm_bi_tilt', f.tilt, '°', AE_REF_SRC_FACTS);
-    if (parent) {
-      add(k, 'orbit_radius', 'tb_kn_orbit_radius', b.orbit[0], 'km', AE_REF_SRC_MOONS);
-      add(k, 'orbit_rate', 'tb_kn_orbit_rate', b.orbit[2], '°/d', AE_REF_SRC_MOONS);
-      add(k, 'orbit_period', 'tb_kn_orbit_period', 360 / b.orbit[2], 'd', AE_REF_SRC_MOONS);
-    } else if (k === 'moon') add(k, 'orbit_period', 'tb_kn_orbit_period', AE_MOON_SIDEREAL_DAYS, 'd', 'Meeus 47');
-    else if (b.eph && typeof _PLANETS !== 'undefined' && _PLANETS[b.eph]) add(k, 'orbit_period', 'tb_kn_orbit_period', _aeYearDays(b.eph), 'd', AE_REF_SRC_ELEMENTS);
-    else if (f.yearDays) add(k, 'orbit_period', 'tb_kn_orbit_period', f.yearDays, 'd', AE_REF_SRC_FACTS);
-    if (typeof f.tempC === 'number') add(k, 'temp', 'alm_bi_temp', f.tempC, '°C', AE_REF_SRC_FACTS);
-    if (typeof f.moons === 'number') add(k, 'moons', 'alm_bi_moons', f.moons, '', k === 'earth' || k === 'mars' ? AE_REF_SRC_FACTS : AE_REF_SRC_MOONCOUNT);
-    if (f.atmo) add(k, 'atmo', 'alm_bi_atmo', _aeT('alm_bi_atmo_' + f.atmo), '', AE_REF_SRC_FACTS);
-    if (f.found) add(k, 'found', 'alm_bi_found', _aeT('alm_bi_found_by', { by: f.found.by, year: f.found.year }), '', 'IAU Minor Planet Center');
-  });
-  return rows;
-}
-// "Axes and orbits": the IAU poles and turning rates the maps and axes stand on, what draws them, and where positions come from.
-function _aeRefAxesRows() {
-  var rows = [];
-  var add = function (id, name, value, unit, src) { rows.push([null, value, null, unit, src, name, id]); };
-  AE_REF_ORDER.forEach(function (k) {
-    var b = _aeFactBase(k);
-    if (!b.pole) return;
-    add(k + '.pole_ra', _aeRefName(k, 'tb_kn_pole_ra'), b.pole[0], '°', k === 'earth' ? 'IAU, Meeus 12.4' : AE_REF_SRC_POLE);
-    add(k + '.pole_dec', _aeRefName(k, 'tb_kn_pole_dec'), b.pole[1], '°', k === 'earth' ? 'IAU, Meeus 12.4' : AE_REF_SRC_POLE);
-    add(k + '.pole_w0', _aeRefName(k, 'tb_kn_pole_w0'), b.pole[2], '°', k === 'earth' ? 'IAU, Meeus 12.4' : AE_REF_SRC_POLE);
-    add(k + '.rotation_rate', _aeRefName(k, 'tb_kn_rotation'), b.pole[3], '°/d', k === 'earth' ? 'Meeus 12.4' : AE_REF_SRC_POLE);
-  });
-  add('moon.pole_tilt', _aeRefName('moon', 'tb_kn_pole_tilt'), _MOON_EQUATOR_TILT_DEG, '°', 'IAU (Cassini)');
-  add('live.planets', _aeT('tb_kn_live_planets'), 'VSOP87D (1″, 1500–2500)', '', 'Bretagnon & Francou 1988, IMCCE (almanac-vsop87.js: the 3D view, the solar system and the sky draw every planet from it); Pluto: JPL (Standish) elements');
-  add('live.moon', _aeT('tb_kn_live_moon'), 'ELP / Meeus 47', '', 'Meeus 47');
-  add('live.tracks', _aeT('tb_kn_live_tracks'), 'JPL Horizons tables', '', 'JPL Horizons');
-  add('live.iss', _aeT('tb_kn_live_iss'), 'SGP4', '', 'CelesTrak');
-  add('probes.launch', _aeT('tb_kn_probe_launch'), 'JPL Horizons tables', '', 'JPL Horizons');
-  add('craft.sent', _aeT('tb_kn_craft_facts'), 'sent-v1.json', '', 'each craft\'s operator (NASA, ESA, JAXA...), launch mass as published; the row\'s own source link');
-  add('iss.launch', _aeT('tb_kn_iss_launch'), _aeFmtDate(AE_ISS_LAUNCH_MS), '', 'NASA');
-  add('axis.reach', _aeT('tb_kn_axis_reach'), AE_SPIN_AXIS_R, '×', 'Zimi');
-  add('axis.min_px', _aeT('tb_kn_axis_min'), AE_AXIS_MIN_PX, 'px', 'Zimi');
-  add('axis.barb', _aeT('tb_kn_axis_barb'), AE_SPIN_BARB + ' · ' + AE_SPIN_BARB_DEG + '°', '', 'Zimi');
-  add('axis.plane', _aeT('tb_kn_axis_plane'), AE_SPIN_PLANE_R, '×', 'Zimi (its direction: the cross product of the planet\'s places ' + AE_SPIN_NORMAL_DAYS + ' days either side)');
-  // The picture itself: the camera, and what is drawn nearer or bigger than it is.
-  add('view.fov', _aeT('tb_kn_view_fov'), AE_FOV_DEG, '°', 'Zimi');
-  add('view.near', _aeT('tb_kn_view_near'), AE_NEAR_FRACTION * 100, '%', 'Zimi (depth is sharpest where the camera is closest)');
-  add('view.sun', _aeT('tb_kn_view_sun'), AE_SUN_SHOW_DIST + ' · ' + AE_SUN_SHOW_R, 'R⊕', 'Zimi (true: ' + Math.round(AU_KM / AE_EARTH_RADIUS_KM) + ' · ' + Math.round(AE_SUN_RADIUS_RE) + '; drawn nearer and smaller so the Earth, the Moon and the Sun fit one view; its direction is true)');
-  add('view.squeeze', _aeT('tb_kn_view_squeeze'), 'd = ' + AE_SUN_SHOW_DIST + ' · s(a) / s(1)', 'R⊕', 'Zimi (a: the true distance in AU; s: the orrery\'s log map of distance; direction and size are true)');
-  add('view.glow', _aeT('tb_kn_view_glow'), AE_ATMOSPHERE_SCALE, '×', 'Zimi (about ' + Math.round((AE_ATMOSPHERE_SCALE - 1) * AE_EARTH_RADIUS_KM) + ' km above the surface)');
-  // The lines: orbits and the Moon's path, and how finely each is stepped.
-  add('orbit.points', _aeT('tb_kn_orbit_points'), AE_ORBIT_POINTS + ' · ' + AE_ORBIT_REDRAW_DAYS + ' d', '', 'Zimi (' + 360 / AE_ORBIT_POINTS + '° a step)');
-  add('orbit.fine', _aeT('tb_kn_orbit_fine'), AE_ORBIT_FINE_POINTS + ' · ' + AE_ORBIT_FINE_SHARE * 100 + ' %', '', 'Zimi (' + +(360 * AE_ORBIT_FINE_SHARE / AE_ORBIT_FINE_POINTS).toFixed(3) + '° a step: coarser steps show as corners where the line runs past the camera)');
-  add('orbit.fade', _aeT('tb_kn_orbit_fade'), AE_ORBIT_FADE_FROM + '–' + AE_ORBIT_FADE_TO, '', 'Zimi');
-  add('moonpath.span', _aeT('tb_kn_moonpath'), AE_MOON_PATH_HALF_DAYS + ' d · ' + AE_MOON_PATH_STEP_HOURS + ' h', '', 'Zimi (half a sidereal month, Meeus 47)');
-  add('moonpath.fine', _aeT('tb_kn_moonpath_fine'), AE_MOON_PATH_FINE_STEP_MIN + ' min · ' + AE_MOON_PATH_FINE_HOURS + ' h', '', 'Zimi (a 6-hour chord is thirteen Moon radii long; 10 minutes is 0.09° of its orbit)');
-  add('iss.ring', _aeT('tb_kn_iss_ring'), AE_ISS_RING_POINTS, '', 'Zimi (0.02° apart at the station, 4° at the far side: a chord stands 4 km off its arc at most)');
-  add('gps.shell', _aeT('tb_kn_gps_shell'), AE_GPS_SHELL_RE, 'R⊕', 'GPS Interface Specification IS-GPS-200 (26,560 km)');
-  add('stand.walk', _aeT('tb_kn_walk_pace'), AE_WALK_PACE_MS, 'm/s', 'Zimi (a person\'s usual pace, 5 km/h)');
-  add('stand.move', _aeT('tb_kn_move_ms'), AE_MOVE_MS, 'ms', 'Zimi (long enough that the ground is built by the time it ends)');
-  // Go to by name, and the flights to a spacecraft's model.
-  add('place.towns', _aeT('tb_kn_place_towns'), 'Kiwix maps · OpenMapTiles', '', 'OpenStreetMap contributors');
-  add('maps.fade', _aeT('tb_kn_maps_fade'), AE_MAPS.fullKm + '-' + AE_MAPS.startKm, 'km', 'Zimi');
-  add('maps.min_alt', _aeT('tb_kn_maps_min'), AE_MAPS.minKm, 'km', 'Zimi');
-  add('maps.tile_px', _aeT('tb_kn_maps_tile'), AE_MAPS.tilePx, 'px', 'Zimi');
-  add('maps.ride', _aeT('tb_kn_maps_ride'), AE_MAPS.startKm, 'km', 'Zimi');
-  add('maps.data', _aeT('tb_kn_maps_data'), 'Kiwix maps · OpenMapTiles', '', 'OpenStreetMap contributors');
-  add('place.landmarks', _aeT('tb_kn_place_landmarks'), 'landmarks-v1.json', '', 'Wikidata (CC0)');
-  add('place.alt', _aeT('tb_kn_place_alt'), (AE_PLACE_DIST - 1) * AE_EARTH_RADIUS_KM, 'km', 'Zimi');
-  add('place.match', _aeT('tb_kn_place_match'), AE_PLACE_ARTICLE_KM, 'km', 'Zimi');
-  add('craft.view', _aeT('tb_kn_craft_view'), AE_CRAFT_VIEW_SPANS, '×', 'Zimi');
-  // Almanac HD's tiles, how near the camera comes, and the edges' smoothing.
-  add('hd.split', _aeT('tb_kn_hd_split'), AE_HD_TILE_PX * AE_HD_SPLIT, 'px', 'Zimi (a tile holds ' + AE_HD_TILE_PX + ' px a side)');
-  add('hd.min_body', _aeT('tb_kn_hd_min_body'), AE_HD_MIN_BODY_PX, 'px', 'Zimi');
-  add('hd.keep', _aeT('tb_kn_hd_keep'), '0–' + AE_HD_KEEP_LEVEL, '', 'Zimi (' + AE_HD_KEEP_TILES + ' tiles a layer: the stand-ins for every other)');
-  add('hd.memory', _aeT('tb_kn_hd_memory'), AE_HD_GPU_MB_PHONE + ' · ' + AE_HD_GPU_MB_DESKTOP, 'MB', 'Zimi (and never more than the capability level allows)');
-  add('hd.loads', _aeT('tb_kn_hd_loads'), AE_HD_LOADS + ' · ' + AE_HD_UPLOADS, '', 'Zimi');
-  add('hd.skirt', _aeT('tb_kn_hd_skirt'), AE_HD_SKIRT * 100, '%', 'Zimi (no crack shows where two levels meet)');
-  add('hd.retry', _aeT('tb_kn_hd_retry'), 'min(' + AE_HD_RETRY_MAX_MS + ', ' + AE_HD_RETRY_MS + ' × 2^(n − 1))', 'ms', 'Zimi (n: its failures in a row)');
-  add('hd.mask', _aeT('tb_kn_hd_mask'), 'stencil: tile = k, map where ≠ k', '', 'Zimi (k: the body\'s number; the WebGL stencil test, Khronos WebGL 2.0)');
-  add('hd.min_alt', _aeT('tb_kn_hd_min_alt'), AE_HD_MIN_ALT_KM, 'km', 'Zimi');
-  add('stop.texel', _aeT('tb_kn_stop_texel'), AE_CLOSE_TEXEL_PX, 'px', 'Zimi (nearer, the picture only blurs)');
-  add('stop.formula', _aeT('tb_kn_stop_formula'), 'd = R + (2πR / W) · H / (' + AE_CLOSE_TEXEL_PX + ' · θ)', '', 'Zimi (R: radius; W: the map\'s texels round the equator, ' + AE_EARTH_MAP_W + ' for the Earth, ' + AE_BODY_MAP_W + ' for a planet; H: the screen\'s height in device pixels; θ: the field of view in radians)');
-  add('stop.near', _aeT('tb_kn_stop_near'), AE_NEAR_STOP + ' · ' + AE_AT_STOP, '×', 'Zimi');
-  add('maps.lookup', _aeT('tb_kn_maps_lookup'), AE_NEAR_STOP, '×', 'Zimi (over an installed map the stop gives way to the map\'s own)');
-  add('gl.msaa', _aeT('tb_kn_gl_msaa'), AE_MSAA_BELOW_DPR + ' · ' + AE_MSAA_APPLE_DPR, '×', 'Zimi (chosen once, with the WebGL context; 4 samples a pixel)');
-  // Stand here: its ground and the air over it.
-  add('stand.eye', _aeT('tb_kn_stand_eye'), AE_STAND_EYE_M, 'm', 'Zimi');
-  add('stand.terrain', _aeT('tb_kn_stand_terrain'), 'LOLA · MOLA · Magellan · MESSENGER · ETOPO 2022 · Dawn · New Horizons · HRSC · Cassini', '', 'NASA, USGS, NOAA, ESA/DLR (public domain)');
-  add('stand.detail', _aeT('tb_kn_stand_detail'), 'seeded by the place', '', 'Zimi');
-  add('stand.dust', _aeT('tb_kn_stand_dust'), AE_STAND_MARS_TAU, '', 'Lemmon et al. 2015');
-  add('stand.haze', _aeT('tb_kn_stand_haze'), AE_STAND_HAZE_VIS_KM.venus + ' · ' + AE_STAND_HAZE_VIS_KM.titan, 'km', 'Zimi, after Venera and Huygens');
-  add('stand.charon', _aeT('tb_kn_stand_charon'), AE_STAND_CHARON_KM, 'km', 'NASA/JPL (New Horizons)');
-  add('stand.coast', _aeT('tb_kn_stand_coast'), 'Natural Earth 1:10m land · 8192 × 4096', '', 'Natural Earth (public domain)');
-  add('stand.shadow', _aeT('tb_kn_stand_shadow'), AE_STAND_SHADE_GRIDS, 'm', 'Zimi');
-  add('stand.stars', _aeT('tb_kn_stand_stars'), 'none with the Sun above ' + Math.round(_aeDeg(Math.asin(AE_STAND_AIRLESS_DAY_MU[1]))) + '° (fading from ' + Math.round(_aeDeg(Math.asin(AE_STAND_AIRLESS_DAY_MU[0]))) + '°)', '', 'Zimi, after the Apollo crews');
-  add('site.lamps', _aeT('tb_kn_site_lamps'), 'Sun below ' + Math.round(_aeDeg(Math.asin(AE_SITE_LAMP_SUN[1]))) + '° (fading out from 0°)', '', 'Zimi');
-  add('craft.models', _aeT('tb_kn_craft_models'), 'NASA 3D Resources · scripts/build_craft_models.py, build_craft_hd.py', '', 'NASA (public domain)');
-  add('craft.sun', _aeT('tb_kn_craft_sun'), AE_CRAFT_SUN_E, '', 'Zimi (a Lambert albedo of 0.8 head on reads 0.76)');
-  add('craft.shine', _aeT('tb_kn_craft_shine'), AE_CRAFT_SHINE_REFLECT, '', 'Zimi (a world\'s albedo, disc size and phase seen from the craft)');
-  // The landing sites: where the models, the sol and the Saturn V's flight come from.
-  add('site.models', _aeT('tb_kn_site_models'), 'NASA 3D Resources · scripts/build_site_models.py', '', 'NASA (public domain); the rest written for Zimi');
-  add('site.sol', _aeT('tb_kn_site_sol'), AE_SITE_FACTS.solSeconds, 's', 'NASA/JPL');
-  add('site.msd', _aeT('tb_kn_site_msd'), 'MSD = (JD(TT) − ' + AE_SITE_FACTS.msdEpochJd + ') / ' + AE_SITE_FACTS.marsSolDays + ' + 44796 − 0.0009626', '', 'Allison & McEwen 2000, NASA GISS Mars24');
-  add('site.drive_hour', _aeT('tb_kn_site_drive_hour'), AE_SITE_FACTS.driveLmstH.msl + ' (Curiosity) · ' + AE_SITE_FACTS.driveLmstH.m20 + ' (Perseverance)', 'h', 'Zimi: the waypoints carry no times; the mission\'s usual hour, local mean solar time');
-  add('site.traverse', _aeT('tb_kn_site_traverse'), 'MMGIS waypoints · traverses-v1.json', '', 'NASA/JPL-Caltech/MSL and Mars 2020 teams');
-  add('site.lrv_speed', _aeT('tb_kn_site_lrv_speed'), AE_SITE_FACTS.lrvSpeedMs, 'm/s', 'NASA (13 km/h)');
-  add('site.fast_rate', _aeT('tb_kn_site_fast_rate'), '×' + AE_SITE_FACTS.driveFastRate + ' (×' + AE_SITE_FACTS.marsDriveFastRate + ' on Mars)', '', 'Zimi (the clock\'s rate while the stick is pushed further: time runs forward, the vehicle keeps its real top speed)');
-  add('site.rate_cap', _aeT('tb_kn_site_rate_cap'), '×' + AE_SITE_FACTS.driveHeldRateCap, '', 'Zimi (the most a rate may be while a thumb steers)');
-  add('site.boost', _aeT('tb_kn_site_boost'), '×' + AE_SITE_FACTS.driveBoostMax + ' after ' + AE_SITE_FACTS.driveBoostAfterS + ' s, over ' + AE_SITE_FACTS.driveBoostRampS + ' s', '', 'Zimi (the stick held full: the vehicle covers ground faster, its own speed and the clock unchanged)');
-  add('site.apollo_pos', _aeT('tb_kn_site_apollo_pos'), 'LROC NAC · ALSJ photogrammetry · site maps (sites-v1.json)', '', 'Wagner et al. 2017 (ASU/PDS); Pustynski and Jones, ALSJ; NASA Preliminary Science Reports; USGS 1978 Apollo 11 map');
-  add('site.apollo_relief', _aeT('tb_kn_site_apollo_relief'), 'depth 0.196 D^1.01 · rim 0.036 D^1.014 (D in km)', 'km', 'Lunar Sourcebook, table 4.1 (as the ALSJ quotes it)');
-  add('site.mars_landed', _aeT('tb_kn_site_mars_landed'), _aeT('tb_kn_site_mars_landed_v'), '', 'NSSDCA (Viking 1 and 2, Mars Pathfinder: spacecraft time); NASA/JPL (Curiosity 05:17:57, Phoenix 23:38:24, InSight 19:44:52, Perseverance 20:43:38: spacecraft time); Spirit and Opportunity from their Earth-received 04:35 and 05:05 UTC, less the light time; Wei et al. and Hu et al. 2022, Astrodynamics 6(1) (Zhurong 23:18, the landing itself, reconstructed from the vehicle\'s own measurements; heard on Earth near 23:36); checked by scripts/missions/mars_landings.json');
-  add('site.mars_speed', _aeT('tb_kn_site_mars_speed'), AE_SITE_FACTS.marsDriveSpeedMs, 'm/s', 'NASA (Perseverance and Curiosity: about 0.04 m/s, 152 m/h)');
-  add('site.saturn_mass', _aeT('tb_kn_site_saturn_mass'), AE_SITE_FACTS.saturnMassKg, 'kg', 'NASA Saturn V flight manual');
-  add('site.saturn_thrust', _aeT('tb_kn_site_saturn_thrust'), AE_SITE_FACTS.saturnThrustN, 'N', 'NASA Saturn V flight manual');
-  add('site.saturn_burn', _aeT('tb_kn_site_saturn_burn'), AE_SITE_FACTS.saturnBurnKgS, 'kg/s', 'NASA Saturn V flight manual');
-  add('site.saturn_cutoff', _aeT('tb_kn_site_saturn_cutoff'), AE_SITE_FACTS.saturnCutoffS, 's', 'NASA Apollo 11 flight report');
-  add('site.launch_azimuth', _aeT('tb_kn_site_azimuth'), AE_SITE_FACTS.launchAzimuthDeg, '°', 'NASA Apollo 11 flight report');
-  add('site.saturn_vac', _aeT('tb_kn_site_saturn_vac'), AE_SITE_FACTS.saturnThrustVacN, 'N', 'NASA Saturn V flight manual');
-  add('site.saturn_drag', _aeT('tb_kn_site_saturn_drag'), 'Cd ' + AE_SITE_FACTS.saturnDragCd + ' × ' + AE_SITE_FACTS.saturnAreaM2 + ' m²', '', 'Zimi (10.1 m across)');
-  add('site.saturn_pitch', _aeT('tb_kn_site_saturn_pitch'), AE_SITE_FACTS.saturnTilt.perS + ' · (t − ' + AE_SITE_FACTS.saturnTilt.startS + ' s)^' + AE_SITE_FACTS.saturnTilt.pow + ', ≤ ' + AE_SITE_FACTS.saturnTilt.maxDeg, '°', 'Zimi, fitted to the Apollo 11 flight report');
-  add('site.jump', _aeT('tb_kn_site_jump'), AE_SITE_FACTS.jumpMs.moon + ' (' + _tp('Moon') + ') · ' + AE_SITE_FACTS.jumpMs.mars + ' (' + _tp('Mars') + ')', 'm/s', 'Zimi');
-  add('site.tower', _aeT('tb_kn_site_tower'), AE_SITE_FACTS.launchTowerM, 'm', 'NASA Launch Complex 39');
-  // The missions' (almanac-missions.js): the report's numbers the Apollo 11 flight is fitted to, and the fit's one allowance.
-  var MR = 'NASA Apollo 11 Mission Report MSC-00171';
-  add('ms.a11_zero', _aeT('tb_kn_ms_a11_zero'), '1969-07-16 13:32:00', 'UT', MR + ', table 3-I');
-  add('ms.a11_park', _aeT('tb_kn_ms_park'), '186.5 × 183.7 · 32.521', 'km · °', MR);
-  add('ms.a11_tli', _aeT('tb_kn_ms_tli'), '2:44:16.2 – 2:50:03.2', 'h:mm:ss', MR + ', table 3-I');
-  add('ms.a11_loi', _aeT('tb_kn_ms_loi'), '75:49:50.4 + 357.6 s · 314.3 × 111.1', 'km', MR + ', table 7-II');
-  add('ms.a11_pdi', _aeT('tb_kn_ms_pdi'), '102:33:05 · 7,129 ft at 125 ft/s (P64, 102:41:32)', '', MR + ', tables 5-I and 5-III');
-  add('ms.a11_land', _aeT('tb_kn_ms_land'), '102:45:39.9 · 0.67408 N 23.473 E', '', MR + ', table 5-I; LROC');
-  add('ms.a11_chain', _aeT('tb_kn_ms_chain'), '23 report states · coasts land on each · burns fitted to their cut-off', '', 'Zimi (scripts/mission_fit.py, scripts/missions/apollo11.json: ' + MR + ', tables 7-II and 7-VII; every event within its tolerance, tests/test_mission_events.py)');
-  add('ms.a11_ei', _aeT('tb_kn_ms_ei'), '195:03:05.7 · 3.19 S 171.96 E · 36,194 ft/s · −6.48', 'h:mm:ss · ° · °', MR + ', table 7-VII');
-  add('ms.a11_entry_note', _aeT('tb_kn_ms_entry'), _aeT('tb_kn_ms_entry_v'), '', MR + ', table 7-VII');
-  add('ms.m20_launch', _aeT('tb_kn_ms_m20_launch'), _aeT('tb_kn_ms_m20_launch_v'), '', 'NASA/JPL Mars 2020 press kit; ULA Atlas V Launch Services User\'s Guide; JPL Horizons -168');
-  add('ms.m20_edl', _aeT('tb_kn_ms_m20'), _aeT('tb_kn_ms_m20_v'), '', 'NASA/JPL Mars 2020 press kit (touchdown 20:55:00 UTC as received on Earth, less its 11 min 22 s one-way light time: 20:43:38 on Mars); JPL Horizons -168 (the place at the entry, 20:36:46 UTC)');
-  add('ms.a11_rendezvous', _aeT('tb_kn_ms_rdv'), _aeT('tb_kn_ms_rdv_v'), '', MR + ', table 3-I');
-  add('ms.a11_splash', _aeT('tb_kn_ms_splash'), '195:18:35 · 13.30 N 169.15 W', '', MR + ', table 7-VII');
-  add('ms.a11_fit', _aeT('tb_kn_ms_fit'), '× 1.055 (first stage), × 0.983 (second and third)', '', 'Zimi (scripts/mission_ascent_fit.py), fitted to the first-stage cut-off of the Saturn V AS-506 flight evaluation (67 km, 2.4 km/s)');
-  add('ms.voyager_flybys', _aeT('tb_kn_ms_voyager'), 'Jupiter 348,435 · Saturn 184,030 km (Voyager 1)', 'km', 'NASA/JPL Horizons; checked against NSSDCA\'s Voyager trajectory tables (closest-approach times read as ephemeris time, TT, which is how they sit against Horizons\' UT)');
-  // Stand at the pad (almanac-padview.js): what is assumed in it.
-  add('pv.view', _aeT('tb_kn_pv_view'), _aeT('tb_kn_pv_view_v'), '', 'Zimi (almanac-padview.js PV_PADS)');
-  add('pv.climb', _aeT('tb_kn_pv_climb'), _aeT('tb_kn_pv_climb_v'), '', 'Zimi, fitted to the mission\'s own table (static/earth/missions-v1.json)');
-  add('pv.pad', _aeT('tb_kn_pv_pad'), _aeT('tb_kn_pv_pad_v'), '', 'NASA Apollo Saturn V Launch Vehicle Flight Handbook (the launch umbilical tower); ULA Atlas V Launch Services User\'s Guide; approximate');
-  add('pv.exhaust', _aeT('tb_kn_pv_exhaust'), _aeT('tb_kn_pv_exhaust_v'), '', 'Zimi (the mission player\'s flame lengths, almanac-missions.js)');
-  return rows;
-}
-
 // A body's place now: the Earth at the middle, the Moon, the Sun as shown, a planet or moon as shown.
 function _aeBodyPos(key, sc) {
   sc = sc || _ae.scene;
@@ -6227,6 +4225,8 @@ function _aeBodyPos(key, sc) {
   return _aeCraftPosOf(key);   // a probe while its table covers the date, or a craft orbiting the Earth; null for anything not there
 }
 function _aeCraftPosOf(key) { return _aeProbePos[key] || (_aeOrbiter[key] && _aeOrbiter[key].pos) || null; }
+// The credit line: the facts sheet's last, and the gear's.
+function _aeCreditLine() { return [_aeT('alm_earth_credit'), _aePlanetCredit()].filter(Boolean).join(' · '); }
 // Credit for the maps on show: Solar System Scope's licence asks for it.
 function _aePlanetCredit() {
   var S = _ae.gl;
@@ -6249,6 +4249,9 @@ function _aePlanetCredit() {
 var AE_LM_URL = _almAsset('/static/earth/landmarks-v1.json');
 var AE_LM_MAX = 18;
 var AE_LM_MIN_PX = 28;
+// A name on the screen stays until it is this much smaller (or fainter) than a new one must be, and keeps its room ahead of a new one, which needs
+// this much room to spare to come on: a small turn does not drop a name and take it back.
+var AE_LM_KEEP = 0.75, AE_LM_ENTER_PX = 8;
 var AE_LM_LANDING_MIN_R_PX = 80;
 var AE_LM_HIT_PX = 9;                        // a label's hit area reaches this far above and below its drawn box (44 = 26 + 2 x 9); it is the label's padding (--hit), the text stays where it is
 var AE_LM_BOX_H = 26;                        // a label's box is this tall (its padding and line), centred on its dot
@@ -6260,6 +4263,12 @@ var AE_LM_EDGE_PX = 8;                       // a name keeps this clear of the s
 var AE_LM_INSET_TOP_PX = 140, AE_LM_INSET_BOTTOM_PX = 100, AE_LM_CONTROLS_PX = 64;
 function _aeLmRight(row) { return _ae.w - AE_LM_EDGE_PX - (row[8] === undefined ? 0 : AE_LM_CONTROLS_PX); }   // where a name must end
 var AE_LM_FACING = 0.05;                     // how far round the limb a place still faces the camera (cosine)
+// A name just past the limb shows through the body, dimmed to this share and gone by AE_LM_BEHIND_SPAN further round: no pop at the edge.
+var AE_LM_BEHIND_ALPHA = 0.35, AE_LM_BEHIND_SPAN = 0.4;
+function _aeLmFade(face) {   // a name's opacity from how squarely it faces the camera (cosine)
+  var past = AE_LM_FACING - face, k = 2 * AE_LM_FACING, a = AE_LM_BEHIND_ALPHA;   // (down to the dim level at k past the facing edge, then out over the span)
+  return Math.min(1, Math.max(0, 1 - (1 - a) * past / k, a * (1 - (past - k) / AE_LM_BEHIND_SPAN)));
+}
 // A row's kind as its card names it (alm_lm_kind_<name>): the Moon's own kinds fold into the few every body shares.
 var AE_LM_KINDS = {
   landing: 'landing', statio: 'landing', crater: 'crater', mare: 'mare', lacus: 'mare', sinus: 'mare', palus: 'mare',
@@ -6273,10 +4282,6 @@ var AE_LM_LANDERS = { mars: 1, venus: 1 };      // bodies whose quick row has a 
 // a mountain is the opposite, small for its fame.
 var AE_LM_KIND_WEIGHT = { ridge: 0.15, rupes: 0.15, valley: 0.5, chain: 0.5, mons: 2.5 };
 var AE_LM_POINT_PRI = 1e6;                       // a place with no extent (a peak, a launch site) ranks after a landing, before any feature
-// A place in the lunar night is black: its card says when the Sun comes up there, and offers that morning instead, with
-// the Sun this high (low light: every crater's rim casts its shadow).
-var AE_LM_MORNING_SUN_DEG = 8;
-var AE_LM_DAWN_STEP_MS = 3 * 3600 * 1000, AE_LM_DAWN_LOOK_MS = 31 * MS_PER_DAY, AE_LM_DAWN_TOL_MS = 10 * 60 * 1000;
 var _aeLm = null, _aeLmLoading = null;
 // The Earth's natural and human features (landmarks-earth-v1.json, scripts/build_landmarks_earth.py): rows like the others'
 // plus a rank, Natural Earth's own label zoom. A row with a rank is named once the view is close enough that a feature of
@@ -6340,18 +4345,26 @@ function _aeGoPadId(key) { return key.indexOf(AE_GO_PAD) === 0 ? key.slice(AE_GO
 function _aeGoPad(id) { _aePadOpen(id, {}); }
 // Sent (almanac-sent.js): everything people have sent away from Earth, its index fetched by that file. Asked for the first time the
 // Sent pill is shown (or a search finds nothing yet), never with the view.
-var AE_SENT_JS = _almAsset('/static/almanac-sent.js'), AE_SENT = 'sent:', _aeSent = null, _aeSentScript = false;
-function _aeSentStart() {
-  if (_aeSentScript) return;
-  _aeSentScript = true;
-  _aeLoadJs(AE_SENT_JS).then(function (ok) { if (!ok) _aeGoRender(); });   // it stays asked for: a failed load is not retried by every render (the craft rows keep their glyphs)
+var AE_SENT_JS = _almAsset('/static/almanac-sent.js'), AE_SENT = 'sent:', _aeSent = null, _aeSentScript = { asked: false };
+function _aeSentStart() { _aeGoTabLoad(_aeSentScript, AE_SENT_JS); }
+// A tab's file the Go sheet fetches on first ask (Missions' almanac-sent.js, Moments' almanac-moments.js): `state.asked` is false, 'wait',
+// 'ok' or 'failed'. A failed load is not asked again by every render: its tab says so with a Retry, and that Retry (or the sheet
+// opened again) asks again. `then` runs once it is in; the sheet is drawn again either way.
+var AE_GO_TAB_LOADS = [];
+function _aeGoTabLoad(state, src, then) {
+  if (state.asked) return;
+  if (AE_GO_TAB_LOADS.indexOf(state) < 0) AE_GO_TAB_LOADS.push(state);
+  state.asked = 'wait';
+  _aeLoadJs(src).then(function (ok) {
+    state.asked = ok ? 'ok' : 'failed';
+    if (ok && then) then();
+    _aeGoRender();
+  });
 }
-// The Sent pill: every object, one row each (the flown missions stay in All, under Missions: Apollo 11, Perseverance and the Voyagers are rows here).
-function _aeGoSentList() {
-  _aeSentStart();
-  return '<div class="ae-go-list ae-sent-list">' + (_aeSent ? _aeSentRows() : _aeGoRow(AE_GO_LOADING)) + '</div>';
-}
-function _aeSentGone() { return _aeSent ? _aeSentEndedKeys() : []; }
+// The failed ones asked for again on the next render that wants them.
+function _aeGoTabRetry() { AE_GO_TAB_LOADS.forEach(function (s) { if (s.asked === 'failed') s.asked = false; }); }
+// A tab's place while its file loads, or once it failed.
+function _aeGoTabWait(state) { return '<div class="ae-go-list">' + _aeGoRow(state.asked === 'failed' ? AE_GO_FAILED : AE_GO_LOADING) + '</div>'; }
 function _aeMissionStart(id, atT, link) {
   if (typeof _aeMissionOpen === 'function') { _aeMissionOpen(id, atT, false, link); return; }
   _aeLoadJsOnce(AE_MISSIONS_JS, function () { _aeMissionOpen(id, atT, false, link); }, function () { _aeLinkModeDone(); });
@@ -6362,6 +4375,13 @@ function openAlmanacMission(id, at) {
   var go = function () { _aeMissionStart(id, at); };
   if (_aeIsOpen && _ae && _ae.gl) { go(); return; }
   if (typeof openAlmanacEarth === 'function') openAlmanacEarth({ target: 'moon' });
+  _aeLinkWait(function () { return _aeIsOpen && !!_ae && !!_ae.gl && _aeReady(); }, go);
+}
+// The Go sheet on one of its tabs (the 2D Almanac's Moments button): opens the 3D view first if it is not open.
+function openAlmanacGo(group) {
+  var go = function () { _aeShowGo(true, group); };
+  if (_aeIsOpen && _ae && _ae.gl) { go(); return; }
+  if (typeof openAlmanacEarth === 'function') openAlmanacEarth({ target: 'earth' });
   _aeLinkWait(function () { return _aeIsOpen && !!_ae && !!_ae.gl && _aeReady(); }, go);
 }
 // Stand at a launch pad (almanac-padview.js): fetched the first time it is asked for, never with the view. opts: { back: { where, go }, atS }.
@@ -6411,7 +4431,7 @@ function _aeSitesLoad() {
   Promise.all(AE_SITES_JS.map(function (src) { return _aeLoadJs(src); })).then(function (ok) {
     if (ok.indexOf(false) >= 0) _aeSitesLoading = false;
     else {
-      if (_ae && _ae.lm) _aeRenderCard();
+      if (_ae && (_ae.lm || _ae.place)) _aeRenderCard();   // (a card's See it comes with these files)
       if (_aeGoUp()) _aeGoRender();   // (the landings' marks)
     }
   });
@@ -6458,9 +4478,10 @@ function _aeLmTextW(text) {
   return _aeLmWidths[text];
 }
 function _aeLmBox(c) {
-  var w = AE_LM_PAD_X + _aeLmTextW(c.row[0]), left = c.s.x - AE_LM_DOT_X + w > _aeLmRight(c.row);
-  var x0 = left ? c.s.x + AE_LM_DOT_X - w : c.s.x - AE_LM_DOT_X;
-  return { x0: x0, x1: x0 + w, y0: c.s.y - AE_LM_BOX_H / 2, y1: c.s.y + AE_LM_BOX_H / 2, left: left };
+  var w = AE_LM_PAD_X + _aeLmTextW(c.row[0]), x = c.s.x - AE_LM_DOT_X, room = _aeLmRight(c.row) - x, was = c.was ? c.row.lmLeft : null;
+  // A name shown keeps its side: to the left while it fits, to the right while most of it does (cut short), so a small turn does not swap it over.
+  var left = was === true ? c.s.x + AE_LM_DOT_X >= w || room < w : room < w * (was === false ? AE_LM_KEEP : 1), x0 = left ? c.s.x + AE_LM_DOT_X - w : x;
+  return { x0: x0, x1: left ? x0 + w : x + Math.min(w, room), y0: c.s.y - AE_LM_BOX_H / 2, y1: c.s.y + AE_LM_BOX_H / 2, left: left };
 }
 // How far a label's hit area reaches above and below its text (its padding): the finger's 44 px where there is room, else half of what is
 // between it and the placed label above or below it (the nearer label wins the gap; drawn boxes never overlap).
@@ -6473,15 +4494,18 @@ function _aeLmHitRoom(c, placed) {
   });
   return Math.floor(Math.min(up, down));
 }
-// Where the You marker and its word stand on screen, so a name gives way to it (a city's name under "You" read as one muddle).
-function _aeYouBox() {
-  if (!_ae.you || _ae.target !== 'earth' || !_ae.scene) return null;
-  var p = _aeFixedToScene(_aeGeodeticToFixed(_ae.you.lat, _ae.you.lon), _ae.scene.gast);
-  if (!_aeFacing(p)) return null;
-  var s = _aeProject(p);
+// Where a marker on the Earth and its word stand on screen, so a name gives way to it (a city's name under "You", a sea's under
+// "Moon's shadow", read as one muddle): the You marker, and the Moon's shadow at an eclipse of the Sun.
+function _aeMarkBox(at, word) {
+  if (!at || _ae.target !== 'earth' || !_ae.scene) return null;
+  var p = _aeFixedToScene(_aeGeodeticToFixed(at.lat, at.lon), _ae.scene.gast), s = _aeFacing(p) ? _aeProject(p) : null;
   if (!s) return null;
-  var w = AE_LABEL_DX + AE_YOU_GAP_PX + _aeLmTextW(_aeT('alm_earth_you')) + AE_LM_PAD_X, toLeft = s.x > _ae.w / 2;
+  var w = AE_LABEL_DX + AE_YOU_GAP_PX + _aeLmTextW(_aeT(word)) + AE_LM_PAD_X, toLeft = s.x > _ae.w / 2;
   return { x0: toLeft ? s.x - w : s.x - AE_LABEL_DX, x1: toLeft ? s.x + AE_LABEL_DX : s.x + w, y0: s.y - AE_LM_BOX_H / 2, y1: s.y + AE_LM_BOX_H / 2 };
+}
+function _aeMarkBoxes() {
+  var e = _ae.eclipse;
+  return [_aeShipBox(), _aeMarkBox(_ae.you, 'alm_earth_you'), _aeMarkBox(e && e.solar && e.hit, 'alm_earth_shadow')].filter(Boolean);
 }
 // The craft being flown stands over the names: a name never runs under it (its picture is above the labels).
 var AE_SHIP_CLEAR_PX = 56;
@@ -6491,10 +4515,17 @@ function _aeShipBox() {
   var s = _aeProject(sh.pos);
   return s ? { x0: s.x - AE_SHIP_CLEAR_PX, x1: s.x + AE_SHIP_CLEAR_PX, y0: s.y - AE_SHIP_CLEAR_PX * 0.7, y1: s.y + AE_SHIP_CLEAR_PX * 0.7 } : null;
 }
+// A landmark row that is the place picked in Go to: its name, at its spot (a landmark found there is its row's own
+// lat and lon; a town of the same name lies within a few hundredths of a degree).
+var AE_LM_SAME_PLACE_DEG = 0.05;
+function _aeLmIsPlace(row) {
+  var p = _ae.place;
+  return !!p && row[0] === p.name && Math.abs(row[1] - p.lat) < AE_LM_SAME_PLACE_DEG && Math.abs(row[2] - p.lon) < AE_LM_SAME_PLACE_DEG;
+}
 function _aeUpdateLandmarks() {
   var host = _aeById('ae-lms');
   if (!host) return;
-  var placed = [];
+  var placed = [], was0 = _ae.lmWas || [];
   if (_aeLm && !_ae.fly && !_ae.hand) {
     var cam = _ae.gl.camera, eye = _aeXyz(cam.position);
     var pxPerRad = _aePxPerRad(cam);
@@ -6507,38 +4538,45 @@ function _aeUpdateLandmarks() {
       var rPx = b.r / _aeLen(_aeSub(b.center, eye)) * pxPerRad;
       if (rPx < AE_LM_LANDING_MIN_R_PX / 2) { if (rPx > 4 && layer) _aeLmLoad(); return; }
       for (var i = 0; i < rows.length; i++) {
-        var row = rows[i], d = _aeLmRowDir(b, row), n = _aeNorm(d);
+        var row = rows[i];
+        if (b.key === 'earth' && _aeLmIsPlace(row)) continue;   // the place found in Go to has its own label there
+        var d = _aeLmRowDir(b, row), n = _aeNorm(d);
         var p = [b.center[0] + d[0] * b.r, b.center[1] + d[1] * b.r, b.center[2] + d[2] * b.r];
         var toEye = _aeSub(eye, p), dist = _aeLen(toEye);
-        if (_aeDot(n, toEye) < AE_LM_FACING * dist) continue;
+        var was = was0.indexOf(row) >= 0, fade = _aeLmFade(_aeDot(n, toEye) / dist);   // (a name shown last frame stays on looser terms than a new one comes on: AE_LM_KEEP)
+        if (fade <= (was ? 0 : 1 - AE_LM_KEEP)) continue;
         var rank = row[8], ext = rank === undefined ? row[5] : AE_LM_RANK_KM * Math.pow(2, -rank);   // a ranked row's extent is its zoom's
         var landing = row[3] === 'landing', point = !ext;   // a point has no extent to measure: it shows with the body
         var px = ext / AE_EARTH_RADIUS_KM / dist * pxPerRad * (rank === undefined ? AE_LM_KIND_WEIGHT[row[3]] || 1 : 1);
-        var mine = !!chosen && chosen.row === row;   // the place chosen is named however small it is on screen, and before any other
-        if (!mine && (point ? rPx < AE_LM_LANDING_MIN_R_PX : px < AE_LM_MIN_PX)) continue;
+        var mine = !!chosen && chosen.row === row, hold = was ? AE_LM_KEEP : 1;   // the place chosen is named however small it is on screen, and before any other
+        if (!mine && (point ? rPx < AE_LM_LANDING_MIN_R_PX * hold : px < AE_LM_MIN_PX * hold)) continue;
         var s = _aeProject(p);
         if (!s || s.x < 0 || s.y < 0 || s.x > _ae.w || s.y > _ae.h) continue;
         if (rank !== undefined && (s.y < AE_LM_INSET_TOP_PX || s.y > _ae.h - AE_LM_INSET_BOTTOM_PX)) continue;
-        cands.push({ b: b.key, row: row, s: s, mine: mine, fame: (row[7] || 0) + (rank === undefined ? 0 : (AE_LM_RANK_TOP - rank) * AE_LM_RANK_STEP), pri: landing || mine ? Infinity : point ? AE_LM_POINT_PRI : px });
+        cands.push({ b: b.key, row: row, s: s, mine: mine, was: was, fade: fade, fame: (row[7] || 0) + (rank === undefined ? 0 : (AE_LM_RANK_TOP - rank) * AE_LM_RANK_STEP), pri: landing || mine ? Infinity : point ? AE_LM_POINT_PRI : px });
       }
     });
     // Landing sites first, then the best known (row[7]: how many Wikipedias have an article, the body's top few ahead of
     // all), then the biggest on screen: a name that must give way to another is the more obscure one.
+    // Behind the body: dimmed by its turn away. A name shown counts as in front until it has faded to AE_LM_KEEP, so a place near
+    // the limb that a small turn takes in and out of the dimmed band does not swap its room with a neighbour's on each wobble.
+    var behind = function (x) { return x.fade < (x.was ? AE_LM_KEEP : 1); };
     cands.sort(function (a, c) {
       if (a.mine !== c.mine) return a.mine ? -1 : 1;
+      if (behind(a) !== behind(c)) return behind(a) ? 1 : -1;   // names behind the body give way to those in front
       if (a.pri === Infinity || c.pri === Infinity) return a.pri === c.pri ? c.fame - a.fame : a.pri === Infinity ? -1 : 1;
-      return c.fame - a.fame || c.pri - a.pri;
+      return a.was !== c.was ? (a.was ? -1 : 1) : c.fame - a.fame || c.pri - a.pri;   // (a name already shown keeps its room)
     });
-    var youBox = _aeYouBox(), shipBox = _aeShipBox(), cap = cands.length && cands[0].b === 'earth' ? AE_LM_MAX_EARTH : AE_LM_MAX;   // the Earth's names are many: a handful at a time
+    var keep = _aeMarkBoxes(), cap = cands.length && cands[0].b === 'earth' ? AE_LM_MAX_EARTH : AE_LM_MAX;   // the Earth's names are many: a handful at a time
     for (var k = 0; k < cands.length && placed.length < cap; k++) {
-      var c = cands[k], bx = c.box = _aeLmBox(c);
-      if (bx.x0 < 0 || bx.x1 > _ae.w || bx.y0 < (_ae.pinPx || 0) || bx.y1 > _ae.h) continue;   // a name is never drawn partly off the screen or under the bars   // a name is never drawn partly off the screen or under the bars
-      if (shipBox && bx.x0 < shipBox.x1 && shipBox.x0 < bx.x1 && bx.y0 < shipBox.y1 && shipBox.y0 < bx.y1) continue;
-      if (youBox && bx.x0 < youBox.x1 && youBox.x0 < bx.x1 && bx.y0 < youBox.y1 && youBox.y0 < bx.y1) continue;   // the You marker has the place
-      if (placed.some(function (q) { return bx.x0 < q.box.x1 + 1 && q.box.x0 < bx.x1 + 1 && bx.y0 < q.box.y1 && q.box.y0 < bx.y1; })) continue;   // (a pixel of room: the drawn name is a hair wider than the canvas measured it)
+      var c = cands[k], bx = c.box = _aeLmBox(c), m = c.was ? 0 : AE_LM_ENTER_PX;   // a new name comes on only with room to spare
+      if (bx.x0 < m || bx.x1 > _ae.w - m || bx.y0 < (_ae.pinPx || 0) + m || bx.y1 > _ae.h - m) continue;   // a name is never drawn partly off the screen or under the bars
+      if (keep.some(function (q) { return bx.x0 < q.x1 && q.x0 < bx.x1 && bx.y0 < q.y1 && q.y0 < bx.y1; })) continue;   // the craft flown, the You marker and the Moon's shadow have their places
+      if (placed.some(function (q) { return bx.x0 < q.box.x1 + m + 1 && q.box.x0 < bx.x1 + m + 1 && bx.y0 < q.box.y1 + m && q.box.y0 < bx.y1 + m; })) continue;   // (a pixel of room: the drawn name is a hair wider than the canvas measured it)
       placed.push(c);
     }
   } else if (_ae.target === 'moon' || (_aeLmLayerOn() && (_ae.target === 'earth' || _aeIsPlanet(_ae.target)))) _aeLmLoad();   // at the Moon its names come with it (the Landings chip works first time); with Landmarks on, at any body
+  _ae.lmWas = placed.map(function (c) { c.row.lmLeft = c.box.left; return c.row; });
   while (host.children.length < placed.length) {
     var btn = document.createElement('button');
     btn.type = 'button';
@@ -6559,36 +4597,18 @@ function _aeUpdateLandmarks() {
     // A name longer than the room it has (a long landing's, any language) is cut with an ellipsis inside the screen, never off it.
     el.style.maxWidth = Math.max(AE_LM_MIN_W_PX, Math.floor(left ? c2.s.x + AE_LM_DOT_X - AE_LM_EDGE_PX : _aeLmRight(c2.row) - (c2.s.x - AE_LM_DOT_X))) + 'px';
     el.style.setProperty('--hit', _aeLmHitRoom(c2, placed) + 'px');
+    el.classList.toggle('ae-lm-far', c2.fade < 1);   // behind the body: dimmed to its fade and not for tapping
+    el.style.opacity = c2.fade < 1 ? c2.fade : '';
     el.style.transform = left ? 'translate(' + Math.round(c2.s.x + AE_LM_DOT_X) + 'px,' + Math.round(c2.s.y) + 'px) translate(-100%,-50%)' :
       'translate(' + Math.round(c2.s.x - AE_LM_DOT_X) + 'px,' + Math.round(c2.s.y) + 'px) translateY(-50%)';
   }
 }
-// The Sun's height (its sine) over a place on the Moon at a time.
-function _aeLmSunAt(row, ms) {
-  var sc = _aeSceneAt(ms), m = _aeMoonBasis(sc);
-  var v = _aeLatLonVec(row[1], row[2]);
-  var n = [m.x[0] * v[0] + m.y[0] * v[1] + m.z[0] * v[2], m.x[1] * v[0] + m.y[1] * v[1] + m.z[1] * v[2], m.x[2] * v[0] + m.y[2] * v[1] + m.z[2] * v[2]];
-  var p = _aeAdd(sc.moon, _aeScale(n, AE_MOON_RADIUS_RE));
-  return _aeDot(n, _aeNorm(_aeSub(sc.sun, p)));
-}
-// The next lunar morning there after ms: when the Sun climbs past AE_LM_MORNING_SUN_DEG. Null if none within a month.
-function _aeLmMorning(row, ms) {
-  var want = Math.sin(_aeRad(AE_LM_MORNING_SUN_DEG)), a = ms, fa = _aeLmSunAt(row, a) - want;
-  for (var t = ms + AE_LM_DAWN_STEP_MS; t <= ms + AE_LM_DAWN_LOOK_MS; t += AE_LM_DAWN_STEP_MS) {
-    var ft = _aeLmSunAt(row, t) - want;
-    if (fa < 0 && ft >= 0) {
-      var lo = a, hi = t;
-      while (hi - lo > AE_LM_DAWN_TOL_MS) { var mid = (lo + hi) / 2; if (_aeLmSunAt(row, mid) - want < 0) lo = mid; else hi = mid; }
-      return hi;
-    }
-    a = t; fa = ft;
-  }
-  return null;
-}
 function _aeLmOpen(body, row) {
+  _ae.close = null;
   _ae.selected = null;
   _ae.sent = null;
   _ae.pick = null;
+  _ae.place = null;   // a place found in Go to gives way to the landmark tapped (its card would have kept the place's)
   _ae.lm = { body: body, row: row, hit: null };
   var lm = _ae.lm;
   if (row[4] && window.AlmanacLinks && AlmanacLinks.resolve) {
@@ -6600,38 +4620,7 @@ function _aeLmOpen(body, row) {
   }
   _aeRenderCard();
 }
-function _aeRenderLmCard(card) {
-  var lm = _ae.lm, row = lm.row;
-  var kind = _aeT('alm_lm_kind_' + (AE_LM_KINDS[row[3]] || 'other'));
-  var line = row[5] ? kind + ' · ' + _aeT('alm_lm_size', { km: _orrNum(row[5], null, 0) }) : kind;
-  var name = _almEsc(row[0]);
-  var now = _aeDisplayMs();
-  if (lm.morning === undefined) lm.morning = lm.body === 'moon' && _aeLmSunAt(row, now) < 0 ? _aeLmMorning(row, now) : null;
-  // The card says what the place is, and the night (with sunrise as the link, which goes there then) if it is dark.
-  var morningLine = lm.morning ? _aeT('alm_lm_night_until', { date: _aeFmtWhen(lm.morning) }) : '';
-  var night = '';
-  var site = typeof _aeSiteCardHtml === 'function' ? _aeSiteCardHtml(lm) : '';   // a landing's date, and the way down to it (almanac-sites.js)
-  if (!site && (row[3] === 'landing' || row[3] === 'launch')) _aeSitesLoad();   // a launch pad has its way down too (Cape Canaveral)
-  var sites = !!site;
-  aeCaption('night', morningLine, { prio: AE_CAP_PRIO_SUN, onTap: morningLine ? function () { var at = lm.morning; lm.morning = null; _aeGoTo(at); _aeLmFly(lm.body, row); _aeRenderCard(); } : null });   // the night is said above the card, not in it
-  if (sites) {
-    // A site: its face, its name and year, and the two verbs. No X and no long date: the rim or a tap on the picture puts it away.
-    var face = typeof _aeSentFaceFor === 'function' ? _aeSentFaceFor(lm) : '';
-    card.innerHTML = '<div class="ae-sitecard as-go"><span class="ae-sc-face">' + (face || _aeGoDisc(lm.body)) + '</span><span class="ae-sc-text"><b>' + name + '</b><small>' + _almEsc(typeof _aeSiteYear === 'function' ? _aeSiteYear(lm) : '') + '</small></span>' + site + '</div>';
-    card.classList.add('ae-card-site');
-  } else {
-    card.classList.remove('ae-card-site');
-    card.innerHTML = '<button type="button" class="ae-card-x" id="ae-card-x" aria-label="' + _almEsc(_aeT('alm_tm_close')) + '">×</button>' +
-      '<h3>' + (lm.hit ? '<a href="#" id="ae-lm-read">' + name + '</a>' : name) + '</h3>' +
-      '<p class="ae-lm-line"><span>' + _almEsc(line) + '</span></p>' + (lm.note ? '<p class="ae-lm-line"><span>' + _almEsc(lm.note) + '</span></p>' : '');
-  }
-  card.hidden = false;
-  if (site) _aeSiteCardBind(card, lm);
-  var cardX = _aeById('ae-card-x');
-  if (cardX) cardX.onclick = function () { _ae.lm = null; _aeRenderCard(); };
-  var read = _aeById('ae-lm-read');
-  if (read) read.onclick = function (e) { e.preventDefault(); AlmanacLinks.openHit(lm.hit); };
-}
+function _aeRenderLmCard() { _aeUiThen("_aeRenderLmCard", arguments); }
 // Down to the place: the camera comes over it, as near as the body's tiles allow, looking straight down.
 // A landmark opened from elsewhere (an article's Almanac button, an address): the camera goes down until the place fills about a
 // third of the picture, where the picture is sharp enough to show it (Almanac HD over its body, or the place at least
@@ -6659,6 +4648,28 @@ function _aeLmFlyFramed(body, row) {
   _aeLmFly(body, row, 'hold');   // the card and the name, no flight of its own
   _aeFlyTo(body, near, _aeAzElOf(_aeLmRowDir(b, row)));
   _ae.preset = null;
+}
+// Landing in two steps: the first tap on a place comes close (an orbit's height over it, a share of the body's radius, never
+// farther out than the camera already is), the second tap on the same place lands. A tap elsewhere is a first tap again.
+var AE_CLOSE_ALT = 0.35;
+function _aeCloseOver(body, dir) {
+  var t = AE_TARGETS[body];
+  if (!t || !dir) return;
+  _aeFlyTo(body, Math.min(_ae.target === body ? _ae.dist : Infinity, t.surface * (1 + AE_CLOSE_ALT)), _aeAzElOf(dir));
+  _ae.preset = null;
+}
+function _aeLmTap(body, row) {
+  var b = _aeLmBodies(true).filter(function (x) { return x.key === body; })[0];
+  if (_ae.lm && _ae.lm.row === row && _ae.lm.body === body && _ae.close === row) {   // the same place, already come close: down
+    if (_ae.fly) return;
+    if (typeof _aeSiteCan === 'function' && _aeSiteCan(body, row)) _aeSiteVisit(body, row, false);
+    else _aeStandAt(body, row[1], row[2]);
+    return;
+  }
+  _aeLmOpen(body, row);
+  if (!b || !Object.prototype.hasOwnProperty.call(AE_TARGETS, body)) return;
+  _ae.close = row;
+  _aeCloseOver(body, _aeLmRowDir(b, row));
 }
 function _aeLmFly(body, row, still) {
   if (!Object.prototype.hasOwnProperty.call(AE_TARGETS, body)) return;
@@ -6695,7 +4706,7 @@ function _aeHdShow(st) {
   if (st) _ae.hdSt = st;   // what the gear's row says (Not now hides only the line, never the row)
   if (st && st.installed) _ae.hdInstalled = true;
   else if (st && _ae.hdInstalled) _aeHdUnload(S);   // taken off the disk (here or from Manage): the standard maps again
-  if (_ae.hdInstalled && S && !S.hd && !S.hdAsked) { S.hdAsked = true; _aeHdLoad(S); }
+  if (_ae.hdInstalled && S && !S.hd && !S.hdAsked) _aeHdStart(S);
   var text = '', offer = false;
   if (st && st.downloading) {
     text = _aeT('alm_hd_getting', { pct: Math.floor(100 * st.downloading.done / Math.max(1, st.downloading.size)) });
@@ -6778,18 +4789,8 @@ function _aeHdUnload(S) {
   _ae.hdManP = null;
   if (!S) return;
   S.hdAsked = false;
-  var hd = S.hd;
-  if (!hd) return;
-  S.hd = null;
-  hd.bodies.forEach(function (b) {
-    for (var k in b.nodes) {
-      var n = b.nodes[k];
-      _aeHdFreeMesh(n);
-      for (var l in n.tex) if (n.tex[l] && n.tex[l].isTexture) n.tex[l].dispose();
-    }
-    b.nodes = {}; b.drawn = [];
-    _aeHdMask(b.parent.material, 0, false);
-  });
+  if (!S.hd) return;   // (the engine's file may not have come: nothing of it is drawn)
+  _aeHdDrop(S);
   AE_TARGETS.earth.min = _aeMapsMin();
   AE_TARGETS.moon.min = AE_MIN_DIST_MOON;
   _ae.dist = _aeClampDist(_ae.dist);   // nearer than the standard maps allow: back to where they do
@@ -6820,40 +4821,6 @@ function _aeHdNotNow() {
   _aeHdShow(null);
 }
 
-// Over budget: the least recently drawn tiles give their GPU memory back (and are fetched again if needed). What was
-// in sight this frame stays; a body left behind loses even its first two levels, which it asks for again on return.
-function _aeHdEvict(S) {
-  var hd = S.hd;
-  if (hd.gpu <= hd.budget) return;
-  var all = [];
-  hd.bodies.forEach(function (b) {
-    for (var k in b.nodes) {
-      var n = b.nodes[k];
-      if (n.used !== hd.frame && Object.keys(n.tex).some(function (l) { return n.tex[l] && n.tex[l].isTexture; })) all.push(n);
-    }
-  });
-  all.sort(function (a, b) { return a.used - b.used || b.z - a.z; });
-  for (var i = 0; i < all.length && hd.gpu > hd.budget; i++) {
-    var n = all[i];
-    _aeHdFreeMesh(n);
-    for (var l in n.tex) {
-      // Only what is on the GPU: a tile still on its way keeps its place in the queue.
-      if (n.tex[l] && n.tex[l].isTexture) {
-        hd.gpu -= n.tex[l].userData.bytes;
-        hd.fresh = hd.fresh.filter(function (t) { return t !== n.tex[l]; });
-        n.tex[l].dispose();
-        delete n.tex[l];
-      }
-    }
-    // A deeper tile's mesh may read this one's night or Moon map: it is built again with what is there.
-    hd.bodies.forEach(function (b) {
-      for (var k in b.nodes) {
-        var m = b.nodes[k];
-        if (m.mesh && m !== n && b.maps.some(function (mp) { return _aeHdLayerNode(b, m, mp) === n; })) _aeHdFreeMesh(m);
-      }
-    });
-  }
-}
 
 // ── State ──
 function _aeNewState(el) {
@@ -6922,6 +4889,14 @@ function _aeFitDist(radius) {
   return radius / (_aeNarrowTanHalf() * AE_FIT_FILL);
 }
 // The distance a body's own view stands at: the whole of it in the picture (its chip's view; a site's way out ends there).
+// The way from a planet or a small world to where the view looks at it from: the Earth's side, a little off it so the phase shows its edge (as a
+// telescope sees it, nearer). A comet has its own (almanac-small.js).
+function _aeBodyViewFrom(name, at) { return _aeScale(at, -1); }
+// Beside a body's path round the Sun and a little above it, the Sun off to one side (`flip`: the other side): where a probe is looked at from.
+function _aeBesideSunPath(pp, flip) {
+  var fromSun = _ae.scene ? _aeNorm(_aeSub(pp, _aeSunShown(_ae.scene))) : [1, 0, 0];
+  return _aeNorm(_aeAdd(_aeScale(_aeNorm(_aeCross(fromSun, [0, 0, 1])), flip ? -1 : 1), _aeScale([0, 0, 1], AE_PROBE_VIEW_LIFT)));
+}
 function _aeBodyFitDist(name) {
   if (name === 'moon') return _aeFitDist(AE_FIT_MOON);
   if (name === 'earth') return _aeFitDist(AE_FIT_EARTH);
@@ -6937,12 +4912,13 @@ var AE_TARGETS = {
 };
 // (Not nearer than the close stop either (_aeCloseStop's, kept apart as t.stop): the maps' own frame put the Earth's min back to theirs between frames, so a pinch
 // or a wheel went in past the stop and the next frame threw it back out: a jump.)
-function _aeClampDist(d) {
-  var t = AE_TARGETS[_ae.target], lo = Math.min(Math.max(isFinite(t.min) ? t.min : 0, isFinite(t.stop) ? t.stop : 0), _aeStopCap(_ae.target));
-  return _aeClamp(d, lo, _aeRides(_ae.target) && _ae.issWide ? Math.max(t.max, _ae.issWide) : t.max);   // (a flight to the station on a fast clock ends out at its orbit: _ae.issWide)
+function _aeClampDist(d, key) {   // key: the body whose view it is (the view's own by default)
+  key = key || _ae.target;
+  var t = AE_TARGETS[key], lo = Math.min(Math.max(isFinite(t.min) ? t.min : 0, isFinite(t.stop) ? t.stop : 0), _aeStopCap(key));
+  return _aeClamp(d, lo, _aeIsEarthCraft(key) && _ae.issWide ? Math.max(t.max, _ae.issWide) : t.max);   // (a flight to the station on a fast clock ends out at its orbit: _ae.issWide)
 }
 // (Out at the station's orbit, on a clock too fast to follow it, the view looks at the Earth's middle: the whole ring in the picture.)
-function _aeTargetPos() { return _aeRides(_ae.target) && _ae.issWide ? [0, 0, 0] : _aeBodyPos(_ae.target) || [0, 0, 0]; }
+function _aeTargetPos() { return _aeIsEarthCraft(_ae.target) && _ae.issWide ? [0, 0, 0] : _aeBodyPos(_ae.target) || [0, 0, 0]; }
 // Whose sky the Moon is shown in: the device's place once asked for (the
 // crosshair), else the Almanac's place: the one chosen, or the one the time
 // zone stands for. Null only for a zone the table lacks, and then the Moon
@@ -6966,12 +4942,12 @@ var AE_ISS_UP_EASE_SIN = Math.sin(_aeRad(25));   // sine of the angle from the z
 // (app.js _moonLimbAngles, the same answer the hero disc turns by), so the
 // terminator lies as it does in their sky; everywhere else north is up.
 function _aeRollDeg(target, ms) {
-  if (!_aeRides(target)) _ae.issRoll = null;
+  if (!_aeIsEarthCraft(target)) _ae.issRoll = null;
   // By the station, up is away from the Earth (its zenith), so the horizon lies across the picture. Looking along
   // the zenith (straight down at the Earth, or up from under the station) that up has no direction, and the picture
   // would turn a half turn across a degree or two of a drag: near that line the picture stays as it was and takes
   // up the horizon again as the line leaves it (AE_ISS_UP_EASE_SIN).
-  if (_aeRides(target) && _aeRidePos(target)) {
+  if (_aeIsEarthCraft(target) && _aeRidePos(target)) {
     var d = _aeNorm(_aeScale(_aeCameraOffset(_ae.az, _ae.el_, 1), -1)), z = _aeNorm(_aeRidePos(target));
     var n = _aeSub([0, 0, 1], _aeScale(d, d[2])), u = _aeSub(z, _aeScale(d, _aeDot(z, d)));
     if (_aeLen(n) < 1e-9 || _aeLen(u) < 1e-9) return _ae.issRoll || 0;
@@ -6983,47 +4959,44 @@ function _aeRollDeg(target, ms) {
   var obs = target === 'moon' ? _aeObserver() : null;
   return obs ? _moonLimbAngles(new Date(ms), obs.lat, obs.lon).q : 0;
 }
-// The camera's up for a line of sight `dir` turned `rollDeg` from celestial
-// north toward east. East on the sky, looking along dir, is north x dir.
-function _aeViewUp(dir, rollDeg) {
-  var d = _aeNorm(dir);
-  var n = _aeSub([0, 0, 1], _aeScale(d, d[2]));
-  if (_aeLen(n) < 1e-9) return [0, 0, 1];
-  n = _aeNorm(n);
-  var e = _aeCross(n, d), r = _aeRad(rollDeg);
-  return _aeNorm([n[0] * Math.cos(r) + e[0] * Math.sin(r), n[1] * Math.cos(r) + e[1] * Math.sin(r), n[2] * Math.cos(r) + e[2] * Math.sin(r)]);
+// The camera's up during a flight. Up is carried (the last frame's, turned only as far as the line of sight turned) while the body left behind is
+// in the picture, turned onto the view's own up (`nominal`, north-up) in the open sky between the bodies (f.sky, _aeFlightSky), and lands on it.
+// North-up alone turns the picture by the sine of the look's elevation for each radian the look swings round, so a body left from high above or
+// below would turn over as the flight swings away from it.
+// The turn is the planned one (f.rollEnd, the gap the planning pass found between the carried up and north-up at the arrival) eased over the open
+// sky (the whole flight, a hop with both bodies in view), so the body arrived at does not turn either: north-up spins as the look swings in too (the
+// Earth, come to from the Moon). In the last stretch it is corrected by how far the live gap has come from the planned one at the same point
+// (f.offPlan), to land on north-up exactly. Following the live gap itself would leak its swings into the picture (past the celestial pole it
+// swings without bound, and it still swings by a few degrees as the body arrived at comes in).
+var AE_NORTH_UP_SIN_EL = Math.sin(_aeRad(70)), AE_ROLL_SETTLE = 0.85;
+// `v` (square to unit `a`) carried as unit line `a` turns to unit `b`, by the least turn that takes one to the other, and left square to `b`.
+// Dropping v straight onto b's plane instead would lose a little of each step (second order in its angle), so the up drawn at 60 frames a second
+// and the up planned in 60 steps would drift apart and the arrival turn the body. The exact turn keeps them equal whatever the step.
+function _aeCarry(v, a, b) {
+  var ax = _aeCross(a, b), s = _aeLen(ax);
+  if (s > 1e-12) v = _aeRotateAbout(v, _aeScale(ax, 1 / s), Math.atan2(s, _aeDot(a, b)));
+  return _aeSub(v, _aeScale(b, _aeDot(v, b)));
 }
-// `v` turned `ang` radians about the unit vector `axis` (Rodrigues).
-function _aeRotateAbout(v, axis, ang) {
-  var c = Math.cos(ang), sn = Math.sin(ang), k = _aeCross(axis, v), dk = _aeDot(axis, v) * (1 - c);
-  return [v[0] * c + k[0] * sn + axis[0] * dk, v[1] * c + k[1] * sn + axis[1] * dk, v[2] * c + k[2] * sn + axis[2] * dk];
+// A planned value at `prog` from steps [{ p, v }] in order of p: straight between the two either side, the end one's past either end.
+function _aeAlongPlan(steps, prog) {
+  var i = 1;
+  while (i < steps.length - 1 && steps[i].p < prog) i++;
+  var a = steps[i - 1], b = steps[i] || a, t = b.p > a.p ? _aeClamp((prog - a.p) / (b.p - a.p), 0, 1) : 1;
+  return a.v + (b.v - a.v) * t;
 }
-// The camera's up during a flight. North-up (`nominal`) spins the picture about the line of sight, without bound,
-// wherever that line sweeps past the celestial pole, so up is carried along the flight instead (the previous frame's,
-// turned only as far as the line of sight turned) and turned onto north-up over the whole flight, not at its arrival
-// alone (the picture would roll half a turn in the last second). The turn is `f.rollEnd` (what the planning pass found
-// it to be at the arrival) eased by `prog`, how far through the flight in time: the carried up's distance from
-// north-up swings wildly as the line passes the pole, and following it would leak that swing into the picture. Only in
-// the last stretch, where the line has settled, is the turn corrected to the distance itself, so the flight lands on
-// north-up exactly.
-// A flight whose line of sight never comes within 70 degrees of elevation (no pole in the way) needs no carrying: north-up, with the
-// view's own roll eased from the old body's to the new one's, is steady all the way. Carrying up round such a swing leaves the
-// picture rolled by the path's own curl (59 degrees by the middle of Earth to Mars) and unwinds it over the rest of the flight.
-var AE_NORTH_UP_SIN_EL = Math.sin(_aeRad(70));var AE_ROLL_SETTLE = 0.85;
 function _aeFlightUp(dir, nominal, f) {
-  if (f.northUp) { _ae.flightUp = null; _ae.flightOff = 0; return nominal; }
   var kept = _ae.flightUp, d = _aeNorm(dir), prog = f.prog || 0;
-  var up = kept ? _aeSub(kept, _aeScale(d, _aeDot(kept, d))) : null;
+  var up = kept ? _aeCarry(kept.up, kept.dir, d) : null;
   up = up && _aeLen(up) > 1e-6 ? _aeNorm(up) : nominal;
-  _ae.flightUp = up;
+  _ae.flightUp = { up: up, dir: d };
   // How far north-up is from the carried up, kept on the branch the last frame was on (never a half turn either way).
   var off = Math.atan2(_aeDot(_aeCross(up, nominal), d), _aeDot(up, nominal));
   off = _ae.flightOff + Math.atan2(Math.sin(off - _ae.flightOff), Math.cos(off - _ae.flightOff));
   _ae.flightOff = off;
-  var turn = off * _aeSmoother(prog);
+  var w = f.sky ? _aeFlightSkyW(f.sky, prog) : _aeSmoother(prog), turn = off * w;
   if (f.rollEnd != null) {
-    var settle = _aeSmoother((prog - AE_ROLL_SETTLE) / (1 - AE_ROLL_SETTLE));
-    turn = f.rollEnd * _aeSmoother(prog) + settle * Math.atan2(Math.sin(off - f.rollEnd), Math.cos(off - f.rollEnd));
+    var settle = _aeSmoother((prog - AE_ROLL_SETTLE) / (1 - AE_ROLL_SETTLE)), gap = off - (f.offPlan ? _aeAlongPlan(f.offPlan, prog) : f.rollEnd);
+    turn = f.rollEnd * w + settle * Math.atan2(Math.sin(gap), Math.cos(gap));
   }
   return _aeRotateAbout(up, d, turn);
 }
@@ -7047,7 +5020,12 @@ var AE_FLY_OVERVIEW_MS = 2000, AE_FLY_OVERVIEW_STRETCH = 1.25, AE_FLY_OVERVIEW_K
 //   _aeGroundHeight(body, lat, lon)    metres above the body's mean radius; 0 until the body's terrain is loaded
 var AE_STAND_KEYS = ['earth', 'moon', 'mercury', 'venus', 'mars', 'io', 'europa', 'ganymede', 'callisto', 'titan', 'pluto', 'ceres', 'vesta', 'charon', 'phobos', 'enceladus', 'mimas', 'tethys', 'dione', 'rhea', 'iapetus', 'triton'];
 var AE_DRIVE_BODIES = AE_STAND_KEYS;   // every solid body has a rover and a walk (the gas giants have no ground: the UFO is theirs)
-var AE_STAND_SRCS = [_almAsset('/static/almanac-terrain.js'), _almAsset('/static/almanac-terrainshade.js'), _almAsset('/static/almanac-standlook.js'), _almAsset('/static/almanac-standgl.js'), _almAsset('/static/almanac-oneland.js'), _almAsset('/static/almanac-stand.js'), _almAsset('/static/almanac-standhost.js'), _almAsset('/static/almanac-oneair.js')];
+var AE_STAND_SRCS = [_almAsset('/static/almanac-terrain.js'), _almAsset('/static/almanac-terrainshade.js'), _almAsset('/static/almanac-standlook.js'), _almAsset('/static/almanac-standgl.js'), _almAsset('/static/almanac-oneland.js'), _almAsset('/static/almanac-stand.js'), _almAsset('/static/almanac-standhost.js'), _almAsset('/static/almanac-oneair.js'), _almAsset('/static/almanac-weight.js')];
+var AE_PLUME_JS = _almAsset('/static/almanac-plumes.js');
+var AE_GIANT_JS = _almAsset('/static/almanac-giants.js');
+var AE_PHEN = { person: [70, 175], figureM: 1.78, dustD: [5, 135], dustV: [1, 15], dustLifeS: [60, 600], dustMax: 6, dustH: 12, dustOff: 0.15,
+  titanSeas: [{ name: 'Kraken Mare', lat: 68, lon: 50, areaKm2: 500000, phase: [0.7, 2.1, 4, 1.3] }, { name: 'Ligeia Mare', lat: 79.7, lon: 112.1, areaKm2: 126000, phase: [1.9, 0.4, 3.3, 5.1] }], titanBankM: 1.2,
+  plumes: [{ key: 'pele', lat: -18.71, lon: 104.72, km: 300 }, { key: 'prometheus', lat: -1.5244, lon: -153.939, km: 100 }] };   // phenomena on other worlds (almanac-dust.js; sources in the Almanac's reference): dust devil width (m), drift (m/s), life (s), most at once, height in widths, the off-season share
 var AE_STAND_EYE_M = 1.7;                      // an eye above the ground
 var AE_WALK_PACE_MS = 1.4;                     // a person's usual walking pace, m/s (5 km/h): almanac-stand.js walks by it
 var AE_WALK_JUMP_MS = 2.6;                     // a standing jump's take-off speed, m/s (about 0.34 m high on the Earth): almanac-stand.js jumps by it in the body's own gravity
@@ -7063,22 +5041,13 @@ function _aeStandable(key) { return AE_STAND_KEYS.indexOf(key) >= 0; }
 function _aeStandReady() {
   if (_aeStandLoaded) return Promise.resolve();
   if (_aeStandLoading) return _aeStandLoading;
-  _aeStandLoading = new Promise(function (resolve, reject) {
-    AE_STAND_SRCS.forEach(function (src, i) {
-      var el = document.createElement('script');
-      el.src = src;
-      el.async = false;   // in order, as one scope
-      el.onerror = function () { _aeStandLoading = null; reject(new Error(src)); };
-      if (i === AE_STAND_SRCS.length - 1) el.onload = function () { _aeStandLoaded = true; resolve(); };
-      document.head.appendChild(el);
-    });
-  });
-  _aeStandLoading.catch(function () {});
-  return _aeStandLoading;
+  var loading = _aeStandLoading = _almScriptsInOrder(AE_STAND_SRCS).then(function () { _aeStandLoaded = true; });
+  loading.catch(function () { if (_aeStandLoading === loading) _aeStandLoading = null; });
+  return loading;
 }
-function _aeStandAt(key, lat, lon, link) {
+function _aeStandAt(key, lat, lon, link, drone) {   // drone: Stand here's own way down (the button, a pinch past the stop) holds at the drone's height first
   if (!_aeStandable(key)) return Promise.resolve(false);
-  return _aeStandReady().then(function () { return _aeStandStart(key, lat, lon, null, link); }, function () { return false; });
+  return _aeStandReady().then(function () { return _aeStandStart(key, lat, lon, null, link, drone); }, function () { return false; });
 }
 // The 2D sky's hand-off (almanac-stand.js has the real ones, which replace these once it is loaded): open Stand here from a card, and the way back.
 function _aeStandOpen(h) { return _aeStandReady().then(function () { return _aeStandOpenNow(h); }, function () { return false; }); }
@@ -7087,15 +5056,18 @@ function _aeGroundHeight(key, lat, lon) {
   if (typeof _aeStandHeight !== 'function') { _aeStandReady().catch(function () {}); return 0; }
   return _aeStandHeight(key, lat, lon);
 }
-function _aeStandBusy() { return !!_ae.standPending || !!(_ae.stand && (_ae.stand.mode !== 'ground' || _ae.stand.fading || _ae.stand.motion || (_ae.stand.walk && _ae.stand.walk.active) || (_ae.stand.shade && _ae.stand.shade.job) || _ae.stand.stepOut)); }
+function _aeStandBusy() { return !!_ae.standPending || !!(_ae.stand && ((_ae.stand.mode !== 'ground' && (_ae.stand.mode !== 'drone' || _ae.stand.easing)) || _ae.stand.fading || _ae.stand.motion || (_ae.stand.walk && _ae.stand.walk.active) || (_ae.stand.shade && _ae.stand.shade.job) || _ae.stand.stepOut || (_ae.stand.pics && _ae.stand.pics.hd && _ae.stand.pics.hd.mapBusy))); }   // (a map's tiles still loading or being painted: a frame asked for inside a draw is cleared by it, so the loop is kept up here)
 
 function _aeFlyTo(target, dist, azel, overview, ms) {
   _aeLetGo();
-  var from = { pos: _aeTargetPos(), dist: _ae.dist, az: _ae.az, el: _ae.el_, roll: _ae.roll || 0, target: _ae.target };
+  var from = { pos: _aePanned(_aeTargetPos()), dist: _ae.dist, az: _ae.az, el: _ae.el_, roll: _ae.roll || 0, target: _ae.target };
   _ae.twist = 0;   // (the flight eases the turn the fingers gave back to the view's own, from `from.roll`, which has it)
   _ae.orbitFly = { from: from.target, to: target, endAt: null };   // whose orbits show while it flies
   _ae.pan = null;
   _ae.target = target;
+  // The names start afresh where a flight lands: one shown before it keeps no room in a view it was never seen in (a flight under
+  // reduced motion is a jump, and the names of the side left took the middle from Olympus Mons; an animated one hides them on the way).
+  _ae.lmWas = null;
   if (azel) { _ae.az = azel.az; _ae.el_ = azel.el; }
   var to = { dist: _aeClampDist(dist) };
   if (_aeReduceMotion()) { _ae.dist = to.dist; _ae.fly = null; _ae.orbitFly.endAt = performance.now(); }
@@ -7140,11 +5112,14 @@ function _aeFlightTurnPeak(f) {
     }
   };
   // The first run finds how far the flight turns up in all (f.rollEnd, _aeFlightUp); the second measures the turn.
-  // How close the line of sight comes to the celestial pole over the flight decides how up is kept (f.northUp, _aeFlightUp).
-  f.rollEnd = null; f.northUp = false;
-  var maxEl = 0;
-  run(function (pose) { maxEl = Math.max(maxEl, Math.abs(pose.look[2])); });
-  f.rollEnd = _ae.flightOff;
+  // How close the line of sight comes to the celestial pole (f.poleSin) decides which shoulder it takes (_aeShoulderOffPole).
+  // It also finds the open sky, where neither body is in the picture (f.sky, _aeFlightSky), and the gap from north-up along the way (f.offPlan).
+  f.rollEnd = null; f.sky = null; f.offPlan = null;
+  var maxEl = 0, sky = [], sph = {};
+  (_ae.scene ? _aeBodySpheres(_ae.scene) : []).forEach(function (b) { sph[b.key] = b; });
+  var sees = function (k, pose) { var b = sph[k]; return !!b && _aeFlightSees(b.pos, b.r, pose.pos, pose.look); };
+  run(function (pose) { maxEl = Math.max(maxEl, Math.abs(pose.look[2])); sky.push({ p: f.prog || 0, v: _ae.flightOff, from: sees(f.from.target, pose), to: sees(_ae.target, pose) }); });
+  f.rollEnd = _ae.flightOff; f.sky = _aeFlightSky(sky); f.offPlan = sky;
   var measure = function () {
     var prev = null, top = 0;
     run(function (pose) {
@@ -7159,8 +5134,7 @@ function _aeFlightTurnPeak(f) {
     return top;
   };
   f.poleSin = maxEl;
-  f.northUp = maxEl < AE_NORTH_UP_SIN_EL;
-  peak = measure();   // (north-up turns the picture faster than carrying does, and the flight is stretched for it)
+  peak = measure();
   _ae.fly = saved.fly; _ae.hand = saved.hand; _ae.dist = saved.dist; _ae.az = saved.az; _ae.el_ = saved.el;
   _ae.flightUp = saved.up; _ae.flightOff = saved.off; _ae.roll = saved.roll;
   f.start = saved.start; f.arrive = saved.arrive; f.prog = saved.prog; f.look = saved.look;
@@ -7527,9 +5501,10 @@ function _aeTwist(pinch, ang) {
 function _aeViewCam() {
   var tp = _aePanned(_aeFlyTargetPos());
   var roll = _ae.scene ? _aeRollDeg(_ae.target, _ae.scene.ms) : 0;
-  if (_ae.fly) roll = _ae.fly.from.roll + _angleDelta(_ae.fly.from.roll, roll) * _aeSmoother(_ae.fly.prog || 0);
+  var f = _ae.fly;   // (the old body's roll is eased out where up turns: over the open sky, or the whole flight)
+  if (f) roll = f.from.roll + _angleDelta(f.from.roll, roll) * (f.sky ? _aeFlightSkyW(f.sky, f.prog || 0) : _aeSmoother(f.prog || 0));
   else roll += _ae.twist || 0;   // two fingers turned: the picture is turned about the line of sight, any way up (a flight takes it back to the view's own)
-  var iss = _aeRides(_ae.target) && !_ae.fly ? _aeIssFarCam(tp, _ae.dist, _aeRidePos(_ae.target)) : { tp: tp, dist: _ae.dist };
+  var iss = _aeIsEarthCraft(_ae.target) && !_ae.fly ? _aeIssFarCam(tp, _ae.dist, _aeRidePos(_ae.target)) : { tp: tp, dist: _ae.dist };
   return { tp: iss.tp, az: _ae.az, el: _ae.el_, dist: iss.dist, tanHalf: _aeTanHalf(AE_FOV_DEG), roll: roll, frame: null };
 }
 // Where the camera stands and which way is up for a view `c`. Up is the observer's zenith on the Moon, north
@@ -7541,18 +5516,38 @@ function _aePoseOf(c) {
   else { _ae.flightUp = null; _ae.flightOff = 0; }
   return { pos: pos, up: up, look: _aeNorm(look) };
 }
+// The movers that take the camera over (almanac-sites.js, -fly.js, -missions.js), in the order they act on the view's description: each says when it
+// is up, what it makes of the description (cam) and of the near plane (near). The functions are looked up when called, so a lazy file may define them
+// later. The site's cam needs its pose where its near plane needs only the mode; the ship's way out (shipExit) shares the ship's place in the order.
+// The far plane is set after the first AE_MOVERS_BEFORE_FAR of them (it follows the distance the site stands at); the near planes
+// chain in nearRank order.
+var AE_MOVERS = [
+  { active: function () { return !!(_ae.site && _ae.site.pose); }, cam: function (c) { return _aeSiteCam(c); },
+    nearActive: function () { return !!_ae.site; }, near: function (n) { return _aeSiteNear(n); }, nearRank: 0 },
+  { active: function () { return !!(_ae.ship || _ae.shipExit); }, cam: function (c) { return _ae.ship ? _aeShipCam(c) : _afExitCam(c); },
+    nearActive: function () { return !!(_ae.ship || _ae.shipExit); }, near: function (n) { return _ae.ship ? _aeShipNear(n) : _afExitNear(n); }, nearRank: 2 },
+  { active: function () { return !!(_ae.mission && _ae.mission.pose); }, cam: function (c) { return _aeMissionCam(c); },
+    nearActive: function () { return !!_ae.mission; }, near: function (n) { return _aeMissionNear(n); }, nearRank: 1 }
+];
+var AE_MOVERS_BEFORE_FAR = 1, AE_MOVERS_NEAR_ORDER = AE_MOVERS.slice().sort(function (a, b) { return a.nearRank - b.nearRank; });
+function _aeMoversCam(c, from, to) {
+  for (var i = from; i < to; i++) if (AE_MOVERS[i].active()) c = AE_MOVERS[i].cam(c);
+  return c;
+}
+function _aeMoversNear(near) {
+  AE_MOVERS_NEAR_ORDER.forEach(function (m) { if (m.nearActive()) near = m.near(near); });
+  return near;
+}
 function _aePlaceCamera() {
   var S = _ae.gl, cam = S.camera;
   var c = _aeViewCam();
   if (_ae.hand && _ae.scene) c = _aeHandBlend(_aeHandCam(_ae.scene, _ae.hand), c, _ae.hand.e);
-  if (_ae.site && _ae.site.pose) c = _aeSiteCam(c);   // on the ground at a landing site: its own camera
+  c = _aeMoversCam(c, 0, AE_MOVERS_BEFORE_FAR);
   // The far plane reaches the shoulder only while a flight with one is under way: a drag or a hand-in that ends the
   // flight early must not leave it out at the Sun (it costs every later view its depth precision). From the distance
   // the view stands at, not the one it was asked for (the station's view pulled out to its orbit stands far from it).
   _aeFarFor(Math.max(_ae.fly && _ae.fly.shoulder ? _ae.fly.shoulder.far : 0, Math.max(_ae.dist, c.dist) + AE_FAR + (_ae.hand && _ae.hand.farHint || 0)));   // far out, the far side of the planets too
-  if (_ae.ship) c = _aeShipCam(c);   // flying the ship (almanac-fly.js): its view from behind
-  else if (_ae.shipExit) c = _afExitCam(c);   // the way out of it: the chase view eased into the orbit view
-  if (_ae.mission && _ae.mission.pose) c = _aeMissionCam(c);   // flying a mission (almanac-missions.js): the shot of its phase
+  c = _aeMoversCam(c, AE_MOVERS_BEFORE_FAR, AE_MOVERS.length);
   var tp = c.tp, pose = c.pose || _aePoseOf(c), pos = pose.pos, up = pose.up;
   cam.position.set(pos[0], pos[1], pos[2]);
   _ae.roll = c.roll;
@@ -7590,10 +5585,8 @@ function _aePlaceCamera() {
     toBody = Math.min(toBody, _aeLen(_aeSub(pos, pl[pk].pos)) - pl[pk].b.r * (1 + (pl[pk].b.rings ? 1.4 : 0)));
   }
   cam.near = Math.max(craftSpan ? AE_CRAFT_NEAR_MIN : AE_NEAR_MIN, Math.min(toEarth, toMoon, toSun, toBody) * AE_NEAR_FRACTION);
-  if (_ae.site) cam.near = _aeSiteNear(cam.near);
-  if (_ae.mission) cam.near = _aeMissionNear(cam.near);
-  if (_ae.ship) cam.near = _aeShipNear(cam.near);
-  else if (_ae.shipExit) cam.near = _afExitNear(cam.near);
+  if (_ae.spotCraft) cam.near = AE_CRAFT_NEAR_MIN;   // a craft on the ground, framed from a few metres
+  cam.near = _aeMoversNear(cam.near);
   cam.updateProjectionMatrix();
   S.sky.position.copy(cam.position);
   // An orbit much wider than the screen shows only as arcs through it, a web
@@ -7827,13 +5820,12 @@ function _aePreset(name) {
       // Flown while it loads when the flight has an old place to leave and may move (the view comes to the model as it
       // arrives); with reduced motion, or already there, it waits for the model and then goes.
       if (_ae.scene && _ae.target !== name && !_aeReduceMotion()) { _aeCraftLoad(craft); _aeFlyToCraft(name, pp, AE_CRAFT_PROVISIONAL_SPAN_RE, craft); }
-      else _aeCraftLoad(craft, function () { _aePreset(name); });
+      else { var waitFrom = _ae.target; _aeCraftLoad(craft, function () { if (_ae && _ae.target === waitFrom && !_ae.fly) _aePreset(name); }); }   // (unless something else was picked meanwhile)
       return;
     }
     if (craft && _aeCraftData(craft)) { _aeFlyToCraft(name, pp, _aeCraftSpanRe(craft)); return; }
     // From the side of its path round the Sun, a little above: the probe against the dark, the Sun off to one side.
-    var fromSun = _ae.scene ? _aeNorm(_aeSub(pp, _aeSunShown(_ae.scene))) : [1, 0, 0];
-    var side = _aeNorm(_aeAdd(_aeNorm(_aeCross(fromSun, [0, 0, 1])), _aeScale([0, 0, 1], AE_PROBE_VIEW_LIFT)));
+    var side = _aeBesideSunPath(pp, false);
     // Near a planet (Juno, Webb), far enough out to have the planet in the picture too.
     var near = AE_MARKED.reduce(function (best, m) {
       var q = m.body === name || m.flightOnly || _aeIsProbe(m.body) ? null : _aeBodyPos(m.body);
@@ -7844,11 +5836,10 @@ function _aePreset(name) {
     _aeArrive(name);
   } else if (_aeIsPlanet(name)) {
     if (_ae.scene) _aeUpdatePlanets(_ae.scene);   // opened straight onto it (the orrery): placed before the flight
-    // From the Earth's side too, a little off it so the phase shows its edge: as a telescope sees it, nearer.
     var at = _aeBodyPos(name);
     // Pluto and Ceres come with the probes' table: not here yet, the tap waits for it and then flies.
     if (!at) { _ae.pendingPreset = name; _aeTracksLoad(); return; }
-    _aeFlyTo(name, _aeBodyFitDist(name), _ae.scene ? _aeAzElOf(_aeScale(at, -1)) : null);
+    _aeFlyTo(name, _aeBodyFitDist(name), _ae.scene ? _aeAzElOf(_aeBodyViewFrom(name, at)) : null);
     _aeArrive(name);
   } else if (name === 'iss') {
     if (!_ae.issPos || !_ae.issBasis) return;
@@ -8007,6 +5998,14 @@ function _aeFromZim() { return typeof ZimiAlmanacLocal !== 'undefined'; }
 // environment has (ZIMI_SATELLITE_UPDATES, or ZIMI_OFFLINE forcing Never),
 // and then the panel says which.
 function _aeShowSettings(on) {
+  // The sheets' file is not here yet: its Go to would open after the drawer and take it back; this waits for the file and then runs whole.
+  // A failed load opens nothing and asks nothing more: the next tap asks again. An ask overtaken (closed, or asked again) is dropped.
+  if (!on) _ae.setAsk = (_ae.setAsk || 0) + 1;
+  if (on && !_aeUiReady('_aeShowGo')) {
+    var args = arguments, ask = _ae.setAsk = (_ae.setAsk || 0) + 1;
+    _aeLoadJs(AE_UI_JS).then(function (ok) { if (ok && ask === _ae.setAsk && _aeIsOpen && !_ae.setOpen && _aeUiReady('_aeShowGo')) _aeShowSettings.apply(null, args); });
+    return;
+  }
   if (on && !_aeGoUp()) _aeShowGo(true);   // the drawer hangs under the band, which is the search sheet's
   if (on) { _aeDrawerClaim('set'); _asBarShut(); }
   _ae.setOpen = !!on;
@@ -8083,6 +6082,15 @@ var AE_LAYERS = [
     retry: function () { _aeSatsAllLoad().then(function () { _asSatLoad(); }).catch(function () {}); },
     can: function (t) { return t === 'earth'; } }
 ];
+// A layer's button or band row pressed: a failed catalogue tries again, else the layer flips and says so (aeSaySwitch).
+function _aeLayerPress(L) {
+  if (L.state && L.state() === 'failed') { L.retry(); return; }
+  var on = !L.on();
+  L.set(on);
+  aeSaySwitch(L.key, on);
+}
+// The layers the band lists: all but the ones that are only an edge of another.
+function _aeBandLayers() { return AE_LAYERS.filter(function (L) { return !L.edge; }); }
 function _aeLayerById(btnId) { for (var i = 0; i < AE_LAYERS.length; i++) if (AE_LAYERS[i].btn === btnId) return AE_LAYERS[i]; return null; }
 function _aeToggleHtml(L) {
   var label = _almEsc(_aeT(L.key));
@@ -8122,8 +6130,8 @@ function _aeMarkFly() {   // the UFO button stays while the ship flies: lit (pre
 function _aeFlyAble() {
   return !!(_ae.gl && _ae.gl.renderer && _ae.gl.renderer.capabilities.isWebGL2) && !(_ae.ship || _ae.spin || _ae.stand || _ae.standPending || _ae.site || _ae.mission || _ae.hand);
 }
-// The UFO button is offered in every view that has the corner ("I want the UFO button always"): over a ground, a visit, a mission or the
-// side-by-side view it takes the craft up from there (_aeFlyToggle), so only WebGL2 and a view not changing hands decide.
+// The UFO button is offered in every view near a world (AH_CORNER says which): over a ground, a visit or a mission it takes the craft up
+// from there (_aeFlyToggle), so only WebGL2 and a view not changing hands decide.
 function _aeFlyOffer() {
   return !!(_ae.gl && _ae.gl.renderer && _ae.gl.renderer.capabilities.isWebGL2) && !_ae.hand;
 }
@@ -8161,39 +6169,23 @@ function _aeSetOrbits(on) {
   if (_ae && !on && !_ae.fly) _ae.orbitFly = null;
   if (_ae) { _aeRedraw(); _aeMarkToggles(); }
 }
-function _aeRenderSettings() {
-  var panel = _aeById('ae-set-body');
-  if (!panel || !_ae.setOpen) return;
-  var m = _ae.satMeta || {};
-  var editable = !!m.canChange && !m.locked && !_ae.setBusy, admin = !!m.canChange, hd = _ae.hdSt && _ae.hdSt.can_change ? _aeHdRowHtml() : '';   // data and downloads are the owner's (Manage); anyone else sees the display rows only
-  var html = (typeof _almDismissX === 'function' ? _almDismissX() : '') +
-    (hd ? hd + '<div class="ae-set-sep" aria-hidden="true"></div>' : '') +
-    (admin ? '<h3 id="ae-set-title">' + _almEsc(_aeT('alm_earth_sat_setting')) + '</h3>' +
-    '<div role="radiogroup" aria-labelledby="ae-set-title">' : '<div hidden>');
-  (admin ? AE_SAT_MODES : []).forEach(function (mode) {
-    var key = AE_SAT_MODE_KEY + mode;
-    html += '<label class="ae-set-choice' + (editable ? '' : ' ae-off') + '" title="' + _almEsc(_aeSetHint(key + '_hint')) + '">' +
-      '<input type="radio" name="ae-sat-mode" value="' + mode + '"' +
-        (m.mode === mode ? ' checked' : '') + (editable ? '' : ' disabled') + '>' +
-      _aeSatIcon(mode) + '<b>' + _almEsc(_aeT(key)) + '</b></label>';
+// How a spacecraft is lit close up (almanac-craft.js): true sunlight, balanced, flood. One small picture each.
+var AE_CRAFT_LIGHT_ICONS = {
+  'true': '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  balanced: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
+  flood: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>'
+};
+function _aeCraftLightHtml() {
+  var cur = _aeCraftLightMode();
+  var html = '<div class="ae-set-sep" aria-hidden="true"></div><h3 id="ae-craft-light-title">' + _almEsc(_aeT('alm_craft_light')) + '</h3><div role="radiogroup" aria-labelledby="ae-craft-light-title">';
+  AE_CRAFT_LIGHT_MODES.forEach(function (mode) {
+    html += '<label class="ae-set-choice" title="' + _almEsc(_aeT('alm_craft_light_' + mode + '_hint')) + '"><input type="radio" name="ae-craft-light" value="' + mode + '"' + (cur === mode ? ' checked' : '') + '>' +
+      '<svg class="ae-set-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + AE_CRAFT_LIGHT_ICONS[mode] + '</svg>' +
+      '<b>' + _almEsc(_aeT('alm_craft_light_' + mode)) + '</b></label>';
   });
-  html += '</div>' + (admin ? '<p class="ae-set-why"><a href="' + AE_SAT_SOURCE_URL + '" target="_blank" rel="noopener">' + AE_SAT_SOURCE_NAME + '</a></p>' : '');
-  var why = admin ? _aeSettingsWhy(m) : '';
-  if (why) html += '<p class="ae-set-why">' + _almEsc(why) + '</p>';
-  if (typeof ZimiCap !== 'undefined') html += ZimiCap.gearHtml();   // Auto / Light / Full, and what the network adds (capability.js)
-  panel.innerHTML = html;
-  if (typeof ZimiCap !== 'undefined') ZimiCap.gearBind(panel);
-  var get = _aeById('ae-set-hd-get');
-  if (get) get.onclick = _aeHdGet;
-  var stop = _aeById('ae-set-hd-cancel');
-  if (stop) stop.onclick = _aeHdCancel;
-  if (panel.querySelectorAll) {
-    Array.prototype.forEach.call(panel.querySelectorAll('.ae-hd-rm'), function (b) { b.onclick = function () { _aeHdRemoveAsk(b.getAttribute('data-kind')); }; });
-    Array.prototype.forEach.call(panel.querySelectorAll('.ae-hd-rm-yes'), function (b) { b.onclick = function () { _aeHdRemoveDo(b.getAttribute('data-kind')); }; });
-    Array.prototype.forEach.call(panel.querySelectorAll('.ae-hd-rm-no'), function (b) { b.onclick = _aeHdRemoveNo; });
-  }
-  if (panel.querySelectorAll) Array.prototype.forEach.call(panel.querySelectorAll('.ae-hd-kind'), function (r) { r.onchange = function () { _aeHdKind(r); }; });
+  return html + '</div>';
 }
+function _aeRenderSettings() { if (!_aeById('ae-set-body') || !_ae.setOpen) return; _aeUiThen("_aeRenderSettings", arguments); }
 // An admin's choice, saved on the server; then the view asks again, since
 // the choice changes what a stale answer brings (Automatically fetches
 // behind it, Ask first offers to).
@@ -8343,7 +6335,7 @@ function _aeUpdateSats(ms, sc) {
   for (var i = 0; i < sats.list.length; i++) {
     var s = sats.list[i];
     craftState = null;
-    var standing = _aeSatStanding((ms - s.epochMs) / MS_PER_DAY, s.iss, _aeClockRuns() || _aeRides(_ae.target));
+    var standing = _aeSatStanding((ms - s.epochMs) / MS_PER_DAY, s.iss, _aeClockRuns() || _aeIsEarthCraft(_ae.target));
     s.standing = standing;
     if (standing === 'none' || (!s.iss && !s.craft && !gpsOn)) continue;   // the GPS constellation is the Satellites layer's (the station and the telescopes are their own)
     if (s.iss) {
@@ -8372,7 +6364,10 @@ function _aeUpdateSats(ms, sc) {
         }
       }
     }
-    if (standing === 'orbit') continue;
+    // Only the ring is drawn, but the station keeps its place: the lists, a link and Go to still reach it, and going there makes
+    // it watched, which brings back its faded dot. Without a place the station dropped out of everything once the shipped
+    // elements were a fortnight old, and nothing could go to it to bring it back.
+    if (standing === 'orbit') { if (s.iss && issState) _aeIssAt(issState, eqeq, standing); continue; }
     var st = s.iss ? issState : s.craft ? craftState : _aeSatAt(s, ms, eqeq);
     if (!st) continue;
     var sel = !!_ae.selected && _ae.selected.norad === s.omm.NORAD_CAT_ID;
@@ -8474,13 +6469,33 @@ var AE_CRAFT_PAL = 12;                                      // palette entries a
 // read as a dim grey shape. The station keeps less, so the Earth's shadow still reads as night.
 var AE_CRAFT_FILL = 0.1, AE_ISS_FILL = 0.04;
 var AE_CRAFT_FILL_OF = { webb: 0.22 };                       // Webb's telescope lives in its sunshield's shade: lit by the camera, as every picture of it is
+// ── The light on a craft close up ──
+// Three ways, one setting (SK.ALM_CRAFT_LIGHT, kept by the account like the other 3D settings): true sunlight (the Sun and the nearest
+// world's glow alone, so the night side is as dark as it is), balanced (the default: a soft fill from the camera's side added, so the
+// craft always reads) and flood (even light from every side, for studying a model: no side is dark).
+var AE_CRAFT_LIGHT_MODES = ['true', 'balanced', 'flood'], AE_CRAFT_LIGHT_DEFAULT = 'balanced';
+var AE_CRAFT_LIGHT_FILL = { 'true': 0, balanced: 0.3, flood: 0.3 };    // added to the craft's own camera fill
+var AE_CRAFT_LIGHT_FLOOD = { 'true': 0, balanced: 0, flood: 0.5 };     // an even light, whatever the side
+var _aeCraftLightKept = null;
+function _aeCraftFillOf(model) { return model === 'iss' ? AE_ISS_FILL : AE_CRAFT_FILL_OF[model] || AE_CRAFT_FILL; }
+function _aeCraftLightMode() {
+  if (_aeCraftLightKept === null) { var v = _rawGet(SK.ALM_CRAFT_LIGHT); _aeCraftLightKept = AE_CRAFT_LIGHT_MODES.indexOf(v) >= 0 ? v : AE_CRAFT_LIGHT_DEFAULT; }
+  return _aeCraftLightKept;
+}
+function _aeCraftSetLightMode(mode) {
+  if (AE_CRAFT_LIGHT_MODES.indexOf(mode) < 0) return;
+  _aeCraftLightKept = mode;
+  _prefWrite(SK.ALM_CRAFT_LIGHT, mode === AE_CRAFT_LIGHT_DEFAULT ? null : mode);
+  if (_ae) _aeRedraw();
+}
 var AE_CRAFT_MODEL_PX = [6, 14];                            // the model fades in across these widths, the dot out
 var AE_CRAFT_NEAR_MIN = 0.3 / 1000 / AE_EARTH_RADIUS_KM;    // 30 cm: a craft a few metres across, framed close
 // A probe's table key and its model (one model for both Voyagers and both Pioneers); one without a model stays a dot.
 var AE_CRAFT_MODEL = { voyager1: 'voyager', voyager2: 'voyager', pioneer10: 'pioneer', pioneer11: 'pioneer',
   parker: 'parker', juno: 'juno', jwst: 'webb', cassini: 'cassini', galileo: 'galileo', kepler: 'kepler',
   newhorizons: 'newhorizons', europaclipper: 'clipper', osirisapex: 'osirisrex', psyche: 'psyche', lucy: 'lucy',
-  hubble: 'hubble', chandra: 'chandra', gaia: 'gaia' };
+  hubble: 'hubble', chandra: 'chandra', gaia: 'gaia', rosetta: 'rosetta', ulysses: 'ulysses', stardust: 'stardust', deepimpact: 'deepimpact',
+  dart: 'dart', bepicolombo: 'bepicolombo', hera: 'hera' };
 // The craft that orbit the Earth and have a model: a probe's model, flight and card with the place SGP4 gives (the satellites' elements, `craft`,
 // worked out in _aeUpdateSats). Held with its long axis along the orbit, its far side toward the Earth ('orbit' in AE_CRAFT_POINTS below).
 // The key is the Sent object's id (sent-v1.json), `norad` the elements', `model` the file (craft-<model>-v1.bin, scripts/build_craft_models.py).
@@ -8492,7 +6507,13 @@ function _aeOrbiterOf(norad) { return Object.keys(AE_ORBITERS).filter(function (
 function _aeIsOrbiter(key) { return Object.prototype.hasOwnProperty.call(AE_ORBITERS, key); }
 function _aeIsCraft(key) { return _aeIsProbe(key) || _aeIsOrbiter(key); }
 // The views that ride along with a craft going round the Earth (its place in the craft's own axes held): the station and the telescopes.
-function _aeRides(key) { return key === 'iss' || _aeIsOrbiter(key); }
+function _aeIsEarthCraft(key) { return key === 'iss' || _aeIsOrbiter(key); }
+// Any craft the cards and Go to treat as one: the station, a probe, or a craft round the Earth.
+function _aeIsCraftOrIss(key) { return key === 'iss' || _aeIsCraft(key); }
+// Seconds in one lap of a craft round the Earth: the element set's own mean motion for a craft that has one (the station follows Kepler at its height), else Kepler's third law at r km.
+function _aeOrbitPeriodS(key, rKm, sat) {
+  return sat && key !== 'iss' ? AE_MINUTES_PER_DAY * 60 / sat.omm.MEAN_MOTION : 2 * Math.PI * Math.sqrt(rKm * rKm * rKm / AE_GM_EARTH_KM3_S2);
+}
 function _aeRidePos(key) { return key === 'iss' ? _ae.issPos : (_aeOrbiter[key] && _aeOrbiter[key].pos) || null; }
 Object.keys(AE_ORBITERS).forEach(function (k) {
   AE_TARGETS[k] = { min: 0.001, max: AE_ORBITERS[k].max, surface: 0.001 };   // (the model's own span sets min and surface: _aeProbeCraftAt)
@@ -8513,594 +6534,33 @@ var _aeCraft = {};                                          // model -> { data, 
 // view, for a model that is late: at most AE_CRAFT_WAIT_MS, after which it arrives as planned.
 var AE_CRAFT_PROVISIONAL_SPAN_RE = 15 / 1000 / AE_EARTH_RADIUS_KM;
 var AE_CRAFT_WAIT_MS = 4000;
-// ── Shading ──
-// Physically based, and small: the Sun a hard key light (GGX highlight and a Lambert body), the nearest world's light a
-// coloured fill from its side (its albedo's colour), a faint sky, the camera's gentle fill; a procedural environment (that
-// world's glow) for foil and mirrors to reflect; one tight shadow map around the craft in view; a soft shoulder, then the
-// same gamma as the planets. A mesh without normals (the landing sites' older models) is shaded flat, as it always was.
 var AE_CRAFT_SUN_E = 3.4;                                   // the Sun's irradiance (so an albedo of 0.8 head on reads 0.76)
-var AE_CRAFT_SKY = 0.03;                                    // the faint ambient and the dark of the environment
-var AE_CRAFT_ENV_FILL = 3.0;                                // the camera's fill, as the light foil and mirrors reflect (they have no diffuse to light)
-var AE_CRAFT_EXPOSURE = 1.5;                                // the tone curve 1 - exp(-k c): a sunlit white reads near white, shade stays readable
-var AE_CRAFT_AMBER = 'vec3(0.5, 0.26, 0.06)';              // a solar array's back: Kapton, amber
-var AE_CRAFT_GAMMA = 2.2;
-var AE_CRAFT_SHADOW_PX = 1024;                              // the shadow map, one for the craft in view
-var AE_CRAFT_SHADOW_MIN_PX = 90;                            // a craft narrower than this on screen casts none
-var AE_CRAFT_SHADOW_BIAS = 0.0012;                          // in the map's depth (a craft's radius is 1)
-var AE_CRAFT_SHADOW_NORMAL = 0.012;                         // the surface moved along its normal for the lookup, of the craft's radius
-var AE_CRAFT_ROUGH_MIN = 0.08;
-var AE_CRAFT_MAX_SHINE = 1.0;                               // the strongest planetshine
 var AE_CRAFT_SHINE_REFLECT = 1.7;                           // a world's own light, as a share of what lands on a surface facing it
-var AE_CRAFT_SOFTBOX = 'normalize(vec3(0.4, 0.5, 0.75))', AE_CRAFT_SOFTBOX_K = 0.9;   // a studio's soft light in the world, for shiny things to reflect (every picture of these has one)
-var AE_CRAFT_STARS = 0.35;                                  // the star field a mirror reflects, faintly
-var AE_CRAFT_KIND_STEP = 8;                                 // surf.z = flags + 8 * kind (cells, foil, quilt, radiator, metal: scripts/craftmesh.py KIND_*)
-var AE_CRAFT_CELL_M = 0.35, AE_CRAFT_CRINKLE_M = [0.15, 0.05], AE_CRAFT_SEAM_M = 0.6, AE_CRAFT_RIB_M = 0.04;   // the patterns' scales, in metres
-// Noise for the procedural surfaces: a hash, value noise, a vector of it, and a few stars on the reflection's direction.
-var AE_CRAFT_GLSL_NOISE = [
-  'float aeH13(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }',
-  'float aeVn(vec3 p) { vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);',
-  '  return mix(mix(mix(aeH13(i), aeH13(i + vec3(1, 0, 0)), f.x), mix(aeH13(i + vec3(0, 1, 0)), aeH13(i + vec3(1, 1, 0)), f.x), f.y),',
-  '             mix(mix(aeH13(i + vec3(0, 0, 1)), aeH13(i + vec3(1, 0, 1)), f.x), mix(aeH13(i + vec3(0, 1, 1)), aeH13(i + vec3(1, 1, 1)), f.x), f.y), f.z); }',
-  'vec3 aeVnv(vec3 p) { return vec3(aeVn(p), aeVn(p + 17.3), aeVn(p + 41.7)) - 0.5; }',
-  'float aeOctave(float pw, float scale) { return 1.0 - smoothstep(scale / 6.0, scale / 3.0, pw); }',   // 1 while a pixel is well under the pattern's period, 0 once it is a third of it
-  'vec3 aeStars(vec3 r) {',
-  '  float band = exp(-pow(dot(normalize(r), normalize(vec3(0.3, 0.8, 0.5))) * 3.0, 2.0)) * (0.4 + 0.6 * aeVn(r * 5.0));',
-  '  float star = step(0.985, aeH13(floor(r * 70.0))) * (0.5 + aeH13(floor(r * 70.0) + 3.0));',
-  '  return vec3(0.9, 0.95, 1.0) * (0.25 * band + star);',
-  '}'
-].join('\n');
-// The procedural surface of a palette entry, in the craft's own (object) space so it stays on the model: the cells of a
-// solar array, the crinkle of foil, a blanket's seams, a radiator's ribs, the grain of bare metal. Each fades to its mean
-// where its detail is under a pixel (the pattern's scale against how far an object-space step is per pixel).
-var AE_CRAFT_GLSL_SURFACE = [
-  '  float kd = floor(sp.z / ' + AE_CRAFT_KIND_STEP.toFixed(1) + ');',
-  '  float envMul = 1.0;',
-  '  vec3 po = vObj * unitM;',
-  '  float pw = length(fwidth(po));',
-  '  vec3 on = abs(vONrm);',
-  '  vec2 q = on.x > max(on.y, on.z) ? po.yz : (on.y > on.z ? po.xz : po.xy);',
-  '  if (kd > 0.5 && kd < 1.5) {',   // cells
-  '    float fadeC = clamp(pw / ' + AE_CRAFT_CELL_M.toFixed(2) + ' * 2.5, 0.0, 1.0);',
-  '    vec2 g = q / ' + AE_CRAFT_CELL_M.toFixed(2) + ';',
-  '    vec2 f = fract(g);',
-  '    float line = min(1.0, step(f.x, 0.06) + step(0.94, f.x) + step(f.y, 0.06) + step(0.94, f.y));',
-  '    float bus = step(abs(f.x - 0.5), 0.02);',
-  '    float hc = aeH13(vec3(floor(g), 1.0));',
-  '    vec3 cell = a * (0.7 + 0.6 * hc);',
-  '    vec3 pat = mix(cell, vec3(0.42, 0.44, 0.5), max(line * 0.75, bus * 0.5));',
-  '    a = mix(pat, a, fadeC);',
-  '    rough = mix(0.12, rough, fadeC);',
-  '    metal = mix(0.35, metal, fadeC);',
-  '  } else if (kd > 1.5 && kd < 2.5) {',   // foil: each octave of crinkle has its own share, gone before its period is under ~3 pixels (a bump finer than that shimmers as the view moves)
-  '    float w1 = aeOctave(pw, ' + AE_CRAFT_CRINKLE_M[0].toFixed(2) + '), w2 = aeOctave(pw, ' + AE_CRAFT_CRINKLE_M[1].toFixed(2) + '), w3 = aeOctave(pw, 0.9), w4 = aeOctave(pw, 0.1);',
-  '    vec3 bump = w1 * 1.1 * aeVnv(po / ' + AE_CRAFT_CRINKLE_M[0].toFixed(2) + ') + w2 * 0.7 * aeVnv(po / ' + AE_CRAFT_CRINKLE_M[1].toFixed(2) + ') + w3 * 0.4 * aeVnv(po / 0.9);',
-  '    n = normalize(n + bump);',
-  '    a *= 1.0 + w4 * 0.3 * (aeVn(po / 0.1) - 0.5);',
-  '    rough = mix(rough, rough * 0.8, w1);',
-  '  } else if (kd > 2.5 && kd < 3.5) {',   // quilted blanket
-  '    float fadeQ = clamp(pw / ' + AE_CRAFT_SEAM_M.toFixed(2) + ' * 2.0, 0.0, 1.0);',
-  '    vec2 e = abs(fract(q / ' + AE_CRAFT_SEAM_M.toFixed(2) + ') - 0.5) * 2.0;',
-  '    float seam = smoothstep(0.9, 1.0, max(e.x, e.y));',
-  '    a *= 1.0 - 0.22 * seam * (1.0 - fadeQ);',
-  '    n = normalize(n + (1.0 - fadeQ) * 0.12 * aeVnv(po / 0.2));',
-  '  } else if (kd > 3.5 && kd < 4.5) {',   // radiator
-  '    float fadeR = clamp(pw / ' + AE_CRAFT_RIB_M.toFixed(2) + ' * 2.0, 0.0, 1.0);',
-  '    float rib = 0.5 + 0.5 * sin(q.x / ' + AE_CRAFT_RIB_M.toFixed(2) + ' * 6.2832);',
-  '    a *= 1.0 - 0.08 * rib * (1.0 - fadeR);',
-  '  } else if (kd > 6.5) {',   // a sunshield layer: smooth, billowed, magenta-silver
-  '    float fadeS = clamp(pw / 0.3 * 1.5, 0.0, 1.0);',
-  '    n = normalize(n + 0.45 * aeVnv(po / 1.4) + (1.0 - fadeS) * 0.1 * aeVnv(po / 0.3));',
-  '    a = mix(vec3(0.7, 0.7, 0.76), vec3(0.85, 0.35, 0.7), pow(1.0 - abs(facing), 2.2)) * (0.9 + 0.2 * aeVn(po / 0.6));',
-  '    metal = 0.65; rough = 0.28;',
-  '  } else if (kd > 5.5) {',   // a telescope mirror: a near perfect reflector, in hexagonal segments with gaps, the middle one missing
-  '    rough = 0.05; a *= 0.85;',
-  AE_CRAFT_GLSL_HEX,
-  '  } else if (kd > 4.5) {',   // bare metal
-  '    float fadeM = clamp(pw / 0.05 * 2.0, 0.0, 1.0);',
-  '    float streak = aeVn(vec3(q.x * 40.0, q.y * 1.5, 0.0));',
-  '    a *= 1.0 + (streak - 0.5) * 0.14 * (1.0 - fadeM);',
-  '    rough = mix(rough * (0.8 + 0.4 * streak), rough, fadeM);',
-  '  }'
-].join('\n');
-// The mirror's hexagonal segments (flat to flat mirrorHex.z, centred on mirrorHex.xy in the mirror's plane): a dark gap between
-// them, a hair's tilt for each (so each catches the sky differently), and the middle segment gone.
-var AE_CRAFT_GLSL_HEX = [
-  '  if (mirrorHex.z > 0.0) {',
-  '    vec2 pc = q - mirrorHex.xy; float P = mirrorHex.z;',
-  '    vec2 e1 = vec2(1.0, 0.0), e2 = vec2(0.5, 0.8660254);',
-  '    float hv = pc.y / (P * 0.8660254); float hu = pc.x / P - 0.5 * hv; float hy = -hu - hv;',
-  '    float rx = floor(hu + 0.5), ry = floor(hy + 0.5), rz = floor(hv + 0.5);',
-  '    float dx = abs(rx - hu), dy = abs(ry - hy), dz = abs(rz - hv);',
-  '    if (dx > dy && dx > dz) rx = -ry - rz; else if (dy > dz) ry = -rx - rz; else rz = -rx - ry;',
-  '    if (rx == 0.0 && rz == 0.0) discard;',
-  '    vec2 dd = pc - P * (rx * e1 + rz * e2);',
-  '    float edge = 0.5 * P - max(max(abs(dot(dd, e1)), abs(dot(dd, e2))), abs(dot(dd, vec2(-0.5, 0.8660254))));',
-  '    float gw = max(0.012, pw * 1.2);',
-  '    a = mix(a, vec3(0.012), 1.0 - smoothstep(0.35 * gw, gw, edge));',
-  '    n = normalize(n + 0.05 * (vec3(aeH13(vec3(rx, rz, 1.0)), aeH13(vec3(rx, rz, 2.0)), aeH13(vec3(rx, rz, 3.0))) - 0.5));',
-  '    envMul = 1.0 - 0.8 * smoothstep(0.9, 0.99, dot(n, v));',   // looking straight in, it mirrors its own secondary
-  '  }'
-].join('\n');
-var AE_CRAFT_VERT = [
-  'attribute float cls;',
-  'uniform mat4 shadowMat;',
-  'uniform mat4 localMat;',
-  'uniform float shadowOffset;',
-  'varying vec3 vView;',
-  'varying vec3 vNrm;',
-  'varying float vCls;',
-  'varying vec2 vUv;',
-  'varying vec3 vShadow;',
-  'varying vec3 vObj;',
-  'varying vec3 vONrm;',
-  'void main() {',
-  '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
-  '  vView = mv.xyz; vCls = cls;',
-  '  vec3 lp = (localMat * vec4(position, 1.0)).xyz;',
-  '#ifdef CRAFT_NRM',
-  '  vNrm = normalMatrix * normal;',
-  '  lp += normalize((localMat * vec4(normal, 0.0)).xyz) * shadowOffset;',
-  '#else',
-  '  vNrm = vec3(0.0);',
-  '#endif',
-  '#ifdef CRAFT_UV',
-  '  vUv = uv;',
-  '#else',
-  '  vUv = vec2(0.0);',
-  '#endif',
-  '  vShadow = (shadowMat * vec4(lp, 1.0)).xyz;',
-  '  vObj = position;',
-  '#ifdef CRAFT_NRM',
-  '  vONrm = normal;',
-  '#else',
-  '  vONrm = vec3(0.0, 0.0, 1.0);',
-  '#endif',
-  '  gl_Position = projectionMatrix * mv;',
-  '}'
-].join('\n');
-var AE_CRAFT_FRAG = [
-  'uniform vec3 sunView;',
-  'uniform vec3 nadirView;',
-  'uniform vec3 shineCol;',
-  'uniform vec3 sunTint; uniform vec3 skyAmb; uniform vec3 dustCol; uniform float dustAmt;',
-  'uniform float lit;',
-  'uniform float earthLight;',
-  'uniform float fade;',
-  'uniform float fill;',
-  'uniform float sel;',
-  'uniform float shadowOn;',
-  'uniform float shadowTexel;',
-  'uniform sampler2D shadowMap;',
-  'uniform vec3 albedo[' + AE_CRAFT_PAL + '];',
-  'uniform vec3 surf[' + AE_CRAFT_PAL + '];',   // roughness, metalness, flags
-  '#ifdef CRAFT_MAP',
-  'uniform sampler2D map;',
-  '#endif',
-  '#ifdef CRAFT_MR',
-  'uniform sampler2D mrMap;',
-  '#endif',
-  'varying vec3 vView;',
-  'varying vec3 vNrm;',
-  'varying float vCls;',
-  'varying vec2 vUv;',
-  'varying vec3 vShadow;',
-  'varying vec3 vObj;',
-  'varying vec3 vONrm;',
-  'uniform float unitM;',
-  'uniform vec3 mirrorHex;',
-  'const float PI = 3.14159265;',
-  AE_CRAFT_GLSL_NOISE,
-  'float aeShadow() {',
-  '  if (shadowOn < 0.5) return 1.0;',
-  '  vec3 p = vShadow * 0.5 + 0.5;',
-  '  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return 1.0;',
-  '  float s = 0.0;',
-  '  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++)',
-  '    s += step(p.z - ' + AE_CRAFT_SHADOW_BIAS.toFixed(4) + ', texture2D(shadowMap, p.xy + vec2(float(x), float(y)) * shadowTexel).r);',
-  '  return s / 9.0;',
-  '}',
-  'void main() {',
-  '  vec3 v = normalize(-vView);',
-  '#ifdef CRAFT_NRM',
-  '  vec3 n = normalize(vNrm);',
-  '#else',
-  '  vec3 n = normalize(cross(dFdx(vView), dFdy(vView)));',   // flat: panels, dishes and boxes
-  '#endif',
-  '  float facing = dot(n, v);',
-  '  if (facing < 0.0) n = -n;',
-  '  int k = int((sel >= 0.0 ? sel : vCls) + 0.5);',
-  '  vec3 a = albedo[0]; vec3 sp = surf[0];',
-  '  for (int i = 1; i < ' + AE_CRAFT_PAL + '; i++) { if (i == k) { a = albedo[i]; sp = surf[i]; } }',
-  '  float rough = sp.x, metal = sp.y;',
-  '  if (facing < 0.0 && floor(mod(sp.z, 8.0) / 4.0) > 0.5) { a = ' + AE_CRAFT_AMBER + '; rough = 0.5; metal = 0.15; }',
-  '#ifdef CRAFT_MAP',
-  '  vec4 tc = texture2D(map, vUv);',
-  '  if (tc.a < 0.5 && mod(floor(mod(sp.z, 8.0) / 2.0), 2.0) > 0.5) discard;',
-  '  a *= pow(tc.rgb, vec3(' + AE_CRAFT_GAMMA.toFixed(1) + '));',
-  '#endif',
-  '#ifdef CRAFT_MR',
-  '  vec3 mr = texture2D(mrMap, vUv).rgb;',
-  '  rough *= mr.g; metal *= mr.b;',
-  '#endif',
-  '  a = mix(a, a * dustCol, dustAmt * (0.35 + 0.65 * clamp(dot(n, nadirView), 0.0, 1.0)));',
-  AE_CRAFT_GLSL_SURFACE,
-  '  rough = clamp(rough, ' + AE_CRAFT_ROUGH_MIN.toFixed(2) + ', 1.0);',
-  '  vec3 f0 = mix(vec3(0.04), a, metal);',
-  '  vec3 diff = a * (1.0 - metal);',
-  '  float nv = max(dot(n, v), 1e-3);',
-  '  float nl = max(dot(n, sunView), 0.0);',
-  '  vec3 h = normalize(sunView + v);',
-  '  float nh = max(dot(n, h), 0.0), vh = max(dot(v, h), 0.0);',
-  '  float al = rough * rough, a2 = al * al;',
-  '  float dd = nh * nh * (a2 - 1.0) + 1.0;',
-  '  float D = a2 / (PI * dd * dd);',
-  '  float kk = (rough + 1.0) * (rough + 1.0) / 8.0;',
-  '  float vis = 1.0 / (4.0 * (nl * (1.0 - kk) + kk) * (nv * (1.0 - kk) + kk));',
-  '  vec3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);',
-  '  float sun = lit * aeShadow() * step(0.0, dot(n, sunView));',
-  '  vec3 col = (diff * nl * sun * ' + (AE_CRAFT_SUN_E / Math.PI).toFixed(4) + ' + D * F * vis * nl * sun * ' + AE_CRAFT_SUN_E.toFixed(2) + ') * sunTint;',
-  '  col += diff * skyAmb * (0.5 + 0.5 * dot(n, nadirView));',
-  '  vec3 ps = shineCol * earthLight;',                       // the nearest world's light: from its side, in its colour
-  '  col += diff * ps * (0.5 + 0.5 * dot(n, nadirView));',
-  '  vec3 r = reflect(-v, n);',
-  '  vec3 env = ps * (0.2 + 1.1 * smoothstep(-0.4, 1.0, dot(r, nadirView))) + vec3(' + AE_CRAFT_SKY.toFixed(3) + ' + fill * ' + AE_CRAFT_ENV_FILL.toFixed(1) + ') ;',
-  '  vec3 rw = transpose(mat3(viewMatrix)) * r;',
-  '  vec3 soft = pow(max(dot(rw, ' + AE_CRAFT_SOFTBOX + '), 0.0), 3.0) * vec3(1.0, 0.92, 0.78) * ' + AE_CRAFT_SOFTBOX_K.toFixed(2) + ' * (1.0 - rough);',
-  '  env = env * envMul + (aeStars(rw) * ' + AE_CRAFT_STARS.toFixed(2) + ' * (rough < 0.1 ? 4.0 : 1.0) + soft) * envMul;',
-  '  vec3 fe = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);',
-  '  col += fe * env * (1.0 - 0.5 * rough);',
-  '  col += diff * (' + AE_CRAFT_SKY.toFixed(3) + ' + fill * nv);',   // fill: from the camera, gentle
-  '  vec3 c = 1.0 - exp(-' + AE_CRAFT_EXPOSURE.toFixed(2) + ' * col);',
-  '  gl_FragColor = vec4(pow(c, vec3(' + (1 / AE_CRAFT_GAMMA).toFixed(4) + ')), fade);',
-  '}'
-].join('\n');
-var AE_CRAFT_DEPTH_VERT = [
-  'uniform mat4 shadowMat;',
-  'uniform mat4 localMat;',
-  'void main() { gl_Position = shadowMat * localMat * vec4(position, 1.0); }'
-].join('\n');
-var AE_CRAFT_DEPTH_FRAG = 'void main() { gl_FragColor = vec4(1.0); }';
-var AE_CRAFT_FLAT_ROUGH_REF = 110, AE_CRAFT_FLAT_ROUGH_MIN = 0.15, AE_CRAFT_FLAT_ROUGH_MAX = 0.8;   // the older meshes' sharpness as a roughness
-var AE_CRAFT_FLAT_METAL_FROM = 0.5, AE_CRAFT_FLAT_METAL_SPAN = 1.5;                                  // and their specular strength as a metalness
-var AE_CRAFT_MAT_DOUBLE = 1, AE_CRAFT_MAT_CUTOUT = 2;
-var AE_CRAFT_NO_TURN = 255;
-// A model the app does not ship (the Sent chooser's other craft, scripts/build_craft_models.py --hd) is the Almanac HD pack's:
-// its file is hd/craft/<model>.zcr2, named by the pack's craft index.
-function _aeCraftUrl(model) {
-  if (AE_CRAFT_HD_ONLY[model]) { var e = _aeCraftHd.index && _aeCraftHd.index[model]; return _aeCraftHdUrl(e ? e.file : model + '.zcr2'); }
-  return model === 'iss' ? AE_ISS_URL : _almAsset('/static/earth/craft-' + model + '-v1.bin');
-}
-// Either format into one shape: positions centred on the box, normals (ZCR2) or none (ZCRF: flat), a class (palette
-// entry) per vertex, the look per class ({ rgb, rough, metal, flags, tex, mr }), metres per unit, the widest extent in
-// units and the box's radius; a probe's pointing and across axes, the ISS's turning class and axis.
-function _aeCraftParse(buf) {
-  var dv = new DataView(buf), f = function (o) { return dv.getFloat32(o, true); };
-  var magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
-  var v2 = magic === 'ZCR2';
-  if (!v2 && magic !== 'ZCRF') throw new Error('craft format ' + magic);   // another format (a file kept from an older release): not read as this one
-  var lo = [f(12), f(16), f(20)], hi = [f(24), f(28), f(32)], mid = [0, 1, 2].map(function (k) { return (lo[k] + hi[k]) / 2; });
-  var d = { metres: f(8), span: Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), mid: mid, look: [],   // mid: where the box's middle was (the sites' models are placed by their own frame, almanac-sites.js)
-    radius: 0.5 * Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) }, o, i, k;
-  d.aim = [f(36), f(40), f(44)]; d.across = [f(48), f(52), f(56)];
-  var np = dv.getUint32(60, true), nv, nt, flags = 0, stride = 8;
-  if (v2) {
-    nv = dv.getUint32(64, true); nt = dv.getUint32(68, true); flags = dv.getUint32(72, true);
-    if (dv.getUint32(84, true) !== AE_CRAFT_NO_TURN) d.axis = [f(76) - mid[0], f(80) - mid[1]], d.turn = dv.getUint32(84, true);
-    for (o = 88, i = 0; i < np; i++, o += 24) {
-      d.look.push({ rgb: [f(o), f(o + 4), f(o + 8)], rough: dv.getUint8(o + 12) / 255, metal: dv.getUint8(o + 13) / 255, flags: dv.getUint8(o + 14),
-        tex: dv.getInt16(o + 16, true), mr: dv.getInt16(o + 20, true), kind: dv.getUint8(o + 15) });
-    }
-    if (flags & 2) {
-      var nn = dv.getUint16(o, true), names = [];
-      o += 2;
-      for (i = 0; i < nn; i++) { var len = dv.getUint8(o++); names.push(String.fromCharCode.apply(null, new Uint8Array(buf, o, len))); o += len; }
-      d.textures = names;
-    }
-    stride = 9 + (flags & 1 ? 8 : 0);
-  } else {
-    for (o = 64, i = 0; i < np; i++, o += 20) {
-      var spec = f(o + 12), sharp = f(o + 16);
-      d.look.push({ rgb: [f(o), f(o + 4), f(o + 8)],
-        rough: _aeClamp(1 - sharp / AE_CRAFT_FLAT_ROUGH_REF, AE_CRAFT_FLAT_ROUGH_MIN, AE_CRAFT_FLAT_ROUGH_MAX),
-        metal: _aeClamp((spec - AE_CRAFT_FLAT_METAL_FROM) / AE_CRAFT_FLAT_METAL_SPAN, 0, 1), flags: AE_CRAFT_MAT_DOUBLE, tex: -1, mr: -1 });
-    }
-  }
-  if (!v2) { nv = dv.getUint32(o, true); nt = dv.getUint32(o + 4, true); o += 8; }
-  var pos = new Float32Array(nv * 3), cls = new Float32Array(nv), nrm = v2 ? new Float32Array(nv * 3) : null, uv = flags & 1 ? new Float32Array(nv * 2) : null;
-  for (i = 0; i < nv; i++, o += stride) {
-    for (k = 0; k < 3; k++) pos[i * 3 + k] = lo[k] + (dv.getInt16(o + 2 * k, true) + 32767) / 65534 * (hi[k] - lo[k]) - mid[k];
-    if (v2) {
-      var ex = dv.getInt8(o + 6) / 127, ey = dv.getInt8(o + 7) / 127, ez = 1 - Math.abs(ex) - Math.abs(ey), x = ex, y = ey;
-      if (ez < 0) { x = (1 - Math.abs(ey)) * (ex >= 0 ? 1 : -1); y = (1 - Math.abs(ex)) * (ey >= 0 ? 1 : -1); }
-      var il = 1 / (Math.hypot(x, y, ez) || 1);
-      nrm[i * 3] = x * il; nrm[i * 3 + 1] = y * il; nrm[i * 3 + 2] = ez * il;
-      cls[i] = dv.getUint8(o + 8);
-      if (uv) { uv[i * 2] = dv.getFloat32(o + 9, true); uv[i * 2 + 1] = dv.getFloat32(o + 13, true); }
-    } else cls[i] = dv.getUint8(o + 6);
-  }
-  d.pos = pos; d.cls = cls; d.nrm = nrm; d.uv = uv;
-  d.idx = nv > 65535 ? new Uint32Array(buf.slice(o, o + nt * 12)) : new Uint16Array(buf.slice(o, o + nt * 6));
-  return d;
-}
-// then: a flight waiting on the model (Go to a probe before its model is here), flown when it comes or fails.
-// A model that is slow to come says so (the hint line), and one that does not come says it will be a dot: never a blank view.
-var AE_CRAFT_SLOW_MS = 400;
+// The models' renderer is its own file (almanac-craft.js), fetched the first time a model is asked for: a craft close enough to show,
+// or a flight to one. The file's loader reads the model itself; until then there is no data and the dot stands for the craft.
+var AE_CRAFT_JS = _almAsset('/static/almanac-craft.js'), AE_CRAFT_FILE_RETRY_MS = 5000;
 function _aeCraftLoad(model, then) {
+  if (typeof _aeCraftLoadNow === 'function') { _aeCraftLoadNow(model, then); return; }
   var c = _aeCraft[model] = _aeCraft[model] || {};
   if (then) c.then = then;
-  if (c.data || c.loading || c.bad || typeof fetch !== 'function') return;   // c.bad: a file this parser does not read is not asked for again
-  c.loading = true;
-  c.slow = setTimeout(function () { if (c.loading && _ae && typeof _aeShowHint === 'function') { c.said = true; _aeShowHint(_aeT('alm_craft_loading')); } }, AE_CRAFT_SLOW_MS);
-  var done = function () {
-    clearTimeout(c.slow);
-    if (c.said && c.data && _ae && typeof _aeHideHint === 'function') _aeHideHint();
-    c.said = false;
-    var t = c.then; c.then = null; if (t && _ae) t();
-  };
-  fetch(_aeCraftUrl(model)).then(function (r) { if (!r.ok) throw new Error(model); return r.arrayBuffer(); }).then(function (buf) {
-    try { c.data = _aeCraftParse(buf); } catch (e) { c.bad = true; throw e; }
-    if (_ae) _aeRedraw();
-    done();
-  }).catch(function () {
-    c.loading = false; c.failed = true;
-    if (_ae && !AE_CRAFT_HD_ONLY[model] && typeof _aeShowHint === 'function') _aeShowHint(_aeT('alm_craft_failed'));   // an HD model that is not there is the dot, quietly
-    done();
+  if (c.fileAsked) return;   // its file is on the way (asked once, retried after a while if it did not come)
+  c.fileAsked = true;
+  // (each model asks for the file itself and waits on the one shared load, so every model asked for while it loads is fetched)
+  _aeLoadJs(AE_CRAFT_JS).then(function (ok) {
+    if (ok) { c.fileAsked = c.failed = false; _aeCraftLoadNow(model, c.then); return; }
+    c.failed = true;
+    var waiting = c.then;   // the one waiting on the model goes on without it (a craft's dot stands for it)
+    c.then = null;
+    if (waiting) waiting();
+    setTimeout(function () { c.fileAsked = false; }, AE_CRAFT_FILE_RETRY_MS);
   });
 }
 function _aeCraftData(model) { return (_aeCraft[model] && _aeCraft[model].data) || null; }
 // Its span in Earth radii, once loaded (0 before).
 function _aeCraftSpanRe(model) { var d = _aeCraftData(model); return d ? d.span * d.metres / 1000 / AE_EARTH_RADIUS_KM : 0; }
-// The shared uniforms of one craft's materials: the light (set each frame by _aeCraftLight, and by the sites for theirs),
-// the palette, the shadow's matrix and map.
-function _aeCraftUniforms(S, d, model) {
-  var THREE = S.THREE, pal = [], i;
-  for (i = 0; i < AE_CRAFT_PAL; i++) pal.push(d.look[Math.min(i, d.look.length - 1)]);
-  return { sunView: { value: new THREE.Vector3(1, 0, 0) }, nadirView: { value: new THREE.Vector3(0, -1, 0) }, shineCol: { value: new THREE.Vector3(0.55, 0.7, 1.0) },
-    sunTint: { value: new THREE.Vector3(1, 1, 1) }, skyAmb: { value: new THREE.Vector3(0, 0, 0) }, dustCol: { value: new THREE.Vector3(1, 1, 1) }, dustAmt: { value: 0 },   // air: the Sun's colour, the sky's light from above, dust that settles on top faces (a site's own; space has none)
-    lit: { value: 1 }, fill: { value: model === 'iss' ? AE_ISS_FILL : AE_CRAFT_FILL_OF[model] || AE_CRAFT_FILL }, earthLight: { value: 0 }, fade: { value: 1 }, sel: { value: -1 },
-    shadowOn: { value: 0 }, shadowTexel: { value: 1 / AE_CRAFT_SHADOW_PX }, shadowMap: { value: null }, shadowMat: { value: new THREE.Matrix4() },
-    shadowOffset: { value: d.radius * AE_CRAFT_SHADOW_NORMAL }, unitM: { value: d.metres || 1 }, mirrorHex: { value: _aeCraftMirrorHex(THREE, d, model) },
-    albedo: { value: pal.map(function (l) { return new THREE.Vector3(l.rgb[0], l.rgb[1], l.rgb[2]); }) },
-    surf: { value: pal.map(function (l) { return new THREE.Vector3(l.rough, l.metal, l.flags + AE_CRAFT_KIND_STEP * (l.kind || 0)); }) } };
-}
-// One mesh of a craft: its triangles `list`, its own place relative to the craft (`local`, a Matrix4: a turning array's),
-// `sel` the palette entry it is all of (-1: each vertex says), `maps` its textures ({ map, mr }).
-function _aeCraftMesh(S, d, uni, list, local, sel, maps) {
-  var THREE = S.THREE, gg = new THREE.BufferGeometry(), defines = {};
-  gg.setAttribute('position', d.gpos || (d.gpos = new THREE.BufferAttribute(d.pos, 3)));
-  gg.setAttribute('cls', d.gcls || (d.gcls = new THREE.BufferAttribute(d.cls, 1)));
-  if (d.nrm) { gg.setAttribute('normal', d.gnrm || (d.gnrm = new THREE.BufferAttribute(d.nrm, 3))); defines.CRAFT_NRM = 1; }
-  if (d.uv) { gg.setAttribute('uv', d.guv || (d.guv = new THREE.BufferAttribute(d.uv, 2))); defines.CRAFT_UV = 1; }
-  gg.setIndex(new THREE.BufferAttribute(d.pos.length / 3 > 65535 ? new Uint32Array(list) : new Uint16Array(list), 1));
-  var uniforms = {}, key;
-  for (key in uni) uniforms[key] = uni[key];
-  uniforms.localMat = { value: local };
-  uniforms.sel = { value: sel };
-  if (maps && maps.map) { uniforms.map = { value: maps.map }; defines.CRAFT_MAP = 1; }
-  if (maps && maps.mr) { uniforms.mrMap = { value: maps.mr }; defines.CRAFT_MR = 1; }
-  var mat = new THREE.ShaderMaterial({ uniforms: uniforms, defines: defines, vertexShader: AE_CRAFT_VERT, fragmentShader: AE_CRAFT_FRAG, transparent: true, side: AE_THREE_DOUBLE_SIDE });
-  var mesh = new THREE.Mesh(gg, mat);
-  mesh.frustumCulled = false;
-  return mesh;
-}
-function _aeCraftBuild(S, model) {
-  var THREE = S.THREE, d = _aeCraftData(model), uni = _aeCraftUniforms(S, d, model);
-  var root = new THREE.Group(), pivot = new THREE.Group(), body = [], turning = [];
-  // The ISS's main arrays (its turning class) turn about the truss to the Sun; a probe is one rigid body.
-  for (var t = 0; t < d.idx.length; t += 3) (d.axis && d.cls[d.idx[t]] === d.turn ? turning : body).push(d.idx[t], d.idx[t + 1], d.idx[t + 2]);
-  var identity = new THREE.Matrix4(), parts = [];
-  var main = _aeCraftMesh(S, d, uni, body, identity, -1);
-  root.add(main);
-  parts.push({ mesh: main, local: identity });
-  var arrLocal = null;
-  if (d.axis) {
-    var arr = _aeCraftMesh(S, d, uni, turning, arrLocal = new THREE.Matrix4(), -1);
-    pivot.position.set(d.axis[0], d.axis[1], 0);
-    arr.position.set(-d.axis[0], -d.axis[1], 0);
-    pivot.add(arr);
-    root.add(pivot);
-    parts.push({ mesh: arr, local: arrLocal });
-  }
-  var record = AE_CRAFT_RECORD[model] ? _aeRecordMesh(THREE, d, AE_CRAFT_RECORD[model], uni) : null;
-  if (record) root.add(record);
-  root.scale.setScalar(d.metres / 1000 / AE_EARTH_RADIUS_KM);
-  root.visible = false;
-  S.scene.add(root);
-  return { root: root, pivot: pivot, uni: uni, model: model, record: record, parts: parts, stock: parts, d: d };
-}
-// Voyager's Golden Record where it is on the craft: on the face of the bus, filling its round white plate, facing out
-// (+x in NASA's model; the plate is a disc 0.234 m in radius centred at y -1.961, z -2.372, its face at x 1.252: a circle
-// fitted to the model's own vertices). Its face is the
-// Almanac's own picture of the record's cover (static/golden-record/cover.jpg); a tap on it opens that section.
-var AE_CRAFT_RECORD = { voyager: { at: [1.2535, -2.011, -2.371], r: 0.235 } };   // metres in the model's frame
-var AE_RECORD_IMG = _almAsset('/static/golden-record/cover.jpg'), AE_RECORD_IMG_R = 0.445;   // the disc's radius in the picture (of its width)
-var AE_RECORD_IMG_C = [0.501, 0.51];   // and its centre (u, v), measured on the picture: a little right of the middle and above it
-var AE_RECORD_VERT = [
-  'varying vec2 vUv;',
-  'void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }'
-].join('\n');
-var AE_RECORD_FRAG = [
-  'uniform sampler2D map; uniform float mapped; uniform float lit; uniform float fill; uniform float fade;',
-  'varying vec2 vUv;',
-  'void main() {',
-  '  vec2 q = vUv - vec2(' + AE_RECORD_IMG_C[0] + ', ' + AE_RECORD_IMG_C[1] + ');',
-  '  if (dot(q, q) > ' + (AE_RECORD_IMG_R * AE_RECORD_IMG_R).toFixed(4) + ') discard;',
-  '  vec3 c = mapped > 0.5 ? texture2D(map, vUv).rgb : vec3(0.78, 0.58, 0.24);',   // gold until its picture is in
-  '  gl_FragColor = vec4(min(c * 1.3, vec3(1.0)) * min(1.0, 0.35 + 0.65 * lit + fill), fade);',
-  '}'
-].join('\n');
-function _aeRecordMesh(THREE, d, rec, craftUni) {
-  var u = 1 / d.metres, half = rec.r * u, c = rec.at.map(function (x) { return x * u; });
-  var gg = new THREE.BufferGeometry();
-  gg.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
-    c[0], c[1] - half, c[2] - half, c[0], c[1] + half, c[2] - half, c[0], c[1] + half, c[2] + half, c[0], c[1] - half, c[2] + half]), 3));
-  var u0 = AE_RECORD_IMG_C[0] - AE_RECORD_IMG_R, u1 = AE_RECORD_IMG_C[0] + AE_RECORD_IMG_R, v0 = AE_RECORD_IMG_C[1] - AE_RECORD_IMG_R, v1 = AE_RECORD_IMG_C[1] + AE_RECORD_IMG_R;
-  gg.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([u0, v0, u1, v0, u1, v1, u0, v1]), 2));   // the quad is the disc's own box
-  gg.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2, 0, 2, 3]), 1));
-  var uni = { map: { value: null }, mapped: { value: 0 }, lit: craftUni.lit, fill: craftUni.fill, fade: craftUni.fade };
-  var mesh = new THREE.Mesh(gg, new THREE.ShaderMaterial({ uniforms: uni, vertexShader: AE_RECORD_VERT, fragmentShader: AE_RECORD_FRAG, transparent: true, side: AE_THREE_DOUBLE_SIDE }));
-  mesh.frustumCulled = false;
-  mesh.userData.at = c; mesh.userData.metres = rec.r;
-  _aeLoadTexture(THREE, AE_RECORD_IMG).then(function (tx) { uni.map.value = tx; uni.mapped.value = 1; if (_ae) _aeRedraw(); }).catch(function () {});
-  return mesh;
-}
-// A tap on Voyager's record (drawn as itself, close up): the Almanac's Golden Record. True when it took the tap.
-var AE_RECORD_TAP_PX = 22;
-function _aeRecordTap(x, y) {
-  var S = _ae.gl, I = S && S.crafts && S.crafts[_ae.target];
-  if (!I || !I.record || !I.root.visible || typeof window._scrollToGoldenRecord !== 'function') return false;
-  var c = I.record.userData.at, w = new S.THREE.Vector3(c[0], c[1], c[2]).applyMatrix4(I.root.matrixWorld);
-  var p = _aeXyz(w), s = _aeProject(p);
-  if (!s) return false;
-  var cam = S.camera, pxPerRad = _aePxPerRad(cam);
-  var rPx = I.record.userData.metres / 1000 / AE_EARTH_RADIUS_KM / Math.max(1e-12, _aeLen(_aeSub(p, _aeXyz(cam.position)))) * pxPerRad;
-  if (Math.hypot(s.x - x, s.y - y) > Math.max(rPx, AE_RECORD_TAP_PX)) return false;
-  _aeClose();
-  window._scrollToGoldenRecord();
-  return true;
-}
-// The nearest world's light on a craft at pos: where it is (the way to it), its colour and how strong (its disc's size
-// from here, its phase as the craft sees it, its albedo's colour). Earth, the Moon, then each planet drawn.
-var AE_SHINE_EARTH = [0.45, 0.58, 0.8], AE_SHINE_MOON = [0.42, 0.4, 0.38];   // linear albedo colours: the blue marble, grey regolith
-var AE_SHINE_FAR = 0.002;                                                    // a world under this share of the craft's sky (r / d, squared) casts nothing
-function _aePlanetshine(pos, sunAt) {
-  var S = _ae.gl, sc = _ae.scene, best = null, bestK = 0;
-  var consider = function (center, r, col) {
-    var to = _aeSub(center, pos), dist = _aeLen(to);
-    if (dist < r * 1.0001 || (r / dist) * (r / dist) < AE_SHINE_FAR) return;
-    var away = _aeScale(to, -1 / dist), phase = 0.5 + 0.5 * _aeDot(away, _aeNorm(_aeSub(sunAt, center)));
-    var lum = 0.3 * col[0] + 0.55 * col[1] + 0.15 * col[2];
-    var k = lum * (r / dist) * (r / dist) * phase * AE_CRAFT_SHINE_REFLECT;
-    if (k > bestK) { bestK = k; best = { dir: _aeScale(to, 1 / dist), col: col }; }
-  };
-  consider([0, 0, 0], 1, AE_SHINE_EARTH);
-  consider(sc.moon, AE_MOON_RADIUS_RE, AE_SHINE_MOON);
-  for (var key in S.planets || {}) {
-    var p = S.planets[key];
-    if (p && p.pos) consider(p.pos, p.b.r, p.b.color.map(function (c) { return c * c; }));
-  }
-  if (best) { var m = Math.max(best.col[0], best.col[1], best.col[2]) || 1; best.col = best.col.map(function (c) { return c / m; }); best.k = Math.min(bestK, AE_CRAFT_MAX_SHINE); }
-  return best;
-}
-// The shadow map of the craft in view: a depth target, and a scene of one depth-only mesh for each of its parts (sharing
-// their geometry), drawn from the Sun in the craft's own frame, so its resolution is spent on the craft alone.
-function _aeCraftShadowTarget(S, I) {
-  var THREE = S.THREE, N = AE_CRAFT_SHADOW_PX;
-  var rt = new THREE.WebGLRenderTarget(N, N, { depthBuffer: true, depthTexture: new THREE.DepthTexture(N, N), minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-  return { rt: rt, scene: new THREE.Scene(), parts: null };
-}
-function _aeCraftShadowScene(S, I, sh) {
-  var THREE = S.THREE;
-  if (sh.parts === I.parts) return;
-  sh.scene.children.slice().forEach(function (m) { sh.scene.remove(m); m.material.dispose(); });
-  I.parts.forEach(function (p) {
-    var m = new THREE.Mesh(p.mesh.geometry, new THREE.ShaderMaterial({ uniforms: { shadowMat: I.uni.shadowMat, localMat: { value: p.local } },
-      vertexShader: AE_CRAFT_DEPTH_VERT, fragmentShader: AE_CRAFT_DEPTH_FRAG, side: AE_THREE_DOUBLE_SIDE }));
-    m.frustumCulled = false;
-    sh.scene.add(m);
-  });
-  sh.parts = I.parts;
-}
-// The turning arrays' place in the craft's frame (the pivot's turn, then their own offset), for the light and its shadow.
-function _aeCraftLocals(I) {
-  I.parts.forEach(function (p) {
-    if (p.mesh.parent === I.root || !p.mesh.parent) { p.local.identity(); return; }
-    p.mesh.parent.updateMatrix(); p.mesh.updateMatrix();
-    p.local.copy(p.mesh.parent.matrix).multiply(p.mesh.matrix);
-  });
-}
-// Light from the Sun (unit, toward it, in the world) into the craft's shadow, when it is big enough to show it.
-function _aeCraftShadow(I, sun, px) {
-  var S = _ae.gl, uni = I.uni, THREE = S.THREE, R = I.shadowR || I.d.radius;
-  var on = I.root.visible && px >= AE_CRAFT_SHADOW_MIN_PX && uni.lit.value > 0.5 && !!I.d.nrm && typeof THREE.WebGLRenderTarget === 'function';
-  uni.shadowOn.value = on ? 1 : 0;
-  uni.shadowOffset.value = R * AE_CRAFT_SHADOW_NORMAL;
-  if (!on) return;
-  var V = THREE.Vector3, q = I.root.quaternion.clone().invert();
-  var s = new V(sun[0], sun[1], sun[2]).applyQuaternion(q).normalize();   // the Sun in the craft's own frame
-  var up = Math.abs(s.y) < 0.9 ? new V(0, 1, 0) : new V(1, 0, 0);
-  var u = new V().crossVectors(up, s).normalize(), w = new V().crossVectors(s, u), k = 1 / R;
-  uni.shadowMat.value.set(u.x * k, u.y * k, u.z * k, 0, w.x * k, w.y * k, w.z * k, 0, -s.x * k, -s.y * k, -s.z * k, 0, 0, 0, 0, 1);
-  _aeCraftLocals(I);
-  var sh = I.shadow || (I.shadow = _aeCraftShadowTarget(S, I));
-  _aeCraftShadowScene(S, I, sh);
-  var r = S.renderer, prev = r.getRenderTarget();
-  r.setRenderTarget(sh.rt);
-  r.clear();
-  r.render(sh.scene, S.camera);
-  r.setRenderTarget(prev);
-  uni.shadowMap.value = sh.rt.depthTexture;
-}
-// A model's light: the Sun (dark in the Earth's shadow), the nearest world's glow from its side (the Earth's day side
-// below the station, Jupiter's beside Juno), turned into the camera's frame for the shader, and its shadow on itself.
-function _aeCraftLight(I, pos, nadir, show) {
-  var cam = _ae.gl.camera, sun = _aeNorm(_aeSub(_aeSunShown(_ae.scene), pos));
-  var along = _aeDot(pos, sun), perp = _aeLen(_aeSub(pos, _aeScale(sun, along)));
-  I.uni.lit.value = along > 0 || !nadir ? 1 : _smoothstep(0.995, 1.005, perp);
-  var shine = _aePlanetshine(pos, _aeSunShown(_ae.scene));
-  I.uni.earthLight.value = shine ? shine.k : 0;
-  if (shine) I.uni.shineCol.value.set(shine.col[0], shine.col[1], shine.col[2]);
-  I.uni.fade.value = show * _aeFadeU.value;
-  I.root.updateMatrixWorld();
-  var vInv = cam.matrixWorldInverse.elements;
-  var toView = function (u, out) { out.set(vInv[0] * u[0] + vInv[4] * u[1] + vInv[8] * u[2], vInv[1] * u[0] + vInv[5] * u[1] + vInv[9] * u[2], vInv[2] * u[0] + vInv[6] * u[1] + vInv[10] * u[2]).normalize(); };
-  toView(sun, I.uni.sunView.value);
-  toView(shine ? shine.dir : sun, I.uni.nadirView.value);
-  _aeCraftShadow(I, sun, _aeCraftPx(I.d.span * I.d.metres / 1000 / AE_EARTH_RADIUS_KM, pos));
-  _aeCraftHdRequest(I, pos);
-}
-
-// ── Almanac HD craft ──
-// With the Almanac HD ZIM, the craft it holds are drawn from NASA's own full models (scripts/build_craft_hd.py): their
-// triangles untouched, their textures and materials (gold foil, cells, blankets), one mesh to a material, in the stock
-// model's frame so the pointing and the size hold. Fetched the first time a craft is close enough to show it, drawn in
-// place of the stock mesh when ready; without the ZIM (or for a craft it lacks) nothing changes. craft/index.json lists
-// them: { models: { <key>: { file } } }.
-var AE_CRAFT_SHARED_UNIFORMS = ['unitM', 'mirrorHex', 'sunView', 'nadirView', 'shineCol', 'lit', 'fill', 'earthLight', 'fade', 'shadowOn', 'shadowMap', 'shadowMat', 'shadowTexel', 'shadowOffset'];
 var AE_CRAFT_HD_DIR = 'craft/';
-var AE_CRAFT_HD_PX = 120;                                   // a craft this wide on screen asks for its full model
-var AE_CRAFT_HD_ANISO = 4;
 var _aeCraftHd = { index: undefined, loading: false };      // index: undefined (not asked), null (none), or the file's models
 function _aeCraftHdUrl(name) { return _aeHdBase() + AE_CRAFT_HD_DIR + name; }
-function _aeCraftHdTexture(S, name) {
-  var THREE = S.THREE;
-  return fetch(_aeCraftHdUrl(name)).then(function (r) { if (!r.ok) throw new Error(name); return r.blob(); }).then(function (blob) {
-    return createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });   // glTF's UVs run from the top
-  }).then(function (bmp) {
-    var tx = new THREE.Texture(bmp);
-    tx.flipY = false; tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.minFilter = THREE.LinearMipmapLinearFilter; tx.anisotropy = AE_CRAFT_HD_ANISO;
-    tx.needsUpdate = true;
-    return tx;
-  });
-}
-function _aeCraftHdMeshes(I, d2, textures) {
-  var S = _ae.gl, THREE = S.THREE, d = I.d;
-  var shift = [0, 1, 2].map(function (k) { return d2.mid[k] - d.mid[k]; });   // HD positions are about HD's own box middle: into the stock model's
-  for (var i = 0; i < d2.pos.length; i += 3) for (var k = 0; k < 3; k++) d2.pos[i + k] += shift[k];
-  var lists = {}, t;
-  for (t = 0; t < d2.idx.length; t += 3) (lists[d2.cls[d2.idx[t]]] = lists[d2.cls[d2.idx[t]]] || []).push(d2.idx[t], d2.idx[t + 1], d2.idx[t + 2]);
-  var group = new THREE.Group(), pivot = new THREE.Group(), parts = [], turning = false;
-  Object.keys(lists).forEach(function (key) {
-    var k = +key, look = d2.look[k], maps = { map: look.tex >= 0 ? textures[look.tex] : null, mr: look.mr >= 0 ? textures[look.mr] : null };
-    var uni = _aeCraftUniforms(S, { look: [look], radius: d2.radius, metres: d.metres }, I.model);   // each mesh is one material: the palette is its own
-    AE_CRAFT_SHARED_UNIFORMS.forEach(function (n) { uni[n] = I.uni[n]; });
-    var local = new THREE.Matrix4(), mesh = _aeCraftMesh(S, d2, uni, lists[key], local, 0, maps);
-    if (d2.axis && k === d2.turn) { mesh.position.set(-(d2.axis[0] + shift[0]), -(d2.axis[1] + shift[1]), 0); pivot.add(mesh); turning = true; }
-    else group.add(mesh);
-    parts.push({ mesh: mesh, local: local });
-  });
-  if (turning) { pivot.position.set(d2.axis[0] + shift[0], d2.axis[1] + shift[1], 0); group.add(pivot); }
-  return { group: group, pivot: pivot, parts: parts, turning: turning, shift: shift };
-}
-function _aeCraftHdBuild(I, d2, textures) {
-  var S = _ae.gl, d = I.d, m = _aeCraftHdMeshes(I, d2, textures), group = m.group, pivot = m.pivot, parts = m.parts, turning = m.turning, shift = m.shift;
-  I.stock.forEach(function (p) { p.mesh.visible = false; });
-  I.root.add(group);
-  I.hdGroup = group; I.hdPivot = turning ? pivot : null; I.parts = parts; I.hd = true;
-  I.shadowR = Math.max(d.radius, d2.radius + Math.hypot(shift[0], shift[1], shift[2]));
-  if (turning) I.pivot = pivot;
-  if (_ae) _aeRedraw();
-}
 // craft/index.json once (null: the HD ZIM is not there, or has no craft). Asked only when the set's list says it carries
 // craft (hd.json "craft", scripts/build_almanac_maxi.py): a set without them, or none, asks nothing (it was a 404 on
 // every open). Callers wait for the server to say the set is installed (_ae.hdInstalled).
@@ -9116,54 +6576,6 @@ function _aeCraftHdIndexLoad() {
   return H.promise;
 }
 // A landing site's model with the HD ZIM's full one (almanac-sites-ground.js clones one root for every place the model
-// stands and calls this on each clone): the stock meshes stay in the clone, hidden, and the full model is added; the clones
-// that were made before the file arrived get it when it does. Without the file nothing changes.
-function _aeCraftSiteHd(I, root) {
-  var c = I.siteHd = I.siteHd || { roots: [], group: null, state: 0 };
-  c.roots.push(root);
-  if (c.group) { _aeCraftSiteHdAttach(c, root); return; }
-  if (c.state || typeof fetch !== 'function' || !_ae.hdInstalled) return;   // no set (yet): a clone made later asks again
-  c.state = 1;
-  var S = _ae.gl;
-  _aeCraftHdIndexLoad().then(function () {
-    var entry = _aeCraftHd.index && _aeCraftHd.index[I.model];
-    if (!entry) return null;
-    return fetch(_aeCraftHdUrl(entry.file)).then(function (r) { if (!r.ok) throw new Error(I.model); return r.arrayBuffer(); }).then(function (buf) {
-      var d2 = _aeCraftParse(buf);
-      return Promise.all((d2.textures || []).map(function (name) { return _aeCraftHdTexture(S, name); })).then(function (tx) { return _aeCraftHdMeshes(I, d2, tx).group; });
-    });
-  }).then(function (group) {
-    if (!group) { c.state = 2; return; }
-    c.group = group; c.state = 3;
-    c.roots.forEach(function (r) { _aeCraftSiteHdAttach(c, r); });
-    if (_ae) _aeRedraw();
-  }).catch(function () { c.state = 2; });
-}
-function _aeCraftSiteHdAttach(c, root) {
-  root.children.slice().forEach(function (ch) { if (ch.isMesh) ch.visible = false; });
-  root.add(c.group.clone());
-}
-function _aeCraftHdRequest(I, pos) {
-  if (AE_CRAFT_HD_ONLY[I.model]) { I.hd = null; return; }   // the pack's own model is the one drawn: there is no fuller one
-  if (I.hd !== undefined || I.hdLoading || typeof fetch !== 'function' || !_ae.hdInstalled) return;
-  if (_aeCraftPx(I.d.span * I.d.metres / 1000 / AE_EARTH_RADIUS_KM, pos) < AE_CRAFT_HD_PX) return;
-  var H = _aeCraftHd;
-  if (H.index === undefined) {
-    _aeCraftHdIndexLoad().then(function () { if (_ae) _aeRedraw(); });
-    return;
-  }
-  var entry = H.index && H.index[I.model];
-  if (!entry) { I.hd = null; return; }
-  I.hdLoading = true;
-  var S = _ae.gl;
-  fetch(_aeCraftHdUrl(entry.file)).then(function (r) { if (!r.ok) throw new Error(I.model); return r.arrayBuffer(); }).then(function (buf) {
-    var d2 = _aeCraftParse(buf);
-    return Promise.all((d2.textures || []).map(function (name) { return _aeCraftHdTexture(S, name); })).then(function (tx) {
-      if (I.root.parent === S.scene) _aeCraftHdBuild(I, d2, tx);
-      I.hdLoading = false;
-    });
-  }).catch(function () { I.hd = null; I.hdLoading = false; });
-}
 // How wide a craft of span (Earth radii) at pos stands on screen, in CSS px.
 function _aeCraftPx(span, pos) {
   var cam = _ae.gl.camera, dist = _aeLen(_aeSub(_aeXyz(cam.position), pos));
@@ -9180,6 +6592,7 @@ function _aePlaceCrafts() {
   if (!_ae.scene) return;
   _ae.gl.camera.updateMatrixWorld();
   _aeCraftHdOnlyJoin();
+  if (typeof _aeCtypeSpot === 'function') _aeCtypeSpot();
   for (var key in AE_CRAFT_MODEL) _aeProbeCraftAt(key, _aeCraftPosOf(key));
 }
 // With the HD pack installed, the probes whose model only it carries take it once its craft index is here (asked for once);
@@ -9187,7 +6600,7 @@ function _aePlaceCrafts() {
 function _aeCraftHdOnlyJoin() {
   var H = _aeCraftHd, k;
   if (!_ae.hdInstalled) {
-    for (k in AE_CRAFT_HD_MODEL) { delete AE_CRAFT_MODEL[k]; var I = _ae.gl && _ae.gl.crafts && _ae.gl.crafts[k]; if (I) I.root.visible = false; }
+    for (k in AE_CRAFT_HD_MODEL) { _aeCraftHdFallback(k); var I = _ae.gl && _ae.gl.crafts && _ae.gl.crafts[k]; if (I) I.root.visible = false; }
     if (H.index === null) { H.index = undefined; H.promise = null; H.joinAsked = false; }   // an index that failed or was not there: the next install asks again
     return;
   }
@@ -9195,8 +6608,10 @@ function _aeCraftHdOnlyJoin() {
     if (!H.joinAsked) { H.joinAsked = true; _aeCraftHdIndexLoad().then(function () { if (_ae) _aeRedraw(); }); }
     return;
   }
-  for (k in AE_CRAFT_HD_MODEL) { if (H.index && H.index[AE_CRAFT_HD_MODEL[k]]) AE_CRAFT_MODEL[k] = AE_CRAFT_HD_MODEL[k]; else delete AE_CRAFT_MODEL[k]; }
+  for (k in AE_CRAFT_HD_MODEL) { if (H.index && H.index[AE_CRAFT_HD_MODEL[k]]) { AE_CRAFT_MODEL[k] = AE_CRAFT_HD_MODEL[k]; if (typeof AE_CTYPE_HIDE === 'object') delete AE_CTYPE_HIDE[k]; } else _aeCraftHdFallback(k); }
 }
+// A probe the pack does not carry keeps its kind's model (almanac-craft-types.js), or is a dot.
+function _aeCraftHdFallback(k) { if (typeof AE_CTYPE_OF === 'object' && AE_CTYPE_OF[k]) AE_CRAFT_MODEL[k] = AE_CTYPE_OF[k]; else delete AE_CRAFT_MODEL[k]; }
 // A probe's model at pos, its pointing axis on the Earth (or, Parker and Webb, the Sun) and its long dimension in the
 // ecliptic; hidden when it would be under a few px. Returns how much of its dot to draw.
 function _aeProbeCraftAt(key, pos) {
@@ -9206,6 +6621,7 @@ function _aeProbeCraftAt(key, pos) {
   var show = span ? _smoothstep(AE_CRAFT_MODEL_PX[0], AE_CRAFT_MODEL_PX[1], _aeCraftPx(span, pos)) : 0;
   if (show > 0 || _ae.target === key) _aeCraftLoad(model);
   if (!_aeCraftData(model)) return 1;
+  if (I && I.model !== model) { S.scene.remove(I.root); I = null; }   // (the pack's model came after its kind's)
   if (!I || I.root.parent !== S.scene) { S.crafts = S.crafts || {}; I = S.crafts[key] = _aeCraftBuild(S, model); }
   AE_TARGETS[key].min = span * 0.9;
   AE_TARGETS[key].surface = span / 2;
@@ -9236,7 +6652,7 @@ function _aeIssTooFast(pos, was) {
 function _aeStepIssFar(pos) {
   var now = performance.now(), dt = _ae.issFarAt ? Math.max(0, now - _ae.issFarAt) : 0;
   _ae.issFarAt = now;
-  if (!_aeRides(_ae.target)) { _ae.issFar = 0; _ae.issFast = false; _ae.issWide = 0; return; }
+  if (!_aeIsEarthCraft(_ae.target)) { _ae.issFar = 0; _ae.issFast = false; _ae.issWide = 0; return; }
   if (_ae.fly) { _ae.issFar = _ae.issWide ? 1 : 0; _ae.issFast = !!_ae.issWide; return; }   // (a flight out to the orbit lands already pulled out: no second move after it)
   _ae.issFast = _aeIssTooFast(pos, _ae.issFast);
   if (!_ae.issFast) _ae.issWide = 0;
@@ -9274,14 +6690,14 @@ function _aeIssAt(st, eqeq, standing) {
   var S = _ae.gl;
   if (!st) {
     _ae.issPos = _ae.issBasis = null;
-    if (_ae.target === 'iss' || !_aeRides(_ae.target)) { _ae.issFar = 0; _ae.issFast = false; _ae.issFarAt = 0; }
+    if (_ae.target === 'iss' || !_aeIsEarthCraft(_ae.target)) { _ae.issFar = 0; _ae.issFast = false; _ae.issFarAt = 0; }
     if (S.iss) S.iss.root.visible = false;
     return 1;
   }
   var pos = st.pos, vel = _aeRotZ(_aeXyz(st.velKmS), eqeq);
   var lv = _aeLvlh(pos, vel), nadir = lv[0], fwd = lv[1], star = lv[2];
   var prev = _ae.issBasis;
-  if (_ae.target === 'iss' || !_aeRides(_ae.target)) _aeStepIssFar(pos);   // (a telescope's ride steps it in _aeOrbiterAt)
+  if (_ae.target === 'iss' || !_aeIsEarthCraft(_ae.target)) _aeStepIssFar(pos);   // (a telescope's ride steps it in _aeOrbiterAt)
   _ae.issPos = pos; _ae.issBasis = [nadir, fwd, star];
   if (!prev && _ae.linkHeld) setTimeout(_aeLinkResume, 0);   // a link to the station, waiting for it
   if (prev && _ae.target === 'iss' && !_ae.fly) _aeRideAlong(prev, [nadir, fwd, star], pos);
@@ -9306,7 +6722,7 @@ function _aeIssAt(st, eqeq, standing) {
 // held in view would slide away at that speed (the camera is fixed in space, not to the Earth). Far out the spin shows.
 var _aeRideGast = null;
 function _aeRideGround(gast) {
-  var low = _ae.target === 'earth' && !_ae.fly && (_ae.dist - 1) * AE_EARTH_RADIUS_KM < AE_MAPS.startKm;
+  var low = _ae.target === 'earth' && !_ae.fly && (_ae.dist - 1) * AE_EARTH_RADIUS_KM < AE_MAPS.rideKm;
   if (low && _aeRideGast !== null) _ae.az += ((gast - _aeRideGast + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;
   _aeRideGast = gast;
 }
@@ -9377,6 +6793,7 @@ function _aeUpdate(ms) {
     _aeUpdateMoonPath(ms);
     _aeUpdateSats(ms, sc);
     if (typeof _asSatFrame === 'function') _asSatFrame(ms, sc);   // every active satellite (almanac-sats.js)
+    if (typeof _momFrame === 'function') _momFrame(ms, sc);   // a Moment's train, while one is shown (almanac-moments.js)
   }
   // The planets and probes before the camera: a probe framed from tens of metres moves hundreds in a frame (Voyager
   // 17 km/s), so the camera is placed on where it is now, not where it was (their sizes on screen use the last frame's
@@ -9437,8 +6854,22 @@ function _aeBehindSphere(p, centre, r) {
 // Behind the body in view: a planet, a moon, the Moon or the Sun (Callisto was named on the Moon's face close up).
 function _aeBehindTarget(body, p) {
   var t = _ae.target, tg = AE_TARGETS[t];
-  if (body === t || !tg || t === 'iss' || _aeIsCraft(t)) return false;
+  if (body === t || !tg || _aeIsCraftOrIss(t)) return false;
   return _aeBehindSphere(p, _aeTargetPos(), tg.surface);
+}
+// The body in view's drawn disc on the screen, { x, y, r } in px, or null (a craft, or a disc off the picture or wider than it).
+function _aeTargetDisc() {
+  var t = _ae.target;
+  if (!AE_TARGETS[t] || _aeIsCraftOrIss(t) || _aeIsProbe(t)) return null;
+  var at = _aeTargetPos(), s = _aeProject(at), d = _aeLen(_aeSub(at, _aeXyz(_ae.gl.camera.position)));
+  var r = s && _aeBodyRadius(t) / Math.max(1e-9, d) * _aePxPerRad(_ae.gl.camera);
+  return r && r < Math.max(_ae.w, _ae.h) ? { x: s.x, y: s.y, r: r } : null;
+}
+// A body's own radius (Earth radii) for what it covers: a planet, moon, dwarf or comet by its true size (a comet's target
+// "surface" is the radius a flight frames, hundreds of times its nucleus), anything else by its target's surface.
+function _aeBodyRadius(key) {
+  var b = _aePlanetBody(key);
+  return b && b.r ? b.r : AE_TARGETS[key] ? AE_TARGETS[key].surface : 0;
 }
 // Behind any nearer body: the Sun, the Earth, the Moon, a planet or a moon (as drawn now). Nothing is drawn through a
 // nearer disc: a planet through the Sun, a moon through its planet; their marks and names follow the same rule.
@@ -9450,16 +6881,19 @@ function _aeBehindTarget(body, p) {
 function _aeBehindAny(body, p, marks) {
   var cam = _ae.gl.camera, c = cam.position, eye = _aeXyz(c), d = _aeLen(_aeSub(p, eye));
   var pxPerRad = _aePxPerRad(cam), sp = marks ? _aeProject(p) : null;
-  var rFar = (AE_TARGETS[body] ? AE_TARGETS[body].surface : 0) / Math.max(1e-9, d) * pxPerRad;
+  var rFar = _aeBodyRadius(body) / Math.max(1e-9, d) * pxPerRad;
   for (var i = 0; i < AE_MARKED.length; i++) {
     var k = AE_MARKED[i].body;
     if (k === body || k === 'iss' || _aeIsProbe(k) || !AE_TARGETS[k]) continue;
     var q = _aeBodyPos(k), dq = q ? _aeLen(_aeSub(q, eye)) : Infinity;
     if (dq >= d) continue;
-    var rq = AE_TARGETS[k].surface / Math.max(1e-9, dq) * pxPerRad;
-    if (rq >= rFar && _aeBehindSphere(p, q, AE_TARGETS[k].surface)) return true;
+    var rq = _aeBodyRadius(k) / Math.max(1e-9, dq) * pxPerRad;
+    if (rq >= rFar && _aeBehindSphere(p, q, _aeBodyRadius(k))) return true;
     if (!sp) continue;
     var sq = _aeProject(q);
+    // A mark's painted dot is wider than the point it stands for: one just past a nearer disc's limb was painted over the disc
+    // (Jupiter's dot on Venus' night side). The dot touching the disc is the dot behind it.
+    if (sq && rq >= rFar && Math.hypot(sq.x - sp.x, sq.y - sp.y) < rq + _aeMarkDiscR(body)) return true;
     // A painted disc hides only what is painted no bigger: Io's speck never hides Jupiter, the planet wins.
     var painted = k === 'sun' ? (_aeSunAsMark() ? _aeMarkDiscR('sun') : 0) : rq < AE_MARK_GONE_PX / 2 && _aeMarkDiscR(k) >= _aeMarkDiscR(body) ? _aeMarkDiscR(k) : 0;
     if (sq && Math.hypot(sq.x - sp.x, sq.y - sp.y) < Math.max(rq >= rFar ? rq : 0, painted)) return true;
@@ -9470,14 +6904,14 @@ function _aeBehindAny(body, p, marks) {
 function _aeGroupOf(key) {
   var b = _aePlanetBody(key);
   if (b) return b.parent || b.key;
-  return key === 'moon' || key === 'iss' || _aeIsOrbiter(key) ? 'earth' : key;
+  return key === 'moon' || _aeIsEarthCraft(key) ? 'earth' : key;
 }
 // Close in, the body in view fills the picture: only it and its own are named (a far planet's dot in the corner
 // read as something on its surface).
 var AE_CLOSE_FILL = 1;   // the body in view this many screen widths across (the narrower side) is close in
 function _aeCloseIn(eye, pxPerRad) {
   var t = _ae.target, tg = AE_TARGETS[t];
-  if (!tg || t === 'iss' || _aeIsCraft(t)) return false;
+  if (!tg || _aeIsCraftOrIss(t)) return false;
   var px = 2 * tg.surface / Math.max(1e-9, _aeLen(_aeSub(_aeTargetPos(), eye))) * pxPerRad;
   return px >= AE_CLOSE_FILL * Math.min(_ae.w, _ae.h);
 }
@@ -9528,8 +6962,8 @@ function _aeUpdateLabels() {
   var issNear = !!(_ae.gl.iss && _ae.gl.iss.root.visible);   // the station itself is drawn: no name on it
   _aePlaceLabel('ae-lbl-iss', iss && iss.p.pos, !!iss && !_ae.fly && !issNear && !_aeBehindEarth(iss.p.pos) && _aeEarthPx() >= 2 * AE_MARK_GONE_PX);
   // You: only where the device says it is, once the person asked
-  // (_aeLocateMe). A guess, from the time zone or a city picked for the
-  // Almanac, drew "You" far from anyone (Eric).
+  // (_aeLocateMe). A guess from the time zone or a city picked for the
+  // Almanac would put "You" far from the person.
   var you = _ae.you ? _aeFixedToScene(_aeGeodeticToFixed(_ae.you.lat, _ae.you.lon), sc.gast) : null;
   _aePlaceLabel('ae-lbl-you', you, !!you && !_ae.pick && _aeFacing(you) && _ae.target === 'earth');   // a tapped spot replaces You as the marker
   // The place picked in Go to: its name at its spot.
@@ -9599,14 +7033,14 @@ function _aeDrawMini() {
 }
 
 
-var AE_TOP_CONTROLS = ['ae-pin', 'ae-gear', 'ae-lm-btn', 'ae-orbits-btn', 'ae-sats-btn', 'ae-fly-btn', 'ae-locate', 'ae-info-btn', 'ae-hint'], AE_TOP_CLEAR_PX = 10;   // the hint too while it shows: no mark under its words
+var AE_TOP_CONTROLS = ['ae-pin', 'ae-gear', 'ae-lm-btn', 'ae-orbits-btn', 'ae-sats-btn', 'ae-fly-btn', 'ae-locate', 'ae-info-btn', 'ae-hint', 'ae-said'], AE_TOP_CLEAR_PX = 10;   // the two lines of words too while they show: no mark under them
 function _aeMeasureTop() {
   var el = _ae.el;
   if (!el || !el.getBoundingClientRect) { _ae.topBoxes = []; return; }
   var o = el.getBoundingClientRect();
   _ae.topBoxes = AE_TOP_CONTROLS.map(function (id) {
     var c = _aeById(id);
-    if (!c || c.hidden || !c.getBoundingClientRect || (id === 'ae-hint' && !c.classList.contains('ae-show'))) return null;
+    if (!c || c.hidden || !c.getBoundingClientRect || ((id === 'ae-hint' || id === 'ae-said') && !c.classList.contains('ae-show'))) return null;
     var r = c.getBoundingClientRect();
     return r.width ? [r.left - o.left - AE_TOP_CLEAR_PX, r.top - o.top - AE_TOP_CLEAR_PX, r.right - o.left + AE_TOP_CLEAR_PX, r.bottom - o.top + AE_TOP_CLEAR_PX] : null;
   }).filter(Boolean);
@@ -9614,6 +7048,8 @@ function _aeMeasureTop() {
 function _aeUnderTop(s) {
   return (_ae.topBoxes || []).some(function (b) { return s.x >= b[0] && s.x <= b[2] && s.y >= b[1] && s.y <= b[3]; });
 }
+// Bodies on a track that are named in the Planets view after all (almanac-small.js: the comets while their switch is on).
+var _aeWideNamedExtra = function (b) { return false; };
 function _aeUpdateMarks(sc) {
   var cam = _ae.gl.camera, eye = _aeXyz(cam.position);
   var pxPerRad = _aePxPerRad(cam);
@@ -9621,7 +7057,8 @@ function _aeUpdateMarks(sc) {
   AE_MARKED.forEach(function (m) { pos[m.body] = _aeBodyPos(m.body, sc); });
   // The destination first, so a body standing on top of it (the Moon from the Sun) gives way.
   var f = _ae.fly, flying = !!f && (f.hold || f.straight), source = flying ? f.from.target : null;   // (the straight zoom from the Earth to the station is a flight too: the station is marked on the way, its dot there until the model is)
-  var ringFade = flying ? 1 - _smoothstep(AE_RING_FADE_FROM, 1, _aeFlyArrival(f, performance.now())) : 1;
+  // By this step's own arrival: a later clock ran past the flight's end on a slow frame.
+  var ringFade = flying ? 1 - _smoothstep(AE_RING_FADE_FROM, 1, f.arrive != null ? f.arrive : _aeFlyArrival(f, performance.now())) : 1;
   var rank = function (b) { return b === _ae.target ? 2 : flying && b === source ? 1 : 0; };
   var order = AE_MARKED.slice().sort(function (a, b) { return rank(b.body) - rank(a.body); });
   var close = !flying && _aeCloseIn(eye, pxPerRad), group = _aeGroupOf(_ae.target), wide = _aeWideView();
@@ -9640,7 +7077,7 @@ function _aeUpdateMarks(sc) {
     if (bb && bb.parent && !ringed && !wide && _aeGroupOf(body) !== group) { if (!el.hidden) el.hidden = true; continue; }   // a moon is named only in its own planet's view (Callisto is not named beside Mars)
     var away = home && !ringed && _aeGroupOf(body) !== 'earth';
     if (away && bb && bb.parent) { if (!el.hidden) el.hidden = true; continue; }
-    var quiet = away || (wide && !ringed && !(bb && !bb.parent && !bb.track) && body !== 'earth');
+    var quiet = away || (wide && !ringed && !(bb && !bb.parent && !bb.track) && body !== 'earth' && !_aeWideNamedExtra(bb));
     if (el.classList) el.classList.toggle('ae-bm-quiet', quiet);
     if (!ringed && el.classList) el.classList.remove('ae-bm-ringed');   // a flight's ring goes with it, shown or not
     if (!pos[body] || (order[i].flightOnly && !ringed)) { if (!el.hidden) el.hidden = true; continue; }
@@ -9873,6 +7310,9 @@ function _aePlaceMarkNames(shown) {
   // In the Planets view the Sun's disc is drawn on the planets' scale: no name on it either.
   var sunAt = _aeSunAsMark() && _ae.scene ? _aeProject(_aeSunShown(_ae.scene)) : null;
   if (sunAt) { var sr = _aeMarkDiscR('sun') + AE_MARK_NAME_PAD; rings.push({ i: -1, own: false, box: [sunAt.x - sr, sunAt.y - sr, sunAt.x + sr, sunAt.y + sr], x: sunAt.x, y: sunAt.y, r: _aeMarkDiscR('sun') }); }
+  // Nor on the body in view, which has no mark of its own: a far planet's name hung toward the middle of the screen lay across its disc.
+  var tDisc = _aeTargetDisc();
+  if (tDisc) { var tr = tDisc.r + AE_MARK_NAME_PAD; rings.push({ i: -1, own: false, box: [tDisc.x - tr, tDisc.y - tr, tDisc.x + tr, tDisc.y + tr], x: tDisc.x, y: tDisc.y, r: tDisc.r }); }
   var names = [], leaders = [];   // the names placed so far, and the leader lines drawn to them
   _aeNameOrder(shown).forEach(function (i) {
     var m = shown[i];
@@ -9951,7 +7391,7 @@ function _aeTap(x, y) {
     _aeBareTap();   // empty sky
     return;
   }   // an object other modules put in the sky
-  if (_aeRecordTap(x, y)) return;
+  if (typeof _aeRecordTap === 'function' && _aeRecordTap(x, y)) return;   // (the Golden Record: with the models' file)
   var best = null, bestD = AE_TAP_RADIUS_PX;
   // Satellites are picked at the Earth; from the Moon or the Sun they are a
   // speck on it, and a tap there means the Earth.
@@ -9988,7 +7428,7 @@ function _aeTap(x, y) {
   // with ×, or by flying elsewhere).
   if (body && body === _ae.target && _aeStandable(body)) {
     if (typeof _aeStandPick === 'function') { if (_aeStandPick(body, x, y)) return; }
-    else { _aeStandReady().then(function () { if (!_aeStandPick(body, x, y) && _ae.arrived !== body) _aeArrive(body); }); return; }
+    else { _aeStandReady().then(function () { if (!_aeStandPick(body, x, y) && _ae.arrived !== body) _aeArrive(body); }, function () {}); return; }
   }
   if (body && _ae.arrived !== body) _aeArrive(body);
   if (!body && _ae.pick) { _aeCardClear(); return; }   // empty sky clears a tapped spot, as a tap on the spot itself does
@@ -10083,13 +7523,22 @@ function _aeCardForget() {
   _ae.selected = null;
   if (typeof _asHasSel === 'function' && _asHasSel() && typeof _asSelect === 'function') _asSelect(-1);
 }
+// The caption line stands over a card that is up, not on it (both hang from the foot's top edge): the card's height as a
+// variable the line's rule adds, kept as the card grows (a site's face and line come in after it opens).
+function _aeCardHeightKeep(card) {
+  _aeSetVar('--ae-card-h', card.hidden ? '' : card.offsetHeight + 'px');
+  if (!card._heightSeen && typeof ResizeObserver === 'function') {
+    card._heightSeen = true;
+    new ResizeObserver(function () { if (!card.hidden) _aeSetVar('--ae-card-h', card.offsetHeight + 'px'); }).observe(card);
+  }
+}
 function _aeRenderCard() {
   if (!_ae.lm) aeCaption('night', '');   // the site's night line goes with its card
   _aeRenderCardBody();
   var card = _aeById('ae-card'), view = _aeById('ae-view');
   // A mode with no room for a card has none, whatever a tap in its picture chose (in flight the foot is the levers' and the info corner's).
   if (card && !card.hidden && (AH_CORNER[_aeMode()] || {}).nocard) { _aeCardForget(); _aeRenderCardBody(); }
-  if (card && view && view.classList) { view.classList.toggle('ae-carded', !card.hidden); _aeHudRender(); }
+  if (card && view && view.classList) { view.classList.toggle('ae-carded', !card.hidden); _aeCardHeightKeep(card); _aeHudRender(); }
   if (card && !card.hidden) { _aeBare(false); if (!_ae.cardUp) _aeSheetClaim('card'); }   // a card is something to read, and the one sheet
   _ae.cardUp = !!card && !card.hidden;
   _aeSyncInfo();
@@ -10189,7 +7638,7 @@ function _aeFmtGain(sec) {
 // (Ask first), the data's date moves out of the note to stand before the
 // offer: { ask, note }.
 function _aeNoteParts() {
-  var parts = [], dated = '', stale = false, sats = _ae.sats;
+  var parts = [], dated = '', sats = _ae.sats;
   // What the satellites' data is like is said where satellites are drawn: the Earth (and its Satellites view) and the
   // ISS. At Saturn or Voyager it was a line about something not on the screen. The gear keeps the data's date anywhere.
   var aboutSats = _ae.target === 'earth' || _ae.target === 'iss';
@@ -10201,12 +7650,9 @@ function _aeNoteParts() {
       if (s.iss && s.standing === 'orbit') issOrbit = s;
       if (!s.iss && s.standing === 'approximate') gpsApprox = true;
     });
-    // The data's date is in the gear (with Get fresh data); the line under the controls says only that it may be out
-    // of date.
+    // The data's date is in the gear (with Get fresh data); the line under the controls never says it is old.
     if (anyShown) dated = _aeT('alm_earth_sat_data_from', { date: _aeFmtDate(newest) });
     else if (aboutSats) parts.push(_aeT('alm_earth_no_sat_data'));
-    stale = aboutSats && anyShown && !!(_ae.satMeta && _ae.satMeta.stale);
-    if (stale) parts.push(_aeT('alm_earth_data_stale'));
     if (aboutSats && gpsApprox) parts.push(_aeT('alm_earth_approx', { date: _aeFmtDate(newest) }));   // (the dots faded: the constellation as it was at the data's date)
     if (aboutSats && issOrbit) parts.push(_aeT('alm_earth_iss_orbit_only', { date: _aeFmtDate(issOrbit.epochMs) }));
   } else if (aboutSats && sats) {
@@ -10216,7 +7662,7 @@ function _aeNoteParts() {
   }
   var S = _ae.gl;
   if (S && (S.mapFailed[AE_TEX_NIGHT] || S.mapFailed[AE_TEX_MOON])) parts.push(_aeT('alm_earth_maps_failed'));
-  return { ask: dated, note: parts.join(' · '), stale: stale };
+  return { ask: dated, note: parts.join(' · ') };
 }
 
 // The offer before the note: the data's date, whether the last try failed,
@@ -10233,18 +7679,6 @@ function _aeRenderAsk(dated) {
   if (btn.hidden === asking) btn.hidden = !asking;
   if (sep && sep.hidden === asking) sep.hidden = !asking;
   _aeSetText(btn, _aeT(_ae.freshBusy ? 'alm_earth_getting_fresh' : 'alm_earth_get_fresh'));
-  btn.disabled = !!_ae.freshBusy;
-}
-
-// Under Ask first, the line that says the satellites may be out of date carries the update itself: one tap, no trip
-// into the gear.
-function _aeRenderNoteFresh(stale) {
-  var btn = _aeById('ae-note-fresh');
-  if (!btn) return;
-  var on = !!stale && _aeAsking();
-  if (btn.hidden === on) btn.hidden = !on;
-  if (!on) return;
-  _aeSetText(btn, _aeT(_ae.freshBusy ? 'alm_earth_getting_fresh' : 'update'));
   btn.disabled = !!_ae.freshBusy;
 }
 
@@ -10276,12 +7710,11 @@ function _aeUpdateText(ms) {
   var note = _aeNoteParts();
   _aeRenderAsk(note.ask);
   _aeSetText(_aeById('ae-note'), note.note);
-  _aeRenderNoteFresh(note.stale);
-  // The offers and notes that stood at the foot (Almanac HD: Download / Not now; the satellites' date: Update) are said in the caption slot
-  // when nothing more pressing is, a tap on the line doing the first action; both actions are also rows in the world sheet.
-  var hdBox = _aeById('ae-hd'), hdLine = hdBox && !hdBox.hidden ? _aeById('ae-hd-text').textContent.trim() : '', fresh = _aeById('ae-note-fresh');
+  // The offers and notes that stood at the foot (Almanac HD: Download / Not now; the satellite notes) are said in the caption slot
+  // when nothing more pressing is, a tap on the Almanac HD line doing its first action; the actions are also rows in the world sheet.
+  var hdBox = _aeById('ae-hd'), hdLine = hdBox && !hdBox.hidden ? _aeById('ae-hd-text').textContent.trim() : '';
   aeCaption('hd', hdLine, { prio: AE_CAP_PRIO_OFFER, onTap: function () { _aeById('ae-hd-get').click(); } });
-  aeCaption('satnote', _aeById('ae-note') ? _aeById('ae-note').textContent.trim() : '', { prio: AE_CAP_PRIO_FOOT, onTap: fresh && !fresh.hidden ? function () { fresh.click(); } : null });
+  aeCaption('satnote', _aeById('ae-note') ? _aeById('ae-note').textContent.trim() : '', { prio: AE_CAP_PRIO_FOOT });
   // No orbital data reached this device (offline before it was ever kept):
   // the Satellites view would frame an empty shell, so it is not offered;
   // the note says why.
@@ -10294,7 +7727,7 @@ function _aeUpdateText(ms) {
     if (canvas.getAttribute('aria-label') !== aria) canvas.setAttribute('aria-label', aria);
   }
   _aeUpdateCard(ms);
-  _aeUpdateInfoLive(ms);
+  if (typeof _aeUpdateInfoLive === 'function') _aeUpdateInfoLive(ms);   // (the sheet's file, once it is in)
 }
 var AE_ARRIVAL_REFRESH_MS = 10000;   // display time between refreshes of the sheet's "now" rows
 
@@ -10348,7 +7781,7 @@ function _aeIdleWait() {
 // The camera rides the station (7.7 km/s, the Earth turning under it) while the clock is not stopped: drawn every frame,
 // not at the idle interval. A paused clock leaves it as still as any other view.
 function _aeStationMoves() {
-  return _aeRides(_ae.target) && !!_aeRidePos(_ae.target) && (typeof _almRate === 'undefined' || _almRate !== 0);
+  return _aeIsEarthCraft(_ae.target) && !!_aeRidePos(_ae.target) && (typeof _almRate === 'undefined' || _almRate !== 0);
 }
 // Draw the scene at the clock's instant when something changed, something
 // moves, or the idle interval has passed.
@@ -10356,7 +7789,7 @@ function _aeDraw(now, busy) {
   if (!_ae.gl || !(_ae.dirty || busy || _aeClockMoved(now))) return;
   if (_ae.drawTs && now - _ae.drawTs > AE_STALL_MS) _aeStallGuard(_ae.drawTs, now);   // (by whatever path a picture is asked for: the frame loop's, the page clock's)
   _ae.drawTs = now;
-  _aeRimDot();
+  if (!_ae.standUnder) _aeRimDot();   // (the orbit view drawn under a fall or a climb is no end of the move: the ground's frame places the dot)
   if (_ae.spin) {   // Planets side by side: its own scene, nothing of the main one moves
     _aeSpinDraw();
     _ae.lastRender = now;
@@ -10373,7 +7806,7 @@ function _aeDraw(now, busy) {
   _aeUpdate(_aeDisplayMs());
   _ae.readAt = performance.now();   // (the moves have read the clock by now: _aeStallGuard)
   if (_ae.sent || _ae.sentGhost) _aeSentGhostDraw(now);   // a lost thing's faint stand-in (almanac-sent.js)
-  _aeHdFrame(_ae.gl);
+  if (_ae.gl.hd) _aeHdFrame(_ae.gl);
   _aeMapsFrame(_ae.gl);
   _aeCloseStop(_ae.gl);
   var drawMain = function () { _ae.gl.renderer.render(_ae.gl.scene, _ae.gl.camera); };
@@ -10399,13 +7832,18 @@ function _aeRaf() {
 // A frame that took far longer than any (a shader compiled, a map uploaded) is not a stretch of the move: every move that runs by the clock is held back by the time
 // the stall cost beyond a slow frame, so the camera goes on from where it was instead of jumping to where the clock says.
 var AE_STALL_MS = 70, AE_STALL_KEEP_MS = 35, AE_STALL_RUN_MAX = 3;   // (a stall is given back for at most this many slow frames in a row)
+// The run of slow frames is counted by the frame loop's own frames. Counted by pictures, the page clock's picture in the same frame (_aeFollowClock, a
+// moment after the loop's) broke every run, so on a device whose every frame is slow each move gave back all but AE_STALL_KEEP_MS of every frame
+// while the clock ran: a three-second climb took eighty frames.
+function _aeStallCount(now) {
+  _ae.stallRun = _ae.frameAt && now - _ae.frameAt > AE_STALL_MS ? (_ae.stallRun || 0) + 1 : 0;
+  _ae.frameAt = now;
+}
 function _aeStallGuard(prevTs, now) {   // the part of the stall that fell inside a move is what the move gives back (never more than that: a move does not start over)
   if (_ae.stallAt === now) return;   // (once for a frame: asked by the frame loop and again by its draw)
   _ae.stallAt = now;
   // A device whose every frame is slow (software GL, an old phone) has no stall to give back: held to AE_STALL_KEEP_MS a frame its moves
-  // would run at that many ms per frame, a descent to the ground taking minutes. After a few frames in a row the clock runs.
-  _ae.stallRun = _ae.stallLast === prevTs ? _ae.stallRun + 1 : 1;
-  _ae.stallLast = now;
+  // would run at that many ms per frame, a descent to the ground taking minutes. After a few frames in a row the clock runs (_aeStallCount).
   if (_ae.stallRun > AE_STALL_RUN_MAX) return;
   // From when the last frame read its moves, not only its timestamp: a frame slow inside (a ground built, a shader compiled) read them well after it began,
   // and taking back from its start gave a move less time than it had already shown: the camera stepped back (a visit's drop rose in its first frames).
@@ -10417,6 +7855,14 @@ function _aeStallGuard(prevTs, now) {   // the part of the stall that fell insid
   if (site && (site.phase === 'drop' || site.phase === 'rise')) site.t0 += back(site.t0);
   if (_ae.shipExit && !_ae.shipExit.hold) _ae.shipExit.t0 += back(_ae.shipExit.t0);
 }
+// One part of a frame that throws must not end the frames: it is told once (the console, which the server's debug log records) and
+// the next frame goes on, where a throw out of a frame callback froze the view on a phone (the same error, every frame).
+var _aeFrameFaults = {};
+function _aeFrameFault(part, e) {
+  if (_aeFrameFaults[part]) return;
+  _aeFrameFaults[part] = true;
+  try { console.error('3D frame ' + part + ': ' + String((e && e.message) || e).slice(0, 200)); } catch (x) {}
+}
 function _aeFrame() {
   _ae.raf = 0;
   if (!_aeIsOpen || document.hidden) return;
@@ -10426,431 +7872,33 @@ function _aeFrame() {
   if (fpsMax && _ae.lastDraw && now - _ae.lastDraw < 1000 / fpsMax - AE_FPS_SLACK_MS) { _aeAskFrame(); return; }
   var dt = _ae.lastTs ? Math.min(now - _ae.lastTs, 1000) : 0;
   _ae.lastTs = now;
+  _aeStallCount(now);
   if (_ae.drawTs && now - _ae.drawTs > AE_STALL_MS) _aeStallGuard(_ae.drawTs, now);   // (before the flight steps: the frame that stalled must not take the whole stall in one step)
-  var handDone = _aeStepHand(now);
-  _aeDbgFrame(now);
-  var shifting = _aeStepInfoShift(dt);
-  var catching = _aeStepCatchUp();
-  var busy = _aeStepFly(now) || _aeBusy() || !!handDone || shifting || catching;
-  if (_ae.standPending) _aeStandStep();
-  _aeDraw(now, busy);
-  _ae.lastDraw = busy ? now : 0;
-  if (busy && !_ae.stand && typeof ZimiCap !== 'undefined') ZimiCap.frame('earth', now);   // the governor sees every frame that was really painted
-  if (now - _ae.lastText >= AE_TEXT_TICK_MS) { _aeUpdateText(_aeDisplayMs()); _ae.lastText = now; }
+  var handDone = null, busy = true;   // (a part that throws leaves the view asking for the next frame)
+  try {
+    handDone = _aeStepHand(now);
+    _aeDbgFrame(now);
+    var shifting = _aeStepInfoShift(dt);
+    var catching = _aeStepCatchUp();
+    var keying = _aeStepKeyTurn(dt), coasting = _aeStepCoast(dt);
+    busy = _aeStepFly(now) || _aeBusy() || !!handDone || shifting || catching || keying || coasting;
+    if (_ae.standPending) _aeStandStep();
+  } catch (e) { _aeFrameFault('step', e); }
+  try {
+    _aeDraw(now, busy);
+    _ae.lastDraw = busy ? now : 0;
+    if (busy && !_ae.stand && typeof ZimiCap !== 'undefined') ZimiCap.frame('earth', now);   // the governor sees every frame that was really painted
+    if (now - _ae.lastText >= AE_TEXT_TICK_MS) { _aeUpdateText(_aeDisplayMs()); _ae.lastText = now; }
+  } catch (e) { _aeFrameFault('draw', e); }
   // The last frame of a swap is drawn; what follows it (the page covered,
   // or the view gone and the hero back) happens on it, not a frame later.
-  if (handDone) handDone();
+  try { if (handDone) handDone(); } catch (e) { _aeFrameFault('hand', e); }
   if (!_aeIsOpen) return;
   if (busy) { if (!_ae.raf) _aeAskFrame(); }   // (a kick made during the frame has already asked for the next)
   else {
     _ae.lastTs = 0;
     _aeIdleWait();
   }
-}
-
-// ── Input ──
-// Zooming on in at the closest stop over a world with ground goes on down to it ("I should be able to keep
-// scrolling and smoothly go down to the surface same as if I was in the UFO"): once the zoom asked for past the stop adds up to
-// this (log distance: three or four wheel notches, a pinch's spread), the way in at the middle of the picture is taken, as the
-// rim button takes it. Zooming out, or anything else, starts the count again.
-var AE_PUSH_IN_LAND = 0.45;
-function _aeZoomPast(factor, before) {
-  if (factor > 1 || _ae.fly || !_ae.atStop || _ae.dist < before) { _ae.pushIn = 0; return; }
-  _ae.pushIn = (_ae.pushIn || 0) - Math.log(factor);
-  if (_ae.pushIn < AE_PUSH_IN_LAND) return;
-  _ae.pushIn = 0;
-  _aeRimPressKey();
-}
-function _aeZoomBy(factor) {
-  _aeLetGo();
-  // Mid-flight, a zoom rescales the flight and lets it finish turning.
-  var f = _ae.fly, before = _ae.dist;
-  if (f) {
-    f.toDist = _aeClampDist(f.toDist * factor);
-    f.from.dist = _aeClampDist(f.from.dist * factor);
-  }
-  _ae.dist = _aeClampDist(_ae.dist * factor);
-  _aeZoomPast(factor, before);
-  if (factor > 1 && typeof _aeOrreryPullCheck === 'function') _aeOrreryPullCheck();   // the Planets view pulled out far enough settles onto the orrery
-  if (_ae.preset !== 'planets') _ae.preset = null;   // closer or farther from a body is still that body (_aeMarkViews); the planets stay the planets
-  _aeMarkViews();
-  _aeRedraw();
-}
-// Two fingers (or a right or shift drag) slide the view across the body instead of turning it: the point looked at
-// moves in the screen's plane, no further from the body's middle than its radius (a craft's half-span), so it can
-// never be lost; it is let go as the view leaves the body (AE_PAN_NEAR..AE_PAN_FAR radii out) and when it flies on.
-var AE_PAN_NEAR = 3, AE_PAN_FAR = 8;
-function _aePanWeight() {
-  var r = _ae.dist / AE_TARGETS[_ae.target].surface;
-  return 1 - _aeSmoother((r - AE_PAN_NEAR) / (AE_PAN_FAR - AE_PAN_NEAR));
-}
-// `pos`, the target's place, moved by the slide that belongs to it (none while flying to something else).
-function _aePanned(pos) {
-  var p = _ae.pan;
-  if (!p || p.t !== _ae.target || _ae.fly) return pos;
-  var w = _aePanWeight();
-  return [pos[0] + p.v[0] * w, pos[1] + p.v[1] * w, pos[2] + p.v[2] * w];
-}
-// A move of the fingers' midpoint, in screen pixels: the body follows it, so the point looked at goes the other way.
-function _aePanBy(dx, dy) {
-  var focal = _aeFocalPx(), e = _ae.gl && _ae.gl.camera.matrixWorld.elements;
-  if (!(focal > 0) || !e) return;
-  var k = _ae.dist / focal, p = _ae.pan && _ae.pan.t === _ae.target ? _ae.pan.v : [0, 0, 0];
-  var v = [0, 1, 2].map(function (i) { return p[i] + (e[4 + i] * dy - e[i] * dx) * k; });
-  var reach = AE_TARGETS[_ae.target].surface, len = _aeLen(v);
-  if (len > reach) v = _aeScale(v, reach / len);
-  _ae.fly = null;
-  _ae.pan = { t: _ae.target, v: v };
-  _aeRedraw();
-}
-// A drag that lifts the hero Moon into the view: while the Moon travels from the disc's place to the view's it only travels (a turn
-// on top of that read as the Moon sliding about, not turning), the finger's turn is held, and once it has arrived it turns in
-// place, caught up over a few frames, not in one jump.
-var AE_HAND_CATCHUP = 0.3, AE_HAND_CATCHUP_END_RAD = 0.002;   // the share of the held turn made each frame; below this much left, all of it
-function _aeTurnBy(dAz, dEl) {
-  _aeLetGo();
-  var h = _ae.hand;
-  if (h && h.dir > 0 && !h.orrery) {
-    var held = h.held || (h.held = { az: 0, el: 0 });
-    held.az += dAz; held.el += dEl;
-    _aeRedraw();
-    return;
-  }
-  _ae.fly = null;
-  _ae.az += dAz;
-  _ae.el_ = _aeClamp(_ae.el_ + dEl, -AE_MAX_ELEVATION, AE_MAX_ELEVATION);
-  if (h) { h.daz += dAz; h.del += dEl; }   // mid-swap out: the turn is the Moon's at both ends of the way
-  _aeRedraw();
-}
-// One frame of the held turn being made; true while some is left.
-function _aeStepCatchUp() {
-  var c = _ae.catchUp;
-  if (!c) return false;
-  var last = Math.abs(c.az) + Math.abs(c.el) < AE_HAND_CATCHUP_END_RAD, az = last ? c.az : c.az * AE_HAND_CATCHUP, el = last ? c.el : c.el * AE_HAND_CATCHUP;
-  c.az -= az; c.el -= el;
-  if (last) _ae.catchUp = null;
-  _aeTurnBy(az, el);
-  return !last;
-}
-// A drag that began on the hero disc (almanac.js), carried on into the view.
-function _aeHandDrag(dx, dy) {
-  if (!_aeIsOpen || !_ae.gl) { _aeWaitDrag(dx, dy); return; }
-  _aeDragBy(dx, dy);
-}
-// The view is not up yet (its parts are still being made): the disc is a picture, with nothing to turn, so it stays where it
-// is (breathing, alm-moon-waking) and the drag so far is kept, to turn the Moon by once the view lifts it. It never slides
-// under the finger: that read as the Moon being pushed across the page, not turned.
-var _aeWaitDragPx = null;
-function _aeWaitDrag(dx, dy) {
-  if (_ae && _ae.failed) return;   // no view is coming (no WebGL here): nothing to keep the drag for
-  var p = _aeWaitDragPx || (_aeWaitDragPx = { x: 0, y: 0 });
-  p.x += dx; p.y += dy;
-}
-// The disc is let go (before the view lifts it, which reads where it stands); returns the drag kept, if any.
-function _aeWaitDragRelease() {
-  var p = _aeWaitDragPx;
-  _aeWaitDragPx = null;
-  return p;
-}
-// A finger's move, in screen pixels (right, down), as the camera's turn: the
-// surface under the finger goes with it ("it moves when I drag but I can't
-// figure out how to intentionally get it a direction", Eric, 2026-10-03).
-// The screen is turned from celestial north by the view's roll (on the Moon,
-// its tilt in the observer's sky), so the move is first turned back into the
-// north-up frame the azimuth and elevation live in; then right is west of
-// the camera (the globe turns right) and down is up (the globe turns down).
-// Away from the equator a turn in azimuth runs round a smaller circle, so it
-// is that much larger for the same move.
-function _aeDragTurn(dx, dy, rollDeg, k, el) {
-  var r = _aeRad(rollDeg || 0), c = Math.cos(r), s = Math.sin(r);
-  var nx = dx * c + dy * s, ny = dy * c - dx * s;
-  var circle = Math.max(Math.cos(el || 0), Math.cos(AE_MAX_ELEVATION));
-  return { daz: -nx * k / circle, del: ny * k };
-}
-// Radians of turn per pixel that keep the point under the finger under it:
-// a turn of a moves the near surface R*a across, seen from D - R away with a
-// focal length of f pixels, so a = px * (D - R) / (R * f). From far out a
-// small disc would spin wildly; it turns no faster than AE_DRAG_RAD_PER_PX.
-function _aeDragRadPerPx(dist, surface, focalPx) {
-  if (!(focalPx > 0) || !(surface > 0)) return AE_DRAG_RAD_PER_PX;
-  return Math.min(AE_DRAG_RAD_PER_PX, Math.max(0, dist - surface) / (surface * focalPx));
-}
-// The tangent of half a field of view (degrees), and a camera's pixels per radian at the view's height.
-function _aeTanHalf(fovDeg) { return Math.tan(_aeRad(fovDeg) / 2); }
-function _aePxPerRad(cam) { return _ae.h / 2 / _aeTanHalf(cam.fov); }
-function _aeFocalPx() {
-  var cam = _ae.gl && _ae.gl.camera;
-  return cam && _ae.h ? _aePxPerRad(cam) : 0;
-}
-function _aeDragK() { return _aeDragRadPerPx(_ae.dist, AE_TARGETS[_ae.target].surface, _aeFocalPx()); }
-function _aeDragBy(dx, dy) {
-  var turn = _aeDragTurn(dx, dy, _ae.roll, _aeDragK(), _ae.el_);
-  _aeTurnBy(turn.daz, turn.del);
-}
-// Take over a drag that began on the hero disc, once the view is up: the
-// pointer is captured by this canvas and becomes its own drag, so the same
-// finger keeps turning the Moon however the page under it is hidden or
-// redrawn (WebKit ends a capture held by an element that stops being drawn).
-// False while the view is not open yet (the disc forwards the drag till then).
-function _aeAdoptPointer(id, x, y) {
-  var canvas = _aeById('ae-canvas');
-  if (!_aeIsOpen || !_ae.gl || !canvas) return false;
-  try { canvas.setPointerCapture(id); } catch (e) { return false; }
-  _ae.pointers[id] = { x: x, y: y };
-  _ae.drag = { x: x, y: y, x0: x, y0: y, moved: true };
-  canvas.classList.add('ae-dragging');
-  return true;
-}
-// Two fingers `span` px apart: the zoom is the one their spread since the pinch began asks for, not the product of each
-// move's, so the order a frame's touches arrive in cannot change where it ends (a step clamped at the nearest the view
-// goes, then the other finger's step out by its full ratio, ended a spreading pinch farther than it began). Mid-flight
-// (the flight sets the distance) the step's own ratio rescales the flight, as before.
-function _aePinchZoom(p, span) {
-  var k = p.span0 / span;
-  if (_ae.stand) {
-    var st = _ae.stand;
-    if (p.zoom0 != null && st.zoom > 0) _aeStandZoom(p.zoom0 * k / st.zoom); else _aeStandZoom(p.span / span);
-  } else if (_ae.fly || !(_ae.dist > 0)) _aeZoomBy(p.span / span);
-  else { var before = _ae.dist; _aeZoomBy(_aeClampDist(p.dist0 * k) / _ae.dist); _aeZoomPast(p.span / span, before); }   // (held at the stop the zoom asked is 1: the fingers' own step is what goes on down)
-}
-// A pinch that starts on the body looked at holds the ground under the fingers: the point of the body under their midpoint stays under it, and the height over the
-// surface (not the distance from the middle) goes as the spread, so a place a finger is on stays under that finger the whole gesture. Close in, scaling the distance
-// from the middle closed the height far faster than the fingers did (a jump in), and the zoom was about the picture's middle, so the place slid away from them.
-var AE_PINCH_FIX_STEPS = 4;   // rounds of the turn that brings the held point back under the midpoint (each closes most of what is left)
-var AE_PINCH_SPAN_STEPS = 3;  // rounds of the height that puts the two fingers' places their spread apart (the drawn size goes as one over the height, near enough)
-// Where the ray through a pixel of the picture (canvas pixels) meets the sphere of `r` round `c`, or null.
-function _aeRayHit(x, y, c, r) {
-  var S = _ae.gl, cam = S.camera, v = new S.THREE.Vector3(x / _ae.w * 2 - 1, 1 - y / _ae.h * 2, 0.5).unproject(cam);
-  var o = _aeXyz(cam.position), d = _aeNorm([v.x - o[0], v.y - o[1], v.z - o[2]]), oc = _aeSub(o, c);
-  var b = _aeDot(oc, d), q = b * b - (_aeDot(oc, oc) - r * r);
-  if (q < 0) return null;
-  var t = -b - Math.sqrt(q);
-  return t > 0 ? _aeAdd(o, _aeScale(d, t)) : null;
-}
-// The pinch's hold on the body: the points under each finger at its start (from the body's middle), or null when one is off the body (it zooms and slides as before).
-function _aePinchHold(a, b) {
-  if (_ae.fly || _ae.stand || _ae.spin || _ae.hand || !_ae.gl || !AE_TARGETS[_ae.target] || _ae.target === 'iss' || _ae.target === 'sun' || _ae.preset === 'planets' || _aeIsCraft(_ae.target)) return null;   // (a craft is slid across, the Sun and the Planets view zoomed, not held)
-  var c = _aeTargetPos(), R = AE_TARGETS[_ae.target].surface, ha = _aeRayHit(a[0], a[1], c, R), hb = _aeRayHit(b[0], b[1], c, R);
-  return ha && hb ? { a: _aeSub(ha, c), b: _aeSub(hb, c) } : null;
-}
-// The view turned until the fingers' two places stand either side of the midpoint again (their own midpoint on it: in a slanting view the place under the
-// midpoint is not halfway between them), and turned about the line of sight until the line between them lies as the fingers' does (a turn of the view
-// slants that line); answers how far apart they are drawn (px), or 0.
-function _aePinchTurnTo(p, mx, my, ang) {
-  var cam = _ae.gl.camera, sa, sb;
-  for (var i = 0; i <= AE_PINCH_FIX_STEPS; i++) {
-    _aePlaceCamera(); cam.updateMatrixWorld(true);
-    var c = _aeTargetPos();
-    sa = _aeProject(_aeAdd(c, p.hold.a)); sb = _aeProject(_aeAdd(c, p.hold.b));
-    if (!sa || !sb || i === AE_PINCH_FIX_STEPS) break;
-    var turn = _aeDragTurn(mx - (sa.x + sb.x) / 2, my - (sa.y + sb.y) / 2, _ae.roll, _aeDragK(), _ae.el_), off = ang - Math.atan2(sb.y - sa.y, sb.x - sa.x);
-    _ae.twist = (_ae.twist || 0) + _aeDeg(Math.atan2(Math.sin(off), Math.cos(off)));
-    _ae.az += turn.daz;
-    _ae.el_ = _aeClamp(_ae.el_ + turn.del, -AE_MAX_ELEVATION, AE_MAX_ELEVATION);
-  }
-  return sa && sb ? Math.hypot(sa.x - sb.x, sa.y - sb.y) : 0;
-}
-// One move of a held pinch: the height until the fingers' places stand their spread apart, the view turned each time to keep the midpoint's place under it.
-function _aePinchHeld(p, span, mx, my, ang) {
-  var R = AE_TARGETS[_ae.target].surface;
-  if (_ae.preset !== 'planets') _ae.preset = null;
-  for (var k = 0; k < AE_PINCH_SPAN_STEPS; k++) {
-    var apart = _aePinchTurnTo(p, mx, my, ang);
-    if (!(apart > 0)) break;
-    var d = _aeClampDist(R + (_ae.dist - R) * apart / span);
-    if (Math.abs(d - _ae.dist) < 1e-12) break;
-    _ae.dist = d;
-  }
-  _aePinchTurnTo(p, mx, my, ang);
-  _aeMarkViews();
-  _aeRedraw();
-}
-// Every finger forgotten: a mode change under a live touch can leave none to lift it.
-function _aeInputReset() {
-  _ae.pointers = {}; _ae.drag = null; _ae.pinch = null;
-  var c = _aeById('ae-canvas');
-  if (c) c.classList.remove('ae-dragging');
-}
-// The canvas's own listeners: bound again to the fresh canvas that replaces
-// one whose context was given back (_aeDisposeGl).
-function _aeBindCanvas(canvas) {
-  if (typeof ZimiCap !== 'undefined') ZimiCap.watchContext(canvas, _aeContextLost);   // a context taken away: rebuilt, or the plain line
-  // A press on a name in the picture is the globe's: the names take no pointer at all (AE_SCENE_TAPS: pointer-events none), so every
-  // touch lands on the canvas, the one element that holds its pointers. Rerouting a press that landed on a label (a synthetic pointerdown and
-  // a capture moved to the canvas) worked with a mouse and Chromium's touch but not on an iPhone, where a touch stays with the element it
-  // started on: the drag never reached the globe. A tap (no movement past AE_TAP_SLOP_PX) is the name's under the finger (_aeSceneTapAt); Enter on
-  // a focused name still clicks it.
-  canvas.addEventListener('pointerdown', function (e) {
-    _aeLetGo();
-    if (_ae.stand && typeof _aeStandWalkDown === 'function' && _aeStandWalkDown(e)) { canvas.setPointerCapture(e.pointerId); return; }   // on foot the left thumb is a stick
-    // A touch that only puts a sheet away (its outside-tap handler runs first) does not put the controls away too.
-    _ae.tapBare = _aeBareAllowed() && performance.now() - (_ae.sheetShutAt || -Infinity) > AE_SHEET_SHUT_MS;
-    if (_ae.setOpen) _aeShowSettings(false);   // a touch on the globe puts the panel away
-    if (_ae.spin) return;                       // side by side: nothing to turn
-    _aeHideHint();                              // and the hint has done its job
-    canvas.setPointerCapture(e.pointerId);
-    Object.keys(_ae.pointers).forEach(function (id) { if (!canvas.hasPointerCapture(+id)) delete _ae.pointers[id]; });   // a finger the canvas no longer holds is gone, not a ghost second finger
-    _ae.pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
-    var ids = Object.keys(_ae.pointers);
-    if (ids.length === 1) {
-      // A right or shift drag with a mouse slides the view as two fingers do (never a tap).
-      var slide = e.pointerType === 'mouse' && (e.button === 2 || e.shiftKey);
-      _ae.drag = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: slide, pan: slide, tag: _aeSceneTapAt(e.clientX, e.clientY) };
-      if (_ae.drag.tag) _ae.drag.lm = _ae.drag.tag._aeLm || null;   // the place the label named as it was pressed (the labels are a pool, renamed as the globe turns)
-    } else if (ids.length === 2) {
-      var a = _ae.pointers[ids[0]], b = _ae.pointers[ids[1]];
-      var span0 = Math.hypot(a.x - b.x, a.y - b.y);
-      var cr = canvas.getBoundingClientRect();
-      _ae.pinch = { span: span0, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, span0: span0, dist0: _ae.dist, zoom0: _ae.stand ? _ae.stand.zoom : null, ang: Math.atan2(b.y - a.y, b.x - a.x), turned: 0,
-        left: cr.left, top: cr.top, hold: _aePinchHold([a.x - cr.left, a.y - cr.top], [b.x - cr.left, b.y - cr.top]) };
-      _ae.drag = null;
-    }
-    canvas.classList.add('ae-dragging');
-    _aeKick();
-  });
-  canvas.addEventListener('pointermove', function (e) {
-    if (_ae.stand && typeof _aeStandWalkMove === 'function' && _aeStandWalkMove(e)) return;
-    if (!_ae.pointers[e.pointerId]) { if (!_ae.spin) _aeHover(e); return; }
-    _ae.pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
-    var ids = Object.keys(_ae.pointers);
-    if (_ae.pinch && ids.length >= 2) {
-      var a = _ae.pointers[ids[0]], b = _ae.pointers[ids[1]];
-      var span = Math.hypot(a.x - b.x, a.y - b.y), P = _ae.pinch;
-      if (P.hold && !_ae.fly && span > 0) {   // on the body: the ground under the fingers stays under them (their turn too: the picture turns with them, no dead zone)
-        _aePinchHeld(P, span, (a.x + b.x) / 2 - P.left, (a.y + b.y) / 2 - P.top, Math.atan2(b.y - a.y, b.x - a.x));
-        P.span = span; P.mx = (a.x + b.x) / 2; P.my = (a.y + b.y) / 2;
-        return;
-      }
-      if (span > 0 && _ae.pinch.span > 0) _aePinchZoom(_ae.pinch, span);
-      if (!_ae.pinch) return;   // the zoom pulled the Planets view out onto the orrery: the view, and its pinch, are gone
-      _ae.pinch.span = span;
-      // The midpoint slides the view, whether or not the fingers also spread or close; not mid-flight, where a zoom
-      // lets the flight finish (a pan would end it where it stands).
-      var mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-      if (!_ae.fly && !_ae.stand) _aePanBy(mx - _ae.pinch.mx, my - _ae.pinch.my);
-      _ae.pinch.mx = mx; _ae.pinch.my = my;
-      _aeTwist(_ae.pinch, Math.atan2(b.y - a.y, b.x - a.x));
-    } else if (_ae.drag) {
-      var dx = e.clientX - _ae.drag.x, dy = e.clientY - _ae.drag.y;
-      _ae.drag.x = e.clientX; _ae.drag.y = e.clientY;
-      if (Math.hypot(e.clientX - _ae.drag.x0, e.clientY - _ae.drag.y0) > AE_TAP_SLOP_PX) _ae.drag.moved = true;
-      if (_ae.stand) _aeStandLook(dx, dy);   // on the ground a drag turns the head
-      else if (_ae.drag.pan) _aePanBy(dx, dy);
-      else _aeDragBy(dx, dy);
-    }
-  });
-  canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-  function end(e) {
-    if (typeof _aeStandWalkEnd === 'function' && _aeStandWalkEnd(e)) return;
-    if (!_ae.pointers[e.pointerId]) return;
-    delete _ae.pointers[e.pointerId];
-    var left = Object.keys(_ae.pointers).length;
-    if (left < 2) _ae.pinch = null;
-    if (left === 0) canvas.classList.remove('ae-dragging');
-    var tapped = _ae.drag && !_ae.drag.moved && left === 0 && e.type === 'pointerup' ? _ae.drag : null;
-    if (left === 0) _ae.drag = null;   // (let go before the tap acts: a tap that throws leaves nothing held)
-    if (tapped) {
-      var r = canvas.getBoundingClientRect();
-      if (tapped.lm) _aeLmOpen(tapped.lm.b, tapped.lm.row);   // a tap on a name is that name's, as it was when the finger came down
-      else if (tapped.tag) tapped.tag.click();
-      else _aeTap(e.clientX - r.left, e.clientY - r.top);
-    }
-    if (left === 1) {
-      var p = _ae.pointers[Object.keys(_ae.pointers)[0]];
-      _ae.drag = { x: p.x, y: p.y, x0: p.x, y0: p.y, moved: true };
-    }
-  }
-  canvas.addEventListener('pointerup', end);
-  canvas.addEventListener('pointercancel', end);
-  canvas.addEventListener('lostpointercapture', end);   // a capture ended without a pointerup (iOS, when what is under the finger stops being drawn): that finger is up
-  canvas.addEventListener('wheel', function (e) {
-    _aeLetGo();
-    e.preventDefault();
-    if (_ae.stand) _aeStandZoom(Math.exp(e.deltaY * AE_WHEEL_ZOOM));
-    else if (!_ae.spin) _aeZoomBy(Math.exp(e.deltaY * AE_WHEEL_ZOOM));
-  }, { passive: false });
-}
-function _aeRimPressKey() {
-  var b = _aeById('ae-rim'), st = b && !b.hidden && b._st;
-  if (!st || st.kind !== 'enter') return false;
-  _aeRimPress('ae-rim');
-  return true;
-}
-// Space puts the controls away or brings them back from anywhere in the view (the canvas need not have been clicked), except in a
-// field, or on a button, link or menu that has focus (they keep their own Space).
-var AE_OWN_SPACE = 'input,textarea,select,button,a,summary,[contenteditable],[role=button],[role=switch],[role=checkbox],[role=radio],[role=menuitem],[role=option]';
-function _aeSpaceKey(e) {
-  if ((e.key !== 'h' && e.key !== 'H') || !_aeIsOpen || e.ctrlKey || e.metaKey || e.altKey) return;   // H hides the controls (Space is the vehicles': jump, hop, rise)
-  var t = e.target;
-  if (t && t.closest && t.closest(AE_OWN_SPACE)) return;
-  e.preventDefault();
-  e.stopPropagation();
-  _aeBare(!_aeBareOn());
-}
-// Time from the keyboard, anywhere in the view: ] faster and [ slower, a stop of the slider at a time (through real time and backwards), K pause or
-// play, N back to now. Said in the slider's tooltip and once, the first time the capsule opens on a machine with a keyboard.
-var AE_TIME_KEYS = { ']': 'up', '[': 'down', k: 'pause', K: 'pause', n: 'now', N: 'now' }, AE_TIME_KEYS_SEEN = 'zimi_time_keys_seen';
-function _aeTimeStep(dir) {
-  var S = ALM_RATE_STOPS, pos = _almRate === 0 ? ALM_RATE_REAL : _almPosOfRate(_almRate);
-  var i = _aeClamp(dir > 0 ? Math.floor(pos + 1e-6) + 1 : Math.ceil(pos - 1e-6) - 1, 0, S.length - 1);
-  _almClockSetRate(i === ALM_RATE_REAL ? 1 : S[i]);
-}
-// Whether a key goes to a field the person is typing in. Only a text field that is on the screen keeps its keys: a slider, a checkbox or a button
-// that was clicked last (or a text field left hidden behind a closed sheet) must not swallow W A S D.
-var AE_TEXT_INPUT_TYPES = /^(text|search|number|email|url|password|tel|date|datetime-local|time|month|week)$/;
-function _aeTyping(t) {
-  if (!t) return false;
-  if (t.isContentEditable || t.tagName === 'SELECT') return true;
-  if (t.tagName !== 'INPUT' && t.tagName !== 'TEXTAREA') return false;
-  if (t.tagName === 'INPUT' && !AE_TEXT_INPUT_TYPES.test(t.type)) return false;
-  return !!(t.getClientRects && t.getClientRects().length);
-}
-function _aeTimeKey(e) {
-  var act = AE_TIME_KEYS[e.key], t = e.target;
-  if (!act || !_aeIsOpen || e.ctrlKey || e.metaKey || e.altKey || _ae.mission || typeof _almClockSetRate !== 'function') return;   // (a mission's clock is its own bar's)
-  if (_aeTyping(t)) return;
-  e.preventDefault(); e.stopPropagation();
-  if (act === 'up' || act === 'down') _aeTimeStep(act === 'up' ? 1 : -1);
-  else if (act === 'pause') { if (_almRate === 0) _almClockSetRate(_ae.keyRate || 1); else { _ae.keyRate = _almRate; _almClockSetRate(0); } }   // a stop, and play again at the rate it had
-  else _aeNow();
-}
-// The first time the capsule opens where there is a keyboard and a pointer, one line says the keys.
-function _aeTimeKeysOnce() {
-  if (!(window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches) || _rawGet(AE_TIME_KEYS_SEEN)) return;
-  try { localStorage.setItem(AE_TIME_KEYS_SEEN, '1'); } catch (e) {}
-  _aeShowHint(_aeT('alm_time_keys'));
-}
-function _aeBindKeys() {
-  document.addEventListener('keydown', _aeSpaceKey, true);
-  document.addEventListener('keydown', _aeTimeKey, true);
-  _ae.el.addEventListener('keydown', function (e) {
-    _aeLetGo();
-    // Escape shuts the gear's panel first, then leaves this view only; the
-    // Almanac underneath stays open.
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (_aeFullOn()) { _aeFullExit(); return; }
-      if (_ae.site) { _aeSiteRise(); return; }
-      if (_ae.info) { _aeCloseInfo(true); return; }
-      if (_ae.setOpen) { _aeShowSettings(false); _aeById('ae-gear').focus({ preventScroll: true }); return; }
-      var lv = _aeRimState();
-      if (lv && lv.kind === 'leave' && !(_ae.stand || _ae.standPending)) { lv.run(); return; }   // one level back out of a mode that registered
-      if (!(_ae.stand || _ae.standPending || _ae.spin)) _ae.closedByKey = true;
-      _aeBack();
-      return;
-    }
-    if (e.target !== _aeById('ae-canvas') || _ae.spin) return;   // side by side has no camera to move
-    if (_ae.stand) { if (_aeStandKey(e)) e.preventDefault(); return; }
-    if (/^[wasd]$/i.test(e.key) && !(e.ctrlKey || e.metaKey || e.altKey) && _aeRimPressKey()) { e.preventDefault(); return; }   // W A S D while just looking: the rim button's way in
-    var handled = true, arrow = AE_KEY_ARROWS[e.key];
-    // An arrow turns the globe as a drag that way on the screen would.
-    if (arrow) { var turn = _aeDragTurn(arrow[0], arrow[1], _ae.roll, AE_KEY_TURN); _aeTurnBy(turn.daz, turn.del); }
-    else if (e.key === '+' || e.key === '=') _aeZoomBy(1 / AE_KEY_ZOOM);
-    else if (e.key === '-' || e.key === '_') _aeZoomBy(AE_KEY_ZOOM);
-    else handled = false;
-    if (handled) e.preventDefault();
-  });
 }
 
 // After the clock jumps: the cached orbits belong to the old instant, and the Almanac's loops (its repaint restarts
@@ -10896,7 +7944,7 @@ function _aeBandBuild() {
   var close = _almEsc(_aeT('alm_tm_close')), gear = _almEsc(_aeT('alm_world_settings'));
   band.innerHTML = '<button type="button" class="ae-btn ae-round ae-band-out" id="ae-band-out" aria-label="' + close + '" title="' + close + '">' + AE_BACK_SVG + '</button>' +
     '<button type="button" class="ae-band-name" id="ae-band-name"></button><div class="ae-band-tiles" id="ae-band-tiles">' +
-    AE_LAYERS.filter(function (L) { return !L.edge; }).map(function (L) {
+    _aeBandLayers().map(function (L) {
       var label = _almEsc(_aeT(L.key));
       return '<button type="button" class="ae-btn ae-round" data-ae-layer="' + L.id + '" aria-pressed="false" aria-label="' + label + '" title="' + label + '">' + L.glyph + '</button>' +
         (L.drawer ? '<button type="button" class="ae-btn ae-round ae-band-cv" data-ae-drawer="' + L.drawer + '" aria-expanded="false" aria-label="' + _almEsc(_aeT('alm_sats_filters')) + '"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>' : '');
@@ -10906,8 +7954,8 @@ function _aeBandBuild() {
   _aeById('ae-band-out').onclick = function () { _aeShowGo(false); };
   _aeById('ae-band-name').onclick = function () { var k = _aeFactsKey(); _aeShowGo(false); if (_ae.info) _aeCloseInfo(false); _aeOpenInfo(k); };
   _aeById('ae-band-gear').onclick = function () { _aeDrawerToggle('set'); };
-  AE_LAYERS.filter(function (L) { return !L.edge; }).forEach(function (L) {
-    band.querySelector('[data-ae-layer="' + L.id + '"]').onclick = function () { if (L.state && L.state() === 'failed') L.retry(); else L.set(!L.on()); };
+  _aeBandLayers().forEach(function (L) {
+    band.querySelector('[data-ae-layer="' + L.id + '"]').onclick = function () { _aeLayerPress(L); };
     var cv = L.drawer && band.querySelector('[data-ae-drawer="' + L.drawer + '"]');
     if (cv) cv.onclick = function () { _aeDrawerToggle(L.drawer); };
   });
@@ -10922,7 +7970,7 @@ function _aeBandPaint() {
   name.toggleAttribute('data-long', where.length > AE_BAND_LONG_NAME);
   var facts = _aeHasFacts(factsOf) && (!_aeIsProbe(factsOf) || !!_aeTracks);
   name.disabled = !facts;
-  AE_LAYERS.filter(function (L) { return !L.edge; }).forEach(function (L) {
+  _aeBandLayers().forEach(function (L) {
     var t = band.querySelector('[data-ae-layer="' + L.id + '"]'), can = _aeLayerCan(L), on = String(!!L.on());
     if (t.hidden === can) t.hidden = !can;
     if (t.getAttribute('aria-pressed') !== on) t.setAttribute('aria-pressed', on);
@@ -10942,8 +7990,8 @@ function _aeBandPaint() {
   });
   var gearOpen = String(!!_ae.setOpen), bg = _aeById('ae-band-gear');
   if (bg.getAttribute('aria-expanded') !== gearOpen) bg.setAttribute('aria-expanded', gearOpen);
-  var hd = _aeById('ae-hd'), fr = _aeById('ae-note-fresh');
-  _aeById('ae-band-gear').classList.toggle('ae-dot', !!((hd && !hd.hidden) || (fr && !fr.hidden)));   // an action waits behind the gear: HD offered, data stale
+  var hd = _aeById('ae-hd');
+  _aeById('ae-band-gear').classList.toggle('ae-dot', !!(hd && !hd.hidden));   // an action waits behind the gear: HD offered
 }
 function _aeBandShow(on) {
   var band = on ? _aeBandBuild() : _aeById('ae-band');
@@ -11047,6 +8095,7 @@ function _aeBindControls() {
   _aeById('ae-sbs').onclick = function () { _aeGoPick(AE_SPIN_KEY); };
   _aeById('ae-north').onclick = _aeNorthUp;
   _aeById('ae-chips').addEventListener('scroll', _aeHudTrack, { passive: true });
+  _aeRowTipWire(_aeById('ae-chips'));
   if (typeof ResizeObserver === 'function') new ResizeObserver(function () { _aeChipsEdge(_aeById('ae-chips')); }).observe(_aeById('ae-chips'));
   _aeById('ae-find').onclick = function () { if (_aeGoUp()) _aeShowGo(false); else _aeShowGo(true, undefined, true); };   // search: the Go sheet, its field raised; with it up, the X puts it away
   _aeById('ae-mini').onclick = function () { _aePreset('planets'); };
@@ -11067,6 +8116,7 @@ function _aeBindControls() {
     if (pl) { _aePlacePick(_ae.placeFound[+pl.getAttribute('data-ae-place')]); return; }
     var pill = e.target && e.target.closest ? e.target.closest('[data-ae-pill]') : null;
     if (pill) { _aeGoJump(pill.getAttribute('data-ae-pill')); return; }
+    if (e.target && e.target.closest && e.target.closest('[data-ae-go-retry]')) { _aeGoTabRetry(); _aeGoRender(); return; }
     var several = e.target && e.target.closest ? e.target.closest('[data-ae-choose]') : null;
     if (several) { if (typeof _aeSentChoose === 'function') _aeSentChoose(several); return; }
     var mode = e.target && e.target.closest ? e.target.closest('[data-ae-gomode]') : null;
@@ -11079,7 +8129,7 @@ function _aeBindControls() {
       function (target) { return !!target.closest && !!target.closest('.topbar-search, #ae-band, #ae-drawer, #ae-find'); }, 'q');   // (the band is the sheet's top row, the drawer hangs under it, the search circle is its X and shuts it by its own click)
   }
   _aeById('ae-clock').addEventListener('pointerdown', function () { if (_ae.spin) _ae.spin.autoRun = false; });   // the person's own speed: leaving leaves the date where it ran to
-  _aeById('ae-spin-same').onclick = function () { _aeSpinSetSame(!_aeSpinSame()); };
+  _aeById('ae-spin-same').onclick = function () { var on = !_aeSpinSame(); _aeSpinSetSame(on); aeSaySwitch('alm_spin_same', on); };
   _aeById('ae-spin').onclick = function (e) {
     var b = e.target && e.target.closest ? e.target.closest('[data-ae-spin]') : null;
     if (!b) return;
@@ -11091,7 +8141,7 @@ function _aeBindControls() {
   _ae.el.addEventListener('click', function (e) {
     var t = e.target && e.target.closest ? e.target.closest('[data-ae-faces],[data-ae-full]') : null;
     if (!t || !_ae.spin) return;
-    if (t.hasAttribute('data-ae-faces')) _aeSpinSetFaces(!_aeSpinFacesOn());
+    if (t.hasAttribute('data-ae-faces')) { var on = !_aeSpinFacesOn(); _aeSpinSetFaces(on); aeSaySwitch('alm_spin_faces', on); }
     else if (t.getAttribute('data-ae-full') === 'enter') _aeFullEnter();
     else _aeFullExit();
   });
@@ -11101,9 +8151,8 @@ function _aeBindControls() {
   _aeById('ae-cam').onclick = function (e) { _aeRimPress('ae-cam', e); };
   _aeById('ae-info-btn').onclick = function () { if (_ae.info) _aeCloseInfo(false); else _aeOpenInfo(_aeFactsKey()); };   // (the arrival is marked a frame after the flight ends: the world in view is the same one)
   _aeById('ae-gear').onclick = function () { _aeShowSettings(!_ae.setOpen); };
-  AE_LAYERS.forEach(function (L) { _aeById(L.btn).onclick = L.press || function () { L.set(!L.on()); }; });
+  AE_LAYERS.forEach(function (L) { _aeById(L.btn).onclick = L.press || function () { _aeLayerPress(L); }; });
   _aeById('ae-fresh').onclick = _aeGetFresh;
-  _aeById('ae-note-fresh').onclick = _aeGetFresh;
   _aeById('ae-hd-get').onclick = _aeHdGet;
   _aeById('ae-hd-later').onclick = _aeHdNotNow;
   // The panel's radios are drawn afresh with each answer: one listener.
@@ -11187,7 +8236,7 @@ function _aeNoGlText() { return _aeT(_ae && _ae.capStatic ? 'cap_static' : 'alm_
 // What the 3D scenes on the canvas give up before the GL behind them goes.
 function _aeDropScenes() {
   try {
-    if (_ae.site) _aeSiteLeave(true);
+    if (_ae.site) _aeSiteLeave(true, false, _aeIsOpen);   // the view stays (given its GPU back while away, a context lost): the visit comes back at the moment it was at, not the one before it (a drive at the landing's daylight came back in the night)
     if (_ae.mission) _amStop(true);
     if (_ae.ship || _ae.shipParked) _afStop(true);
     if (_ae.stand || _ae.standPending) _aeStandDrop(true);
@@ -11487,6 +8536,7 @@ function _aeLinkVeil(on) {
   if (on) _ae.veilTimer = setTimeout(function () { _aeLinkVeil(false); }, AE_VEIL_MAX_MS);
 }
 function _aeEnter() {
+  _aeLater(_aeWarmUi);
   // From the hero, its Moon becomes this one where it stands.
   var frame = _ae.fromHero ? _aeHeroFrame() : null;
   if (frame) { _aeHandIn(frame); return; }
@@ -11533,9 +8583,10 @@ function _aeBare(on) {
 }
 function _aeBareTap() { if (_aeBareOn() || _ae.tapBare) _aeBare(!_aeBareOn()); }
 // ── The one caption slot ──
-// Every line of text that is not the time, the vehicle's readout or the name is said here, one at a time: the highest priority that is still
+// Every line of text that is not the time, the vehicle's readout, the name or a switch's word (aeSaySwitch) is said here, one at a time: the highest priority that is still
 // alive. A line with a ttl goes by itself (a hint); one without stays while its owner keeps saying it. Two texts cannot meet because there is
-// one place for them. aeCaption(id, text, { prio, ttl, onTap }); an empty text takes the line away.
+// one place for them. aeCaption(id, text, { prio, ttl, onTap, action }); an empty text takes the line away. `action`: the words of what a tap does,
+// drawn after the text as a link (kept on one line), so the line reads as something to tap.
 var AE_CAP_PRIO_HINT = 3, AE_CAP_PRIO_SUN = 2, AE_CAP_PRIO_NOTE = 1, AE_CAP_PRIO_OFFER = 0.5, AE_CAP_PRIO_FOOT = 0.2;
 var _aeCaps = {}, _aeCapTimer = 0;
 function aeCaption(id, text, o) {
@@ -11543,8 +8594,8 @@ function aeCaption(id, text, o) {
   var was = _aeCaps[id];
   if (!text) { if (!was) return; delete _aeCaps[id]; }
   else {
-    if (was && was.text === text && !o.ttl && (!!o.onTap === !!was.onTap)) { if (o.onTap) was.onTap = o.onTap; return; }   // the same line said again each frame: nothing to do
-    _aeCaps[id] = { text: text, prio: o.prio || 0, until: o.ttl ? performance.now() + o.ttl : 0, onTap: o.onTap || null };
+    if (was && was.text === text && was.action === (o.action || '') && !o.ttl && (!!o.onTap === !!was.onTap)) { if (o.onTap) was.onTap = o.onTap; return; }   // the same line said again each frame: nothing to do
+    _aeCaps[id] = { text: text, action: o.action || '', prio: o.prio || 0, until: o.ttl ? performance.now() + o.ttl : 0, onTap: o.onTap || null };
   }
   _aeCapPaint();
 }
@@ -11563,7 +8614,10 @@ function _aeCapPaint() {
   if (!el) return;
   var live = Object.keys(_aeCaps).map(function (k) { return _aeCaps[k].until; }).filter(Boolean);
   if (live.length) _aeCapTimer = setTimeout(_aeCapPaint, Math.max(30, Math.min.apply(null, live) - performance.now() + 20));
-  if (c) _aeSetText(el, c.text);
+  if (c && c.action) {
+    var html = _almEsc(c.text) + ' <span class="ae-hint-go">' + _almEsc(c.action) + '</span>';
+    if (el._capHtml !== html) { el.innerHTML = html; el._capHtml = html; }
+  } else if (c) { el._capHtml = ''; _aeSetText(el, c.text); }
   el.classList.toggle('ae-tap', !!(c && c.onTap));
   el._capTap = c && c.onTap || null;
   if (!el._tapBound) { el._tapBound = true; el.addEventListener('click', function () { var f = el._capTap; if (f) { aeCaption('hint', ''); f(); } }); }
@@ -11571,6 +8625,19 @@ function _aeCapPaint() {
   _aeMeasureTop();
 }
 function _aeCapNow() { var c = _aeCapPick(); return c ? c.text : ''; }
+// ── A switch's word ──
+// A round switch is a glyph, hard to read alone. Pressed, every one says its name and new state ("Orbits on") for a moment in the same
+// place in every view, the line under the time (#ae-said), then fades. A second press says over the first. `key` is the switch's name
+// key; `<key>_on` and `<key>_off` are its words.
+var AE_SAID_MS = 1500, _aeSaidTimer = 0;
+function aeSaySwitch(key, on) {
+  var el = _aeById('ae-said');
+  if (!el) return;
+  _aeSetText(el, _aeT(key + (on ? '_on' : '_off')));
+  el.classList.add('ae-show');
+  clearTimeout(_aeSaidTimer);
+  _aeSaidTimer = setTimeout(function () { el.classList.remove('ae-show'); }, AE_SAID_MS);
+}
 function _aeHideHint() { aeCaption('hint', ''); }
 // A line over the controls, for a moment (where you are could not be found).
 function _aeShowHint(text, onTap) {   // `onTap`: the line is a button for as long as it shows
@@ -11593,6 +8660,7 @@ function _aeShowHint(text, onTap) {   // `onTap`: the line is a button for as lo
 var AE_RIM_SPACE_SVG = typeof ALM_RIM_SVG === 'string' ? ALM_RIM_SVG : '';   // the way in (the page's script is always there before this one)
 var AE_RIM_GROUND_SVG = typeof _almRimSvg === 'function' ? _almRimSvg(true) : '';   // you are on the ground (or at a site): the lit dot is the ground one
 var AE_RIM_MS = 150;   // the longest the button's reading is kept
+var AE_WALKER_PATHS = '<circle cx="13.5" cy="4.5" r="2"/><path d="M10 21l2-6.5-2.5-2.5 1.2-4.8M10.7 7.2l-3.2 3.5M10.7 7.2l4 .8 2.3 3.5M12 14.5l3.5 1.5.5 5"/>';   // a walker mid-stride: down to the ground on foot (a visit's eye, the drone's way on down)
 var _aeRimModes = [], _aeCamModes = [];
 function _aeRimRegister(mode) { _aeRimModes.push(mode); if (typeof _ae === 'object' && _ae) _ae.rimAt = 0; }
 function _aeCamRegister(mode) { _aeCamModes.push(mode); if (typeof _ae === 'object' && _ae) _ae.rimAt = 0; }
@@ -11612,20 +8680,21 @@ _aeRimRegister({
     if (!body || body !== _ae.target || !_aeStandable(body)) return null;
     return { label: _aeT('alm_stand_here'), svg: AE_RIM_SPACE_SVG, run: function () {
       var undone = typeof _aeStandUndone === 'function' ? _aeStandUndone(body) : null;   // a way down given up: down again goes to the same place
-      if (undone) { _aeStandAt(body, undone.lat, undone.lon); return; }
+      var go = function (la, lo) { _aeStandAt(body, la, lo, null, true); };   // (Stand here's own way down: the drone's height first)
+      if (undone) { go(undone.lat, undone.lon); return; }
       if (_ae.lm && _ae.lm.body === body && !_ae.pick && typeof _aeSiteCan === 'function' && _aeSiteCan(body, _ae.lm.row)) { _aeSiteVisit(body, _ae.lm.row, false); return; }   // a site's card is up: down into the visit, the way Space came out of it
       var lm = _ae.lm && _ae.lm.body === body ? { lat: _ae.lm.row[1], lon: _ae.lm.row[2] } : null;
       var fixed = _ae.pick && _ae.pick.body === body ? _ae.pick : _ae.place && body === 'earth' ? _ae.place : lm;   // the spot the corner is fixed on, or the landmark whose card is up
-      if (fixed) { _aeStandAt(body, fixed.lat, fixed.lon); return; }
+      if (fixed) { go(fixed.lat, fixed.lon); return; }
       var hit = typeof _aeStHit === 'function' ? _aeStHit(body, c.x, c.y) : null;
-      if (hit) _aeStandAt(body, hit.lat, hit.lon);
-      else _aeStandReady().then(function () { var h = _aeStHit(body, c.x, c.y); if (h) _aeStandAt(body, h.lat, h.lon); }, function () {});
+      if (hit) go(hit.lat, hit.lon);
+      else _aeStandReady().then(function () { var h = _aeStHit(body, c.x, c.y); if (h) go(h.lat, h.lon); }, function () {});
     } };
   }
 });
 _aeRimRegister({   // a world with no ground to stand on: the surface button turns the UFO on if it is not and takes it down to the surface (a gas giant's cloud tops)
   enter: function (c) {
-    var body = c.body;
+    var body = c.body || (_ae.fly && !_ae.spin ? _ae.target : null);   // (the centre names no body while the view eases: where it is going is what the button means)
     if (!body || body !== _ae.target || _aeStandable(body) || !_aeFlyOffer()) return null;
     return { label: _aeT('alm_fly_down'), svg: AE_RIM_SPACE_SVG, run: function () { _aeUfoDown(body); } };
   }
@@ -11659,13 +8728,21 @@ function _aeSyncBack() {
 function _aeRimProgress() {
   if ((_ae.stand || _ae.standPending) && typeof _aeStandProgress === 'function') return _aeStandProgress();
   if (_ae.site && typeof _aeSiteProgress === 'function') return _aeSiteProgress();
+  if (_ae.ship && typeof _afRimProgress === 'function') return _afRimProgress();   // the UFO's way down to a world's surface
   return null;
 }
 var _aeRimDotOn = false;
 function _aeRimDot() {
   var rim = _aeById('ae-rim'), p = _aeRimProgress(), lit = rim && typeof rim.querySelector === 'function' ? rim.querySelector('.ae-rim-lit') : null;
   if (!lit) return;
-  if (p === null) { if (_aeRimDotOn) { _aeRimDotOn = false; lit.style.transition = ''; lit.style.transform = ''; } return; }
+  if (p === null) {
+    if (!_aeRimDotOn) return;
+    _aeRimDotOn = false;
+    _aeRimPaint('ae-rim', _aeRimState());   // the move is over: the glyph says where the view now is before the dot is let go to its place (a reading kept from the move sent it back the way it came)
+    lit = rim.querySelector('.ae-rim-lit') || lit;
+    lit.style.transition = ''; lit.style.transform = '';
+    return;
+  }
   _aeRimDotOn = true;
   lit.style.transition = 'none';
   p = Math.min(1, p);   // (at the end it stands at the glyph's own ground place, and goes on standing there)
@@ -11944,11 +9021,12 @@ function _aeLinkResume() {
 function _aeLinkApply(link) {
   if (link.m && _aeLinkModeOpen(link)) return;
   if (link.f && _ae.spin) _aeFullEnter();
+  else if (link.f && _ae.preset === AE_SPIN_KEY) _ae.spinFull = true;   // its file is still coming: full screen when it is in
   _aeLinkCamera(link);
   if (link.x) _aeLinkSelect(link);
 }
 function _aeLinkCamera(link) {
-  if (!link.c || _ae.spin || _ae.pendingPreset) return;
+  if (!link.c || _ae.spin || _ae.preset === AE_SPIN_KEY || _ae.pendingPreset) return;
   _ae.fly = null;
   if (_ae.orbitFly) _ae.orbitFly.endAt = performance.now();
   var t = AE_TARGETS[_ae.target];
@@ -12007,7 +9085,7 @@ function _aeShow(fromHero, fromOrrery) {
   // they show.
   _aeIsOpen = true;
   if (_aeDbgOn) _aeDbg('open', 'the view opens');
-  if (_aeDbgDevice) { _aeLoadJsOnce(AE_DEBUG_JS, function () { if (typeof _aeDbgPill === 'function') _aeDbgPill(); }); }
+  if (_aeDbgOn) { _aeLoadJsOnce(AE_DEBUG_JS, function () { if (_aeDbgDevice && typeof _aeDbgPill === 'function') _aeDbgPill(); }); }   // (the server's log takes the lines too: the pill is this device's)
   _ae.fromHero = fromHero;
   _ae.fromOrrery = !!fromOrrery;
   _ae.parked = null;
@@ -12049,12 +9127,17 @@ function _aeBackLabel() {
     if (h) return h.backLabel || _aeT('almanac');   // a card's hand-off goes back to the card, which is on the Almanac page
     return _aeInfoName(st.key || (st.pend && st.pend.key) || 'earth');
   }
-  return _aeFrom === 'orrery' ? _aeT('alm_solar_system') : _aeT('almanac');   // opened from the sky card or the hero: the arrow lands on the Almanac page
+  return _aeBackToSystem() ? _aeT('alm_solar_system') : _aeT('almanac');   // the Planets view, the sky card, the hero: the arrow lands on the Almanac page (its orrery when it came from there)
+}
+// Opened from the orrery (or a link, a search): a body's view steps out to the whole system in the same view first, and the
+// Planets view is then the way out of 3D.
+function _aeBackToSystem() {
+  return _aeFrom === 'orrery' && _aeMode() === AH_ORBIT;
 }
 // `toOrrery`: settle onto the page's orrery whatever the view was opened from (the Planets view pulled out far enough).
 // The arrow is the one way out and steps out one level: out of a mission, a launch pad, a landing site or a drive to the
 // view they were opened from; off the ground to the globe of the body stood on (or, when the sky card handed the ground
-// over, back to that card); and from anywhere else out of the view.
+// over, back to that card); from a body opened from the orrery to the Planets view; and from anywhere else out of the view.
 function _aeBack() {
   var m = _aeMode();
   if (m === AH_PLAN) { _apClose(); return; }
@@ -12063,6 +9146,7 @@ function _aeBack() {
   if (m === AH_SITE || m === AH_DRIVE) { _aeSiteRise(); return; }
   if (_ae.stand || _ae.standPending) { _aeStandClose(); return; }
   if (_ae.spin) { if (_aeFullOn()) _aeFullExit(); else _aePreset(_ae.spin.from); return; }   // side by side steps back to where it was chosen from
+  if (_aeBackToSystem()) { _aePreset('planets'); return; }
   _aeClose();
 }
 function _aeClose(toOrrery) {
@@ -12255,24 +9339,23 @@ function _aeMode() {
 var AH_RIM = 'rim', AH_YOU = 'you', AH_SBS_BTN = 'sbs', AH_NORTH = 'north', AH_CAM = 'cam', AH_UFO_BTN = 'ufo', AH_FIND = 'find', AH_LM = 'lm', AH_ORBITS = 'orbits', AH_SATS = 'sats';
 var AH_IDS = { rim: 'ae-rim', you: 'ae-locate', sbs: 'ae-sbs', north: 'ae-north', cam: 'ae-cam', ufo: 'ae-fly-btn', find: 'ae-find', lm: 'ae-lm-btn', orbits: 'ae-orbits-btn', sats: 'ae-sats-btn' };
 var AH_KEYS = [AH_RIM, AH_SBS_BTN, AH_YOU, AH_LM, AH_ORBITS, AH_SATS, AH_NORTH, AH_CAM], AH_FEET = [AH_RIM, AH_SBS_BTN];   // (the rest are the small glyphs' row)
-// Landmarks, Orbits and (at the Earth) Satellites stand by the locate button where the screen has the room, and stay in the world sheet everywhere; a phone keeps
-// its row short (the info corner beside it needs the width).
-var AH_LAYERS = [AH_SATS], AH_LAYERS_MQ = '(min-width:700px)';
-// Landmarks and Orbits stand on the right edge in a column right over the locate button, on any screen, and go where it goes.
-var AH_EDGE_LAYERS = [AH_LM, AH_ORBITS];
+// Landmarks, Orbits and (at the Earth) Satellites stand on the right edge in a column right over the locate button, on any screen,
+// and go where it goes; they stay in the world sheet's band too.
+var AH_EDGE_LAYERS = [AH_LM, AH_ORBITS, AH_SATS];
 var AH_CORNER = {
   orbit: { foot: AH_RIM, row: [AH_YOU, AH_LM, AH_ORBITS, AH_SATS, AH_NORTH, AH_CAM], find: true, ufo: true },
-  system: { foot: AH_SBS_BTN, row: [AH_YOU, AH_NORTH, AH_CAM], find: true, ufo: true },
-  sbs: { row: [], find: true, ufo: true },
+  system: { foot: AH_SBS_BTN, row: [AH_YOU, AH_NORTH, AH_CAM], find: true },   // (no UFO over the whole solar system or the grid of worlds:
+  sbs: { row: [], find: true },                                                   //  it flies from a world, so it waits until one is in view)
   ufo: { foot: AH_RIM, row: [AH_YOU, AH_CAM], find: true, ufo: true, nocard: true },
   stand: { foot: AH_RIM, row: [AH_YOU, AH_CAM], find: true, ufo: true, youOn: 'earth' },   // (the UFO from the ground too: it takes the craft up, _aeFlyFromAway; landed, the lit button lifts off)
   drive: { foot: AH_RIM, row: [], find: true, ufo: true },
   site: { foot: AH_RIM, row: [AH_YOU, AH_CAM], find: true, ufo: true, youOn: 'earth' },
   mission: { foot: AH_RIM, row: [AH_CAM], find: true, ufo: true },
-  pad: { foot: AH_RIM, row: [AH_CAM] },   // (no search: the pad's foot is its own strip and transport, and its way out is one step back to where search is)
+  pad: { foot: AH_RIM, row: [AH_CAM], find: true },   // (search as everywhere in the world: Go to from the pad; its transport stands centred between the two foot circles)
   plan: { row: [] }   // (a sheet over the whole view)
 };
 var AH_GAP_PX = 8, AH_EDGE_PX = 12, AH_OVER_Z = 51;   // over a mode's touch layer (50), under its own menus (52)
+var AH_INFO_MIN_W_PX = 190;   // a visit's lines need this much before the tools beside them; with less they stand over the tools' row
 var AH_MINOR_PX = AE_HIT_PX, AH_GLYPH_PX = 22, AH_MINOR_GLYPH_PX = 18, AH_INFO_GAP_PX = 10;
 var AH_SHEET_Z = 59, AH_MID_OVER_Z = 58;   // the time chip over a mode's touch layer and buttons, under the top bar's two circles (60)
 var AH_TOUCH_LAYER = [AH_DRIVE, AH_SITE, AH_MISSION, AH_PAD];   // the modes that lay a touch layer of their own over the whole view
@@ -12282,7 +9365,9 @@ var AH_NAME_GAP_PX = 4;
 var AH_STACK_MQ = '(min-width:1100px) and (min-height:600px)';
 // On a wide screen the open time capsule is a pill of its own between the two corner circles (each keeping its glass), as wide as the clock and a
 // slider long enough to aim with: the capsule across the whole view was a long bordered band with nothing in most of it.
-var AH_PILL_MIN_W_PX = 700, AH_PILL_W_PX = 560, AH_PILL_PAD_PX = 20;
+// The page's wide-clock width (almanac.js) when the page defined it; the node tests load this file alone.,
+// (AH_PILL_MIN_W_PX is the page's wide-clock width, almanac.js; the node tests load this file alone)
+var AH_PILL_MIN_W_PX = typeof ALM_CK_WIDE_PX === 'number' ? ALM_CK_WIDE_PX : 700, AH_PILL_W_PX = 560, AH_PILL_PAD_PX = 20;
 var AH_PILL_MQ = '(min-width:' + AH_PILL_MIN_W_PX + 'px) and (min-height:461px)';   // (a phone on its side keeps its own open capsule)
 var AH_INFO_REACH_BLOCK_PX = 14;   // how far the info corner's tap reaches above and below its glass
 var AH_BAND_GAP_PX = 16;  // the band above the corners' row (the minimap, the info corner, the small glyphs) stands this far over it
@@ -12317,7 +9402,9 @@ var AH_CSS = [
   '.ah-tl,.ah-tr{top:calc(8px + var(--sat,0px));z-index:' + AH_TOP_Z + '}',
   '.ah-tl{inset-inline-start:calc(' + AH_EDGE_PX + 'px + env(safe-area-inset-left))}.ah-tr{inset-inline-end:calc(' + AH_EDGE_PX + 'px + env(safe-area-inset-right))}',
   '.ae-find{inset-inline-start:calc(' + AH_EDGE_PX + 'px + env(safe-area-inset-left));bottom:' + AH_FOOT + ';z-index:' + AH_OVER_Z + '}',
-  '.ae-go-up .ae-find{z-index:' + AH_TOP_Z + '}',   // the sheet up, the circle is its X: over the sheet, like the band's circles
+  '.ae-go-up .ae-find{z-index:' + AH_TOP_Z + '}',
+  'html .ae-go-up .ae-find{background:' + AE_PANEL_BG + ';box-shadow:0 0 0 5px ' + AE_PANEL_BG + ',0 4px 14px rgba(0,0,0,.45)}',   // the X over a scrolling list: a solid disc with a ring of the sheet's own colour, so a name passes under it whole, not cut by a glass circle
+  'html .night-red .ae-go-up .ae-find,html .ae-go-up.night-red .ae-find{background:' + AE_PANEL_BG_RED + ';box-shadow:0 0 0 5px ' + AE_PANEL_BG_RED + '}',   // the sheet up, the circle is its X: over the sheet, like the band's circles
   '.ah-hero[hidden],.ah-minor[hidden]{display:none}',
   '.ae-view.ae-bare .ah-tl,.ae-view.ae-bare .ah-tr,.ae-view.ae-bare .ae-find{opacity:0;visibility:hidden}',
   '@media not all and (orientation:landscape) and (max-height:460px){@media (max-width:' + (AH_PILL_MIN_W_PX - 1) + 'px){html .ae-view:has(.ae-pin.ae-pin-open) .ae-btn.ae-round.ah-tl,html .ae-view:has(.ae-pin.ae-pin-open) .ae-btn.ae-round.ah-tr{background:none;border-color:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}}}',
@@ -12328,14 +9415,18 @@ var AH_CSS = [
   '.ah-row{position:absolute;inset-inline-end:calc(var(--ah-row-x0) + env(safe-area-inset-right));bottom:var(--ah-band-b,var(--ah-band0));z-index:' + AH_OVER_Z + ';display:flex;flex-direction:row-reverse;align-items:flex-end;gap:' + AH_GAP_PX + 'px;pointer-events:none;opacity:var(--ae-ui,1)}',
   '.ae-view.ae-bare .ah-corner,.ae-view.ae-bare .ah-row{opacity:0;visibility:hidden}',
   '@media ' + AH_STACK_MQ + '{.ah-row{flex-direction:column-reverse;align-items:center}}',
-  // Landmarks and Orbits stand over the locate button on the row's end, a column of two (the row keeps its end wherever the first disc is, so the column keeps its place).
-  '@media not all and ' + AH_STACK_MQ + '{.ah-row{min-width:' + AH_MINOR_PX + 'px;min-height:' + AH_MINOR_PX + 'px}.ah-row>#ae-lm-btn,.ah-row>#ae-orbits-btn{position:absolute;inset-inline-end:0}.ah-row>#ae-lm-btn{bottom:calc(100% + ' + AH_GAP_PX + 'px)}.ah-row>#ae-orbits-btn{bottom:calc(100% + ' + (2 * AH_GAP_PX + AH_MINOR_PX) + 'px)}}',
+  // Landmarks, Orbits and Satellites stand over the locate button on the row's end, a column (the row keeps its end wherever the first disc is, so the column keeps its place).
+  '@media not all and ' + AH_STACK_MQ + '{.ah-row{min-width:' + AH_MINOR_PX + 'px;min-height:' + AH_MINOR_PX + 'px}' + AH_EDGE_LAYERS.map(function (k, i) {
+    return '.ah-row>#' + AH_IDS[k] + '{position:absolute;inset-inline-end:0;bottom:calc(100% + ' + ((i + 1) * AH_GAP_PX + i * AH_MINOR_PX) + 'px)}';
+  }).join('') + '}',
   '.ah-row .ae-north svg{transition:none}',
   // The top's middle, one column in the page's own flow: the time chip, then the name under it, wherever the chip ends.
   // The chip is whatever the mode needs: the time, and beside it a mode's own reading; under those a second line (a journey).
   '.ah-mid{position:absolute;top:calc(8px + var(--sat,0px));inset-inline:0;z-index:1;display:flex;flex-direction:column;align-items:center;gap:' + AH_NAME_GAP_PX + 'px;pointer-events:none}',
   '.ah-mid.ah-over{z-index:' + AH_MID_OVER_Z + '}',
   '.ae-view .ah-mid>.alm-pin.ae-pin{position:relative;top:auto;inset-inline:auto;z-index:auto;align-self:stretch}',
+  '@media ' + AH_PILL_MQ + '{.ae-pin:not(.ae-pin-open) .alm-ck-fast .alm-ck-t{display:inline}}',   // a wide screen keeps the time beside the date and the rate at any speed
+
   '.ae-view .ah-mid>.alm-pin.ae-pin.ae-pin-open{pointer-events:auto}',   // the open capsule takes its own taps (the column round it lets them through)
   '@media not all and (orientation:landscape) and (max-height:460px){.ae-view .ah-mid>.alm-pin.ae-pin.ae-pin-open{margin-inline:' + AH_EDGE_PX + 'px}}',
   '@media (orientation:landscape) and (max-height:460px){.ae-view .ah-mid>.alm-pin.ae-pin.ae-pin-open{align-self:center}}',
@@ -12357,12 +9448,12 @@ var AH_CSS = [
   '.ae-view .ah-info{z-index:' + AH_OVER_Z + '}',
   '.ah-info.ah-pinned>b::after{content:"";display:inline-block;width:5px;height:5px;margin-inline-start:6px;border-radius:50%;background:var(--amber);vertical-align:2px}',   // fixed on a picked spot
   '.ah-info.ah-by-mini{inset-inline-start:calc(' + (AH_EDGE_PX + AE_MINI_PX + AH_INFO_GAP_PX) + 'px + env(safe-area-inset-left));max-width:calc(100% - ' + (2 * AH_EDGE_PX + AE_MINI_PX + AH_INFO_GAP_PX) + 'px)}',
-  '@media (orientation:landscape) and (max-height:460px){.ah-info{inset-inline-start:calc(' + (AH_EDGE_PX + AE_HIT_PX + AH_INFO_GAP_PX) + 'px + env(safe-area-inset-left));bottom:' + AH_FOOT + ';height:' + AE_HIT_PX + 'px;justify-content:center;max-width:40%}' +
+  '@media (orientation:landscape) and (max-height:460px){.ah-info{inset-inline-start:calc(' + (AH_EDGE_PX + AE_HIT_PX + AH_INFO_GAP_PX) + 'px + env(safe-area-inset-left));bottom:' + AH_FOOT + ';min-height:' + AE_HIT_PX + 'px;justify-content:center;max-width:40%}' +
     '.ah-info.ah-by-mini{inset-inline-start:calc(' + (76 + 72 + AH_INFO_GAP_PX) + 'px + env(safe-area-inset-left));bottom:' + AH_FOOT + ';height:72px;max-width:40%}}',
   '.ae-view.ae-bare .ah-info{opacity:0;visibility:hidden}',
   'html.night-red .ah-info>*{color:var(--glass-ink)}',
-  // The caption stands above the minimap's band, on one line, so nothing crosses the info corner.
-  '@media not all and (orientation:landscape) and (max-height:460px){.ae-view.ah-band .ae-bottom .ae-hint{bottom:calc(100% + ' + (AE_MINI_PX - 2) + 'px);max-width:calc(100% - ' + 2 * AE_FOOT_PAD_PX + 'px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}',
+  // The caption stands above the minimap's band, between the corners' columns.
+  '@media not all and (orientation:landscape) and (max-height:460px){.ae-view.ah-band .ae-bottom .ae-hint{bottom:calc(100% + ' + (AE_MINI_PX - 2) + 'px);max-width:calc(100% - ' + 2 * (AH_EDGE_PX + AE_HIT_PX + AH_GAP_PX) + 'px)}}',
   // The flight's own line by the craft says the same body and speed: the corner says them, once. (Its note stays.)
   '.ae-view .af-read .af-line{display:none}',
   // Flying: the two levers stand over the corners' row and clear of the info corner's three lines above search (on a
@@ -12370,7 +9461,7 @@ var AH_CSS = [
   // under the time, never on the craft; the caption about satellites waits for the orbit view.
   '.ae-view .af-lever{bottom:calc(' + AH_FOOT + ' + ' + (AE_HIT_PX + 2 * AH_INFO_GAP_PX + AH_INFO_LINES * AH_INFO_LINE_PX) + 'px)}',
   // The levers and the first-flight words are the corners' glass: they read over black space and over a bright world alike.
-  '.ae-view .af-lever,.ae-view .af-hint{background:var(--ah-bg);border:1px solid var(--ah-line);-webkit-backdrop-filter:var(--ah-blur);backdrop-filter:var(--ah-blur);box-shadow:0 1px 8px rgba(0,0,0,.4);color:var(--ah-ink)}',
+  '.ae-view .af-lever,.ae-view .af-hint,.ae-view .ae-said{background:var(--ah-bg);border:1px solid var(--ah-line);-webkit-backdrop-filter:var(--ah-blur);backdrop-filter:var(--ah-blur);box-shadow:0 1px 8px rgba(0,0,0,.4);color:var(--ah-ink)}',
   '.ae-view .af-lever i{background:rgba(255,255,255,.14);border:1.5px solid var(--ah-ink2)}.ae-view .af-lever.af-lever-on i{background:var(--amber);border-color:var(--amber)}',
   '.ae-view #af-throttle::after{background:var(--ah-ink2)}.ae-view .af-hint{text-shadow:none}',
   '.ae-view .af-hint{bottom:auto;top:calc(' + (2 * 8 + AE_HIT_PX) + 'px + var(--sat,0px))}',
@@ -12384,14 +9475,16 @@ var AH_CSS = [
   '.ae-view .as-menu-btn{inset-inline-end:calc(var(--ah-row-end,var(--ah-row-x0)) + env(safe-area-inset-right));bottom:var(--ah-band-b,var(--ah-band0))}',
   '.ae-view .as-menu{bottom:calc(var(--ah-band-b,var(--ah-band0)) + ' + (AH_MINOR_PX + AH_GAP_PX) + 'px)}',
   // The ground's own tools (drive, the phone) too: the stand's layer spans the view so they stand on that line.
-  '.ae-view .ae-stand-hud{inset:0;padding:0;display:block}.ae-view .ae-stand-tools{position:absolute;display:flex;gap:' + AH_GAP_PX + 'px;bottom:var(--ah-band-b,var(--ah-band0));inset-inline-end:calc(var(--ah-row-end,var(--ah-row-x0)) + env(safe-area-inset-right))}',
-  '.ae-view .ah-info.ah-has-link{pointer-events:auto;cursor:pointer}',   // the chip is the name's tap, its lines untouched
+  '.ae-view .ae-stand-hud{inset:0;padding:0;display:block}.ae-view .ae-stand-tools{position:absolute;display:flex;flex-direction:row;gap:' + AH_GAP_PX + 'px;bottom:var(--ah-band-b,var(--ah-band0));inset-inline-end:calc(var(--ah-row-end,var(--ah-row-x0)) + env(safe-area-inset-right))}',
+  '.ae-view .ah-info.ah-has-link{pointer-events:auto;cursor:pointer}',
+  '.ae-view.ae-driving .ah-info.ah-has-link,.ae-view.ae-standing .ah-info.ah-has-link{pointer-events:none}',   // the lower left is the thumb's (the stick, the walk): a finger set down there steers, never taps the name
+  '.ae-view.ae-driving .ah-info.ah-has-link::after,.ae-view.ae-standing .ah-info.ah-has-link::after{content:none}',   // the chip is the name's tap, its lines untouched
   '.ae-view .ah-info.ah-has-link::after{content:"";position:absolute;inset-block:-' + AH_INFO_REACH_BLOCK_PX + 'px;inset-inline-start:-' + AH_INFO_GAP_PX + 'px;inset-inline-end:-' + (AH_INFO_GAP_PX - 2) + 'px}',   // the name's tap reaches past the glass on every side (a finger lands beside a 13 px word), up to what lies there: a disc's gap at the sides (the lines end that far short of the first disc, and the minimap stands that far off), the band's gap under it
   // A name that opens its facts carries a small i after it (the spinner stands there instead while tiles load); amber under a pointer.
   '@media (hover:hover){.ah-info.ah-has-link:hover>b.ah-link{color:var(--amber)}}',
   // The mission's foot is one row with search: its play button, pace pill and list button are all a finger tall, on search's own centre line (the dock ends where search's bottom does), a gap apart; its phase arrows are as tall.
   '.ae-view .am-ctl{padding-inline-start:' + (AE_HIT_PX + AH_GAP_PX) + 'px;margin-bottom:0;gap:' + AH_GAP_PX + 'px}',
-  '.ae-view .am-dock{padding-bottom:' + AH_FOOT + '}',
+  '.ae-view .am-dock{padding-bottom:' + AH_FOOT + ';padding-inline:calc(12px + env(safe-area-inset-left)) calc(12px + env(safe-area-inset-right))}',
   '.ae-view .am-dock .ae-round{--round:' + AE_HIT_PX + 'px}',
   'html .ae-view .ae-go:not([hidden]){display:flex!important;z-index:' + AH_SHEET_Z + '}',   // the sheet it opens, over whatever layer the mode has laid over the view (and whatever the mode put away along the foot)
   '.ae-view .ah-under{visibility:hidden}',
@@ -12511,9 +9604,24 @@ function _ahInfoTrip(f, now) {
   }
   return { lines: lines };
 }
+// ── What is under me: the country or the sea, and the nearest town ──
+// The UFO, the station's follow and a walk say it in the info corner (almanac-places.js: the grid, the towns, the reading); that
+// file is fetched the first time a place is asked for, and the readout is what it was until it is in.
+var AE_PLACES_JS = _almAsset('/static/almanac-places.js');
+function _aePlaceUnder(p, tag, now) {
+  if (typeof _aePlaceRead === 'function') return _aePlaceRead(p, tag, now);
+  _aeLoadJsOnce(AE_PLACES_JS, function () { if (_ae) _aeHudInfoPaint(true); });
+  return '';
+}
+// The Earth's latitude and longitude under a point of the scene (the Earth at the middle; null before the view has drawn one).
+function _aeSubPoint(pos) {
+  var fr = _ae.gl && pos ? _aeStBodyNow('earth') : null, v = fr && _aeNorm(pos);
+  return v ? _aeLatLonOf([_aeDot(fr.f.x, v), _aeDot(fr.f.y, v), _aeDot(fr.f.z, v)]) : null;
+}
 function _ahInfoOrbit(now) {
   if (_ae.fly) { var trip = _ahInfoTrip(_ae.fly, now); if (trip) return trip; }
   var key = _ae.target, pk = _ae.pick && _ae.pick.body === key ? _ae.pick : null, where = '';
+  if (_aeIsEarthCraft(key)) return { lines: [_aeGoName(key), _aePlaceUnder(_aeSubPoint(_aeBodyPos(key)), key, now), ''] };   // (the station and the craft that circle the Earth: what they are over)
   if (pk) {
     var t = typeof _aeTerr !== 'undefined' && _aeTerr[key], h = t && t.state === 'ready' ? _aeStandHeight(key, pk.lat, pk.lon) : 0;
     where = _aeFmtLatLon(pk) + (Math.abs(h) >= 1 ? AH_DOT + _aeStHeightText(h) : '');
@@ -12531,15 +9639,17 @@ function _ahLightSpan(sec) {
 }
 function _ahInfoFly(now) {
   var m = _ae.move, sh = _ae.ship;
+  var under = sh && sh.near && sh.near.body.key === 'earth' ? _aePlaceUnder(_aeSubPoint(sh.pos), AH_UFO, now) : '';   // (what the craft is over: only the Earth has countries)
   if (m && m.vehicle) {   // the movement layer's own state, where it is there
     var what = m.to ? _aeGoName(m.from || m.near) + AH_ARROW + _aeGoName(m.to) : _aeGoName(m.near), far = m.to ? m.toM : m.nearM;
     var kmS = m.speedC >= 1 ? m.speedC * SPEED_OF_LIGHT_KM_S : (m.speedMS || 0) / 1000;
-    return { lines: [what, [isFinite(far) ? _aeLenRead(_ahEase('far', far / 1000, now)) : '', kmS > AH_MOVING_KM_S ? _ahSpeedText(_ahEase('v', kmS, now)) : ''].filter(Boolean).join(AH_DOT),
-      m.lightS >= AH_LIGHT_MIN_S ? _ahLightSpan(m.lightS) : ''] };
+    var how = [isFinite(far) ? _aeLenRead(_ahEase('far', far / 1000, now)) : '', kmS > AH_MOVING_KM_S ? _ahSpeedText(_ahEase('v', kmS, now)) : ''].filter(Boolean).join(AH_DOT);
+    var light = m.lightS >= AH_LIGHT_MIN_S ? _ahLightSpan(m.lightS) : '';
+    return { lines: under && !m.to ? [what, under, [how, light].filter(Boolean).join(AH_DOT)] : [what, how, light] };
   }
   if (!sh || !sh.near) return null;
-  var v = sh.kmS || 0, moving = v > AH_MOVING_KM_S;
-  return { lines: [_aeGoName(sh.near.body.key), _aeLenRead(_ahEase('far', sh.near.alt * AE_EARTH_RADIUS_KM, now)), moving ? _ahSpeedText(_ahEase('v', v, now)) : ''] };
+  var v = sh.kmS || 0, moving = v > AH_MOVING_KM_S, alt = _aeLenRead(_ahEase('far', sh.near.alt * AE_EARTH_RADIUS_KM, now)), speed = moving ? _ahSpeedText(_ahEase('v', v, now)) : '';
+  return { lines: under ? [_aeGoName(sh.near.body.key), under, [alt, speed].filter(Boolean).join(AH_DOT)] : [_aeGoName(sh.near.body.key), alt, speed] };
 }
 function _ahInfoGround() {
   var st = _ae.stand || _ae.standPending, site = _ae.site, m = _ae.move;
@@ -12551,7 +9661,8 @@ function _ahInfoGround() {
   }
   if (!st) return null;
   var walk = m && m.speedMS > 0 ? [_aeStHeightText(m.speedMS) + '/s', m.coveredM ? _aeStHeightText(m.coveredM) : ''].filter(Boolean).join(AH_DOT) : '';
-  return { lines: [_aeGoName(st.key), st.lat !== undefined ? _aeFmtLatLon(st) : '', walk] };
+  var here = st.lat !== undefined ? _aeFmtLatLon(st) : '', under = st.key === 'earth' ? _aePlaceUnder(st, AH_STAND, performance.now()) : '';
+  return { lines: [_aeGoName(st.key), [under, here].filter(Boolean).join(AH_DOT), walk] };
 }
 function _ahInfoNamed() { return { lines: [_aeWhereName(), ''], open: _ahMissionArticle() }; }
 // A mission's name in the corner opens its article in the reader's encyclopedia, where it has one: its craft's Q-ID (Sent's row,
@@ -12618,15 +9729,22 @@ function _aeHudInfoPaint(force) {
   if (m !== _ae.hudInfoMode) { _ae.hudInfoMode = m; _ae.hudEase = null; }   // a new mode: nothing glides in from the last one's numbers
   var docks = d && AH_DOCK[m] ? _ae.el.querySelectorAll(AH_DOCK[m]) : [], top = Infinity;   // (a mode builds its dock after it starts: looked for until it is there)
   for (var k = 0; k < docks.length; k++) if (docks[k].offsetParent && docks[k].textContent) top = Math.min(top, docks[k].getBoundingClientRect().top);
+  // A visit's tools (its small discs) beside the lines leave them little room: then the lines stand over the tools' row, whole.
+  var tools = m === 'site' && d && document.documentElement.dir !== 'rtl' ? _ae.el.querySelectorAll('.as-tools-end>.ae-btn:not([hidden])') : [], toolsLeft = Infinity;
+  for (var u = 0; u < tools.length; u++) if (tools[u].offsetParent) toolsLeft = Math.min(toolsLeft, tools[u].getBoundingClientRect().left);
+  var stacked = isFinite(toolsLeft) && toolsLeft - AH_EDGE_PX - AH_INFO_GAP_PX < AH_INFO_MIN_W_PX;
+  var lift = stacked ? AE_HIT_PX + AH_INFO_GAP_PX + 'px' : '';   // (the tools stand on the band line; the lines go one disc higher)
+  if (el.style.marginBottom !== lift) el.style.marginBottom = lift;
   var over = isFinite(top) ? Math.round(_ae.el.getBoundingClientRect().bottom - top) + AH_INFO_GAP_PX + 'px' : '';
   if (el.style.bottom !== over) el.style.bottom = over;
   _aeSetVar('--ah-band-b', over);   // (the small glyphs' row, and a mode's own tools beside it, stand on the same line)
   if (!d) return;
   // The lines end short of the first small disc on their line (the glyphs' row, a visit's own tools before it).
-  var first = Infinity, discs = document.documentElement.dir === 'rtl' ? [] : _ae.el.querySelectorAll(AH_BAND_DISCS);
+  var first = Infinity, discs = document.documentElement.dir === 'rtl' ? [] : _ae.el.querySelectorAll(stacked ? '#ah-row>.ae-btn:not([hidden])' : AH_BAND_DISCS);
   for (var q = 0; q < discs.length; q++) if (discs[q].offsetParent) first = Math.min(first, discs[q].getBoundingClientRect().left);
   var room = isFinite(first) ? Math.max(0, Math.round(first - el.getBoundingClientRect().left - AH_INFO_GAP_PX)) + 'px' : '';
   if (el.style.maxWidth !== room) el.style.maxWidth = room;
+  if (_ae.site && _ae.site.drive) _aeSetVar('--ah-info-top', Math.round(_ae.el.getBoundingClientRect().bottom - el.getBoundingClientRect().top) + 'px');   // where the chip's top stands over the view's foot: the drive's rest ring stands just over it, whatever the chip's real height
   var name = el.children[0], open = d.open || _ahFactsOpen(_ahBodyNow()) || null;
   if (name._open !== open) { name._open = open; name.classList.toggle('ah-link', !!open); }
   if (!el.onclick) el.onclick = function () { _ahNameTap.call(name); };   // the whole chip is the name's tap: a finger's 44 px, its lines left as they are
@@ -12693,7 +9811,7 @@ function _aeLaidBox(el, view) {
   return { l: l, t: t, r: l + el.offsetWidth, b: t + el.offsetHeight };
 }
 // A sheet is over the controls: those it covers are put away (kept in place, so they come back where they were), the way out stays.
-var AH_SHEET_IDS = ['ae-go', 'ae-info', 'ae-card', 'ae-set'], AH_COVERABLE = '.ah-hero,.ah-minor,#ae-find';
+var AH_SHEET_IDS = ['ae-go', 'ae-info', 'ae-card', 'ae-set'], AH_COVERABLE = '.ah-hero,.ah-minor,#ae-find,#ae-views';
 function _aeHudUnderSheets(up) {
   if (!up && !_ae.hudUnder) return;   // nothing up and nothing put away: no layout read (this runs on every change of view, a held pinch's every move)
   var view = _ae.el, any = false, boxes = AH_SHEET_IDS.map(function (id) {
@@ -12718,11 +9836,10 @@ function _aeHudRender() {
     var b = _aeById(AH_IDS[k]), gone = !d[k] || !_ae.hudCan[k] || still;
     if (b && b.hidden !== gone) b.hidden = gone;
   });
-  var foot = false, layersOut = !!(window.matchMedia && matchMedia(AH_LAYERS_MQ).matches);
+  var foot = false;
   AH_KEYS.forEach(function (k) {
     var b = _aeById(AH_IDS[k]), isFoot = k === d.foot, inRow = k === AH_YOU && d.youOn && _aeHudGroundKey() !== d.youOn ? -1 : d.row.indexOf(k);
     var edge = AH_EDGE_LAYERS.indexOf(k) >= 0;
-    if (AH_LAYERS.indexOf(k) >= 0 && !layersOut) inRow = -1;
     if (edge && !(_ae.hudCan[AH_YOU] && d.row.indexOf(AH_YOU) >= 0 && !(d.youOn && _aeHudGroundKey() !== d.youOn))) inRow = -1;   // (no locate button, no column over it)
     if (!b) return;
     var show = !!_ae.hudCan[k] && !(still && k !== AH_RIM) && (isFoot || (!up && inRow >= 0));   // (the column goes where the locate button goes: a sheet or card up puts it away)
@@ -12743,7 +9860,7 @@ function _aeHudRender() {
 }
 // What floats in the picture (a pointer to a world out of sight) keeps clear of the controls: the levers, the discs, the
 // info corner, the time and the worlds' row. Their boxes are read at most every AH_KEEP_MS, never once a frame.
-var AH_KEEP = '.af-lever,.ah-hero,.ah-minor,#ah-info,#ae-pin,#ae-views,.as-strip', AH_KEEP_MS = 400, AH_KEEP_PAD_PX = 4;
+var AH_KEEP = '.af-hint,.af-lever,.ah-hero,.ah-minor,#ah-info,#ae-pin,#ae-views,.as-strip', AH_KEEP_MS = 400, AH_KEEP_PAD_PX = 4;
 function _aeHudKeepOut(now) {
   if (_ae.hudKeep && now - _ae.hudKeepAt < AH_KEEP_MS) return _ae.hudKeep;
   var view = _ae.el, at = view.getBoundingClientRect(), keep = [];
@@ -12775,7 +9892,7 @@ function _aeHudClear(l, t, w, h) {
 // What is on screen now, for the contract every mode keeps (tests/test_almanac_hud_contract_browser.py): each control a
 // finger can reach and each line of words the layer shows, with its box.
 var AH_PROBE_TAPS = '#ae-pin:not(.ae-pin-open) #ae-clock,button,a[href],input,[role="button"],[role="slider"]';   // (shut, the whole time chip is one tap)
-var AH_PROBE_WORDS = '#ah-info>:not(.ah-own),#ae-hint,.as-cap,.am-read,.pv-clock,.af-read,.ae-walk-hint,.af-hint';
+var AH_PROBE_WORDS = '#ah-info>:not(.ah-own),#ae-hint,#ae-said,.as-cap,.am-read,.pv-clock,.af-read,.ae-walk-hint,.af-hint';
 var AH_PROBE_OUT = '#ae-back,#as-exit,#am-exit,.pv-back,#ae-stand-back';   // the way out, and any second one a mode might draw
 var AH_PROBE_SCENE = '#ae-labels,#ae-lms,#ae-spin,.ae-stand-crafts,#af-refs,.am-mark';   // names in the picture: the scene's, not the layer's
 var AH_LINE_EM = 1.3;   // a line's height where the stylesheet leaves it to the font

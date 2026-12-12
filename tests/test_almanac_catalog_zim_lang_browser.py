@@ -16,7 +16,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 pytest.importorskip("libzim")
-from test_games_persist_browser import browser  # noqa: E402,F401
+from tests.kit_games_persist_browser import browser  # noqa: E402,F401
 
 pytestmark = pytest.mark.browser
 

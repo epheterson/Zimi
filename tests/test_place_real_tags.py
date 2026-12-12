@@ -23,7 +23,7 @@ sys.path.insert(
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.server as srv  # noqa: E402
-from test_mapplaces import (
+from tests.kit_mapplaces import (
     EXTENT,
     _field,
     _land,

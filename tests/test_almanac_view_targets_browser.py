@@ -12,13 +12,19 @@ Run: pytest tests/test_almanac_view_targets_browser.py -v
 import os
 import sys
 import threading
+import time
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
+
+# Local gate: a flight to every kind of thing the view shows.
+pytestmark = [pytest.mark.local_gate, pytest.mark.satellites]
 GL_ARGS = WEBGL_ARGS
+
+KINDS_FILE_LATE_S = 3.0
 
 # kind -> (Q-ID, the state the view must reach)
 KINDS = {
@@ -103,6 +109,36 @@ def test_the_button_lands_on_the_thing(browser, served, kind):
             pg.wait_for_timeout(1500)
             os.makedirs(os.environ["ZIMI_TARGET_SHOTS"], exist_ok=True)
             pg.screenshot(path=os.path.join(os.environ["ZIMI_TARGET_SHOTS"], kind + ".png"))
+        assert errors == [], errors
+    finally:
+        ctx.close()
+
+
+def test_a_crash_spot_opens_clean_while_the_kinds_file_is_still_coming(browser, served):
+    """The file that draws a craft as its kind loads with the list, after the list's rows are known. A link that lands in
+    between stands the craft once the file has come, and throws nothing."""
+    from zimi import gamelinks
+
+    qid, state = KINDS["crash_spot"]
+    ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, is_mobile=True,
+                              service_workers="block", reduced_motion="reduce", locale="en-US")
+    ctx.add_init_script("try { localStorage.setItem('zimi_cap', 'full'); } catch (e) {}")
+    pg = ctx.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    asked = []
+
+    def late(route):
+        asked.append(route.request.url)
+        time.sleep(KINDS_FILE_LATE_S)   # the page runs on meanwhile: the link is acted on before this file arrives
+        route.continue_()
+
+    try:
+        pg.route("**/almanac-craft-types.js*", late)
+        pg.goto(served + "/#almanac?" + gamelinks.almanac_3d_links()[qid], wait_until="load")
+        pg.wait_for_function("() => { try { return " + state + "; } catch (e) { return false; } }", timeout=120_000, polling=250)
+        pg.wait_for_function("() => typeof _aeCtypeOnly === 'function'", timeout=60_000)
+        assert asked, "the kinds file was never asked for"
         assert errors == [], errors
     finally:
         ctx.close()

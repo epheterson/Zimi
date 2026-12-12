@@ -1,5 +1,5 @@
 // Where a mission's Sun-centred leg hands over to a planet-centred one, the two must meet: the player measures the gap with both
-// ends at the hand-over (almanac-missions.js _amHelioKm, the planet from the view's one ephemeris, almanac-ephem.js _ephBodyJ2000)
+// ends at the hand-over (almanac-missions.js _amHelioKm, the planet from the view's one ephemeris, almanac-3dmath.js _ephBodyJ2000)
 // and closes it over the next leg. With the planets from JPL's approximate elements Perseverance's cruise met its Mars approach
 // 49,500 km apart (the elements' Mars); with VSOP87D it is the tables' own few hundred kilometres. Run: node tests/test_mission_seams.cjs
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -19,8 +19,7 @@ vm.runInContext('var JD_UNIX_EPOCH = 2440587.5; var JD_J2000 = 2451545.0; var MS
 const alm = read('almanac.js');
 for (const fn of ['_dateToJD', '_jdToJulianCentury', '_solveKepler', '_jdnToGregorian', '_cnDeltaTdays']) vm.runInContext(extractFn(alm, fn), S);
 vm.runInContext(read('almanac-orrery.js'), S);
-vm.runInContext(read('almanac-vsop87.js'), S);
-vm.runInContext(read('almanac-ephem.js'), S);
+vm.runInContext(read('almanac-3dmath.js'), S);
 vm.runInContext('function _aeAdd(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; } function _aeScale(a, k) { return [a[0] * k, a[1] * k, a[2] * k]; }', S);
 const earth = read('almanac-earth.js');
 vm.runInContext(earth.slice(earth.indexOf('var AE_PLANETS = ['), earth.indexOf('];', earth.indexOf('var AE_PLANETS = [')) + 2), S);

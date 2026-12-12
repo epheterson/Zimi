@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import test_almanac_sites_browser as base  # noqa: E402
+import tests.kit_almanac_sites_browser as base  # noqa: E402
 
 served = base.served
 page = base.page
@@ -23,7 +23,7 @@ PINNED = """() => {
       pills = body.querySelector('.ae-go-pills'), b = body.getBoundingClientRect();
   var heads = Array.from(document.querySelectorAll('#ae-go-groups h4[data-g]'));
   var moons = heads.filter(x => x.getAttribute('data-g') === 'alm_go_moons')[0];
-  body.scrollTop += moons.getBoundingClientRect().top - b.top + 60;
+  body.scrollTop += moons.getBoundingClientRect().top - h.getBoundingClientRect().bottom + 2;   // (its heading just under the pinned head)
   body.dispatchEvent(new Event('scroll'));
   var r = e => e.getBoundingClientRect(), hr = r(h);
   return { top: body.scrollTop, headTop: Math.round(hr.top - b.top), field: r(q).top >= b.top - 1 && r(q).bottom <= hr.bottom + 1, pills: r(pills).top >= b.top - 1 && r(pills).bottom <= hr.bottom + 1,
@@ -134,13 +134,13 @@ def test_only_craft_with_a_model_and_a_place_today_are_listed_and_found(page):
             var go = _aeSentNow(o).go; return _aeSent.pics[o.model] === undefined || ['site', 'craft', 'spot'].indexOf(go) < 0; }).map(o => o.id);
           var tess = _aeSent.byId.tess;
           return { n: listed.length, all: all.length, bad: bad, tessKept: !!tess && tess.name, tessListed: listed.indexOf(tess) >= 0,
-                   found: _aeSentFind('tess'), rows: _aeSentRows().indexOf('TESS') >= 0, grid: _aeSentGrid().indexOf('TESS') >= 0,
-                   fly: _aeGoGroups().filter(g => g[0] === 'alm_go_craft').map(g => g[1]).reduce((a, b) => a.concat(b), []).filter(k => k !== 'iss' && k !== AE_GO_LOADING && !AE_CRAFT_MODEL[k]) };
+                   found: _aeSentFind('tess'), rows: _aeSentMissions(false).indexOf('TESS') >= 0, grid: _aeSentMissions(true).indexOf('TESS') >= 0,
+                   fly: _aeGoGroups().filter(g => g[0] === 'alm_go_craft').length };
         }"""
     )
     assert got["bad"] == [] and 40 < got["n"] < got["all"], got
     assert got["tessKept"] and not got["tessListed"] and got["found"] == [] and not got["rows"] and not got["grid"], got   # its data stays, the sheet leaves it out
-    assert got["fly"] == [], ("a probe with no model is not a place to fly to", got)
+    assert got["fly"] == 0, ("the bodies' tab holds no craft of any kind", got)
 
 
 def test_a_crafts_name_on_its_card_can_be_selected(page):

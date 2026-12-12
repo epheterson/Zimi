@@ -20,7 +20,10 @@ sys.path.insert(0, ROOT)
 from browser_slots import WEBGL_ARGS
 
 GL_ARGS = WEBGL_ARGS + ["--disable-accelerated-2d-canvas"]
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+
+# Local gate: flights to the telescopes and the camera riding along.
+pytestmark = [pytest.mark.local_gate, pytest.mark.satellites]
 PLACE = '{"lat":37.77,"lon":-122.42,"name":"San Francisco"}'
 READY_MS = 240_000
 ORBITERS = ("hubble", "chandra")
@@ -103,11 +106,48 @@ def test_both_are_listed_where_a_craft_is_flown_to(page):
           found: _aeSentFind('hubble').concat(_aeSentFind('x-ray')),
         })"""
     )
+    assert got["craft"] == [], ("Masses lists bodies, no craft: they are the Missions tab's", got)
     for k in ORBITERS:
-        assert k in got["craft"] and k in got["listed"], got
+        assert k in got["listed"], got
     assert got["names"] == ["Hubble Space Telescope", "Chandra X-ray Observatory"] and all(got["pics"]), got
     assert got["found"] == ["sent:hubble", "sent:chandra"], got
-    assert "iss" in got["craft"], "the station is still there"
+    assert "iss" in got["listed"], "the station is still there"
+
+
+ORBIT_ONLY_DAYS = 30  # past the fortnight after which only the station's ring is drawn, inside the half year it is drawn at all
+
+
+def test_the_station_drawn_as_its_orbit_alone_is_still_listed_and_reached(page):
+    # The shipped elements age with every day a release is out. A month past them only the ring is drawn, and the station
+    # had no place at all: gone from the lists, and Go to and links had nothing to fly to. Set by the shown instant, not
+    # by today's date, so this holds however old the shipped data is.
+    try:
+        page.evaluate(
+            "(d) => { var s = _ae.sats.list.filter(x => x.iss)[0]; _almFocus = new Date(s.epochMs + d * MS_PER_DAY); _almClockSetRate(0); }",
+            ORBIT_ONLY_DAYS,
+        )
+        page.wait_for_function(
+            "() => { _ae.dirty = true; _aeKick(); var s = _ae.sats.list.filter(x => x.iss)[0]; return s.standing === 'orbit'; }",
+            timeout=60_000,
+            polling=300,
+        )
+        got = page.evaluate(
+            """() => ({
+              place: !!_ae.issPos,
+              dot: _ae.positions.some(p => _ae.sats.list[p.idx].iss),
+              listed: _aeSentListedObjects().map(o => o.id).indexOf('iss') >= 0,
+            })"""
+        )
+        assert got == {"place": True, "dot": False, "listed": True}, got
+        page.evaluate("() => _aeGoPick('iss')")
+        page.wait_for_function(
+            "() => { _ae.dirty = true; _aeKick(); var s = _ae.sats.list.filter(x => x.iss)[0]; return _ae.target === 'iss' && !_ae.fly && s.standing === 'approximate'; }",
+            timeout=120_000,
+            polling=300,
+        )  # there, the station is watched: its faded dot is back
+    finally:
+        page.evaluate("() => { _almFocus = null; _almClockSetRate(1); _aeGoPick('earth'); }")
+        page.wait_for_function("() => { _ae.dirty = true; _aeKick(); return _ae.target === 'earth' && !_ae.fly; }", timeout=120_000, polling=300)
 
 
 @pytest.mark.parametrize("key", ORBITERS)
@@ -154,6 +194,7 @@ def test_chandra_is_far_out_and_the_view_frames_it(page):
     )
     assert got["ecc"] > 0.7 and got["ring"], got
     assert 1.5 < got["r"] < 25, ("between its perigee and apogee, in Earth radii", got)
+    assert page.evaluate("() => _aeLoadJs(AE_INFO_JS)") is True   # (the facts sheet is its own file, fetched with the first sheet opened)
     assert "height" in page.evaluate("() => _aeInfoRows('chandra', _aeDisplayMs()).map(r => r.id)"), got
 
 

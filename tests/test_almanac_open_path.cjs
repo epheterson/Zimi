@@ -84,7 +84,7 @@ check(!/_loadSunData\(at\(\)\)/.test(alm) && /var startSky = function \(\) \{ _a
 // _almMoonLift: kept until the 3D view's file is in.
 {
   const calls = [], timers = [], asked = [];
-  const sb = { window: {}, _almanacOpen: true, ALM_LIFT_WAIT_MS: 100, ALM_LIFT_WAIT_TRIES: 100, _almLoadEarth: () => asked.push(1),
+  const sb = { window: {}, _almanacOpen: true, ALM_LIFT_WAIT_MS: 100, ALM_LIFT_WAIT_TRIES: 100, _almWarmEarth: () => asked.push(1),
     setInterval: f => { timers.push(f); return timers.length; }, clearInterval: n => { timers[n - 1] = null; } };
   sb.window.openAlmanacEarth = undefined;
   vm.createContext(sb);

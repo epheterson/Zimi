@@ -29,7 +29,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_craft_models as bcm  # noqa: E402
 import craftmesh as cm  # noqa: E402
 
-MAX_TRIS = 260000
+MAX_TRIS = 260000          # the stock craft's full models: NASA's own triangles up to this
+MAX_TRIS_SENT = 60000      # the Sent chooser's NASA craft (they have no stock model to upgrade): a budget the pack can carry for 40 of them
 TEXTURE_MAX = 2048
 WEBP_QUALITY = 88
 
@@ -58,7 +59,10 @@ def webp_bytes(data, linear=False):
 
 
 # ── The model ──
-def build(key, glb, recolour=None):
+def build(key, glb, recolour=None, frame=None, max_tris=None):
+    """The model's ZCR2 bytes, its texture files and its triangle count. `frame`: (metres per unit, pointing axis, across axis) for a
+    craft that has no stock model to take them from (build_craft_models.frame_of); `max_tris`: the budget (default MAX_TRIS)."""
+    max_tris = max_tris or MAX_TRIS
     j, blob, ps = cm.read_parts(glb)
     mats = j.get("materials") or [{}]
     # Same file as the stock model: its frame, units, pointing and size are this model's own.
@@ -69,7 +73,10 @@ def build(key, glb, recolour=None):
             return -1
         img = cm.texture_image_index(j, info)
         if (img, kind) not in tex_name:
-            data, _alpha = webp_bytes(cm.image_bytes(j, blob, img))
+            raw = cm.image_bytes(j, blob, img)
+            if raw is None:   # a texture the file only names: the material keeps its colour
+                return -1
+            data, _alpha = webp_bytes(raw)
             name = "%s-%d.webp" % (key, len(textures))
             files[name] = data
             textures.append(name)
@@ -94,6 +101,7 @@ def build(key, glb, recolour=None):
                     rgb = np.array(real, dtype=np.float64)
         tex = texture(pbr.get("baseColorTexture"), "c")
         mr = texture(pbr.get("metallicRoughnessTexture"), "mr")
+        nrm = texture(mat.get("normalTexture"), "n")   # tangent space, glTF's convention: the viewer finds the tangents from the UVs
         if full:
             _rgb, rough, metal = rgb, full[1], full[2]
         else:
@@ -111,13 +119,13 @@ def build(key, glb, recolour=None):
                 cm.MAT_DOUBLE_SIDED
                 | (cm.MAT_CUTOUT if mat.get("alphaMode") == "MASK" else 0),
                 tex,
-                -1,
+                nrm,
                 mr,
                 full[3] if full else cm.kind_of(name),
             )
         )
     total = sum(len(p["faces"]) for p in ps)
-    scale_tris = min(1.0, MAX_TRIS / total)
+    scale_tris = min(1.0, max_tris / total)
     V, N, UV, C, F = [], [], [], [], []
     base = 0
     for m in used:
@@ -161,8 +169,9 @@ def build(key, glb, recolour=None):
     lo, hi = v.min(0), v.max(0)
     order = np.argsort(c[f[:, 0]], kind="stable")
     f = f[order]
+    metres, aim, across = frame or (1.0, (0, 0, 1), (1, 0, 0))
     data = cm.pack(
-        1.0, lo, hi, (0, 0, 1), (1, 0, 0), entries, v, n, c, f, uv=uv, textures=textures
+        metres, lo, hi, aim, across, entries, v, n, c, f, uv=uv, textures=textures
     )
     print(
         "  %d triangles, %d vertices, %d materials, %d textures, %d KB"
@@ -203,6 +212,25 @@ def build_iss(glb):
     return data, {}, len(f)
 
 
+def write(out, key, data, files, tris, credit):
+    """A built model into the pack's folder: its file, its textures and its row in index.json."""
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, key + ".zcr2"), "wb") as fh:
+        fh.write(data)
+    for name, blob in files.items():
+        with open(os.path.join(out, name), "wb") as fh:
+            fh.write(blob)
+    path = os.path.join(out, "index.json")
+    index = {}
+    if os.path.exists(path):
+        with open(path) as fh:
+            index = json.load(fh)["models"]
+    index[key] = {"file": key + ".zcr2", "tris": tris, "bytes": len(data) + sum(len(b) for b in files.values()), "credit": credit}
+    with open(path + ".tmp", "w") as fh:
+        json.dump({"models": index}, fh, indent=1, sort_keys=True)
+    os.replace(path + ".tmp", path)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", help="comma-separated keys (default all)")
@@ -213,12 +241,7 @@ def main():
         "--out", required=True, help="the folder to write (hd/craft/ in the ZIM)"
     )
     a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
     keys = a.only.split(",") if a.only else ["iss", *bcm.STOCK]
-    index = {}
-    idx_path = os.path.join(a.out, "index.json")
-    if os.path.exists(idx_path):
-        index = json.load(open(idx_path))["models"]
     for key in keys:
         print(key)
         if key == "iss":
@@ -228,19 +251,7 @@ def main():
             path, credit = bcm.CRAFT[key][:2]
             glb = bcm.source_glb(path, a.src)
             data, files, tris = build(key, glb, bcm.RECOLOUR.get(key))
-        with open(os.path.join(a.out, key + ".zcr2"), "wb") as fh:
-            fh.write(data)
-        for name, blob in files.items():
-            with open(os.path.join(a.out, name), "wb") as fh:
-                fh.write(blob)
-        index[key] = {
-            "file": key + ".zcr2",
-            "tris": tris,
-            "bytes": len(data) + sum(len(b) for b in files.values()),
-            "credit": credit,
-        }
-    with open(idx_path, "w") as fh:
-        json.dump({"models": index}, fh, indent=1, sort_keys=True)
+        write(a.out, key, data, files, tris, credit)
 
 
 if __name__ == "__main__":

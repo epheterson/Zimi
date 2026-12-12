@@ -6,23 +6,24 @@ world is the way there.
 Run: pytest tests/test_almanac_rig_browser.py -v
 """
 
+from tests.kit_almanac_rig_browser import PLACE, READY_MS, ROOT, SUNLIT_OVER, _at, _fly, page, served  # noqa: E402,F401
+
 import os
 import sys
 import threading
 
 import pytest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from browser_slots import WEBGL_ARGS
-GL_ARGS = WEBGL_ARGS
-PLACE = '{"lat":40.71,"lon":-74.0,"name":"New York"}'
-READY_MS = 300_000
+
+# Local gate: the camera rig across flights, walks, drives and visits.
+pytestmark = pytest.mark.local_gate
 STAND_MS = 240_000
 LONG_VISIT_MS = (
     10 * 60 * 1000
-)  # longer than the tolerance a moment is "now" by (almanac-sites.js AS_NOW_TOL_MS, two minutes)
+)  # longer than the tolerance a moment is "now" by (almanac-3dmath.js AE_NOW_TOL_MS, two minutes)
 LIVE_TOL_MS = 5000
 IO_SIDE_RE = 20  # Earth radii from Io toward Jupiter: Io's surface is the nearer there, and Jupiter fills the sky
 DECK_SHARE = 0.01  # almanac-fly.js AF_DECK_SHARE
@@ -30,65 +31,8 @@ LEVEL_SIN = 0.05
 SHOTS = os.environ.get("ZIMI_RIG_SHOTS", "")
 
 
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    import zimi.renderer as renderer
-
-    if not renderer.browser_available():
-        pytest.skip("playwright + chromium are not usable here")
-    from http.server import ThreadingHTTPServer
-
-    import zimi.server as srv
-    from zimi.http import ZimHandler
-
-    tmp = tmp_path_factory.mktemp("rig")
-    (tmp / "zims").mkdir()
-    (tmp / "data").mkdir()
-    old = (srv.ZIM_DIR, srv.ZIMI_DATA_DIR)
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = str(tmp / "zims"), str(tmp / "data")
-    srv.load_cache(force=True)
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % httpd.server_address[1]
-    httpd.shutdown()
-    srv.ZIM_DIR, srv.ZIMI_DATA_DIR = old
 
 
-@pytest.fixture(scope="module")
-def page(served):
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as pw:
-        br = pw.chromium.launch(args=GL_ARGS)
-        ctx = br.new_context(
-            viewport={"width": 390, "height": 844},
-            device_scale_factor=1,
-            has_touch=True,
-            is_mobile=True,
-            service_workers="block",
-        )
-        ctx.add_init_script(
-            "try { localStorage.setItem('zimi_almanac_place', %r); sessionStorage.setItem('zimi_almanac_location', %r); } catch (e) {}"
-            % (PLACE, PLACE)
-        )
-        pg = ctx.new_page()
-        pg.errors = []
-        pg.on("pageerror", lambda e: pg.errors.append(str(e)))
-        pg.goto(served + "/#almanac", wait_until="load")
-        pg.wait_for_function(
-            "() => typeof openAlmanacEarth === 'function' && typeof _aeLoadThree === 'function'",
-            timeout=READY_MS,
-        )
-        pg.evaluate("openAlmanacEarth({ target: 'earth' })")
-        pg.wait_for_function(
-            "() => typeof _aeReady === 'function' && _aeReady() && _aeIsOpen",
-            timeout=READY_MS,
-            polling=200,
-        )
-        pg.evaluate("() => _aeLmLoad()")
-        pg.wait_for_function("() => !!_aeLm", timeout=60_000)
-        yield pg
-        br.close()
 
 
 def _shot(pg, name):
@@ -97,22 +41,8 @@ def _shot(pg, name):
         pg.screenshot(path=os.path.join(SHOTS, name + ".png"))
 
 
-def _at(pg, body):
-    """The plain view of a body, nothing else going on."""
-    pg.evaluate(
-        "() => { if (_ae.site) _aeSiteLeave(true); if (_ae.ship || _ae.shipParked) _afStop(true); _aeNow(); }"
-    )
-    pg.evaluate("(b) => _aePreset(b)", body)
-    pg.wait_for_function(
-        "(b) => !_ae.fly && _ae.target === b", arg=body, timeout=READY_MS, polling=250
-    )
 
 
-def _fly(pg):
-    pg.evaluate("document.getElementById('ae-fly-btn').click()")
-    pg.wait_for_function(
-        "() => !!_ae.ship && !!_ae.ship.craft", timeout=READY_MS, polling=100
-    )
 
 
 def _visit(pg, body, name):
@@ -218,7 +148,8 @@ def test_beside_jupiter_down_is_jupiter_and_the_way_in_ends_level_at_its_cloud_t
     start = page.evaluate(
         "() => [_afNearest(_afBodies(_ae.scene), _ae.ship.pos).body.key, _ae.ship.near.body.key]"
     )
-    assert start == ["io", "jupiter"], start
+    # A moon's surface is the nearest (which one depends on where the little inner moons are at the hour), and Jupiter is still what is below.
+    assert start[0] != "jupiter" and start[1] == "jupiter", start
     page.keyboard.down("c")  # down, held
     try:
         page.evaluate("() => _afAdvance(40)")
@@ -294,6 +225,28 @@ def test_from_jupiters_own_view_the_lever_alone_ends_over_its_cloud_tops_dome_up
     assert not page.errors, page.errors
 
 
+def test_opening_the_craft_again_and_again_on_a_slow_page_ends_over_jupiters_clouds_dome_up(page):
+    # The way in from Jupiter's own view used to end upside down now and then (the picture was held and let go on the first hand, the craft leaning toward the
+    # planet): not only under a busy test run but on a slow phone. Open it six times with the page's CPU slowed, the lever held, and every end is dome up.
+    page.context.new_cdp_session(page).send("Emulation.setCPUThrottlingRate", {"rate": 4})
+    ends = []
+    for _ in range(6):
+        _at(page, "jupiter")
+        _fly(page)
+        page.keyboard.down("c")
+        try:
+            page.evaluate("() => _afAdvance(60)")
+            ends.append(
+                page.evaluate(
+                    """() => { const s = _ae.ship, j = _afBody(_afBodies(_ae.scene), 'jupiter'), away = _aeNorm(_aeSub(s.pos, j.pos)); return _aeDot(s.up, away); }"""
+                )
+            )
+        finally:
+            page.keyboard.up("c")
+    page.evaluate("() => _afStop(true)")
+    assert min(ends) > 0.99, ends
+
+
 def test_a_tap_on_the_world_the_view_is_on_flies_the_craft_there(page):
     _at(page, "jupiter")
     _fly(page)
@@ -338,11 +291,10 @@ HOVER_M = [
 ]  # the craft's middle over the ground it hovers on: almanac-standhost.js AE_RIG_HOVER_M plus its own underside
 REGISTER_PX = 0.75  # the globe's picture and the ground's put the same point of the world this near on the screen
 SEAM_M = 0.01
+# The field of view after stepping out is the craft camera's, recomputed: equal to float noise (seen 4e-9 to 6e-9 under load).
+FOV_EPS = 1e-6
 GROUND_MS = 300_000
 
-SUNLIT_OVER = """([key, radii]) => { const b = _afBody(_afBodies(_ae.scene), key), sun = _aeNorm(_aeSub(_aeSunShown(_ae.scene), b.pos)), side = _aeNorm(_aeCross(sun, [0, 0, 1])),
-  up = _aeNorm(_aeAdd(_aeScale(sun, 0.75), _aeScale(side, 0.66))), p = _aeAdd(b.pos, _aeScale(up, b.r * radii));
-  _afLinkPlace([p[0], p[1], p[2], -up[0], -up[1], -up[2], 0]); _afAdvance(0.1); }"""
 LOCAL_Z = "() => { const s = _ae.ship, g = s.gnd; return _aeRigLocal(_aeRigFrame(g.key, g.lat, g.lon), s.pos)[2]; }"
 
 
@@ -495,7 +447,7 @@ def test_the_craft_sets_down_on_the_ground_it_flew_to_and_lifts_off_from_where_i
             "the ground was not built again, nor a trip made to orbit",
             seam,
         )
-        assert seam["gap"] < SEAM_M and seam["turn"] < 1e-9 and seam["fov"] < 1e-9, (
+        assert seam["gap"] < SEAM_M and seam["turn"] < 1e-9 and seam["fov"] < FOV_EPS, (
             "stepping out begins where the camera that followed the craft was",
             seam,
         )
@@ -568,7 +520,7 @@ def test_a_world_behind_another_is_reached_round_it_in_real_time_and_the_move_is
           _afLinkPlace([p[0], p[1], p[2], away[0], away[1], away[2], 0]); _afAdvance(0.1); }"""
     )
     go = page.evaluate("() => _aeFlyGoTo('moon')")
-    assert go["ok"] and go["seconds"] <= 20, go
+    assert go["ok"] and go["distM"] > 1e8 and "seconds" not in go, go   # the distance, not a time the pace could not keep
     page.wait_for_timeout(300)
     trip = page.evaluate(
         """() => { const B0 = _afBodies(_ae.scene); let least = 1e9, peak = 0, t = 0, mid = null;
@@ -684,7 +636,7 @@ def test_flown_on_low_the_ground_is_built_again_under_the_craft_with_its_hills_w
             "() => !!_ae.ship.gnd.craft", timeout=120_000, polling=250
         )
         first = page.evaluate(
-            "() => { const g = _ae.ship.gnd; window.__st0 = g.st; return [g.lat, g.lon]; }"
+            "() => { const g = _ae.ship.gnd; window.__st0 = g.st; window.__seam = null; return [g.lat, g.lon]; }"
         )
         # Level, half a kilometre on: past where the ground round its first middle is fine.
         page.evaluate(
@@ -694,9 +646,13 @@ def test_flown_on_low_the_ground_is_built_again_under_the_craft_with_its_hills_w
             """() => { const s = _ae.ship, g = s.gnd, drop = _aeRigLift(s, s.near.body);
               if (drop < -1) s.pos = _aeAdd(s.pos, _aeScale(g.fr.u, (drop + 0.5) / 6378137));   // (kept low over the hills it crosses: level flight does not follow the ground down)
               if (g.next) _afThrottleSet(s, 0.15);   // the new ground is built round where the craft was: creep (the slowest the throttle goes) while it is, so how long a runner takes to build it cannot decide how far the craft is from its middle
-              const before = -_aeRigLift(s, s.near.body), was = g.st; _afAdvance(0.5);
-              if (g.st === was) return null;
-              return { before: before, after: -_aeRigLift(s, s.near.body), off: Math.hypot(..._aeRigLocal(g.fr, s.pos).slice(0, 2)), lat: g.lat, lon: g.lon, lift: g.liftM, next: !!g.next, live: g.live }; }""",
+              // The new ground is swapped in by the frame loop too, between two polls: a swap seen at the top of a poll is measured against the last reading, one inside the advance against the reading before it.
+              const lift = () => -_aeRigLift(s, s.near.body), seam = (before) => ({ before: before, after: lift(), off: Math.hypot(..._aeRigLocal(g.fr, s.pos).slice(0, 2)), lat: g.lat, lon: g.lon, lift: g.liftM, next: !!g.next, live: g.live });
+              if (window.__seam && window.__seam.st !== g.st) return seam(window.__seam.lift);
+              const before = lift(), was = g.st; _afAdvance(0.5);
+              if (g.st !== was) return seam(before);
+              window.__seam = { st: was, lift: lift() };
+              return null; }""",
             timeout=GROUND_MS,
             polling=300,
         ).json_value()
@@ -856,7 +812,7 @@ def test_the_surface_button_ends_on_the_ground_after_an_odd_number_of_presses_an
         )  # (a way down is asked for and begins a moment later)
     page.wait_for_timeout(800)
     page.wait_for_function(
-        "() => !_ae.fly && !_ae.standPending && (!_ae.stand || _ae.stand.mode === 'ground')",
+        "() => !_ae.fly && !_ae.standPending && (!_ae.stand || _ae.stand.mode === 'ground' || _ae.stand.mode === 'drone')",   # (the button's way down holds at the drone's height)
         timeout=GROUND_MS,
         polling=250,
     )

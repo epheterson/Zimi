@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Pack the Almanac HD craft folder as one release asset and pin it (the way the tiles are pinned).
+"""Pack the Almanac HD craft folder as one archive: the build step before scripts/data_release.py.
 
-    python3 scripts/pack_almanac_craft.py --tag v1.16.0 [--folder DIR]
+    python3 scripts/pack_almanac_craft.py [--folder DIR] [--out DIR]
 
 Builds the folder (scripts/build_almanac_maxi.py build_craft_folder: the stock craft at full detail, NASA's and the
-reconstructed Sent craft) unless --folder names one, writes almanac_craft_<month>.tar.gz beside it (a flat, deterministic
-archive) and zimi/assets/almanac-craft.json ({file, size, sha256, tag}). Upload the archive to the release named by --tag
-(gh release upload); build_almanac_maxi.py downloads and checks it, so a release never needs NASA's servers. The archive is
+reconstructed Sent craft) unless --folder names one, and writes almanac_craft_<month>.tar.gz beside it (a flat,
+deterministic archive). It uploads and pins nothing: ``data_release.py plan craft --file <archive>`` chooses the
+dated name and the release, ``publish craft --file <archive> --yes`` uploads and writes the pin. The archive is
 reproducible for one zlib build; the pin is what a release checks, so pack once and keep the file.
 """
 
@@ -14,7 +14,6 @@ import argparse
 import datetime
 import gzip
 import hashlib
-import json
 import os
 import sys
 import tarfile
@@ -44,21 +43,15 @@ def pack(folder, out):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--tag", required=True, help="the release the asset will be uploaded to")
     ap.add_argument("--folder", help="an HD craft folder already built (default: build one in --out/craft)")
     ap.add_argument("--out", default=os.path.join(maxi.ROOT, "dist"))
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     folder = a.folder or maxi.build_craft_folder(os.path.join(a.out, "craft"))
-    name = "almanac_craft_%s.tar.gz" % datetime.date.today().strftime("%Y-%m")
-    path = os.path.join(a.out, name)
+    path = os.path.join(a.out, "almanac_craft_%s.tar.gz" % datetime.date.today().strftime("%Y-%m"))
     sha = pack(folder, path)
-    pin = {"file": name, "size": os.path.getsize(path), "sha256": sha, "tag": a.tag}
-    with open(maxi.CRAFT_PIN, "w", encoding="utf-8") as f:
-        json.dump(pin, f, indent=2)
-        f.write("\n")
-    print("packed %s (%.1f MB, sha256 %s); pinned in %s" % (path, pin["size"] / 1e6, sha, maxi.CRAFT_PIN))
-    print("now: gh release upload %s %s" % (a.tag, path))
+    print("packed %s (%.1f MB, sha256 %s)\nnext: python3 scripts/data_release.py plan craft --file %s"
+          % (path, os.path.getsize(path) / 1e6, sha, path))
     return 0
 
 

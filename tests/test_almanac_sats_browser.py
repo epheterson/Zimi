@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 PLACE = '{"lat":40.71,"lon":-74.0,"name":"New York"}'
 READY_MS = 400_000
 SHOTS = os.environ.get("SATS_SHOTS", "")
@@ -180,7 +180,8 @@ def test_the_catalogue_draws_filters_and_answers_a_tap(browser, served):
         pg.click("#as-bar [data-v=starlink]")
         assert pg.evaluate("_as.shown") == total
         # The filters have the corner to themselves (the minimap and the info corner give way), and one tap clears them all.
-        assert pg.evaluate("() => _asBarUp() && document.getElementById('ae-mini').hidden && getComputedStyle(document.getElementById('ah-info')).visibility === 'hidden'")
+        # (the info corner goes with the next drawn frame)
+        pg.wait_for_function("() => _asBarUp() && document.getElementById('ae-mini').hidden && getComputedStyle(document.getElementById('ah-info')).visibility === 'hidden'", timeout=10_000)
         pg.click("#as-bar [data-v=starlink]"); pg.click("#as-bar [data-v=leo]")
         assert pg.evaluate("() => document.getElementById('as-all').getAttribute('aria-pressed')") == "false"
         pg.click("#as-all")

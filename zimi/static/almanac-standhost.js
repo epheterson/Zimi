@@ -62,7 +62,9 @@ function _aeHostRender() {
   site.ground.visible = false;   // the ground's own mesh replaces the site's flat patch
   if (site.eye && site.eye.on && !site.launch && !site.camOverride) site.camOverride = _aeHostEyeCam;   // a launch's camera gave way
   if (typeof _asPartsByTime === 'function') _asPartsByTime(site);   // what stands there at this instant (the ascent stage until its liftoff)
+  _aeStandPictures(hst, performance.now());
   _aeStandPaint(hst, performance.now(), true, _aeHostPlaceCamera);
+  _aeStandNames(hst);
   _aeHostEarthHint(site, hst);
   return true;
 }
@@ -104,6 +106,7 @@ function _aeHostDrop(site) {
   if (!h) return;
   site.host = null;
   h.pend.dead = true;
+  if (typeof _aeWeightHide === 'function') _aeWeightHide();
   if (h.st) {
     if (h.st.scene) h.st.scene.remove(site.group);   // the site's own disposal takes its meshes
     if (site.eye && (site.eye.motion || site.eye.motionPending)) _aeMotionStop(site.eye, true);
@@ -112,19 +115,24 @@ function _aeHostDrop(site) {
     if (S) { S.renderer.setClearColor(0x000000, 0); S.renderer.setPixelRatio(h.st.prevRatio || S.dpr); _aeResize(); }
   }
   site.camOverride = site.camOverride === _aeHostEyeCam ? null : site.camOverride;
+  _aeHostHintOut();   // the walk's hint goes with the site: left behind, it stayed over the globe and the next visit's came second under its id
   var canvas = _aeById('ae-canvas');
   if (canvas) { canvas.style.opacity = ''; canvas.style.transition = ''; }
 }
+function _aeHostHintOut() { var h = _aeById('ae-walk-hint'); if (h) h.remove(); }
 
 // ── Eye level ──
 // The site's second camera: on the ground a few widths from the lander, looking at it, turned by a finger or the phone.
-function _aeHostEyeToggle(site) {
+function _aeHostEyeToggle(site, toGround) {
   if (!site || site.launch || site.drive) return;
   var eye = site.eye;
   if (eye && eye.on) {
-    eye.on = false;
+    eye.on = false; eye.drone = false; eye.alt = null;
     if (eye.motion || eye.motionPending) _aeMotionStop(eye, true);
     if (site.camOverride === _aeHostEyeCam) site.camOverride = null;
+    _aeWalkerHide(site);
+    _aeHostHintOut();
+    if (typeof _aeWeightHide === 'function') _aeWeightHide();
     _aeKick();
     return;
   }
@@ -132,14 +140,198 @@ function _aeHostEyeToggle(site) {
   var c = site.camera, fx = site.focusXY[0], fy = site.focusXY[1], d = Math.max(AE_HOST_EYE_MIN_M, site.span * AE_HOST_EYE_BACK);
   eye.x = fx - Math.sin(c.az) * d; eye.y = fy + Math.cos(c.az) * d;
   eye.yaw = Math.atan2(fx - eye.x, fy - eye.y); eye.pitch = AE_HOST_EYE_PITCH;
-  eye.on = true;
+  eye.on = true; eye.drone = false; eye.alt = null;
+  var dm = toGround ? 0 : _aeHostDroneM(site), from = toGround ? null : _aeHostCamNow(site);
+  if (from && from.alt > _aeHostEyeM() * 2) _aeHostDroneFrom(site, from, dm);   // down from where the camera is: never up to a stop above it and down again
+  else if (dm) _aeHostDroneStart(site, dm);
+  if (typeof _aeStandWalkHint === 'function') {   // the keys and the thumb, once, until a first step: up under the top bar, the foot of the view is the site's own controls
+    _aeStandWalkHint(site);
+    var hn = _aeById('ae-walk-hint');
+    if (hn) hn.classList.add('at-site');
+  }
   site.camOverride = _aeHostEyeCam;
+  if (typeof _aeWeightShow === 'function') _aeWeightShow(site.body || site.key);
+  _aeKick();
+}
+// ── The drone stop ──
+// A visit's first step down from the overview is Stand here's own: the eye holds at the height Stand here's rule gives for this place (the sharpest
+// picture there is drawn at its own size; almanac-stand.js _aeStandDroneKm), looking down at the lander. A pinch or wheel lowers or raises it
+// (`altTo` is the height asked for, `alt` the one the camera is at, eased to it), the walk button or lowering it to the ground walks on down, and raising
+// it past where it began, or Back, climbs out to the overview. Nothing on it walks: the stick and keys wait for the ground.
+var AE_HOST_DRONE_MAX_M = 3000;    // never held higher than this over the ground (a map's floor can be a very long way up)
+var AE_HOST_DRONE_WALK_MS = 520;   // and a walk down over this long (a log ease: the height falls by decades, evenly)
+function _aeHostEyeM() { return AE_STAND_EYE_M * (typeof _aeEyeScale === 'function' ? _aeEyeScale() : 1); }
+function _aeHostDroneM(site) {
+  if (typeof _aeStandDroneKm !== 'function' || !site || site.body == null) return 0;
+  var m = _aeStandDroneKm({ key: site.body, lat: site.lat, lon: site.lon, alt0: AE_HOST_DRONE_MAX_M / 1000 }) * 1000;
+  return m > _aeHostEyeM() * 2 ? Math.min(m, AE_HOST_DRONE_MAX_M) : 0;
+}
+function _aeHostDroneStart(site, m) {
+  var e = site.eye, fx = site.focusXY[0], fy = site.focusXY[1], d = Math.max(1, Math.hypot(fx - e.x, fy - e.y));
+  e.drone = true; e.alt = e.altTo = e.altTop = m; e.droneAt = performance.now(); e.walking = false;
+  e.pitch = -Math.atan2(m, d);   // looking down at the lander from the height
+}
+// The camera as the last frame drew it, in the ground's metres: where it stands, its height over the ground there, its heading and pitch (the eye's angles).
+function _aeHostCamNow(site) {
+  var cam = site.host && site.host.live && site.host.st && site.host.st.camera;
+  if (!cam || !_ae.gl) return null;
+  var p = cam.position, dir = cam.getWorldDirection(new _ae.gl.THREE.Vector3());
+  return { x: p.x, y: p.y, alt: p.z - _asGroundAt(site, p.x, p.y, false), yaw: Math.atan2(dir.x, dir.y), pitch: Math.asin(_aeClamp(dir.z, -1, 1)) };
+}
+// The eye taken over at the camera itself: the same place, height and look, so the picture does not move when the eye takes it. Above the drone's own
+// height it comes down to that stop and holds there; at it or below, the way on down is already under way.
+function _aeHostDroneFrom(site, from, dm) {
+  var e = site.eye;
+  e.x = from.x; e.y = from.y; e.yaw = from.yaw; e.pitch = from.pitch;
+  e.drone = true; e.alt = e.altTop = from.alt; e.droneAt = performance.now(); e.walking = false;
+  e.altTo = dm && dm < from.alt ? dm : from.alt;
+  if (!(dm && dm < from.alt)) _aeHostDroneWalk(site);
+}
+function _aeHostFootOn(st) { return !!(st && st.eye && st.eye.on && !st.eye.drone); }
+// The eye's height over the ground this frame: eased to what was asked for; there the drone ends in the ground it came to.
+function _aeHostDroneStep(st, e) {
+  var now = performance.now(), dt = _aeClamp(now - (e.droneAt || now), 0, AE_DRONE_FRAME_MAX_MS), eye = _aeHostEyeM(), to = Math.max(e.altTo, eye);
+  e.droneAt = now;
+  var v = e.walking ? null : _aeDroneVerdict(to, e.altTop, eye);
+  if (v === 'leave') { _aeHostDroneLeave(st); return 0; }
+  if (v === 'ground') e.walking = true;   // lowered to the ground: the walk on down
+  var ez = _aeDroneEase(e.alt, e.walking ? eye : to, dt, e.walking ? AE_HOST_DRONE_WALK_MS : AE_DRONE_EASE_MS);
+  e.alt = ez.alt; e.easing = ez.easing;
+  if (e.easing) _aeKick();
+  if (e.walking && e.walkFrom) e.pitch = _aeHostWalkPitch(e.walkFrom, e.alt, eye);
+  if (e.walking && e.alt <= eye * AE_DRONE_GROUND) { e.drone = false; e.alt = null; e.walking = false; e.walkFrom = null; e.pitch = AE_HOST_EYE_PITCH; _asEyeSync(st); }
+  return e.alt;
+}
+function _aeHostDroneWalk(st) { var e = st && st.eye; if (e && e.on && e.drone) { e.walking = true; e.walkFrom = { alt: e.alt, pitch: e.pitch }; e.droneAt = performance.now(); _aeKick(); } }
+// On the way down the look comes up to the level eye's as the height goes, by the same log share, so the ground's look is reached as the eye is: no turn at the end.
+function _aeHostWalkPitch(from, alt, eye) {
+  var u = from.alt > eye ? _aeClamp(Math.log(from.alt / Math.max(alt, eye)) / Math.log(from.alt / eye), 0, 1) : 1;
+  return from.pitch + (AE_HOST_EYE_PITCH - from.pitch) * u;
+}
+function _aeHostDroneLeave(st) {
+  _aeHostEyeToggle(st);
+  _asWholeSite(st);
+  _asEyeSync(st);
+}
+// A pinch's spread (a share, above 1 is spreading) or a wheel's step: the height asked for follows.
+function _aeHostDroneZoom(st, factor) {
+  var e = st.eye;
+  if (!e || !e.on || !e.drone || e.walking) return;
+  if (!e.easing) e.droneAt = performance.now();   // (an eye at rest has no time to catch up on: the ease starts with the pinch)
+  e.altTo = e.altTo / factor;
   _aeKick();
 }
 // Where the walking head is off the level line of its eye: up and down once a step, left and right once a stride (two steps).
 function _aeHostGait(e) {
   var a = e.gaitAmp || 0, p = (e.gait || 0) * 2 * Math.PI;
   return { rise: a * AE_GAIT_BOB_M * Math.sin(p), side: a * AE_GAIT_SWAY_M * Math.sin(p / 2) };
+}
+// ── The walker: a figure of boxes under the eye, in step with the gait ──
+// Two legs (thigh, shin, boot), two arms, a torso and a head, each a box lit as the site's parts are and with its own shadow on the ground, so the
+// stride shows in the shadow and, looking down, in the legs. The legs swing once a stride (two steps) and the knee bends as a leg comes forward; at rest it stands straight.
+var AE_WALKER_BACK_M = 0.02, AE_WALKER_LEG_SWING = 0.42, AE_WALKER_KNEE = 0.75, AE_WALKER_ARM_SWING = 0.5;   // the figure stands this far behind the eye; leg and arm swing (rad); the knee's fold (rad)
+var AE_WALKER_SUIT = [0.8, 0.8, 0.78], AE_WALKER_DARK = [0.22, 0.22, 0.24];
+var AE_WALKER_POSE = { hipHalf: 0.1, shoulderHalf: 0.26, shoulderZ: 1.46, torsoTopZ: 1.52, headZ: 1.78, bob: 0.8, toe: 0.07, bootTurn: 0.6, lean: 0.06 };   // m, scaled with the figure (bob: share of the ground's rise; bootTurn: of the shin's swing; lean: rad at full stride)
+// [name, width, depth, length, colour, overlap]: the lengths of the legs and body add to a person's height, hip at AE_WALKER_HIP_M. The overlap is how far a limb
+// reaches past its pivot back into the body it hangs from (the thighs, up into the hips), so the joint stays closed however the limb swings: no step at the hip.
+var AE_WALKER_JOINT_M = 0.05;
+var AE_WALKER_HIP_M = 0.9, AE_WALKER_BOX = {
+  thigh: [0.17, 0.18, 0.44, AE_WALKER_SUIT, AE_WALKER_JOINT_M], shin: [0.14, 0.15, 0.36, AE_WALKER_SUIT], boot: [0.15, 0.28, 0.1, AE_WALKER_DARK],
+  arm: [0.1, 0.1, 0.6, AE_WALKER_SUIT], torso: [0.42, 0.24, 0.62, AE_WALKER_SUIT], head: [0.24, 0.26, 0.26 + AE_WALKER_JOINT_M, AE_WALKER_SUIT]   // (hung from the crown: the extra length is the neck, down into the torso)
+};
+function _aeBoxGeometry(THREE) {
+  var pos = [], nor = [], idx = [];
+  for (var a = 0; a < 3; a++) [-0.5, 0.5].forEach(function (d) {   // a face on each side of each axis, its four corners in the other two
+    var b = (a + 1) % 3, c = (a + 2) % 3, i = pos.length / 3;
+    [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].forEach(function (q) { var p = [0, 0, 0], n = [0, 0, 0]; p[a] = d; p[b] = q[0]; p[c] = q[1]; n[a] = d * 2; pos.push(p[0], p[1], p[2]); nor.push(n[0], n[1], n[2]); });
+    idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+  });
+  var g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));   // (each face's own: a normal worked out from screen derivatives flecks at the box's edges)
+  g.setIndex(idx);
+  return g;
+}
+var AS_WALKER_VERT = [
+  'uniform mat4 model;',
+  'varying vec3 vN;',
+  'void main() {',
+  '  vN = normalize(mat3(model) * normal);',   // (the box is scaled along its own axes, so each face's normal is the axis it sits on)
+  '  gl_Position = projectionMatrix * (modelViewMatrix * (model * vec4(position, 1.0)));',
+  '}'
+].join('\n');
+var AS_WALKER_FRAG = [
+  'uniform vec3 sun; uniform float lit; uniform vec3 albedo; uniform float ambient; uniform float fade;',
+  'varying vec3 vN;',
+  'void main() {',
+  '  vec3 n = normalize(vN);',
+  '  float d = max(dot(n, sun), 0.0) * lit;',
+  '  vec3 col = albedo * (d + ambient + 0.12);',
+  '  gl_FragColor = vec4(sqrt(min(col, vec3(1.0))), fade);',
+  '}'
+].join('\n');
+function _aeWalkerBuild(st) {
+  var THREE = _ae.gl.THREE, geo = _aeBoxGeometry(THREE), W = st.walker = { limbs: {}, on: false };
+  ['thighL', 'thighR', 'shinL', 'shinR', 'bootL', 'bootR', 'armL', 'armR', 'torso', 'head'].forEach(function (k) {
+    var box = AE_WALKER_BOX[k.replace(/[LR]$/, '')], m = new THREE.Matrix4();
+    var uni = { model: { value: m }, sun: st.shared.sun, lit: st.shared.lit, albedo: { value: new THREE.Vector3(box[3][0], box[3][1], box[3][2]) }, ambient: st.shared.ambient, fade: st.shared.fade };
+    var mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: uni, vertexShader: AS_WALKER_VERT, fragmentShader: AS_WALKER_FRAG, side: AE_THREE_DOUBLE_SIDE }));
+    mesh.frustumCulled = false;
+    var su = { model: { value: m }, sun: { value: new THREE.Vector3(0, 0, 1) }, ground: { value: 0 }, lift: { value: AS_SHADOW_LIFT_M }, metre: st.shared.metre,
+      albedo: st.shared.albedo, ambient: st.shared.ambient, fade: st.shared.fade, haze: st.groundUni.haze };
+    var shadow = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: su, vertexShader: AS_SHADOW_VERT, fragmentShader: AS_SHADOW_FRAG }));
+    shadow.frustumCulled = false;
+    shadow.material.polygonOffset = true; shadow.material.polygonOffsetFactor = -2; shadow.material.polygonOffsetUnits = -4;
+    st.group.add(mesh); st.group.add(shadow);
+    W.limbs[k] = { holder: mesh, shadow: shadow, su: su, opts: {}, model: m, box: box, timeOn: false, x: 0, y: 0, z: 0, size: 0 };   // (size 0: the rover's bump and the camera's keep-out pass over a limb; with no place or size they read it as NaN)
+    st.parts.push(W.limbs[k]);   // (lit, hidden and shadowed with the site's other parts: _aeSiteLight)
+  });
+  return W;
+}
+// One box's matrix: hanging from `pivot` (x, y, z) down a limb swung `a` radians forward about the body's side, turned to heading `yaw`; its middle half a length along.
+var _aeWalkerK = 1;   // the figure's size against the one drawn (the person's height: almanac-weight.js), set as it is placed
+function _aeWalkerLimb(L, yaw, pivot, a, offF) {
+  offF *= _aeWalkerK;
+  var sy = Math.sin(yaw), cy = Math.cos(yaw), sa = Math.sin(a), ca = Math.cos(a), k = _aeWalkerK, bx = L.box[0] * k, bd = L.box[1] * k, bl = L.box[2] * k, up = (L.box[4] || 0) * k, bt = bl + up;
+  var rx = cy, ry = -sy, fx = sy, fy = cy;                        // the body's right and forward on the ground
+  var dF = sa, dU = -ca, oF = ca, oU = sa;                        // the limb's length (down and a little forward) and its depth axis (forward, up)
+  var mid = bt / 2 - up, mx = pivot[0] + fx * (dF * mid + oF * offF), my = pivot[1] + fy * (dF * mid + oF * offF), mz = pivot[2] + dU * mid + oU * offF;
+  L.model.set(rx * bx, fx * oF * bd, fx * dF * bt, mx, ry * bx, fy * oF * bd, fy * dF * bt, my, 0, oU * bd, dU * bt, mz, 0, 0, 0, 1);
+  return [pivot[0] + fx * dF * bl, pivot[1] + fy * dF * bl, pivot[2] + dU * bl];   // where the limb ends
+}
+// The parts the eye is in or looks straight down onto from close by are not drawn (their shadows stay): on foot the eye is inside the head, whose faces
+// seen from within filled the lower part of the picture with one flat grey under a straight edge as soon as the view tipped down, and the torso's top
+// just under it made a flat slab of a view straight down. Looking down, one sees the legs and boots.
+var AE_WALKER_EYE_OVER_M = 0.3;   // a part whose top is at most this far under the eye, with the eye over it
+function _aeWalkerUnderEye(model, p) {
+  var m = model.elements, half = function (r) { return 0.5 * (Math.abs(m[r]) + Math.abs(m[4 + r]) + Math.abs(m[8 + r])); };   // the box's reach along a world axis (its -0.5..0.5 cube, turned)
+  return Math.abs(p[0] - m[12]) <= half(0) && Math.abs(p[1] - m[13]) <= half(1) && p[2] >= m[14] - half(2) && p[2] <= m[14] + half(2) + AE_WALKER_EYE_OVER_M;
+}
+function _aeWalkerPlace(st, e, groundZ, rise, eye) {
+  var W = st.walker || _aeWalkerBuild(st), L = W.limbs, amp = e.gaitAmp || 0, ph = (e.gait || 0) * Math.PI;   // (a step is half a cycle)
+  var yaw = e.yaw, sy = Math.sin(yaw), cy = Math.cos(yaw);
+  var bx = e.x - sy * AE_WALKER_BACK_M, by = e.y - cy * AE_WALKER_BACK_M, bob = rise * AE_WALKER_POSE.bob + (e.jump || 0), z0 = groundZ + bob;
+  var k = _aeWalkerK = typeof _aeWalkerScale === 'function' ? _aeWalkerScale() : 1, hip = z0 + AE_WALKER_HIP_M * k, side = AE_WALKER_POSE.hipHalf * k;
+  [-1, 1].forEach(function (s, n) {
+    var tag = n ? 'R' : 'L', sw = s * Math.sin(ph) * amp, thigh = sw * AE_WALKER_LEG_SWING, fold = AE_WALKER_KNEE * amp * Math.max(0, s * Math.cos(ph));   // (the knee folds as the leg comes forward)
+    var hp = [bx + cy * side * s, by - sy * side * s, hip], end = _aeWalkerLimb(L['thigh' + tag], yaw, hp, thigh, 0);
+    var shin = thigh - fold, end2 = _aeWalkerLimb(L['shin' + tag], yaw, end, shin, 0);
+    _aeWalkerLimb(L['boot' + tag], yaw, end2, shin * AE_WALKER_POSE.bootTurn, AE_WALKER_POSE.toe);
+    var sh = AE_WALKER_POSE.shoulderHalf * k * s, shoulder = [bx + cy * sh, by - sy * sh, z0 + AE_WALKER_POSE.shoulderZ * k];
+    _aeWalkerLimb(L['arm' + tag], yaw, shoulder, -sw * AE_WALKER_ARM_SWING, 0);
+  });
+  var lean = amp * AE_WALKER_POSE.lean;
+  _aeWalkerLimb(L.torso, yaw, [bx, by, z0 + AE_WALKER_POSE.torsoTopZ * k], lean, 0);   // (the torso hangs from its top, the shoulders)
+  _aeWalkerLimb(L.head, yaw, [bx, by, z0 + AE_WALKER_POSE.headZ * k], 0, 0);
+  var ss = st.shadowSun || [0, 0, 1];
+  Object.keys(L).forEach(function (k) { L[k].timeOn = true; L[k].inEye = !!eye && _aeWalkerUnderEye(L[k].model, eye); L[k].su.ground.value = groundZ; L[k].su.sun.value.set(ss[0], ss[1], ss[2]); });
+  W.on = true;
+}
+function _aeWalkerHide(st) {
+  var W = st && st.walker;
+  if (!W || !W.on) return;
+  Object.keys(W.limbs).forEach(function (k) { var p = W.limbs[k]; p.timeOn = false; p.holder.visible = false; p.shadow.visible = false; });
+  W.on = false;
 }
 function _aeHostEyeCam(st, dt) {
   var e = st.eye, mv = e.motion ? _aeMotionView(e, performance.now()) : null;
@@ -152,7 +344,10 @@ function _aeHostEyeCam(st, dt) {
   _aeHostEyeWalk(st, e, dt);
   if (e.goto || st.walkMarked) _aeHostWalkMark(st);
   var g = _aeHostGait(e), x = e.x + Math.cos(e.yaw) * g.side, y = e.y - Math.sin(e.yaw) * g.side;
-  var z = _asGroundAt(st, e.x, e.y, false) + AE_STAND_EYE_M + (e.jump || 0) + g.rise, cp = Math.cos(e.pitch);
+  var gz = _asGroundAt(st, e.x, e.y, false), up = e.drone ? _aeHostDroneStep(st, e) : 0;
+  if (e.drone && !up) return { pos: [x, y, gz + _aeHostEyeM()], focus: [x, y + 1, gz + _aeHostEyeM()], fov: st.eyeFov };   // (it has just been given up)
+  var z = gz + (up || _aeHostEyeM()) + (e.jump || 0) + g.rise, cp = Math.cos(e.pitch);
+  if (up > _aeHostEyeM() * 3) _aeWalkerHide(st); else _aeWalkerPlace(st, e, gz, g.rise, [x, y, z]);   // (a person stands under the drone only near the ground)
   return { pos: [x, y, z], focus: [x + Math.sin(e.yaw) * cp * AE_HOST_FOCUS_M, y + Math.cos(e.yaw) * cp * AE_HOST_FOCUS_M, z + Math.sin(e.pitch) * AE_HOST_FOCUS_M], fov: st.eyeFov };   // (the field Stand here had, where the eye came from it)
 }
 // On foot at a site: the same keys and stick as Stand here's walk (almanac-stand.js, AE_WALK_*): W S A D and the arrows, Space jumps in the site's own gravity,
@@ -162,13 +357,14 @@ var AE_HOST_WALK_MAX_M = 4000;   // as far as a tap picks the ground (almanac-si
 // steps and stops. Far enough that a true pace would take minutes, it runs time forward the way pushing the stick past its ring does, never a faster person. Any key or the stick takes
 // the walk back. The gait is the body's: the head rises and falls once a step and sways once a stride, only while it walks at a person's pace.
 var AE_TAPWALK_ARRIVE_M = 0.5, AE_TAPWALK_EASE_M = 2, AE_TAPWALK_FAR_M = 150, AE_TAPWALK_TURN_FIRST_RAD = 0.5, AE_TAPWALK_RAMP_PER_S = 2.5, AE_TAPWALK_MIN_V = 0.2;
-var AE_GAIT_STEP_M = 0.74, AE_GAIT_BOB_M = 0.022, AE_GAIT_SWAY_M = 0.02, AE_GAIT_MAX_MS = 3, AE_GAIT_FADE_PER_S = 6;   // a step's length, the head's rise and fall, its sway, the speed past which it is not a gait, how fast the gait comes and goes
+var AE_GAIT_STEP_M = 0.74, AE_GAIT_BOB_M = 0.04, AE_GAIT_SWAY_M = 0.03, AE_GAIT_MAX_MS = 3, AE_GAIT_FADE_PER_S = 6;   // a step's length, the head's rise and fall, its sway, the speed past which it is not a gait, how fast the gait comes and goes
 // A tap on a thing walks up to it and stops short of it by its own half width and a pace or two, never past it (standoff, metres beyond its middle).
 var AE_TAPWALK_STANDOFF_M = 1.5, AE_TAPWALK_MARK_PER_M = 1 / 150;
 function _aeHostWalkTo(st, x, y, standoff) {
   if (!st || st.drive || st.launch || !st.host || !st.host.live) return false;
-  if (!_aeHostEyeOn(st)) _aeHostEyeToggle(st);
+  if (!_aeHostEyeOn(st)) _aeHostEyeToggle(st, true);
   if (!_aeHostEyeOn(st)) return false;
+  if (st.eye.drone) _aeHostDroneWalk(st);
   var e = st.eye, fx = st.focusXY[0], fy = st.focusXY[1], r = Math.hypot(x - fx, y - fy), mx, my;
   if (r > AE_HOST_WALK_MAX_M) { x = fx + (x - fx) * AE_HOST_WALK_MAX_M / r; y = fy + (y - fy) * AE_HOST_WALK_MAX_M / r; }
   mx = x; my = y;   // (the pillar stands on the place tapped)
@@ -202,6 +398,7 @@ function _aeHostWalkSteer(e, dt) {
   return { stick: { x: 0, y: e.v }, run: d > AE_TAPWALK_FAR_M, left: d };
 }
 function _aeHostEyeWalk(st, e, dt) {
+  if (e.drone) return;   // (the drone holds still above the ground: its height is the pinch's)
   e.keys = e.keys || {};
   var stick = { x: st.input.sx, y: st.input.sy }, run = e.run || st.input.fast;
   if (e.goto && (stick.x || stick.y || ['f', 'b', 'l', 'r', 'tl', 'tr'].some(function (k) { return e.keys[k]; }))) e.goto = null;   // a hand on the controls takes the walk back
@@ -220,7 +417,7 @@ function _aeHostEyeWalk(st, e, dt) {
     if (r > AE_HOST_WALK_MAX_M) { nx = fx + (nx - fx) * AE_HOST_WALK_MAX_M / r; ny = fy + (ny - fy) * AE_HOST_WALK_MAX_M / r; }
     e.x = nx; e.y = ny;
   }
-  if (plan.active) _aeKick();
+  if (plan.active) { _aeKick(); if (typeof _aeStandWalkHintDone === 'function') _aeStandWalkHintDone(); }
 }
 // A finger's move at eye level: the phone's trim when it is on, else the heading and height themselves.
 function _aeHostEyeLook(st, dx, dy) {
@@ -236,13 +433,14 @@ var AE_HOST_HINT_EDGE_PX = [112, 132, 34];   // from the top bar, from the botto
 var AE_HOST_HINT_MARGIN = 0.85;              // a share of the half field inside which it counts as in view
 var AE_HOST_HINT_BEHIND = 0.85;              // past this share of a half turn away the Earth is behind you, and its side holds
 var AE_HOST_HINT_HALF_PX = 19;               // half the chip
+var AE_HOST_HINT_NAME_PX = 56;               // the room its name takes under it
 function _aeHostEarthHint(site, hst) {
   var el = _aeById('as-earthhint'), eye = site.eye, fr = hst.fr, o = fr && site.body !== 'earth' && eye && eye.on ? fr.objs.filter(function (x) { return x.key === 'earth'; })[0] : null;
   if (!el) {
     var hud = _aeById('as-hud');
     if (!hud) return;
     el = document.createElement('button'); el.type = 'button'; el.id = 'as-earthhint'; el.className = 'ae-btn ae-round as-earthhint'; el.hidden = true;
-    el.innerHTML = '<i class="as-earthhint-arrow"></i><b></b>';
+    el.innerHTML = '<i class="as-earthhint-arrow"></i><b></b><small>' + _almEsc(_aeGoName('earth')) + '</small>';
     el.onclick = function () {
       var st = _ae.site, t = st && st.eye && st.host && st.host.st.fr && st.host.st.fr.objs.filter(function (x) { return x.key === 'earth'; })[0];
       if (t) { st.eye.yaw = Math.atan2(t.dir[0], t.dir[1]); st.eye.pitch = _aeClamp(Math.asin(_aeClamp(t.dir[2], -1, 1)), -_aeRad(AE_MOTION_ALT_MAX), _aeRad(AE_MOTION_ALT_MAX)); _aeKick(); }
@@ -260,7 +458,9 @@ function _aeHostEarthHint(site, hst) {
   if (Math.abs(nx) < AE_HOST_HINT_MARGIN && Math.abs(ny) < AE_HOST_HINT_MARGIN) { if (!el.hidden) el.hidden = true; return; }
   el.hidden = false;
   var cx = _aeClamp(nx, -1, 1), cy = _aeClamp(ny, -1, 1), W = _ae.w, H = _ae.h;
-  var x = W / 2 + cx * (W / 2 - AE_HOST_HINT_EDGE_PX[2]), y = H / 2 - cy * ((H - AE_HOST_HINT_EDGE_PX[0] - AE_HOST_HINT_EDGE_PX[1]) / 2) + (AE_HOST_HINT_EDGE_PX[0] - AE_HOST_HINT_EDGE_PX[1]) / 2;
+  // Side to side it keeps within the corners' own columns (the way out's left edge, the way down's right), its name with it: never in a notch's band.
+  var bk = _aeById('ae-back'), rm = _aeById('ae-rim'), lo = (bk && bk.offsetWidth ? _aeLaidBox(bk, _ae.el).l : 0) + AE_HOST_HINT_NAME_PX / 2, hi = (rm && rm.offsetWidth ? _aeLaidBox(rm, _ae.el).r : W) - AE_HOST_HINT_NAME_PX / 2;
+  var x = _aeClamp(W / 2 + cx * (W / 2 - AE_HOST_HINT_EDGE_PX[2]), lo, hi), y = H / 2 - cy * ((H - AE_HOST_HINT_EDGE_PX[0] - AE_HOST_HINT_EDGE_PX[1]) / 2) + (AE_HOST_HINT_EDGE_PX[0] - AE_HOST_HINT_EDGE_PX[1]) / 2;
   var at = typeof _aeHudClear === 'function' ? _aeHudClear(x - AE_HOST_HINT_HALF_PX, y - AE_HOST_HINT_HALF_PX, 2 * AE_HOST_HINT_HALF_PX, 2 * AE_HOST_HINT_HALF_PX) : { x: x - AE_HOST_HINT_HALF_PX, y: y - AE_HOST_HINT_HALF_PX };   // clear of the controls, the corner's words and the strip
   el.style.transform = 'translate(' + at.x.toFixed(0) + 'px,' + at.y.toFixed(0) + 'px)';
   el.firstChild.style.transform = 'rotate(' + (Math.atan2(nx, ny) * 180 / Math.PI).toFixed(0) + 'deg)';
@@ -346,7 +546,7 @@ function _aeRigGroundStep(sh, now) {
       if (_aeStandOffscreen(true)) st.ownRatio = own;
       else { g.prevRatio = S.renderer.getPixelRatio(); S.renderer.setPixelRatio(own); _aeResize(); }
       st.starUni.uDpr.value = own;
-      _aeRigHd(sh, g, performance.now());   // the tiles' picture of the place, before the ground first shows
+      _aeGroundPictures(g, _aeRigLatLon(g.key, sh.pos), performance.now());   // the tiles' picture of the place, before the ground first shows
       g.live = true; g.liveAt = performance.now();
       _aeStandTrees(st);   // the Earth's trees and grass, built in slices beside the flight: there on the way down
       _aeRedraw();
@@ -410,7 +610,7 @@ function _aeRigGroundDrop(sh) {
   g.pend.dead = true;
   _aeRigNextDrop(g);
   if (g.match) { g.match.globeRt.rt.dispose(); g.match.groundRt.rt.dispose(); }
-  if (g.hd) { g.hd.far.rt.dispose(); g.hd.near.rt.dispose(); g.hd.quad.dispose(); (g.hd.pool || []).forEach(function (q) { q.material.dispose(); }); }
+  _aeGroundPicturesDrop(g);
   if (g.st) { if (g.craft && g.st.scene) g.st.scene.remove(g.craft.root); _aeStandDispose(g.st); }
   var S = _ae.gl;
   if (S && g.prevRatio) { S.renderer.setPixelRatio(g.prevRatio); _aeResize(); }
@@ -453,7 +653,7 @@ function _aeRigGroundDraw(sh, now, main) {
   st.altKm = Math.max(AE_STAND_EYE_M, eye[2]) / 1000;
   var own = _aeStandAlphaAt(g.top, st.altKm);   // how far down the band: the ground's share of the picture, and of its own colour
   st.alpha = Math.min(own, _aeReduceMotion() ? 1 : _aeClamp((now - g.liveAt) / AE_RIG_LATE_MS, 0, 1));
-  _aeRigHd(sh, g, now);
+  _aeGroundPictures(g, _aeRigLatLon(g.key, sh.pos), now);
   var matched = 1 - _aeRigSettled(g.top, st.altKm);
   st.kMatch = g.match ? Math.pow(g.match.k, matched) : 1;
   st.ground.uMatch.value = g.match ? g.match.hue.map(function (x) { return Math.pow(x, matched); }) : [1, 1, 1];
@@ -539,10 +739,12 @@ function _aeRigMatch(sh, g, now) {
 }
 
 // ── Almanac HD's tiles under the craft ──
-// The globe is drawn from Almanac HD's tiles where they are installed; the ground had only the body's one map, so the picture lost its detail as the
-// ground took it over. The tiles the globe holds round the place are drawn into two local pictures the ground's shader reads in place of the one map:
-// a far one out to the horizon, and a near one, an eighth of that across, that follows the craft. Each is the one map with every ready tile over it,
-// coarse to fine, in the map's own uv (so a tile sits where the globe draws it). They are drawn again when a tile arrives or the craft has moved on.
+// The globe is drawn from Almanac HD's tiles where they are installed, and from an installed map's roads where there is one; the ground had only the
+// body's one map, so the picture lost its detail as the ground took it over. The tiles round the place are drawn into two local pictures the ground's
+// shader reads in place of the one map: a far one out to the horizon, and a near one, an eighth of that across, that follows the eye. Each is the one map
+// with every ready HD tile over it, coarse to fine, in the map's own uv (so a tile sits where the globe draws it); the near one then has the installed
+// map's tiles over that, as strips whose rows are the web map's (the globe's patches put their rows there too), so a road is on the ground where it is
+// on the globe. They are drawn again when a tile arrives or the eye has moved on. Stand here's ground, a craft's and a site's all draw them the same way.
 // The globe asks only for the tiles its own camera sees, and a craft looking down sees a few kilometres: so each picture asks for its own, the level
 // whose tiles are about the picture's size (nine of them at most), and keeps them from the tiles' clear-out while it stands.
 var AE_RIG_HD_PX = AE_GROUND_REF.hdPx;           // each picture, a side
@@ -552,6 +754,15 @@ var AE_RIG_HD_EVERY_MS = AE_GROUND_REF.hdEveryMs;      // looked at again this o
 var AE_RIG_HD_RECENTRE = AE_GROUND_REF.hdRecentre;      // the near picture is drawn again once the craft is this share of its half-width from its middle
 var AE_RIG_HD_MIN_COS = AE_GROUND_REF.hdMinCos;       // a window's width in longitude grows with latitude no further than this cosine's
 var AE_RIG_HD_PRI = -5;            // asked for after the globe's first two levels (-10, -9), before the tiles of its own view
+var AE_RIG_HD_RESIZE = 1.4;   // the near picture is sized again once the eye's height has changed by this factor
+// The near picture's share of the far one's reach at the eye's height: a texel of it is AE_STAND_SHARP_TEXEL_PX pixels wide straight down from there, so the
+// tile level rises as the eye comes down. It is never wider than at the top of the band, and never narrower than where the sharpest picture of the place
+// stops getting sharper (the drone's height, below which a smaller window would only hold the same tile level).
+function _aeRigNearShare(g, H) {
+  var st = g.st, cam = st.camera || _ae.gl.camera, alt = Math.max(st.altKm || g.top, _aeStandDroneKm(st) || 0);
+  var ang = AE_RIG_HD_PX / 2 * AE_STAND_SHARP_TEXEL_PX * alt / st.b.km / (_aePxPerRad(cam) * (_ae.gl.dpr || 1));
+  return _aeClamp(ang / H.ang, 0, AE_RIG_HD_NEAR_SHARE);
+}
 // The tiles a picture is drawn from: the level at which one tile is no bigger than the window is high, every tile of it the window touches.
 function _aeRigHdTiles(b, win) {
   var level = Math.min(b.maps[0].max, Math.max(0, Math.ceil(Math.log(0.5 / win[3]) / Math.LN2))), rows = Math.pow(2, level), cols = 2 * rows, out = [];
@@ -567,11 +778,104 @@ function _aeRigHdKeep(g) {
   H.keep.forEach(function (n) { _aeHdWant(S, H.body, n, AE_RIG_HD_PRI, hd.frame + 1); _aeHdTouch(H.body, n, hd.frame + 1); });
 }
 var AE_RIG_HD_VERT = 'uniform vec4 uBox, uWin; uniform float uShift; varying vec2 vQ; void main() { vQ = position.xy; vec2 uv = uBox.xy + position.xy * uBox.zw; uv.x += uShift; gl_Position = vec4((uv - uWin.xy) / uWin.zw, 0.0, 1.0); }';
-var AE_RIG_HD_FRAG = 'precision highp float; uniform sampler2D uTex; uniform float uGrey; varying vec2 vQ; void main() { vec3 c = texture2D(uTex, vQ).rgb; gl_FragColor = vec4(uGrey > 0.5 ? vec3(c.r) : c, 1.0); }';
+var AE_RIG_HD_FRAG = 'precision highp float; uniform sampler2D uTex; uniform float uGrey; varying vec2 vQ; void main() { vec3 c = texture2D(uTex, vQ).rgb; gl_FragColor = vec4(uGrey > 0.5 ? vec3(c.r) : c, 0.0); }';   // (alpha is the road's cover: the map's strips add to it, see AE_RIG_MAP_VERT)
 function _aeRigUv(lat, lon) { return [lon / 360 + 0.5, lat / 180 + 0.5]; }
-function _aeRigHd(sh, g, now) {
+// A map tile in the picture. The picture's rows are even in latitude (the body's one map is), a map tile's are even in the web map's y: so a tile is a
+// strip of rows at the picture's latitudes, each reading the tile's canvas where the web map has that latitude. The same rule as the globe's patches.
+var AE_RIG_MAP_ROWS = 12;           // a strip's rows: a tile spans a few degrees at most, where the web map's curve is gentle
+var AE_RIG_MAP_VERT = 'uniform vec4 uBox, uWin; uniform vec2 uLat, uMerc; uniform float uShift; varying vec2 vQ; void main() {' +
+  ' float lat = uLat.x + position.y * uLat.y; float m = log(tan(0.785398163 + 0.5 * lat));' +   // (radians; the web map's y is this)
+  ' vQ = vec2(position.x, (m - uMerc.x) / uMerc.y); vec2 uv = uBox.xy + position.xy * uBox.zw; uv.x += uShift; gl_Position = vec4((uv - uWin.xy) / uWin.zw, 0.0, 1.0); }';
+var AE_RIG_MAP_FRAG = 'precision highp float; uniform sampler2D uTex; varying vec2 vQ; void main() { gl_FragColor = texture2D(uTex, vQ); }';
+function _aeRigMercator(latDeg) { return Math.log(Math.tan(Math.PI / 4 + _aeRad(latDeg) / 2)); }
+function _aeRigMapStrip(T) {
+  var pos = [], idx = [];
+  for (var i = 0; i <= AE_RIG_MAP_ROWS; i++) pos.push(0, i / AE_RIG_MAP_ROWS, 0, 1, i / AE_RIG_MAP_ROWS, 0);
+  for (i = 0; i < AE_RIG_MAP_ROWS; i++) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
+  var geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.BufferAttribute(new Float32Array(pos), 3));
+  geo.setIndex(idx);
+  return geo;
+}
+function _aeRigMapStrips(H, scene, win, strips) {
+  var T = _ae.gl.THREE, pool = H.spool || (H.spool = []), used = 0;
+  (strips || []).forEach(function (t) {
+    for (var shift = -1; shift <= 1; shift++) {
+      var n = Math.pow(2, t.z), u0 = t.x / n + shift, v0 = t.latS / 180 + 0.5, dv = (t.latN - t.latS) / 180;
+      if (u0 > win[0] + win[2] || u0 + 1 / n < win[0] - win[2] || v0 > win[1] + win[3] || v0 + dv < win[1] - win[3]) continue;
+      var mesh = pool[used++];
+      if (!mesh) {
+        mesh = new T.Mesh(H.strip || (H.strip = _aeRigMapStrip(T)), new T.ShaderMaterial({ uniforms: { uTex: { value: null }, uBox: { value: null }, uWin: { value: null }, uLat: { value: null }, uMerc: { value: null }, uShift: { value: 0 } },
+          vertexShader: AE_RIG_MAP_VERT, fragmentShader: AE_RIG_MAP_FRAG, transparent: true, depthTest: false, depthWrite: false }));
+        mesh.frustumCulled = false;
+        scene.add(mesh); pool.push(mesh);
+      }
+      var u = mesh.material.uniforms, mS = _aeRigMercator(t.latS);
+      u.uTex.value = t.tex; u.uBox.value = [u0, v0, 1 / n, dv]; u.uWin.value = win; u.uShift.value = 0;
+      u.uLat.value = [_aeRad(t.latS), _aeRad(t.latN - t.latS)]; u.uMerc.value = [mS, _aeRigMercator(t.latN) - mS];
+      mesh.renderOrder = 1000; mesh.visible = true;
+    }
+  });
+  for (var i = used; i < pool.length; i++) pool[i].visible = false;
+}
+// The installed map's module for a ground, once the app shell has it (it is fetched the first time a ground wants it, as the globe does below 1.6 Re).
+function _aeGroundMaps(key) {
+  if (key !== 'earth' || !_aeMapsShell()) return null;
+  if (window.AlmanacMaps) return AlmanacMaps;
+  _aeMapsLoad();
+  return null;
+}
+// A picture's window (its middle and half-size in the picture's uv) as degrees of latitude and longitude, no further toward a pole than the web map goes (maxLat).
+function _aeRigWinDeg(win, maxLat) {
+  return { lat0: Math.max(-maxLat, (win[1] - win[3] - 0.5) * 180), lat1: Math.min(maxLat, (win[1] + win[3] - 0.5) * 180), lon0: (win[0] - win[2] - 0.5) * 360, lon1: (win[0] + win[2] - 0.5) * 360 };
+}
+// A ground that is not drawn under a globe's frame (Stand here's, a site's) has nobody pumping Almanac HD's loads and uploads: its pictures do.
+function _aeGroundHdService() {
+  var S = _ae.gl;
+  if (!S.hd) return;
+  _aeHdPump(S);
+  _aeHdUpload(S);
+}
+// The ground of Stand here or of a site: the same pictures as a craft's, round the place it stands on.
+function _aeStandPictures(st, now) {
+  var g = st.pics || (st.pics = { key: st.key, lat: st.lat, lon: st.lon, top: _aeRigTopKm(st.key), st: st, hd: null });
+  _aeGroundHdService();
+  _aeGroundPictures(g, { lat: st.lat, lon: st.lon }, now);
+}
+// A place's spot on a ground, in its local metres (east, north, up from the foot): the great-circle arc and bearing from where the ground was built, the
+// body's curve in the height, and the terrain's own height there: the very z the ground's mesh has at that place (almanac-terrain.js _aeTerrainLocal).
+function _aeGroundSpot(st, lat, lon) {
+  var R = st.b.km * 1000, gc = _aeGreatCircle(st.lat, st.lon, lat, lon, 1), sg = gc.d, th = gc.bearing;
+  return [R * sg * Math.sin(th), R * sg * Math.cos(th), (R + (_aeGroundHeight(st.key, lat, lon) || 0)) * Math.cos(sg) - (R + st.h0)];
+}
+// Where the ground's camera sees a place standing on the terrain: CSS pixels, null behind the eye.
+function _aeGroundScreen(st, lat, lon) {
+  var p = _aeGroundSpot(st, lat, lon), v = new (_ae.gl.THREE.Vector3)(p[0], p[1], p[2]).project(st.camera);
+  return v.z > 1 || v.z < -1 ? null : { x: (v.x + 1) / 2 * _ae.w, y: (1 - v.y) / 2 * _ae.h };
+}
+// The installed map's names on the ground, each on the terrain it names; put again when the eye or the tiles have moved.
+function _aeStandNames(st) {
+  var maps = window.AlmanacMaps, H = st.pics && st.pics.hd;
+  if (!maps || !maps.groundNames) return;
+  var on = !!(H && H.mapKey), e = st.camera.matrixWorld.elements, key = on ? [H.mapKey, _ae.w, _ae.h].concat(e).join() : '';
+  if (key === st.namesKey) return;
+  st.namesKey = key;
+  maps.groundNames(on ? function (lat, lon) { return _aeGroundScreen(st, lat, lon); } : null);
+}
+// A ground's two pictures and what drew them, given back.
+function _aeGroundPicturesDrop(g) {
+  var H = g.hd;
+  if (!H) return;
+  H.far.rt.dispose(); H.near.rt.dispose(); H.quad.dispose();
+  (H.pool || []).concat(H.spool || []).forEach(function (q) { q.material.dispose(); });
+  if (H.strip) H.strip.dispose();
+  g.hd = null;
+}
+// `g` is a ground ({ key, lat, lon, top, st, hd }) and `at` the place under its eye (latitude and longitude; null: where it was built).
+function _aeGroundPictures(g, at, now) {
   var S = _ae.gl, T = S.THREE, hd = S.hd, gu = g.st.ground, b = hd && _aeCapGet('hdTiles', true) ? hd.bodies.filter(function (x) { return x.key === g.key; })[0] : null;
-  if (!b || !gu.uMap.value) { gu.uHd.value = 0; return; }
+  var maps = _aeGroundMaps(g.key);
+  if ((!b && !maps) || !gu.uMap.value) { gu.uHd.value = 0; return; }
   var H = g.hd;
   if (!H) {
     var quad = new T.BufferGeometry();
@@ -582,35 +886,47 @@ function _aeRigHd(sh, g, now) {
       return { rt: rt, win: null };
     };
     var ang = Math.acos(1 / (1 + g.top / g.st.b.km)) * AE_RIG_HD_FAR, half = function (lat, k) { return [Math.min(0.5, ang * k / (2 * Math.PI) / Math.max(Math.cos(_aeRad(lat)), AE_RIG_HD_MIN_COS)), ang * k / Math.PI]; };
-    H = g.hd = { quad: quad, far: picture(), near: picture(), cam: new T.PerspectiveCamera(), half: half, at: -Infinity, tiles: -1 };
+    H = g.hd = { quad: quad, far: picture(), near: picture(), cam: new T.PerspectiveCamera(), half: half, ang: ang, nearK: AE_RIG_HD_NEAR_SHARE, at: -Infinity, tiles: -1, mapKey: '' };
     H.far.win = _aeRigUv(g.lat, g.lon).concat(half(g.lat, 1));
   }
-  _aeRigHdKeep(g);
-  if (H.tiles > 0) { gu.uHdFar.value = H.far.rt.texture; gu.uHdNear.value = H.near.rt.texture; gu.uHdFarWin.value = H.far.win; gu.uHdNearWin.value = H.near.win; gu.uHd.value = 1; }   // (the ground may be a new one, built round where the craft has got to)
-  if (now - H.at < AE_RIG_HD_EVERY_MS) return;
+  if (b) _aeRigHdKeep(g);
+  if (H.tiles > 0 || H.mapKey) { gu.uHdFar.value = H.far.rt.texture; gu.uHdNear.value = H.near.rt.texture; gu.uHdFarWin.value = H.far.win; gu.uHdNearWin.value = H.near.win; gu.uHd.value = 1; }   // (the ground may be a new one, built round where the craft has got to)
+  if (now - H.at < AE_RIG_HD_EVERY_MS && !H.mapBusy) return;
   H.at = now; H.body = b;
-  var layer = b.maps[0].layer, ready = [];
-  for (var k in b.nodes) { var n = b.nodes[k], tx = n.tex[layer]; if (tx && tx.isTexture && hd.fresh.indexOf(tx) < 0) ready.push(n); }   // (in, and on the GPU already: a tile still waiting its turn there would be uploaded by this draw, several in one frame)
-  var ll = _aeRigLatLon(g.key, sh.pos), at = ll ? _aeRigUv(ll.lat, ll.lon) : H.far.win, nw = H.near.win, du = nw ? at[0] - nw[0] : 0;
+  var ready = [];
+  if (b) {
+    var layer = b.maps[0].layer;
+    for (var k in b.nodes) { var n = b.nodes[k], tx = n.tex[layer]; if (tx && tx.isTexture && hd.fresh.indexOf(tx) < 0) ready.push(n); }   // (in, and on the GPU already: a tile still waiting its turn there would be uploaded by this draw, several in one frame)
+  }
+  var uv = at ? _aeRigUv(at.lat, at.lon) : H.far.win, nw = H.near.win, du = nw ? uv[0] - nw[0] : 0;
   du -= Math.floor(du + 0.5);
-  var moved = !nw || Math.abs(du) > nw[2] * AE_RIG_HD_RECENTRE || Math.abs(at[1] - nw[1]) > nw[3] * AE_RIG_HD_RECENTRE;
-  if (ready.length === H.tiles && !moved) return;
-  if (moved) H.near.win = at.concat(H.half(ll ? ll.lat : g.lat, AE_RIG_HD_NEAR_SHARE));
-  if (moved || !H.keep) { H.keep = _aeRigHdTiles(b, H.far.win).concat(_aeRigHdTiles(b, H.near.win)); _aeRigHdKeep(g); }
+  var nearK = _aeRigNearShare(g, H), resized = Math.abs(Math.log(nearK / H.nearK)) > Math.log(AE_RIG_HD_RESIZE);
+  var moved = !nw || resized || Math.abs(du) > nw[2] * AE_RIG_HD_RECENTRE || Math.abs(uv[1] - nw[1]) > nw[3] * AE_RIG_HD_RECENTRE;
+  if (moved) { H.nearK = nearK; H.near.win = uv.concat(H.half(at ? at.lat : g.lat, nearK)); }
+  var strips = maps ? maps.groundTiles(S, _aeRigWinDeg(H.near.win, maps.maxLat), AE_RIG_HD_PX) : null;   // (asks for the tiles, loads and paints a few a frame)
+  var mapKey = strips ? strips.tiles.map(function (t) { return t.z + '/' + t.x + '/' + t.y; }).join() : '';
+  H.mapBusy = !!(strips && strips.busy);
+  if (H.mapBusy) _aeRedraw();
+  if (ready.length === H.tiles && !moved && mapKey === H.mapKey) return;
+  if (b && (moved || !H.keep)) { H.keep = _aeRigHdTiles(b, H.far.win).concat(_aeRigHdTiles(b, H.near.win)); _aeRigHdKeep(g); }
   var far = ready.length !== H.tiles;
-  H.tiles = ready.length;
+  H.tiles = ready.length; H.mapKey = mapKey;
   ready.sort(function (a, c) { return a.z - c.z; });
-  if (far) _aeRigHdDraw(H, H.far, gu, b, ready);
-  _aeRigHdDraw(H, H.near, gu, b, ready);
+  if (far) _aeRigHdDraw(H, H.far, gu, b, ready, []);
+  _aeRigHdDraw(H, H.near, gu, b, ready, strips ? strips.tiles : []);
   gu.uHdFar.value = H.far.rt.texture; gu.uHdNear.value = H.near.rt.texture;
   gu.uHdFarWin.value = H.far.win; gu.uHdNearWin.value = H.near.win;
-  gu.uHd.value = ready.length ? 1 : 0;
+  gu.uHd.value = ready.length || mapKey ? 1 : 0;
+  // The tiles' own texel (in the map's uv) at the deepest level that is in, for the ground's shader to read the pictures no finer than; an installed map's
+  // roads are far finer than the tiles and are read as they are.
+  var deep = ready.length ? ready[ready.length - 1].z : -1, texU = deep < 0 || mapKey ? 0 : 1 / (Math.pow(2, deep + 1) * AE_HD_TILE_PX);
+  gu.uHdTexel.value = [texU, texU * 2];
   _ae.dirty = true;
 }
 // One local picture: the body's one map, then every ready tile that touches the window, coarse to fine (each also a whole turn east and west: the window may
 // lie across the map's edge). The quads are kept from one drawing to the next: only what each shows changes.
-function _aeRigHdDraw(H, pic, gu, b, ready) {
-  var S = _ae.gl, T = S.THREE, r = S.renderer, win = pic.win, m = b.maps[0], used = 0;
+function _aeRigHdDraw(H, pic, gu, b, ready, strips) {
+  var S = _ae.gl, T = S.THREE, r = S.renderer, win = pic.win, m = b && b.maps[0], used = 0;
   var scene = H.scene || (H.scene = new T.Scene()), pool = H.pool || (H.pool = []);
   var add = function (tex, box, grey, order) {
     for (var shift = -1; shift <= 1; shift++) {
@@ -630,6 +946,7 @@ function _aeRigHdDraw(H, pic, gu, b, ready) {
   add(gu.uMap.value, [0, 0, 1, 1], gu.uGrey.value > 0.5, -1);
   ready.forEach(function (n) { add(n.tex[m.layer], _aeHdBox(n.z, n.x, n.y), !!m.red, n.z); });
   for (var i = used; i < pool.length; i++) pool[i].visible = false;
+  _aeRigMapStrips(H, scene, win, strips);
   var prev = r.getRenderTarget();
   r.setRenderTarget(pic.rt); r.clear(); r.render(scene, H.cam); r.setRenderTarget(prev);
 }

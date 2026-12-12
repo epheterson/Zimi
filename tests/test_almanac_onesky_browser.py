@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from browser_slots import WEBGL_ARGS
 GL_ARGS = WEBGL_ARGS
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 LAT, LON = 40.71, -74.0  # New York
 PLACE = json.dumps({"lat": LAT, "lon": LON, "name": "New York"})
 DAY = "2026-09-11"
@@ -276,6 +276,7 @@ def test_at_night_the_two_skies_are_as_dark_as_each_other(card, stand, sun):
         )
 
 
+@pytest.mark.local_gate  # the move down to the ground and back
 def test_one_tap_from_the_card_stands_at_its_place_instant_and_facing_and_back_returns(
     browser, served, times
 ):
@@ -330,6 +331,78 @@ def test_one_tap_from_the_card_stands_at_its_place_instant_and_facing_and_back_r
         polling=250,
     )
     assert abs(pg.evaluate("() => Math.round(window.pageYOffset)") - y) <= 2
+    assert not errors, errors
+    ctx.close()
+
+
+MOVE_WATCH = """() => {
+  const card = _skyState.canvas.getBoundingClientRect();
+  const W = window.__move = { card: [card.left, card.top, card.width, card.height], t0: performance.now(), copies: 0, flew: false, openAt: null, fade: null };
+  new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.classList && n.classList.contains('ae-stand-still')) W.copies++; })
+    .observe(document.body, { childList: true, subtree: true });
+  (function f() {
+    if (typeof _ae !== 'undefined' && _ae && _ae.standPending && _ae.fly) W.flew = true;
+    if (W.openAt === null && typeof _aeIsOpen !== 'undefined' && _aeIsOpen) W.openAt = performance.now() - W.t0;
+    const wrap = document.querySelector('.os-still-wrap');
+    const whole = wrap && wrap.querySelector('canvas.os-still'), sky = wrap && wrap.querySelector('canvas.os-still-sky');
+    if (wrap && !W.fade && whole.getAnimations().length && _ae && _ae.stand) {
+      const st = _ae.stand, cam = st.camera, pic = wrap.querySelector('.os-still-pic'), b = _ae.gl.renderer.domElement.getBoundingClientRect();
+      const yaw = st.yaw + st.userYaw, p = new _ae.gl.THREE.Vector3(cam.position.x + 1e4 * Math.sin(yaw), cam.position.y + 1e4 * Math.cos(yaw), cam.position.z).project(cam);
+      const end = pic.getAnimations().map((a) => a.effect.getKeyframes()).filter((k) => k.length === 2).pop();
+      const lasts = (el) => el.getAnimations()[0].effect.getTiming().duration;
+      W.fade = { trees: !!st.treesSettled, horizon3d: b.top + (1 - p.y) / 2 * b.height, end: end && end[1].transform, ground: _osStillGround(wrap._os), top: wrap._os.r.top, hy: wrap._os.at.hy,
+        underFirst: !!sky && lasts(whole) < lasts(sky) };
+    }
+    if (!W.fade) requestAnimationFrame(f);
+  })();
+}"""
+
+
+# The subject is the hand-over at the ground's first picture, which must come within OS_STILL_MAX_MS: with slower frames the ground is
+# still being made when that time is up, and the card's picture fades by its time limit, not lined up with a ground (as designed).
+@pytest.mark.local_gate
+def test_the_card_grows_into_the_ground_view_and_its_horizon_meets_the_grounds(browser, served, times):
+    """The move from the card to Stand here is one picture becoming the next: the card's picture starts at the card's own place and
+    size and grows from there (the 3D view opens only once it has grown), nothing flies or shows a globe under it, and when it fades
+    the ground's trees are in and the picture has gone on in to the ground's horizon, where the 3D camera puts it."""
+    ctx = _context(browser)
+    pg = ctx.new_page()
+    errors = []
+    pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.goto(served + "/#almanac", wait_until="load")
+    pg.wait_for_function(
+        "() => typeof _skyState !== 'undefined' && _skyState && _skyState.eph && typeof _osStandHere === 'function' && typeof _jdToJulianCentury === 'function'",
+        timeout=120_000,
+    )
+    ms = times[-12]
+    pg.evaluate(
+        "(ms) => { _almClockSetRate(0); _almScrubSettle(new Date(ms)); document.querySelector('.almanac-sky-wrap').scrollIntoView({ behavior: 'instant', block: 'center' }); }",
+        ms,
+    )
+    pg.wait_for_function("(t) => _skyState && _skyState.nowTime === t && !_skyState.moonAnim", arg=ms, timeout=60_000, polling=200)
+    pg.evaluate(MOVE_WATCH)
+    pg.click(".alm-sky-bar .alm-sky-stand")
+    start = pg.evaluate(
+        """() => { const el = document.querySelector('.os-still-pic'), a = el && el.getAnimations()[0];
+          if (!a) return null; a.pause(); a.currentTime = 0; const r = el.getBoundingClientRect(); a.play();
+          return { rect: [r.left, r.top, r.width, r.height], grow: OS_STILL_GROW_MS }; }"""
+    )
+    assert start, "the card's picture moves: it grows out of the card"
+    card = pg.evaluate("() => window.__move.card")
+    assert all(abs(a - b) < 1 for a, b in zip(start["rect"], card)), (start["rect"], card)
+    pg.wait_for_function("() => window.__move.fade", timeout=READY_MS, polling=250)
+    got = pg.evaluate("() => window.__move")
+    assert got["openAt"] >= start["grow"] - 20, "the 3D view opens once the picture has grown, not behind a card-sized one"
+    assert not got["flew"], "no flight under the card's picture"
+    assert got["copies"] == 0, "no copy of the globe under the card's picture"
+    fade = got["fade"]
+    assert fade["trees"], "the trees are in before the ground is shown"
+    assert fade["underFirst"], "what lies under the card's horizon goes before its sky: the ground comes up under the card's sky"
+    assert fade["ground"] and abs(fade["ground"]["y"] - fade["horizon3d"]) < 3, fade
+    ty = float(re.search(r"translate\([-\d.]+px,\s*([-\d.]+)px\)", fade["end"]).group(1))
+    k = float(re.search(r"scale\(([\d.]+)\)", fade["end"]).group(1))
+    assert abs(fade["top"] + ty + k * fade["hy"] - fade["horizon3d"]) < 3, (fade["end"], fade["horizon3d"])
+    pg.wait_for_function("() => !document.querySelector('.os-still-wrap')", timeout=15_000, polling=250)
     assert not errors, errors
     ctx.close()
 
@@ -545,6 +618,7 @@ def test_the_card_and_the_ground_view_draw_a_clear_sky(browser, served):
     assert len(stand) >= 7 and sorted(stand)[len(stand) // 2] < CLEAR_SKY_SPREAD_LEVELS, stand
 
 
+@pytest.mark.local_gate  # the move down to the ground and back
 def test_look_goes_down_to_the_ground_facing_the_same_way_and_comes_back(
     browser, served
 ):

@@ -228,7 +228,7 @@ def test_pack_round_trips_vertices_normals_uvs_and_textures():
     assert len(data) == o + nv * 17 + nt * 6
 
 
-MAX_ALL_MODELS_BYTES = 4_500_000  # probes, the station, the landing sites' and the mission vehicles' models together (3.89 MB)
+MAX_ALL_MODELS_BYTES = 5_100_000  # probes, the station, the orbiters, the comet and Sun probes, the landing sites' and the mission vehicles' models together (5.05 MB)
 
 
 def test_every_model_in_the_app_is_zcr2_or_zcrf_and_the_total_is_bounded():
@@ -241,3 +241,98 @@ def test_every_model_in_the_app_is_zcr2_or_zcrf_and_the_total_is_bounded():
         flat_ok = "craft-site-" in p or "craft-ms-" in p
         assert magic == b"ZCR2" or (magic == b"ZCRF" and flat_ok), os.path.basename(p)
     assert sum(os.path.getsize(p) for p in paths) <= MAX_ALL_MODELS_BYTES
+
+
+# ── The orbiters at Mars, Mercury, Venus and Ceres: NASA's own models, each in the app instead of its kind's ──
+ORBITERS = ["mro", "odyssey", "maven", "messenger", "magellan", "dawn"]
+MAX_ORBITERS_BYTES = 500_000
+
+
+@pytest.mark.parametrize("key", ORBITERS)
+def test_orbiter_model_is_built_to_its_row_and_budget(key):
+    import build_craft_models as bcm
+
+    assert key in bcm.STOCK and key in bcm.CRAFT
+    _src, _credit, tris, size, _aim = bcm.CRAFT[key]
+    b, npal, nv, nt, flags = _read(key)
+    assert 1 <= npal <= MAX_PALETTE and not flags & cm.FLAG_TEXTURES
+    assert tris * 0.6 <= nt <= tris * 1.1, (key, nt, tris)
+    # the span the row names is the model's widest extent in metres
+    metres = struct.unpack_from("<f", b, 8)[0]
+    box = struct.unpack_from("<6f", b, 12)
+    widest = max(box[3 + i] - box[i] for i in range(3)) * metres
+    assert abs(widest - size[-1]) < 0.02 * size[-1], (key, widest, size)
+
+
+def test_orbiter_models_are_the_sent_rows_own_and_stay_small():
+    import json
+
+    with open(os.path.join(EARTH, "sent-v1.json"), encoding="utf-8") as f:
+        named = {o["model"] for o in json.load(f)["objects"] if "model" in o}
+    for key in ORBITERS:
+        if key != "dawn":  # Dawn has no Sent row yet; its file waits for one
+            assert key in named, key
+    assert sum(os.path.getsize(_path(k)) for k in ORBITERS) <= MAX_ORBITERS_BYTES
+
+
+# ── The comet, asteroid and Sun probes: Rosetta, Ulysses, Stardust, Deep Impact and DART from NASA, BepiColombo and Hera written for Zimi ──
+SMALL_BODY_NASA = ["rosetta", "ulysses", "stardust", "deepimpact", "dart"]
+SMALL_BODY_WRITTEN = {"bepicolombo": 30.0, "hera": 11.4}   # reconstructions (scripts/build_sent_models.py): key -> span in metres (ESA fact sheets)
+MAX_SMALL_BODY_BYTES = 520_000
+
+
+def _widest_m(key):
+    b, _npal, _nv, _nt, _flags = _read(key)
+    metres = struct.unpack_from("<f", b, 8)[0]
+    box = struct.unpack_from("<6f", b, 12)
+    return max(box[3 + i] - box[i] for i in range(3)) * metres
+
+
+@pytest.mark.parametrize("key", SMALL_BODY_NASA)
+def test_a_nasa_small_body_probe_is_built_to_its_row_and_budget(key):
+    import build_craft_models as bcm
+
+    assert key in bcm.STOCK and key in bcm.SMALL_BODY_PROBES and key in bcm.CRAFT
+    _src, _credit, tris, size, _aim = bcm.CRAFT[key]
+    _b, npal, _nv, nt, flags = _read(key)
+    assert 1 <= npal <= MAX_PALETTE and not flags & cm.FLAG_TEXTURES
+    assert tris * 0.6 <= nt <= tris * 1.1, (key, nt, tris)
+    if size[0] == "span":  # a span row names the model's widest extent in metres
+        assert abs(_widest_m(key) - size[-1]) < 0.02 * size[-1], (key, _widest_m(key), size)
+
+
+@pytest.mark.parametrize("key", sorted(SMALL_BODY_WRITTEN))
+def test_a_written_small_body_probe_is_its_published_span_and_small(key):
+    _b, npal, _nv, nt, flags = _read(key)
+    assert 1 <= npal <= MAX_PALETTE and not flags & cm.FLAG_TEXTURES and 500 <= nt <= 4500
+    assert abs(_widest_m(key) - SMALL_BODY_WRITTEN[key]) < 0.02 * SMALL_BODY_WRITTEN[key], (key, _widest_m(key))
+
+
+def test_the_small_body_probes_are_sent_rows_models_with_a_span_row_that_is_the_models_and_stay_small():
+    import json
+
+    with open(os.path.join(EARTH, "sent-v1.json"), encoding="utf-8") as f:
+        rows = {o["id"]: o for o in json.load(f)["objects"]}
+    with open(os.path.join(EARTH, "craft-types-v1.json"), encoding="utf-8") as f:
+        spans = json.load(f)["rows"]
+    keys = SMALL_BODY_NASA + sorted(SMALL_BODY_WRITTEN)
+    for key in keys:
+        assert rows[key].get("model") == key, key   # listed with its model, not only a picture
+        assert abs(spans[key][1] - _widest_m(key)) < 0.03 * _widest_m(key), (key, spans[key], _widest_m(key))
+    assert sum(os.path.getsize(_path(k)) for k in keys) <= MAX_SMALL_BODY_BYTES
+
+
+def test_the_small_body_probes_are_in_the_hd_pack_builders_and_the_view_names_their_models():
+    import build_craft_hd as hd
+    import build_craft_models as bcm
+    import build_sent_models as bsm
+
+    assert set(SMALL_BODY_NASA) <= set(bcm.STOCK)   # build_craft_hd's default list is bcm.STOCK: their textured versions
+    assert set(SMALL_BODY_WRITTEN) <= set(bsm.STOCK) and set(SMALL_BODY_WRITTEN) <= {f.__name__ for f in bsm.PROCEDURAL.values()}
+    assert hd.MAX_TRIS >= 40000
+    with open(os.path.join(os.path.dirname(EARTH), "almanac-earth.js"), encoding="utf-8") as f:
+        js = f.read()
+    start = js.index("var AE_CRAFT_MODEL = {")
+    block = js[start:js.index("};", start)]
+    for key in SMALL_BODY_NASA + sorted(SMALL_BODY_WRITTEN):
+        assert "%s: '%s'" % (key, key) in block, key
