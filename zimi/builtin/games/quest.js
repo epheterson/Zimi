@@ -342,7 +342,8 @@
   var keys = Kit.keyboard(Object.assign({ ' ': 'act', Enter: 'act', z: 'act', x: 'act' }, root.ZimiUtil.DIR_KEYS), function (a) { if (a === 'act' && page.mode === 'playing') doAct(); }, function () { return !!document.querySelector('.ar-sheet:not([hidden])') || page.mode !== 'playing'; });
   var touch = { up: false, down: false, left: false, right: false, act: false };
   function held(a) { return keys.held[a] || touch[a]; }
-  function input() { return { dx: (held('right') ? 1 : 0) - (held('left') ? 1 : 0), dy: (held('down') ? 1 : 0) - (held('up') ? 1 : 0) }; }
+  var demoDir = { dx: 0, dy: 0 };   // what a Watch and learn demo holds down, read as if a player held it
+  function input() { if (Play.demo) return demoDir; return { dx: (held('right') ? 1 : 0) - (held('left') ? 1 : 0), dy: (held('down') ? 1 : 0) - (held('up') ? 1 : 0) }; }
   function doAct() { act(st); drain(); }
 
   // With a saved quest the ready tap carries on from it; Menu > New game starts a fresh one.
@@ -353,6 +354,7 @@
     els: els, ready: function () { return { start: function () { page.begin(hasSave()); }, touch: Tx(hasSave() ? 'quest.tapContinue' : 'play.tapStart'), keys: Tx(hasSave() ? 'quest.keyContinue' : 'play.pressKey') }; },
     state: function () { return st; }, draw: draw, hud: hud, result: 'win', endSaved: true, resumeOnStage: true,
     layout: layout, refresh: function () { layout(); hud(); },
+    demo: { think: demoThink, over: demoEnd },
     pad: { dirs: ['left', 'right', 'up', 'down'], actions: [{ name: 'act', label: Tx('play.act') }], on: function (name, down) {
       if (name === 'act') { if (down && page.mode === 'playing') doAct(); } else touch[name] = down;
     } },
@@ -464,6 +466,7 @@
   var ITEM_LINE = { sword: 'quest.item.sword', key: 'quest.item.key', container: 'quest.item.container', treasure: 'quest.item.treasure' };
   function drain() {
     st.events.forEach(function (e) {
+      if (Play.demo) demoNote(e);
       if (e.name === 'item') { if (ITEM_LINE[e.data]) status.reason(Tx(ITEM_LINE[e.data]), READ_MS); }
       else if (e.name === 'sign') status.reason(Tx('quest.sign.' + st.screen), READ_MS);
       else if (e.name === 'nosword') status.reason(Tx('quest.nosword'));
@@ -473,12 +476,178 @@
       else if (e.name === 'woke') status.reason(Tx('quest.woke'), READ_MS);
       else if (e.name === 'defeat' && e.data === 'boss') status.reason(Tx('quest.boss'), READ_MS);
       else if (e.name === 'won') page.finish();
-      else if (e.name === 'save') Play.save(SAVE_KEY, snapshot(st));
+      else if (e.name === 'save') { if (!Play.demo) Play.save(SAVE_KEY, snapshot(st)); }   // a demo's finds are never kept
     });
     st.events.length = 0;
   }
+  // ── Watch and learn: the autopilot ──
+  // A route over the seven screens in the order the quest asks: the sword from the shrine, the heart chest in the forest, the key in
+  // the caves, the locked door at the gate, then the Warden and the treasure. Inside a screen it walks the shortest way (cutting the
+  // bushes in it), fights what comes close, and says what the next find is for. Its finds are never saved.
+  var DEMO_FIGHT_PX = 30, DEMO_FIRE_SOON_S = 0.55, DEMO_ROOM_PX = 21, DEMO_BOSS_GAP = 5, DEMO_STEER_DEAD = 1.5, DEMO_ALIGN_PX = 6;
+  var DEMO_LOOK_S = 0.9, DEMO_LOOK_STEP_S = 0.05, DEMO_SAFE_PX = 13, DEMO_KEEP_PX = 3, DEMO_BODY_PX = 10, DEMO_DODGE_X = [56, 120];   // dodging: how far ahead the shots are read, and how near one may pass
+  var DEMO_DIRS = [{ dx: 0, dy: 0 }, { dx: 1, dy: 0 }, { dx: -1, dy: 0 }, { dx: 0, dy: 1 }, { dx: 0, dy: -1 }, { dx: 1, dy: 1 }, { dx: -1, dy: 1 }, { dx: 1, dy: -1 }, { dx: -1, dy: -1 }];
+  var DEMO_STEPS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }, demoNotes = [], demoSeq = 0, demoCut = false;
+  function demoNote(e) {
+    if (e.name === 'item' && (e.data === 'sword' || e.data === 'container' || e.data === 'key' || e.data === 'treasure')) demoNotes.push('item.' + e.data);
+    else if (e.name === 'door' && e.data === 'open') demoNotes.push('door');
+    else if (e.name === 'faint') demoNotes.push('faint');
+    else if (e.name === 'defeat' && e.data === 'boss') demoNotes.push('bossDown');
+    else if (e.name === 'cut' && !demoCut) { demoCut = true; demoNotes.push('cut'); }
+  }
+  function heroTile() { return [Math.floor((st.x + HERO_W / 2) / TILE), Math.floor((st.y + HERO_H / 2) / TILE)]; }
+  function canWalk(tx, ty) { var ch = tileAt(st, tx, ty); return ch !== null && (!solidTile(ch) || (ch === 'b' && st.sword)); }
+  // The tiles from the hero's to the nearest one that satisfies goal(), by steps on open (or cuttable) ground; null when none can be reached.
+  function tilePath(goal) {
+    var from = heroTile(), seen = {}, queue = [{ t: from, prev: null }], i, k, q, n, nx, ny, path;
+    seen[from[0] + ',' + from[1]] = true;
+    for (i = 0; i < queue.length; i++) {
+      q = queue[i];
+      if (goal(q.t[0], q.t[1])) { path = []; for (n = q; n; n = n.prev) path.unshift(n.t); return path; }
+      for (k in DEMO_STEPS) {
+        nx = q.t[0] + DEMO_STEPS[k][0]; ny = q.t[1] + DEMO_STEPS[k][1];
+        if (!canWalk(nx, ny) || seen[nx + ',' + ny]) continue;
+        seen[nx + ',' + ny] = true; queue.push({ t: [nx, ny], prev: q });
+      }
+    }
+    return null;
+  }
+  function edgeTile(dir, tx, ty) {
+    return (dir === 'right' && tx === COLS - 1) || (dir === 'left' && tx === 0) || (dir === 'up' && ty === 0) || (dir === 'down' && ty === ROWS - 1);
+  }
+  function canLeave(id, dir) {
+    var rows = SCREENS[id].rows, ok = false, r, c, ch;
+    for (r = 0; r < ROWS; r++) for (c = 0; c < COLS; c++) {
+      if (!edgeTile(dir, c, r)) continue;
+      ch = rows[r].charAt(c);
+      if (!SOLID[ch] || ch === 'D') ok = true;
+    }
+    return ok && !!screenAt(SCREENS[id].cx + DEMO_STEPS[dir][0], SCREENS[id].cy + DEMO_STEPS[dir][1]);
+  }
+  // Which way out of this screen on the shortest chain of screens to the wanted one.
+  function nextExit(to) {
+    var seen = {}, queue = [{ id: st.screen, first: null }], i, q, d, n;
+    seen[st.screen] = true;
+    for (i = 0; i < queue.length; i++) {
+      q = queue[i];
+      if (q.id === to) return q.first;
+      for (d in DEMO_STEPS) {
+        if (!canLeave(q.id, d)) continue;
+        n = screenAt(SCREENS[q.id].cx + DEMO_STEPS[d][0], SCREENS[q.id].cy + DEMO_STEPS[d][1]);
+        if (n && !seen[n]) { seen[n] = true; queue.push({ id: n, first: q.first || d }); }
+      }
+    }
+    return null;
+  }
+  // The next find, in the quest's own order: { screen, tile (the chest, pedestal or door), how, key (the caption for the way there) }.
+  function demoGoal() {
+    if (!st.sword) return { screen: 'E', tile: [5, 3], how: 'act', key: 'goSword' };
+    if (!st.flags['A:6,3']) return { screen: 'A', tile: [6, 3], how: 'act', key: 'goHeart' };
+    if (!st.flags['F:2,6'] && st.keys === 0) return { screen: 'F', tile: [2, 6], how: 'act', key: 'goKey' };
+    if (!st.flags['C:5,0']) return { screen: 'C', tile: [5, 0], how: 'bump', key: 'goDoor' };
+    return { screen: 'G', how: st.bossDead ? 'treasure' : 'boss', key: st.bossDead ? 'goTreasure' : 'goBoss' };
+  }
+  function steerTo(px, py) {
+    var ddx = px - (st.x + HERO_W / 2), ddy = py - (st.y + HERO_H / 2);
+    return { dx: Math.abs(ddx) > DEMO_STEER_DEAD ? Math.sign(ddx) : 0, dy: Math.abs(ddy) > DEMO_STEER_DEAD ? Math.sign(ddy) : 0 };
+  }
+  function tileCentre(t) { return [t[0] * TILE + TILE / 2, t[1] * TILE + TILE / 2]; }
+  function faceTile(from, to) { var dx = to[0] - from[0], dy = to[1] - from[1]; return dx ? { dx: Math.sign(dx), dy: 0 } : { dx: 0, dy: Math.sign(dy) }; }
+  function faceName(f) { return f.dx ? (f.dx > 0 ? 'right' : 'left') : (f.dy > 0 ? 'down' : 'up'); }
+  function centre(b) { return [b.x + b.w / 2, b.y + b.h / 2]; }
+  function overlapBox(a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
+  // Stand on the tile's middle across the way it must face, then face it and act (swing = the blade, opening a chest or a pedestal).
+  function faceAndAct(from, to, doAct) {
+    var c0 = tileCentre(from), f = faceTile(from, to), al = steerTo(c0[0], c0[1]);
+    if (f.dx ? al.dy : al.dx) { demoDir = f.dx ? { dx: 0, dy: al.dy } : { dx: al.dx, dy: 0 }; return; }
+    demoDir = f;
+    if (doAct && st.face === faceName(f) && st.cool <= 0) act(st);
+  }
+  // Fight what is close: walk at it along its longer axis (the hero faces the way it walks) and swing when the blade reaches it.
+  function fight(e) {
+    var h = centre(st), c = centre(e), ddx = c[0] - h[0], ddy = c[1] - h[1];
+    demoDir = Math.abs(ddx) > Math.abs(ddy) ? { dx: Math.sign(ddx), dy: 0 } : { dx: 0, dy: Math.sign(ddy) };
+    if (st.cool <= 0 && overlapBox(swordBox(st), e)) act(st);
+  }
+  // How close the nearest shot, or the Warden's body, gets to the hero over the next DEMO_LOOK_S if the hero holds dir from here (shots
+  // fly straight, the Warden slides on). Read in pixels between middles: a shot's gap is its distance, the body's is its edge's distance
+  // plus what a shot's gap leaves for the hero's own size.
+  function dangerGap(h, dir, boss) {
+    var n = Math.hypot(dir.dx, dir.dy) || 1, gap = Infinity, t, x, y, bx, ex, ey;
+    for (t = DEMO_LOOK_STEP_S; t <= DEMO_LOOK_S; t += DEMO_LOOK_STEP_S) {
+      x = clamp(h[0] + dir.dx / n * HERO_SPEED * t, DEMO_ROOM_PX, W - DEMO_ROOM_PX); y = clamp(h[1] + dir.dy / n * HERO_SPEED * t, DEMO_ROOM_PX, H - DEMO_ROOM_PX);
+      st.shots.forEach(function (b) { gap = Math.min(gap, Math.hypot(b.x + 2 + b.vx * t - x, b.y + 2 + b.vy * t - y)); });
+      bx = clamp(boss.x + boss.vx * t, 0, W - boss.w);
+      ex = Math.max(Math.abs(x - (bx + boss.w / 2)) - boss.w / 2, 0); ey = Math.max(Math.abs(y - (boss.y + boss.h / 2)) - boss.h / 2, 0);
+      gap = Math.min(gap, Math.hypot(ex, ey) + DEMO_BODY_PX);
+    }
+    return gap;
+  }
+  // The way to go that keeps clear of the shots in the air and the Warden: the wanted one when it is safe, else the best of the eight and
+  // standing still (the way already going wins a tie, so it does not dither).
+  function clearOfDanger(h, want, boss) {
+    if (dangerGap(h, want, boss) >= DEMO_SAFE_PX) return want;
+    var best = want, bestGap = -1, k, d, g;
+    for (k = 0; k < DEMO_DIRS.length; k++) {
+      d = DEMO_DIRS[k];
+      if (d.dy > 0 && h[1] > H - TILE - HERO_H / 2 - 1) continue;   // the door at the foot of the room is the way out of the fight, not a place to dodge to
+      g = Math.min(dangerGap(h, d, boss), DEMO_SAFE_PX * 2) + (d.dx * want.dx + d.dy * want.dy) * 0.5 + (d.dx === demoDir.dx && d.dy === demoDir.dy ? DEMO_KEEP_PX : 0);
+      if (g > bestGap) { bestGap = g; best = d; }
+    }
+    return best;
+  }
+  // Under the Warden, blade up, striking between volleys: out of its reach before it fires, then clear of the shots, then back in.
+  function bossFight(boss) {
+    var c = centre(boss), h = centre(st), soon = boss.t < DEMO_FIRE_SOON_S, tx = soon ? clamp(h[0], DEMO_DODGE_X[0], DEMO_DODGE_X[1]) : c[0];   // when it fires, stand where there is room to step aside either way
+    var ty = soon ? H - DEMO_ROOM_PX : boss.y + boss.h + DEMO_BOSS_GAP + HERO_H / 2, want = steerTo(tx, ty);
+    if (!soon && Math.abs(h[0] - tx) < DEMO_ALIGN_PX && Math.abs(h[1] - ty) <= DEMO_STEER_DEAD && st.face !== 'up') want = { dx: 0, dy: -1 };   // in place: turn the blade up
+    demoDir = clearOfDanger(h, want, boss);
+    if (st.cool <= 0 && overlapBox(swordBox(st), boss)) act(st);
+  }
+  // A bush in the way is cut: face it and swing instead of walking into it.
+  function viaCut(path, said) {
+    var nxt = path[1];
+    if (!nxt || tileAt(st, nxt[0], nxt[1]) !== 'b') return said;
+    faceAndAct(path[0], nxt, true);
+    return { key: 'bush', text: Tx('quest.watch.bush') };
+  }
+  function demoThink() {
+    if (page.mode !== 'playing') return null;
+    var note = demoNotes.shift(), g = demoGoal(), h = centre(st), near = null, boss = null, said, path, ex, nx, tr;
+    said = { key: g.key, text: Tx('quest.watch.' + g.key) };
+    if (note) { demoDir = { dx: 0, dy: 0 }; return { key: note + (demoSeq++), text: Tx('quest.watch.' + note), now: true }; }
+    if (st.status !== 'playing') { demoDir = { dx: 0, dy: 0 }; return null; }
+    st.enemies.forEach(function (e) {
+      if (e.type === 'boss') { boss = e; return; }
+      var d = Math.hypot(centre(e)[0] - h[0], centre(e)[1] - h[1]);
+      if (d < DEMO_FIGHT_PX && (!near || d < near.d)) near = { e: e, d: d };
+    });
+    if (boss) { bossFight(boss); return { key: 'goBoss', text: Tx('quest.watch.goBoss') }; }
+    if (near && st.sword) { fight(near.e); return { key: 'fight', text: Tx('quest.watch.fight') }; }
+    if (st.screen !== g.screen) {   // on to the screen the next find is in
+      ex = nextExit(g.screen);
+      path = ex && tilePath(function (tx, ty) { return edgeTile(ex, tx, ty); });
+      if (!path) { demoDir = { dx: 0, dy: 0 }; return null; }
+      nx = path.length > 1 ? tileCentre(path[1]) : null;
+      demoDir = nx ? steerTo(nx[0], nx[1]) : { dx: DEMO_STEPS[ex][0], dy: DEMO_STEPS[ex][1] };
+      return viaCut(path, said);
+    }
+    if (g.how === 'treasure') {
+      tr = st.pickups.filter(function (p) { return p.type === 'treasure'; })[0];
+      demoDir = tr ? steerTo(tr.x + 4, tr.y + 4) : { dx: 0, dy: 0 };
+      return said;
+    }
+    if (g.how === 'boss') { demoDir = steerTo(W / 2, H - TILE * 2); return said; }
+    path = tilePath(function (tx, ty) { return Math.abs(tx - g.tile[0]) + Math.abs(ty - g.tile[1]) === 1; });
+    if (!path) { demoDir = { dx: 0, dy: 0 }; return null; }
+    if (path.length === 1) faceAndAct(path[0], g.tile, g.how === 'act');   // beside it: face it, then act (or lean on the door)
+    else { nx = tileCentre(path[1]); demoDir = steerTo(nx[0], nx[1]); }
+    return viaCut(path, said);
+  }
+  function demoEnd() { return st.won ? Tx('quest.watch.won') : ''; }
+
   page.run(function (dt) { step(st, dt, input()); drain(); });
 
   buildArt(); page.start();
-  root.__quest = { get st() { return st; }, get mode() { return page.mode; } };
+  root.__quest = { get st() { return st; }, get mode() { return page.mode; }, think: demoThink };
 })(this);

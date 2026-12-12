@@ -10,8 +10,8 @@ import games_red  # noqa: E402
 
 
 def test_every_games_stylesheet_has_its_current_red_block():
-    stale = [fn for fn in sorted(os.listdir(games_red.GAMES)) if fn.endswith(".css")
-             and games_red.generated(os.path.join(games_red.GAMES, fn)) != open(os.path.join(games_red.GAMES, fn), encoding="utf-8").read()]
+    stale = [fn for fn in games_red.sheets()
+             if games_red.generated(os.path.join(games_red.GAMES, fn)) != open(os.path.join(games_red.GAMES, fn), encoding="utf-8").read()]
     assert not stale, "run python3 scripts/games_red.py: %s" % stale
 
 

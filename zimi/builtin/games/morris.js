@@ -280,6 +280,7 @@
   function commit(pt, rem, kind, from, to) {
     if (pending) { from = pending.from; to = pending.to; pending = null; }
     var t = finish(pt, rem, kind);
+    if (rem >= 0) G.cue('capture');
     lastFrom = from; lastTo = to; lastTaken = rem; sel = -1; hintMove = null;
     state = t;
     afterTurn(rem >= 0);
@@ -298,6 +299,9 @@
   function computerMove() {
     var mv = chooseMove(state, G.settings.level);
     if (!mv) return;
+    G.computerMove(function () { return root.ZimiExplain.morris(root.MorrisEngine, state, mv, pname, sideName(state.turn)).text; }, function () { playComputer(mv); });
+  }
+  function playComputer(mv) {
     history.push(snapshot());
     var from = mv.from, to = mv.to;
     state = apply(state, mv);
@@ -336,6 +340,11 @@
   }
 
   if (root.ZimiShell) root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && history.size() > 0; } });
+  G.registerWatch({
+    script: 'explain-morris.js', unit: 'move', level: 'medium', intro: 'morris.watch.intro',
+    whoseTurn: function () { return state.turn; },
+    resume: function () { paint(); G.say(turnText()); }
+  });
   buildBoard();
   G.newGame();
   G.persist({

@@ -238,16 +238,56 @@
     if (k === 'h') hint(); else if (k === 'n') nextPuzzle(); else if (e.key === 'Escape' && sel >= 0) { sel = -1; targets = {}; paint(); }
   });
 
+  // Watch and learn: a puzzle's known solution played move by move, each move with its reason (explain-chess.js), and the
+  // puzzle's themes named at the end. The puzzle is another one at your level, so the one in hand is not given away; it sets
+  // no rating. Take over carries on with the demo's puzzle, unrated; Stop brings your own puzzle back as it was.
+  var lesson = null, parked = null;
+  function lessonStep(ctl) {
+    if (lesson !== ctl) return;
+    var m = step < puzzle.moves.length ? C.fromUci(E, pos, puzzle.moves[step]) : 0;
+    if (!m) { ctl.finish(T('explain.puzzles.done', { themes: puzzle.themes.map(themeLabel).join(', ') })); return; }
+    ctl.offer(root.ZimiExplain.chess(E, pos, m, { ply: step }).text, function () {
+      if (lesson !== ctl) return;
+      E.make(pos, m); lastMove = m; step++; paint();
+      lessonStep(ctl);
+    });
+  }
+  function overTheBoard() { els.board.classList.remove('solved', 'failed'); els.info.textContent = ''; }
   pos = E.startPosition();
   if (root.ZimiShell) root.ZimiShell.game({
+    watch: {
+      script: 'explain-chess.js', unit: 'move',
+      start: function (ctl) {
+        clearTimeout(timer);
+        parked = hooks.save(); lesson = ctl;
+        var idx = pick();
+        puzzle = C.parsePuzzle(rows[idx], D.themes); puzzle.idx = idx;
+        pos = E.parseFen(puzzle.fen); step = 0; lastMove = 0; sel = -1; targets = {}; cue = null; pending = null;
+        userColor = -pos.turn; flipped = userColor === BLACK; done = false; failed = false; busy = true; setButtons();
+        overTheBoard(); paint(); paintHud();
+        ctl.say(T('explain.puzzles.intro', { n: puzzle.rating, color: colorName(userColor) }));
+        lessonStep(ctl);
+      },
+      stop: function (kind) {
+        lesson = null;
+        if (kind === 'takeover' && step < puzzle.moves.length) {
+          rated = true; hinted = true; hintLevel = 0; busy = false; overTheBoard(); setButtons();
+          if (pos.turn !== userColor) { busy = true; setButtons(); later(function () { opponentMove(function () { busy = false; setButtons(); say(T('puzzles.findBest', { color: colorName(userColor) })); }); }, OPPONENT_DELAY_MS); }
+          else say(T('puzzles.findBest', { color: colorName(userColor) }));
+          return;
+        }
+        if (parked && hooks.load(parked) !== false) hooks.resume(); else startPuzzle(pick());
+        parked = null;
+      }
+    },
     menu: menuOptions, hints: true, daily: function () { return isDaily; },
     stats: function () { return state.solved + state.failed ? [T('puzzles.record', { won: state.solved, lost: state.failed })] : []; },
     inProgress: function () { return !done && step > 1; }
   });
   if (root.ZimiShell && root.ZimiShell.daily) { isDaily = true; startPuzzle(dailyIndex(today())); } else startPuzzle(pick());
   // Leaving and coming back: the same puzzle, played as far as it was (the position is played again from the puzzle's start).
-  UI.persist({
-    save: function () { return puzzle ? { idx: puzzle.idx, step: step, hinted: hinted, failed: failed, done: done, rated: rated, isDaily: isDaily, hintLevel: hintLevel, day: isDaily ? today() : '' } : null; },
+  var hooks = {
+    save: function () { return puzzle && !lesson ? { idx: puzzle.idx, step: step, hinted: hinted, failed: failed, done: done, rated: rated, isDaily: isDaily, hintLevel: hintLevel, day: isDaily ? today() : '' } : null; },
     load: function (d) {
       if (d.isDaily && d.day !== today()) return false;
       clearTimeout(timer);
@@ -267,7 +307,8 @@
       busy = true; setButtons();
       later(function () { opponentMove(function () { busy = false; setButtons(); say(T('puzzles.findBest', { color: colorName(userColor) })); }); }, OPPONENT_DELAY_MS);
     }
-  });
+  };
+  UI.persist(hooks);
 
   if (new URLSearchParams(location.search).has('debug')) {
     root.__cp = { puzzle: function () { return puzzle; }, pos: function () { return pos; }, state: state, step: function () { return step; }, start: startPuzzle, tryUci: function (u) { var m = C.fromUci(E, pos, u); if (m) tryMove(m); return !!m; }, busy: function () { return busy; }, done: function () { return done; } };

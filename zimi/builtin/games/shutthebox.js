@@ -108,7 +108,8 @@
   var g, timer = null, tiles = [], dieEls = [], picked = [], note = '';
 
   function players() { return settings.mode === 'solo' ? 1 : 2; }
-  function cpuSeat(i) { return settings.mode === 'cpu' && i === 1; }
+  var watch = null, parked = null;   // Watch and learn: the demo's control, the player's own game set aside
+  function cpuSeat(i) { return !!watch || settings.mode === 'cpu' && i === 1; }
   function nameOf(i) { return settings.mode === 'two' ? T('pig.player', { n: i + 1 }) : T(i === 0 ? 'board.you' : 'board.zimi'); }
   function mine() { return !g.over && !cpuSeat(g.turn) && !timer; }
   function pickedSum() { return picked.reduce(function (a, b) { return a + b; }, 0); }
@@ -169,7 +170,7 @@
 
   function end(replay) {
     var opts = { after: replay ? 0 : END_AFTER_MS }, w = g.winner;
-    if (!replay) {
+    if (!replay && ZimiShell.mayRecord()) {
       stats.games++;
       if (g.n === 1) {
         if (g.results[0] === 0) stats.shut++;
@@ -269,7 +270,7 @@
 
   // Leaving keeps the box, the dice, whose turn and the scores so far; the tiles being chosen are chosen again.
   function kept() {
-    if (!g.rolled && g.open === FULL && g.results[0] === null) return null;
+    if (watch || !g.rolled && g.open === FULL && g.results[0] === null) return null;
     return { g: Engine.snapshot(g), mode: settings.mode, level: settings.level };
   }
   function takeUp(d) {
@@ -285,6 +286,35 @@
     if (cpuSeat(g.turn)) timer = Play.later(cpuStep, CPU_DELAY_MS);
     return true;
   }
+  // Watch and learn: one computer plays a box alone; each roll and each set of tiles is offered with its reason (explain-dice.js).
+  function watchStep(ctl) {
+    if (watch !== ctl) return;
+    var X = root.ZimiExplain.dice;
+    if (g.over) { ctl.finish(T(g.results[0] ? 'explain.box.stuck' : 'explain.box.perfect', { total: total(g), n: g.results[0] })); return; }
+    if (!g.rolled) {
+      ctl.offer(X.boxRoll(Engine, g), function () { if (watch !== ctl) return; roll(g); tumble(); picked = []; paint(); say(); watchStep(ctl); });
+    } else {
+      var s = X.boxShut(Engine, g);
+      ctl.offer(s.text, function () { if (watch !== ctl) return; shut(g, s.tiles); picked = []; paint(); say(); watchStep(ctl); });
+    }
+  }
+  ZimiShell.game({
+    watch: {
+      script: 'explain-dice.js', unit: 'step',
+      start: function (ctl) {
+        if (timer) timer.cancel();
+        timer = null; parked = { g: g, note: note, picked: picked }; watch = ctl; g = createGame(1, Play.randomSeed()); picked = []; note = '';
+        paint(); ctl.say(T('explain.box.intro')); watchStep(ctl);
+      },
+      // takeover: the demo's box goes on as yours; stop: your own game comes back; new: the New game pane follows
+      stop: function (kind) {
+        watch = null;
+        if (kind === 'takeover') { if (g.over) begin(); else { paint(); say(); } return; }
+        g = parked.g; note = parked.note; picked = parked.picked; parked = null; paint(); say();
+        if (!g.over && cpuSeat(g.turn)) timer = Play.later(cpuStep, CPU_DELAY_MS);   // the computer's turn the demo cut short goes on
+      }
+    }
+  });
   build(); begin();
   ZimiShell.persist({ save: kept, load: takeUp });
   root.__shutthebox = { get g() { return g; } };

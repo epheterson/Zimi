@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import frames, game_ready  # noqa: E402
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
 
 SHOT_DIR = os.environ.get("GAMES_SHOT_DIR")
 STATE = "window.__oddone.S"
@@ -54,7 +54,8 @@ def cover_then(page, button_text_selector="button"):
 
 
 def start(page):
-    tap(page, page.locator("#oo-go"))
+    """The game opens on the first player's cover with the saved choices: there is no setup to press Start on."""
+    page.locator(".pk-cover").wait_for(state="visible")
 
 
 def reveal_all(page, n):

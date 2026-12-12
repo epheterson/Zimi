@@ -27,7 +27,7 @@
   function humanTurn() { return phase === 'aim' && !G.over && G.human(me()); }
   // The human sits at the bottom: with the computer moving first the view is turned half way round.
   function viewFlipped() { return vsCpu() && G.settings.side === 'second'; }
-  function nameOf(p) { return vsCpu() ? (G.human(p) ? T('board.you') : T('board.zimi')) : sideName(p); }
+  function nameOf(p) { return vsCpu() && !G.watching ?(G.human(p) ? T('board.you') : T('board.zimi')) : sideName(p); }
   // Angles are in board terms: the first side shoots up the board (towards smaller y), the second down it.
   function forwardAngle(p) { return p === 0 ? -Math.PI / 2 : Math.PI / 2; }
 
@@ -192,11 +192,15 @@
     paint();
     brain.ask({ game: JSON.parse(JSON.stringify(game)), player: p, level: G.settings.level }, function (r) {
       if (!G.done(token)) return;
-      var shot = r && isFinite(r.speed) ? r : E.chooseShot(game, p, G.settings.level);
-      E.placeStriker(game, shot.x, p);
-      phase = 'cpuaim'; aim.angle = shot.angle; aim.power = Math.min(1, Math.pow(shot.speed / E.MAX_SPEED, 1 / 1.15)); aim.show = true; draw();
-      var t2 = G.begin();
-      setTimeout(function () { if (!G.done(t2)) return; fire(shot.angle, shot.speed, true); }, AIM_SHOW_MS);
+      var shot = r && isFinite(r.speed) ? r : E.chooseShot(game, p, G.settings.level), again = 0;
+      function take() {
+        E.placeStriker(game, shot.x, p);
+        phase = 'cpuaim'; aim.angle = shot.angle; aim.power = Math.min(1, Math.pow(shot.speed / E.MAX_SPEED, 1 / 1.15)); aim.show = true; draw();
+        var t2 = G.begin();
+        setTimeout(function () { if (!G.done(t2)) return; fire(shot.angle, shot.speed, true); }, AIM_SHOW_MS);
+      }
+      // In Watch and learn it says what the shot will do first, then takes it when it is time (a token of its own, as before).
+      G.computerMove(function () { again = G.begin(); return root.ZimiExplain.carrom(E, game, p, shot, sideName(p)).text; }, function () { if (!again || G.done(again)) take(); });
     });
   }
   function paint() {
@@ -297,9 +301,15 @@
     startTurn(false);
   }
   root.addEventListener('resize', fit);
+  G.registerWatch({
+    script: 'explain-carrom.js', unit: 'turn', level: 'medium', intro: 'carrom.watch.intro',
+    whoseTurn: function () { return game.turn; },
+    busy: function () { return phase === 'run' || phase === 'cpuaim'; },
+    resume: function () { startTurn(false); }
+  });
   G.newGame();
   G.persist({
-    save: function () { return turnSnap ? { game: turnSnap, phase: phase === 'over' ? 'over' : 'aim' } : null; },
+    save: function () { return turnSnap && !G.watching ? { game: turnSnap, phase: phase === 'over' ? 'over' : 'aim' } : null; },
     load: function (d) { game = d.game; shotsMade = 1; falling = []; drag = null; notesLine = ''; dropped = []; fit(); if (d.phase === 'over') { phase = 'over'; paint(); draw(); } else startTurn(false); },
     resume: function () {}
   });

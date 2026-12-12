@@ -1,12 +1,13 @@
 /* Backgammon: a walnut frame round green felt, ochre and bone points, white and slate checkers. */
-:root { --bk-frame: #6b4528; --bk-felt: var(--felt); --bk-a: #d2b074; --bk-b: #8f3b30; --bk-bar: #54351d; --bk-tray: rgba(0, 0, 0, 0.22); --bk-die: #faf6ea; --bk-pip: var(--disc-b); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bk-frame: #4a2f1a; --bk-felt: var(--felt); --bk-a: #a08555; --bk-b: #6c2c25; --bk-bar: #3a2412; --bk-die: #e4dfd0; } }
-:root[data-theme="dark"] { --bk-frame: #4a2f1a; --bk-felt: var(--felt); --bk-a: #a08555; --bk-b: #6c2c25; --bk-bar: #3a2412; --bk-die: #e4dfd0; }
+:root { --bk-frame: #6b4528; --bk-felt: var(--felt); --bk-a: #d2b074; --bk-b: #8f3b30; --bk-bar: #54351d; --bk-tray: rgba(0, 0, 0, 0.22); --bk-die: #faf6ea; --bk-pip: var(--disc-b); --bk-pn-ink: var(--paper-text); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bk-pn-ink: #140d07; --bk-frame: #4a2f1a; --bk-felt: var(--felt); --bk-a: #a08555; --bk-b: #6c2c25; --bk-bar: #3a2412; --bk-die: #e4dfd0; } }
+:root[data-theme="dark"] { --bk-pn-ink: #140d07; --bk-frame: #4a2f1a; --bk-felt: var(--felt); --bk-a: #a08555; --bk-b: #6c2c25; --bk-bar: #3a2412; --bk-die: #e4dfd0; }
 /* Red (games.css): this file's colours as red-on-black, by luminance. */
-:root.gs.night-red { --bk-frame: #350703; --bk-a: #881109; --bk-b: #3e0804; --bk-bar: #290503; --bk-tray: rgba(0, 0, 0, 0.22); --bk-die: #df1c0e; }
+:root.gs.night-red { --red-board: none; --bk-frame: #350703; --bk-a: #881109; --bk-b: #3e0804; --bk-bar: #290503; --bk-tray: rgba(0, 0, 0, 0.22); --bk-die: #df1c0e; }
 
 .bk-board { --bs: min(100vw - 12px, (100svh - 250px) * 1.4, 700px); }
-.bk-board.bk-portrait { --bs: min(100vw - 12px, (100svh - 205px) * var(--ratio, 0.64), 480px); }
+/* The docked row grows by what the home indicator takes beyond its own padding: the board gives that up. */
+.bk-board.bk-portrait { --bs: min(100vw - 12px, (100svh - 255px - max(0px, var(--foot-clear) - var(--sp-4))) * var(--ratio, 0.64), 480px); }
 .bk-frame { fill: var(--bk-frame); }
 .bk-felt { fill: var(--bk-felt); }
 .bk-tri.a { fill: var(--bk-a); }
@@ -20,6 +21,8 @@
 .bk-ring.on-w { stroke: var(--ink2); }
 .bk-ring.on-b { stroke: var(--disc-w); }
 .bk-pn { font: 700 12px var(--mono); fill: #fff; stroke: rgba(0, 0, 0, 0.55); stroke-width: 2.8; paint-order: stroke; stroke-linejoin: round; pointer-events: none; }
+/* A number is inked against the point it sits on: dark on the pale points, white (with its halo) on the red ones. */
+.bk-pn.a { fill: var(--bk-pn-ink); stroke: none; }
 .bk-n { font: 700 13px var(--mono); }
 .bk-n.on-w { fill: var(--disc-b); }
 .bk-n.on-b { fill: var(--disc-w); }

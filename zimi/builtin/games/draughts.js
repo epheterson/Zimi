@@ -94,6 +94,7 @@
   }
   function play(m) {
     var who = nameOf(turnIdx());
+    if (m.caps.length) G.cue('capture');
     played.push(m); glide = [m.from, m.path[m.path.length - 1]];
     E.make(pos, m); keys.push(E.key(pos)); lastMove = m;
     afterMove(T(G.vsComputer() ? 'makruk.played' : 'makruk.playedTwo', { name: who, move: E.notation(m) }));
@@ -105,7 +106,8 @@
     paint();
     brain.ask(request({ level: G.settings.level }), function (r) {
       if (!G.done(token)) return;
-      play(r && r.index >= 0 && r.index < legal.length ? legal[r.index] : legal[0]);
+      var m = r && r.index >= 0 && r.index < legal.length ? legal[r.index] : legal[0];
+      G.computerMove(function () { return root.ZimiExplain.draughts(E, pos, m, { side: sideName(turnIdx()) }).text; }, function () { play(m); });
     });
   }
   function hint() {
@@ -165,6 +167,11 @@
     root.ZimiShell.settings.on(function (k) { if (k === 'hints' || k === '*') paint(); });
     root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && played.length > 0; } });
   }
+  G.registerWatch({
+    script: 'explain-captures.js', unit: 'move', level: 'medium', intro: 'draughts.watch.intro',
+    whoseTurn: turnIdx,
+    resume: function () { manualFlip = false; afterMove(); }   // takeover: play on from here as the side to move
+  });
   buildBoard();
   G.newGame();
   G.persist({

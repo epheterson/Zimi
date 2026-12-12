@@ -19,9 +19,10 @@ CONVERTED = ["spades.js", "euchre.js", "belote.js", "durak.js", "scopa.js", "koi
 _KEY = re.compile(r"""\bTX?\(\s*['"]([a-z][A-Za-z0-9_.]*)['"]""")
 # The arcade, kids, puzzle and word pages: their .js and .html (data-t, data-t-aria and data-t-title carry ids too).
 PAGES = ["snake", "bricks", "pinball", "rocks", "lastline", "lander", "paddles", "circuit", "roadrush", "hopper", "muncher",
-         "crossing", "blast", "quest", "kart", "stacker", "memory", "echo", "noughts", "snakesandladders", "pet", "2048",
+         "crossing", "blast", "quest", "kart", "stacker", "memory", "musicpad", "maze", "echo", "noughts", "snakesandladders", "pet", "2048",
          "sudoku", "minesweeper", "sokoban", "codebreaker", "fiveletters", "letterbyletter", "quizzical", "jigsaw",
-         "wikirace", "whereintheworld", "timeline", "higherlower", "spellingbee", "minicrossword", "firstlines", "flags", "roundkit", "telephone", "bluff", "babel", "skydetective", "droppin", "passkit", "pig", "shutthebox", "tenthousand", "colortrail", "whoisit", "oddone", "courtier"]
+         "wikirace", "whereintheworld", "timeline", "higherlower", "spellingbee", "minicrossword", "firstlines", "flags", "roundkit", "telephone", "bluff", "babel", "skydetective", "droppin", "passkit", "pig", "shutthebox", "tenthousand", "colortrail", "whoisit", "oddone", "courtier",
+         "wordsearch", "guessword", "numbers", "letters", "dots", "kidkit", "coloring", "pictureslide", "gemswap", "bubbles", "lighttrails", "wordshake", "kakuro"]
 _ATTR = re.compile(r'data-t(?:-aria|-title)?="([a-z][A-Za-z0-9_.]*)"')
 
 

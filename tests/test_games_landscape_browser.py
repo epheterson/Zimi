@@ -21,9 +21,7 @@ GAMES = os.path.join(
     "builtin",
     "games",
 )
-PHONE = {"width": 390, "height": 844}
-
-
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 @pytest.fixture(scope="module")
 def site():
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=GAMES)

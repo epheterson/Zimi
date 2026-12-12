@@ -133,8 +133,32 @@
     restore: function (saved, d) {
       st = Play.overlay(createState(saved.seed, saved.level), saved); st.events = [];
       if (d.between) st = next(st);   // after a landing or a crash the next lander waits, paused
-    }
+    },
+    demo: { think: demoThink, over: function () { return T('lander.watch.over', { score: Play.num(st.score) }); } }
   });
+
+  // ── Watch and learn: the autopilot ──
+  // It brings the lander down on the widest pad: a speed to hold for the height left, a sideways speed to reach the pad, and a
+  // tilt that makes the one from the other; upright for the last stretch.
+  var FINAL_H = 40, CENTRE_PX = 14, SIDE_GAIN = 0.3, SIDE_CAP = 0.8, TILT_GAIN = 0.05, TILT_CAP = 0.5, TILT_OK = 0.04, BRAKE_V = 28, SLOWEST_V = 8, BRAKE_A = 34;
+  function widestPad() { return st.terrain.pads.reduce(function (a, b) { return b.x1 - b.x0 > a.x1 - a.x0 ? b : a; }); }
+  function demoThink() {
+    var held = { left: false, right: false, thrust: false };
+    page.demoHeld = held;
+    if (page.mode === 'between') {   // the result is the caption; the next lander starts under it
+      var said = resultText(); proceed();
+      return { key: 'result' + st.level + ':' + st.lives, text: said, now: true };
+    }
+    var L = st.lander, pad = widestPad(), tx = (pad.x0 + pad.x1) / 2, h = pad.y - (L.y + FOOT_Y), dx = tx - L.x, final = h < FINAL_H && Math.abs(dx) < pad.x1 - pad.x0;
+    var vdx = final ? 0 : Math.max(-MAX_SIDE * SIDE_CAP, Math.min(MAX_SIDE * SIDE_CAP, dx * SIDE_GAIN));
+    var vdy = Math.min(BRAKE_V, Math.max(SLOWEST_V, Math.sqrt(BRAKE_A * Math.max(0, h))));
+    var want = final && Math.abs(L.vx) < MAX_SIDE / 2 ? 0 : Math.max(-TILT_CAP, Math.min(TILT_CAP, (vdx - L.vx) * TILT_GAIN)), turn = want - L.a;
+    held.left = turn < -TILT_OK; held.right = turn > TILT_OK;
+    held.thrust = L.vy > vdy && Math.abs(L.a) < 0.6 && st.fuel > 0;
+    if (final) return { key: 'final', text: T('lander.watch.final', { mult: pad.mult }) };
+    if (L.vy > MAX_DOWN) return { key: 'brake', text: T('lander.watch.brake', { limit: Play.num(MAX_DOWN) }) };
+    return { key: Math.abs(dx) > CENTRE_PX ? 'travel' : 'above', text: T(Math.abs(dx) > CENTRE_PX ? 'lander.watch.travel' : 'lander.watch.above', { mult: pad.mult }) };
+  }
   var status = page.status;
 
   // A speed past the safe limit shows red and underlined (the number itself stays plain, so it reads the same in every language).

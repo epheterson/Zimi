@@ -201,7 +201,14 @@
     }
     if (isFull(nb)) { paint(); G.finish(T('board.full'), 'd'); return; }
     paint(); G.say(turnText(), !G.human(state.turn));
-    if (!G.human(state.turn)) G.later(function () { place(chooseMove(state.board.slice(0), state.turn + 1, G.settings.level)); });
+    if (!G.human(state.turn)) G.later(computerPlay);
+  }
+
+  // The computer's stone; in Watch and learn it says why first and waits to be played.
+  function computerPlay() {
+    var i = chooseMove(state.board.slice(0), state.turn + 1, G.settings.level);
+    if (i < 0) return;
+    G.computerMove(function () { return root.ZimiExplain.lines({ w: N, h: N, win: 5 }, state.board, state.turn + 1, i, coord(i), sideName(state.turn)).text; }, function () { place(i); });
   }
 
   function hint() {
@@ -216,23 +223,28 @@
     do { h = history.pop(); } while (history.size() && G.vsComputer() && !G.human(h.turn));
     state = { board: h.board, turn: h.turn }; last = h.last;
     paint(); G.say(turnText());
-    if (!G.human(state.turn)) G.later(function () { place(chooseMove(state.board.slice(0), state.turn + 1, G.settings.level)); });
+    if (!G.human(state.turn)) G.later(computerPlay);
   }
 
   function newGame() {
     history.clear(); winLine = null; hintIdx = -1; last = -1; G.reduce = BK.reducedMotion();
     state = { board: empty(), turn: 0 };
     paint(); G.say(turnText(), !G.human(0));
-    if (!G.human(0)) G.later(function () { place(chooseMove(state.board.slice(0), 1, G.settings.level)); });
+    if (!G.human(0)) G.later(computerPlay);
   }
 
   if (root.ZimiShell) root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && history.size() > 0; } });
+  G.registerWatch({
+    script: 'explain-lines.js', unit: 'move', level: 'medium', intro: 'gomoku.watch.intro',
+    whoseTurn: function () { return state.turn; },
+    resume: function () { paint(); G.say(turnText()); }
+  });
   buildBoard();
   G.newGame();
   G.persist({
     save: function () { return history.size() ? { state: state, history: history.all(), last: last, winLine: winLine } : null; },
     load: function (d) { state = d.state; history.set(d.history); last = d.last; winLine = d.winLine; hintIdx = -1; paint(); },
-    resume: function () { G.say(turnText()); if (!G.human(state.turn)) G.later(function () { place(chooseMove(state.board.slice(0), state.turn + 1, G.settings.level)); }); }
+    resume: function () { G.say(turnText()); if (!G.human(state.turn)) G.later(computerPlay); }
   });
   if (new URLSearchParams(location.search).has('debug')) root.__gm = { state: function () { return state; }, engine: root.GomokuEngine };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

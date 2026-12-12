@@ -88,7 +88,9 @@
     A.kartSprite(c, d, view, { lean: k.drift ? k.drift * 1.6 : k.steer, flip: rel > 0 ? 1 : -1, bob: k.spin > 0 ? 0 : 0 });
     if (k.drift && !o.ghost) { // sparks off the back wheels, by how far the drift has charged
       var lv = E.driftLevel(k.charge), col = CHARGE_COLORS[Math.max(0, lv - 1)];
-      for (var i = 0; i < 4; i++) { c.fillStyle = lv ? col : '#ddd'; var sx = (i % 2 ? 1 : -1) * (5 + (i >> 1) * 1.8) + k.drift * -1, sy = -1 - ((t * 30 + i * 7) % 6) * 0.6; c.fillRect(sx - 0.5, sy, 1.3, 1.3); }
+      // the level also shows in how many sparks fly and how big they are (4, 6, 8; 1.4, 1.8, 2.2), so it never rests on the colour
+      var count = lv ? 2 + lv * 2 : 4, size = lv ? 1 + lv * 0.4 : 1.3;
+      for (var i = 0; i < count; i++) { c.fillStyle = lv ? col : '#ddd'; var sx = (i % 2 ? 1 : -1) * (5 + (i >> 1) * 1.8) + k.drift * -1, sy = -1 - ((t * 30 + i * 7) % 6) * 0.6; c.fillRect(sx - 0.5, sy, size, size); }
     }
     if (k.shield > 0) { c.globalAlpha = 0.5 + (o.still ? 0 : 0.2 * Math.sin(t * 8)); c.fillStyle = 'rgba(80,220,200,0.28)'; c.strokeStyle = '#3fe0c8'; c.lineWidth = 1; c.beginPath(); c.arc(0, -8, 11.5, 0, TAU); c.fill(); c.stroke(); }
     if (k.magnet > 0) { c.strokeStyle = 'rgba(255,90,80,0.8)'; c.lineWidth = 0.9; for (var r = 0; r < 2; r++) { c.beginPath(); c.arc(0, -8, 9 + ((t * 14 + r * 5) % 10), -2.2, -0.9); c.stroke(); } }

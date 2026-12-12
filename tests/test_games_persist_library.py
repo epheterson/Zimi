@@ -29,7 +29,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, ROOT)
 from games_wait import wait_for_server, becomes, frames, game_ready  # noqa: E402
 GAMES = os.path.join(ROOT, "zimi", "builtin", "games")
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 API = re.compile(r"^/(health|list|random|w/|dictionary/|wiki/|search|snippet)")
 
 # page, the condition that says the library is in use, the moves (selectors tapped in turn), the position as a string.

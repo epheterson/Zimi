@@ -316,7 +316,7 @@ const check = (ok, label) => {
   const balanced = svgs.every(s => (s.match(/<svg/g) || []).length === 1 && (s.match(/<\/svg>/g) || []).length === 1 && !/undefined|NaN/.test(s));
   check(balanced, 'who is it: the faces and the question icons draw cleanly (' + svgs.length + ' drawings)');
   const glassesFace = A.faceSvg({ skin: 0, eyes: 0, hair: 'brown', style: 'short', hat: false, glasses: true }), plain = A.faceSvg({ skin: 0, eyes: 0, hair: 'brown', style: 'short', hat: false });
-  check(glassesFace.length > plain.length && A.faceSvg({ skin: 0, eyes: 0, hair: 'red', style: 'bald', hat: 2 }).indexOf('#3d9a4a') > 0, 'who is it: a feature adds its drawing');
+  check(glassesFace.length > plain.length && A.faceSvg({ skin: 0, eyes: 0, hair: 'red', style: 'bald', hat: 2 }).indexOf('#8fd18a') > 0, 'who is it: a feature adds its drawing');
 
   // A turn: an answer flips down the faces it rules out, once per question; turns alternate.
   const g = E.createGame(77, 'hard');

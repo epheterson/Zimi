@@ -160,8 +160,8 @@
   var BK = root.BoardKit, UI = root.BoardUI, T = UI.t, $ = function (id) { return document.getElementById(id); };
   var SETTINGS_KEY = 'chinesecheckers.settings', STATS_KEY = 'chinesecheckers.stats';
   var SVG_NS = 'http://www.w3.org/2000/svg';
-  var HOLE_R = 0.43, MARBLE_R = 0.41, SNAP = 0.8, PAD = 0.9;
-  var COMPUTER_DELAY_MS = 380, FAST_DELAY_MS = 140;
+  var HOLE_R = 0.43, MARBLE_R = 0.41, SNAP = 0.8, PAD = 0.9, MARBLE_MARK = 0.66, CAMP_MARK = 1.5;   // how wide a camp's symbol is drawn on a marble and on its camp, in board units
+  var COMPUTER_DELAY_MS = 380, FAST_DELAY_MS = 140, DEMO_PLAYERS = 2;
   var MARBLE_COLORS = ['#d32f2f', '#f2b01e', '#2e9e4f', '#1e63c9', '#2b2f36', '#f3efe4'], COLOR_IDS = ['red', 'yellow', 'green', 'blue', 'black', 'white'];
 
   var settings = BK.load(SETTINGS_KEY, {});
@@ -172,6 +172,7 @@
 
   var svg = $('cc-svg'), layer, holes = [], state, history = [], over = false, sel = -1, targets = {}, lastPath = null, cursor = 0, timer = 0;
   var hasHuman = true;
+  var watch = null, parked = null;   // Watch and learn: the demo's control, the player count and seats set aside
 
   function isHuman(seat) { return !!settings.humans[seat]; }
   function colorName(camp) { return UI.side(COLOR_IDS[camp]); }
@@ -184,6 +185,12 @@
   function about(key, seat, vars) { return T(key + (isYou(seat) ? '.you' : ''), Object.assign({ name: seatName(seat) }, vars)); }
   function turnLine(seat) { return T(peopleCount() > 1 ? 'board.toMove' : 'board.yourTurn', { name: seatName(seat) }); }
   function colorOf(seat) { return MARBLE_COLORS[state.seats[seat]]; }
+
+  // The camp's symbol (ZimiUtil.SYMBOLS, the same six every colour-coded game uses) centred at (cx, cy), `size` board units across.
+  function stamp(parent, camp, cx, cy, size, cls) {
+    var k = size / 24, s = el('g', { class: cls, transform: 'translate(' + cx + ',' + cy + ') scale(' + k + ') translate(-12,-12)' }, parent);
+    s.innerHTML = root.ZimiUtil.SYMBOLS[camp];   // our own fixed drawings
+  }
 
   function el(name, attrs, parent) {
     var e = document.createElementNS(SVG_NS, name);
@@ -206,6 +213,12 @@
       var h = el('circle', { cx: c.x, cy: c.y, r: HOLE_R, class: 'cc-hole' + (c.camp >= 0 ? ' camp camp-' + c.camp : '') }, layer.holes);
       holes.push(h);
     });
+    // each camp's symbol sits in the middle of its ten holes, under whatever marbles are there
+    CAMPS.forEach(function (list, camp) {
+      var cx = 0, cy = 0;
+      list.forEach(function (i) { cx += CELLS[i].x / list.length; cy += CELLS[i].y / list.length; });
+      stamp(layer.holes, camp, cx, cy, CAMP_MARK, 'cc-campmark');
+    });
   }
 
   // ── drawing ──
@@ -216,9 +229,14 @@
       if (!o || i === hiding) continue;
       var c = CELLS[i], camp = state.seats[o - 1];
       var g = el('g', { class: 'cc-marble m' + camp + (i === sel ? ' sel' : '') }, layer.marbles);
-      el('circle', { cx: c.x, cy: c.y, r: MARBLE_R, fill: MARBLE_COLORS[camp] }, g);
-      el('circle', { cx: c.x - 0.12, cy: c.y - 0.14, r: 0.12, class: 'shine' }, g);
+      drawMarble(g, camp, c.x, c.y);
     }
+  }
+  // A marble: its colour, a glint and its camp's symbol, so the side never rests on hue alone.
+  function drawMarble(g, camp, x, y) {
+    el('circle', { cx: x, cy: y, r: MARBLE_R, fill: MARBLE_COLORS[camp] }, g);
+    el('circle', { cx: x - 0.12, cy: y - 0.14, r: 0.12, class: 'shine' }, g);
+    stamp(g, camp, x, y, MARBLE_MARK, 'cc-mark');
   }
   function paintMarks() {
     layer.marks.textContent = '';
@@ -253,15 +271,21 @@
     });
   }
   // A marble that has just moved walks its path a hole at a time, so the eye can follow a long chain of jumps.
-  var HOP_MS = 120, HOP_TOTAL_MS = 700, moving = false, hiding = -1;
-  function endHop() { moving = false; hiding = -1; }
+  var HOP_MS = 120, HOP_TOTAL_MS = 700, moving = false, hiding = -1, hopRest = null;
+  function endHop() { moving = false; hiding = -1; hopRest = null; }
+  // A hop cut short (Watch and learn stopped mid-hop): the marble lands at once and what was to follow the hop is handed back.
+  function cutHop() {
+    if (!moving) return null;
+    var rest = hopRest;
+    clearTimeout(timer); endHop(); paintMarbles();
+    return rest;
+  }
   function hopMarble(seat, path, done) {
     if (BK.reducedMotion() || path.length < 2) { done(); return; }
     var camp = state.seats[seat], per = Math.min(HOP_MS, HOP_TOTAL_MS / (path.length - 1)), at = 0;
-    moving = true; hiding = path[path.length - 1]; paintMarbles();
+    moving = true; hiding = path[path.length - 1]; hopRest = done; paintMarbles();
     var g = el('g', { class: 'cc-marble m' + camp }, layer.marbles);
-    el('circle', { cx: 0, cy: 0, r: MARBLE_R, fill: MARBLE_COLORS[camp] }, g);
-    el('circle', { cx: -0.12, cy: -0.14, r: 0.12, class: 'shine' }, g);
+    drawMarble(g, camp, 0, 0);
     function put(i) { g.style.transform = 'translate(' + CELLS[path[i]].x + 'px,' + CELLS[path[i]].y + 'px)'; }
     put(0); g.getBoundingClientRect(); g.style.transition = 'transform ' + per + 'ms ease-in-out';
     (function next() {
@@ -326,12 +350,14 @@
   }
   function advance() { state.turn = (state.turn + 1) % state.seats.length; if (state.turn === 0) state.rounds++; }
 
+  // The move is the table's at once (a save during the hop holds it, turn passed on); only the next turn waits for the hop.
   function commit(seat, mv) {
     applyMove(state, seat, mv.from, mv.to);
     lastPath = mv.path; sel = -1; targets = {}; paintMarks();
+    var won = hasWon(state, seat);
+    if (!won) advance();
     hopMarble(seat, mv.path, function () {
-      if (hasWon(state, seat)) { paintAll(); finish(seat); return; }
-      advance();
+      if (won) { paintAll(); finish(seat); return; }
       nextTurn();
     });
   }
@@ -339,7 +365,9 @@
     if (over || state.turn !== seat) return;
     var mv = chooseMove(state, seat, settings.level);
     if (!mv) { nextTurn(); return; }
-    commit(seat, mv);
+    if (!watch) { commit(seat, mv); return; }
+    // Watch and learn: say why first, then move when it is time.
+    watch.offer(root.ZimiExplain.chinese(Engine, state, seat, mv, seatName(seat)).text, function () { if (!over && state.turn === seat) commit(seat, mv); });
   }
   function humanMove(from, to) {
     var seat = state.turn, path = movesFrom(state, from)[to];
@@ -457,7 +485,28 @@
     root.ZimiShell.game({
       menu: menuOptions, hints: true,
       stats: function () { var l = recordLine(); return l ? [l] : []; },
-      inProgress: function () { return !over && history.length > 0; }
+      inProgress: function () { return !over && history.length > 0; },
+      watch: {
+        script: 'explain-chinese.js', unit: 'move',
+        start: function (ctl) {
+          clearTimeout(timer);
+          parked = { count: settings.count, humans: settings.humans }; watch = ctl;
+          settings.count = DEMO_PLAYERS; settings.humans = [false, false, false, false, false, false];
+          newGame(); ctl.say(T('explain.chinese.intro'));
+        },
+        // takeover: you play the colour to move; stop and new: your own table settings come back on a fresh game
+        // Stop ends at once, even mid-hop: the shell gives the player's game back right after, so nothing may be left to run later.
+        stop: function (kind) {
+          if (!watch) return;
+          var rest = cutHop();
+          watch = null; clearTimeout(timer);
+          if (kind !== 'takeover') { settings.count = parked.count; settings.humans = parked.humans; parked = null; newGame(); return; }
+          var turn = state.turn;
+          settings.humans = settings.humans.map(function (h, s) { return s === turn; });
+          hasHuman = true; parked = null;
+          if (rest) rest(); else nextTurn();
+        }
+      }
     });
   }
 
@@ -465,7 +514,7 @@
   newGame();
   // Leaving and coming back: the table, the options in force, the moves taken back by Undo, and the end.
   UI.persist({
-    save: function () { return history.length || state.rounds ? { cfg: { count: settings.count, level: settings.level, humans: settings.humans }, state: state, history: history.slice(-40), lastPath: lastPath, end: over ? lastEnd : null } : null; },
+    save: function () { return !watch && (history.length || state.rounds) ? { cfg: { count: settings.count, level: settings.level, humans: settings.humans }, state: state, history: history.slice(-40), lastPath: lastPath, end: over ? lastEnd : null } : null; },
     load: function (d) {
       clearTimeout(timer); endHop();
       settings.count = d.cfg.count; settings.level = d.cfg.level; settings.humans = d.cfg.humans;

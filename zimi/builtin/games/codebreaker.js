@@ -150,7 +150,7 @@
     if (status === 'won') {
       text = T('cb.cracked', { n: rows.length });
       if (seats.hotseat()) { opts.result = 'win'; opts.name = seats.name(0); text = T('cb.crackedBy', { breaker: seats.name(0), maker: seats.name(1), n: rows.length }); }
-      else { if (!replay && (!best[k] || rows.length < best[k])) { best[k] = rows.length; Play.save(BEST_KEY, best); } opts.result = 'win'; opts.stats = [[T('cb.guesses'), Play.num(rows.length)], [T('play.best'), Play.num(best[k])]]; }
+      else { if (!replay) Play.keepBest(BEST_KEY, best, k, rows.length, true); opts.result = 'win'; opts.stats = [[T('cb.guesses'), Play.num(rows.length)], [T('play.best'), Play.num(best[k])]]; }
     } else if (seats.hotseat()) { opts.result = 'win'; opts.name = seats.name(1); text = T('cb.held'); }
     else { opts.result = 'lose'; text = T('cb.outOfGuesses'); }
     line.say(text);
@@ -180,8 +180,65 @@
     seats.begin(paint);
   }
   els.nu.addEventListener('click', begin);
+
+  // Watch and learn: a code broken by elimination on the real page, the player's own game set aside. Each guess is one of the codes
+  // that every score so far allows, so the pool shrinks until one is left; the last guess (the winning one) is only described, so the
+  // demo never ends the game.
+  var DEMO_MAX_GUESSES = 8;
+  function everyCode(allowRepeats) {
+    var out = [];
+    (function build(prefix) {
+      if (prefix.length === PEGS) { out.push(prefix.slice()); return; }
+      for (var c = 0; c < COLOURS; c++) if (allowRepeats || prefix.indexOf(c) < 0) build(prefix.concat([c]));
+    })([]);
+    return out;
+  }
+  function sameScore(a, b) { return a.exact === b.exact && a.colour === b.colour; }
+  // The demo's guesses: [{ guess, score, left }], the first fixed, each next one the first code still possible; `left` is how many
+  // codes the scores so far allow, ending at one.
+  function demoGuesses(secret, allowRepeats) {
+    var pool = everyCode(allowRepeats), total = pool.length, out = [], guess = allowRepeats ? [0, 0, 1, 1] : [0, 1, 2, 3];
+    for (var n = 0; n < DEMO_MAX_GUESSES; n++) {
+      var score = feedback(secret, guess);
+      pool = pool.filter(function (c) { return sameScore(feedback(c, guess), score); });
+      out.push({ guess: guess, score: score, left: pool.length, total: total });
+      if (pool.length <= 1) break;
+      guess = pool.filter(function (c) { return c.join() !== secret.join(); })[0] || pool[0];
+    }
+    return out;
+  }
+  function pegsText(guess) { return guess.map(pegName).join(', '); }
+  function demoSteps(plan) {
+    var Tour = root.ZimiTour, out = [];
+    function play(guess) { return function () { cur = guess.slice(); paint(); Tour.mark(els.rows); check(); }; }
+    out.push({ text: T('explain.cb.intro', { pegs: PEGS, colours: COLOURS, rows: ROWS }), run: function () { Tour.mark(els.secret); } });
+    out.push({ text: T('explain.cb.first', { guess: pegsText(plan[0].guess) }), run: play(plan[0].guess) });
+    for (var i = 1; i < plan.length; i++) (function (prev, now) {
+      out.push({ text: T('explain.cb.next', { exact: prev.score.exact, colour: prev.score.colour, left: prev.left, total: prev.total, guess: pegsText(now.guess) }), run: play(now.guess) });
+    })(plan[i - 1], plan[i]);
+    return out;
+  }
+  var watchApi = {
+    script: 'tour.js', unit: 'step',
+    tour: function () {
+      return root.ZimiTour.session({
+        main: '.pl-main',
+        park: function () { return { code: code, rows: rows, cur: cur, status: status }; },
+        demo: function () {
+          var allow = repeats(), secret = makeCode(Math.random, allow), plan = demoGuesses(secret, allow);
+          code = secret; rows = []; cur = [-1, -1, -1, -1]; status = 'playing';
+          line.say(''); paint();
+          return { plan: plan, secret: secret };
+        },
+        steps: function (v) { return demoSteps(v.plan); },
+        done: function (v) { var last = v.plan[v.plan.length - 1]; return T('explain.cb.end', { exact: last.score.exact, colour: last.score.colour, guess: pegsText(v.secret) }); },
+        restore: function (back) { code = back.code; rows = back.rows; cur = back.cur; status = back.status; line.say(''); paint(); }
+      });
+    }
+  };
   ZimiShell.game({
-    inProgress: function () { return (status === 'playing' || status === 'setting') && (rows.length > 0 || cur.some(function (c) { return c >= 0; })); },
+    watch: watchApi,
+    inProgress: function () { return !ZimiShell.isWatching() && (status === 'playing' || status === 'setting') && (rows.length > 0 || cur.some(function (c) { return c >= 0; })); },
     menu: function () { return { options: menuOptions() }; },
     stats: function () { return [[T('cb.bestRow', { mode: T('cb.mode.repeats') }), best.repeats ? T('cb.nGuesses', { n: best.repeats }) : '-'], [T('cb.bestRow', { mode: T('cb.mode.single') }), best.single ? T('cb.nGuesses', { n: best.single }) : '-']]; }
   });

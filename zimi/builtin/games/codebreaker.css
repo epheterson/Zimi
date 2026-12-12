@@ -5,7 +5,9 @@
 .cb-row.cb-now { border-color: var(--accent); background: var(--accent-glow); }
 .cb-row .cb-n { width: 18px; font: 600 var(--fs-small) var(--mono); color: var(--ink2); text-align: right; }
 .cb-row .pl-peg { --peg: 38px; }
-.cb-row .pl-peg:not([data-c]) { background: var(--cell); border-style: dashed; }
+/* An empty slot shows where a peg goes: a dashed edge in the muted ink, solid and stronger in the row being filled. */
+.cb-row .pl-peg:not([data-c]) { background: var(--cell); border-style: dashed; border-color: var(--ink3); }
+.cb-row.cb-now .pl-peg:not([data-c]) { background: var(--surface); border-style: solid; border-color: var(--ink2); }
 .cb-pegs { display: flex; gap: var(--sp-2); }
 .cb-fb { display: grid; grid-template: repeat(2, 1fr) / repeat(2, 1fr); gap: 3px; width: 32px; height: 32px; padding: 2px; margin-left: 4px; }
 .cb-fb i { display: block; border-radius: 50%; border: 2px solid transparent; }
@@ -16,3 +18,6 @@
 #cb-palette .pl-peg:disabled { opacity: 0.3; }
 .cb-secret .pl-peg { --peg: 38px; }
 @media (max-width: 380px) { .cb-row { gap: 6px; padding: 3px 6px; } .cb-pegs { gap: 6px; } .cb-row .pl-peg { --peg: 36px; } #cb-palette { --peg: 44px; gap: 8px; } }
+/* Ten rows, the palette and the docked actions fit one phone screen: the pegs give up what the height lacks (480px is everything
+   on the page but the ten pegs and the dock's foot). */
+@media (pointer: coarse) and (min-height: 560px) { .cb-row .pl-peg { --peg: clamp(26px, calc((100svh - 480px - max(var(--foot-clear), var(--sp-4))) / 10), 38px); } }

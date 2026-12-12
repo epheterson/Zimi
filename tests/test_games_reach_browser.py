@@ -9,8 +9,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
 from games_wait import game_ready, quiet  # noqa: E402
+from tests.phonekit import phone_args  # noqa: E402
 
 # Watch the top card of a pile for the answer to a tap: the session's move count changes, or the card shakes.
 WATCH = """(pile) => {
@@ -24,7 +25,7 @@ HEARD = "() => window.__heard || ZimiSpider.session.state.moves !== window.__mov
 
 
 def test_a_tap_under_a_column_reaches_its_top_card(served, browser):
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(VIEW))
     page = ctx.new_page()
     page.goto("%s/spider.html" % served)
     page.wait_for_selector(".zc-card", state="attached")

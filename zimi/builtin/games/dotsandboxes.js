@@ -189,7 +189,7 @@
     paint();
     var again = state.turn === mover && r.taken.length;
     G.say(again ? T('dotsandboxes.tookAgain' + (G.vsComputer() && G.human(mover) ? '.you' : ''), { name: G.vsComputer() ? T('board.zimi') : sideName(mover), n: r.taken.length }) : turnText(), !G.human(state.turn));
-    if (!G.human(state.turn)) G.later(function () { move(chooseEdge(state, G.settings.level)); }, again ? 460 : 560);
+    if (!G.human(state.turn)) G.later(computerEdge, again ? 460 : 560);
   }
 
   function finish() {
@@ -197,6 +197,13 @@
     if (w < 0) { G.finish(T('dotsandboxes.draw', { n: s[0] }), 'd'); return; }
     var top = Math.max(s[0], s[1]), low = Math.min(s[0], s[1]);
     G.finish(T('dotsandboxes.score', { top: top, low: low }), G.vsComputer() ? (G.human(w) ? 'w' : 'l') : null, sideName(w));
+  }
+
+  // The computer's line; in Watch and learn it says why first and waits to be drawn.
+  function computerEdge() {
+    var e = chooseEdge(state, G.settings.level);
+    if (e < 0) return;
+    G.computerMove(function () { return root.ZimiExplain.dots(root.DotsAndBoxesEngine, state, e, edgeName(e), sideName(state.turn)).text; }, function () { move(e); });
   }
 
   function hint() {
@@ -211,7 +218,7 @@
     do { h = history.pop(); } while (history.size() && G.vsComputer() && !G.human(h.state.turn));
     state = h.state; recent = h.recent; recentBy = h.by;
     paint(); G.say(turnText());
-    if (!G.human(state.turn)) G.later(function () { move(chooseEdge(state, G.settings.level)); });
+    if (!G.human(state.turn)) G.later(computerEdge);
   }
 
   function newGame() {
@@ -219,15 +226,20 @@
     history.clear(); recent = []; recentBy = -1; hintEdge = -1;
     state = newState(n);
     paint(); G.say(turnText(), !G.human(0));
-    if (!G.human(0)) G.later(function () { move(chooseEdge(state, G.settings.level)); });
+    if (!G.human(0)) G.later(computerEdge);
   }
 
   if (root.ZimiShell) root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && history.size() > 0; } });
+  G.registerWatch({
+    script: 'explain-dots.js', unit: 'line', level: 'hard', intro: 'dotsandboxes.watch.intro',
+    whoseTurn: function () { return state.turn; },
+    resume: function () { paint(); G.say(turnText()); }
+  });
   G.newGame();
   G.persist({
     save: function () { return history.size() ? { state: state, history: history.all(), recent: recent, by: recentBy } : null; },
     load: function (d) { buildBoard(); state = d.state; history.set(d.history); recent = d.recent; recentBy = d.by; hintEdge = -1; paint(); },
-    resume: function () { G.say(turnText()); if (!G.human(state.turn)) G.later(function () { move(chooseEdge(state, G.settings.level)); }); }
+    resume: function () { G.say(turnText()); if (!G.human(state.turn)) G.later(computerEdge); }
   });
   if (new URLSearchParams(location.search).has('debug')) root.__db = { state: function () { return state; }, engine: root.DotsAndBoxesEngine };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

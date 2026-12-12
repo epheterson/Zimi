@@ -303,7 +303,7 @@
     for (i = 0; i < 24; i++) {
       var sl = slot(i), u = colU(sl.col), dark = (sl.col + (sl.top ? 1 : 0)) % 2 === 0, v0 = sl.top ? TM : V - TM, v1 = sl.top ? TM + HALF - 8 : V - TM - HALF + 8;
       var tipV = sl.top ? TM + HALF - 20 : V - TM - HALF + 20, tc = xy(u + PW / 2, tipV);
-      num += '<text x="' + tc[0] + '" y="' + (tc[1] + 4.5) + '" text-anchor="middle" class="bk-pn">' + (i + 1) + '</text>';
+      num += '<text x="' + tc[0] + '" y="' + (tc[1] + 4.5) + '" text-anchor="middle" class="bk-pn ' + (dark ? 'a' : 'b') + '">' + (i + 1) + '</text>';
       tri += '<polygon points="' + [xy(u, v0), xy(u + PW, v0), xy(u + PW / 2, v1)].join(' ') + '" class="bk-tri ' + (dark ? 'a' : 'b') + '"/>';
     }
     host.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true">' + WK.STONE_DEFS + '<rect width="' + W + '" height="' + H + '" rx="12" class="bk-frame"/>' +
@@ -529,7 +529,7 @@
     var p = s.turn;
     if (st.from < BAR) lastFrom.push(idxOf(p, st.from));
     if (st.to) lastTo.push(idxOf(p, st.to));
-    s = applyStep(s, st); sel = -1; hintStep = null;
+    s = applyStep(s, st); if (s.hit) G.cue('capture'); sel = -1; hintStep = null;
     syncDice();
     var msg = s.hit ? T(isHuman(p) || !G.vsComputer() ? 'backgammon.hit' : 'backgammon.hitYou') : '';
     var w = winner(s);
@@ -552,11 +552,9 @@
 
   // ── the computer's play, a step at a time so it can be followed ──
   function computerPlay() {
-    var steps = chooseTurn(s, G.settings.level), ctl = G.watching;
-    if (!ctl) { playSteps(steps); return; }
-    // Watch and learn: say what the turn does, then play it when the driver says.
-    var why = root.ZimiExplain.backgammon(root.BackgammonEngine, s, steps, rolledDice);
-    ctl.offer(why.text, function () { if (G.watching === ctl && !G.over) playSteps(steps); });
+    var steps = chooseTurn(s, G.settings.level);
+    // In Watch and learn it says what the turn does first, then plays it when the driver says.
+    G.computerMove(function () { return root.ZimiExplain.backgammon(root.BackgammonEngine, s, steps, rolledDice).text; }, function () { playSteps(steps); });
   }
   function playSteps(steps) {
     var token = G.begin();
@@ -573,7 +571,7 @@
       var st = steps[k++], who = s.turn;
       if (st.from < BAR) lastFrom.push(idxOf(who, st.from));
       if (st.to) lastTo.push(idxOf(who, st.to));
-      s = applyStep(s, st); if (s.hit) hits++;
+      s = applyStep(s, st); if (s.hit) { hits++; G.cue('capture'); }
       syncDice(); paint();
       // Say what this step did, so the play can be followed one checker at a time.
       var said = T(st.from === BAR ? 'backgammon.c.enter' : st.to ? 'backgammon.c.move' : 'backgammon.c.off', { from: idxOf(who, st.from) + 1, to: st.to ? idxOf(who, st.to) + 1 : 0 });

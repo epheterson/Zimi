@@ -134,11 +134,11 @@
   // ── the page ─────────────────────────────────────────────────────────────
   var Play = root.ArcadePlay, $ = Play.$, T = Play.T;
   var SETTINGS_KEY = 'zimi.games.liarsdice.settings', STATS_KEY = 'zimi.games.liarsdice.stats';
-  var AI_DELAY_MS = 700, FLASH_MS = 2000;
+  var AI_DELAY_MS = 700, FLASH_MS = 2000, DEMO_PLAYERS = 3;
   Play.applyTheme();
 
   var els = { opps: $('ld-opps'), who: $('ld-who'), bid: $('ld-bid'), msg: $('ld-msg'), mine: $('ld-mine'), ctl: $('ld-ctl'), qty: $('ld-qty'), faces: $('ld-faces'), bidbtn: $('ld-bidbtn'), liar: $('ld-liar'), plus: $('ld-plus'), minus: $('ld-minus'),
-    reveal: $('ld-reveal'), rtext: $('ld-reveal-text'), cups: $('ld-cups'), next: $('ld-next'), sheet: $('ld-sheet'), title: $('ld-sheet-title'), text: $('ld-sheet-text'), go: $('ld-go'), n: $('ld-n'), nu: $('ld-new') };
+    reveal: $('ld-reveal'), rtext: $('ld-reveal-text'), cups: $('ld-cups'), next: $('ld-next'), nu: $('ld-new') };
   var settings = Play.load(SETTINGS_KEY, { players: 3 }), stats = Play.load(STATS_KEY, { played: 0, won: 0 });
   var g, seats, timer = null, sel = { q: 1, f: 2 };
   // What each player last bid this round, so the table shows how the bidding climbed and not only its top.
@@ -153,39 +153,43 @@
     g = createGame(settings.players);
     seatPlayers(settings.players);
   }
-  function nm(i) { return seats.isYou(i) ? T('board.you') : g.players[i].name; }
+  var watch = null, parked = null, revealed = false;   // Watch and learn: the demo's control, the player's own table set aside, a call's cups still up
+  function you(i) { return !watch && seats.isYou(i); }
+  function nm(i) { return you(i) ? T('board.you') : g.players[i].name; }
   newTable();
 
   function dieEl(n, cls) { var d = document.createElement('div'); d.className = 'pl-die ' + (cls || ''); Play.pips(d, n); return d; }
   function faceName(f) { return T('liarsdice.face.' + f); }
   function bidText(b) { return T('liarsdice.bid', { q: b.q, face: faceName(b.f) }); }
-  function myTurn() { return !g.over && seats.person(g.turn) && g.players[g.turn].n > 0 && (!seats.hotseat() || seats.view() === g.turn); }
+  function myTurn() { return !watch && !g.over && seats.person(g.turn) && g.players[g.turn].n > 0 && (!seats.hotseat() || seats.view() === g.turn); }
 
   function paintOpps() {
     els.opps.textContent = '';
     if (g.bid) spoken[g.bid.by] = { q: g.bid.q, f: g.bid.f };
     g.players.forEach(function (p, i) {
-      if (i === seats.view()) return;
+      if (i === seats.view() && !watch) return;
       var d = document.createElement('div'); d.className = 'ld-opp' + (i === g.turn && !g.over ? ' ld-turn' : '') + (p.n === 0 ? ' ld-out' : ''); d.setAttribute('role', 'listitem');
-      var dots = '', k; for (k = 0; k < p.n; k++) dots += '<i></i>';
+      var dots = '', k; if (!watch) for (k = 0; k < p.n; k++) dots += '<i></i>';
       var b = spoken[i], said = p.n === 0 ? T('liarsdice.out') : b ? T('liarsdice.opp.bid', { bid: bidText(b) }) : '';
       if (g.bid && g.bid.by === i) d.classList.add('ld-top');
       d.innerHTML = '<b></b><span class="ld-dots" aria-hidden="true">' + dots + '</span><small></small>';
       d.firstChild.textContent = p.name; d.lastChild.textContent = said;
       d.setAttribute('aria-label', T(said ? 'liarsdice.opp.ariaSaid' : 'liarsdice.opp.aria', { name: p.name, dice: T('liarsdice.dice', { n: p.n }), said: said }));
+      if (watch) p.dice.forEach(function (v) { d.querySelector('.ld-dots').appendChild(dieEl(v, 'pl-mini')); });   // the demo shows every cup
       els.opps.appendChild(d);
     });
   }
   function paintBid() {
     els.bid.textContent = '';
-    if (!g.bid) { els.who.textContent = g.over ? T('shell.end.over') : seats.isYou(g.turn) ? T('liarsdice.opens.you') : T('liarsdice.opens.name', { name: nm(g.turn) }); return; }
-    els.who.textContent = seats.isYou(g.bid.by) ? T('liarsdice.said.you') : T('liarsdice.said.name', { name: nm(g.bid.by) });
+    if (!g.bid) { els.who.textContent = g.over ? T('shell.end.over') : you(g.turn) ? T('liarsdice.opens.you') : T('liarsdice.opens.name', { name: nm(g.turn) }); return; }
+    els.who.textContent = you(g.bid.by) ? T('liarsdice.said.you') : T('liarsdice.said.name', { name: nm(g.bid.by) });
     var q = document.createElement('span'); q.textContent = Play.num(g.bid.q); els.bid.appendChild(q);
     var x = document.createElement('span'); x.textContent = '×'; x.setAttribute('aria-hidden', 'true'); els.bid.appendChild(x);
     var d = dieEl(g.bid.f); d.setAttribute('role', 'img'); d.setAttribute('aria-label', faceName(g.bid.f)); els.bid.appendChild(d);
   }
   function paintMine() {
-    els.mine.textContent = '';
+    els.mine.textContent = ''; els.mine.hidden = !!watch;
+    if (watch) return;
     var V = seats.view(), hide = seats.hotseat() && (seats.viewer < 0 || g.turn !== V);
     g.players[V].dice.forEach(function (v) { els.mine.appendChild(dieEl(hide ? 0 : v, hide ? 'ld-hid' : '')); });
     els.mine.setAttribute('aria-label', !seats.hotseat() ? T('liarsdice.mine.aria') : T(hide ? 'liarsdice.mine.ariaHidden' : 'liarsdice.mine.ariaName', { name: nm(V) }));
@@ -218,7 +222,7 @@
   }
   function paint() {
     paintOpps(); paintBid(); paintMine(); paintCtl();
-    if (!myTurn() && !g.over) els.msg.textContent = g.players[g.turn].ai ? T('liarsdice.thinking', { name: nm(g.turn) }) : T('seats.passTo', { name: nm(g.turn) });
+    if (watch) els.msg.textContent = ''; else if (!myTurn() && !g.over) els.msg.textContent = g.players[g.turn].ai ? T('liarsdice.thinking', { name: nm(g.turn) }) : T('seats.passTo', { name: nm(g.turn) });
   }
 
   function play(move) {
@@ -235,8 +239,8 @@
   }
 
   function showReveal(res) {
-    var call = seats.isYou(res.challenger) ? T('liarsdice.reveal.callYou', { bid: bidText(res.bid), actual: res.actual }) : T('liarsdice.reveal.callName', { name: nm(res.challenger), bid: bidText(res.bid), actual: res.actual });
-    var lost = T('liarsdice.reveal.' + (res.bidTrue ? 'stands' : 'lie') + (seats.isYou(res.loser) ? '.you' : '.name'), { name: nm(res.loser) });
+    var call = you(res.challenger) ? T('liarsdice.reveal.callYou', { bid: bidText(res.bid), actual: res.actual }) : T('liarsdice.reveal.callName', { name: nm(res.challenger), bid: bidText(res.bid), actual: res.actual });
+    var lost = T('liarsdice.reveal.' + (res.bidTrue ? 'stands' : 'lie') + (you(res.loser) ? '.you' : '.name'), { name: nm(res.loser) });
     els.rtext.textContent = call + ' ' + lost;
     els.cups.textContent = '';
     res.dice.forEach(function (ds, i) {
@@ -246,13 +250,13 @@
       if (!ds.length) { var s = document.createElement('span'); s.textContent = T('liarsdice.out'); r.appendChild(s); }
       els.cups.appendChild(r);
     });
-    els.next.textContent = T(g.over ? 'liarsdice.result' : 'liarsdice.next');
-    paint();
+    els.next.textContent = T(g.over ? 'liarsdice.result' : 'liarsdice.next'); els.next.hidden = !!watch; els.reveal.classList.toggle('gs-end', !!watch);
+    paint(); revealed = true;
     Play.openSheet(els.reveal, '#ld-next');
     return true;
   }
   els.next.addEventListener('click', function () {
-    Play.closeSheet(els.reveal);
+    Play.closeSheet(els.reveal); revealed = false;
     if (g.over) return finish();
     nextRound(g); sel = { q: 1, f: 2 }; spoken = {}; paint(); schedule();
   });
@@ -262,7 +266,7 @@
     var won = seats.isYou(g.winner), text, title;
     if (seats.hotseat()) { text = T('liarsdice.end.hot', { name: nm(g.winner) }); title = T('shell.end.wins', { name: nm(g.winner) }); }
     else {
-      if (!counted) {
+      if (!counted && ZimiShell.mayRecord()) {
         stats.played++;
         if (seats.person(g.winner)) stats.won++;
         Play.save(STATS_KEY, stats);
@@ -279,25 +283,30 @@
     ZimiShell.endSheet({ title: title, result: seats.hotseat() || won ? 'win' : 'lose', text: text, onNew: begin, after: counted ? 0 : undefined });
   }
 
-  function paintN() {
-    els.n.textContent = '';
-    for (var n = MIN_PLAYERS; n <= MAX_PLAYERS; n++) {
-      var b = document.createElement('button'); b.type = 'button'; b.textContent = Play.num(n);
-      b.setAttribute('aria-pressed', String(settings.players === n));
-      (function (k) { b.addEventListener('click', function () { settings.players = k; Play.save(SETTINGS_KEY, settings); paintN(); }); })(n);
-      els.n.appendChild(b);
-    }
-    var host = $('ld-seats'); host.textContent = '';
-    host.appendChild(root.ZimiSeats.create({ id: 'liarsdice', seats: settings.players }).block());
+  // Menu > New game: how many play and who sits where. Nothing applies until New game is pressed.
+  var draft = null, seatsBox = null;
+  function paintSeatsBlock() {
+    seatsBox.textContent = '';
+    seatsBox.appendChild(root.ZimiSeats.create({ id: 'liarsdice', seats: draft.players }).block());
   }
-  function showSheet(title, text, label) { els.title.textContent = title; els.text.textContent = text; els.go.textContent = label; paintN(); Play.openSheet(els.sheet, '#ld-go'); }
+  function menuOptions() {
+    draft = { players: settings.players };
+    seatsBox = document.createElement('div'); seatsBox.className = 'gs-seats';
+    var choices = [];
+    for (var n = MIN_PLAYERS; n <= MAX_PLAYERS; n++) choices.push([n, Play.num(n)]);
+    var count = Play.optionRow(T('dominoes.numPlayers'), choices, draft.players, function (v) { draft.players = v; paintSeatsBlock(); });
+    paintSeatsBlock();
+    return { options: [count, seatsBox] };
+  }
   function begin() {
     if (timer) timer.cancel();
     newTable(); sel = { q: 1, f: 2 }; spoken = {};
-    Play.closeSheet(els.sheet); paint(); seats.begin(function () { paint(); schedule(); });
+    paint(); seats.begin(function () { paint(); schedule(); });
   }
-  els.go.addEventListener('click', begin);
-  els.nu.addEventListener('click', function () { if (timer) timer.cancel(); showSheet(T('shell.menu.new'), T('liarsdice.new'), T('shell.start')); });
+  els.nu.addEventListener('click', function () {
+    if (draft) { settings.players = draft.players; draft = null; Play.save(SETTINGS_KEY, settings); }
+    begin();
+  });
   els.plus.addEventListener('click', function () { sel.q++; paintCtl(); });
   els.minus.addEventListener('click', function () { sel.q--; paintCtl(); });
   // A tap that cannot do anything says why for two seconds, then the line goes back to what is to do.
@@ -316,7 +325,7 @@
     if (g.bid) play({ type: 'challenge' }); else flash(T('liarsdice.why.noBid'));
   });
   document.addEventListener('keydown', function (e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || !els.sheet.hidden || !els.reveal.hidden || !myTurn()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.ar-sheet:not([hidden])') || !myTurn()) return;
     if (e.target && e.target.closest && e.target.closest('button') && e.key === 'Enter') return;
     if (e.key === 'ArrowUp') { e.preventDefault(); sel.q++; paintCtl(); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); sel.q--; paintCtl(); }
@@ -325,19 +334,65 @@
     else if (e.key === 'l' || e.key === 'L') els.liar.click();
   });
 
+  // Watch and learn: three computers at one table with every cup shown; each bid and each call is offered with its odds
+  // (explain-dice.js), the cups come up on a call, and the next sentence says what they showed.
+  function watchStep(ctl) {
+    if (watch !== ctl) return;
+    var who = g.turn, m = aiMove(g), X = root.ZimiExplain.dice, name = nm(who);
+    ctl.offer(X.liars(Engine, g, m, name, bidText), function () {
+      if (watch !== ctl) return;
+      var res = act(g, m);
+      if (m.type === 'bid') { paint(); watchStep(ctl); return; }
+      showReveal(res);
+      ctl.offer(T('explain.liars.' + (res.bidTrue ? 'stands' : 'lie'), { name: nm(res.loser), bid: bidText(res.bid), actual: res.actual, n: g.players[res.loser].n }), function () {
+        if (watch !== ctl) return;
+        Play.closeSheet(els.reveal); revealed = false;
+        if (g.over) { paint(); ctl.finish(T('explain.liars.won', { name: nm(g.winner) })); return; }
+        nextRound(g); spoken = {}; paint(); watchStep(ctl);
+      });
+    });
+  }
+  ZimiShell.game({
+    menu: menuOptions,
+    watch: {
+      script: 'explain-dice.js', unit: 'step',
+      start: function (ctl) {
+        if (timer) timer.cancel();
+        parked = { g: g, seats: seats, spoken: spoken, sel: sel }; watch = ctl; spoken = {};
+        g = createGame(DEMO_PLAYERS); seatPlayers(DEMO_PLAYERS);
+        g.players.forEach(function (p, i) { p.ai = true; p.name = T('pig.player', { n: i + 1 }); });
+        paint(); ctl.say(T('explain.liars.intro')); watchStep(ctl);
+      },
+      // takeover: the demo's table goes on as yours; stop: your own table comes back; new: the New game pane follows
+      stop: function (kind) {
+        var wasUp = revealed;
+        watch = null; revealed = false; Play.closeSheet(els.reveal); els.reveal.classList.remove('gs-end'); els.next.hidden = false;
+        if (kind === 'takeover') {
+          seatPlayers(g.players.length);
+          if (wasUp && !g.over) nextRound(g);
+          spoken = {}; sel = { q: 1, f: 2 }; paint();
+          if (g.over) finish(true); else seats.begin(function () { paint(); schedule(); });
+          return;
+        }
+        g = parked.g; seats = parked.seats; spoken = parked.spoken; sel = parked.sel; paint();
+        schedule();
+        parked = null;
+      }
+    }
+  });
   paint();
-  showSheet(T('game.liarsdice.title'), T('liarsdice.intro'), T('shell.start'));
+  seats.begin(function () { paint(); schedule(); });
   // Never lose a game: the table (every die, every bid, where the generator stood) and whether the reveal of a call is on
   // screen. Nothing is kept until the first bid.
   ZimiShell.persist({
-    save: function () { return g.bid || g.last || g.round > 1 ? { g: Engine.snapshot(g), reveal: !els.reveal.hidden } : null; },
+    save: function () { return watch ? null : g.bid || g.last || g.round > 1 ? { g: Engine.snapshot(g), reveal: !els.reveal.hidden } : null; },
     load: function (data) {
       var saved = data && data.g;
       if (!saved || !Array.isArray(saved.players) || saved.players.length < MIN_PLAYERS) return false;
       g = Engine.restore(saved);
       seatPlayers(g.players.length);
       sel = { q: 1, f: 2 };
-      Play.closeSheet(els.sheet);
+      if (timer) timer.cancel();
       if (data.reveal && g.last) return showReveal(g.last);
       paint();
       if (g.over) finish(true); else seats.begin(function () { paint(); schedule(); });

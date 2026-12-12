@@ -8,7 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_pc_ends_browser import (
+from tests.kit_games_pc_ends_browser import (
     PHONE,
     END,
     _open,
@@ -16,10 +16,11 @@ from test_games_pc_ends_browser import (
     browser,
 )  # noqa: E402,F401
 from games_wait import shell_ready  # noqa: E402
+from tests.phonekit import phone_args  # noqa: E402
 
 
 def test_a_cleared_same_game_board_shows_the_win_sheet(browser, base):
-    ctx = browser.new_context(viewport=PHONE, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(PHONE))
     pg = ctx.new_page()
     pg.goto(base + "/puzzles/samegame.html#3x3c3s2:1,1,1,1,1,1,1,1,1")
     shell_ready(pg)

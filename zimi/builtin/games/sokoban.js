@@ -106,6 +106,7 @@
   }
   function win() {
     won = true;
+    if (lesson) return;   // Watch and learn: the lesson says so itself, and sets no best
     // A replayed solution is not the player's: it sets no best and marks no level done.
     if (watching) { stopWatching(); draw(); say(T('sokoban.solutionDone', { n: moves })); return; }
     var id = levels[cur].id, prev = state.best[id], record = !prev || moves < prev;
@@ -170,7 +171,39 @@
   $('sk-restart').addEventListener('click', function () { load(cur); });
   $('sk-solution').addEventListener('click', watch);
   $('sk-new').addEventListener('click', function () { load(pending); });
+  // Watch and learn: the level's known solution, a piece at a time (a walk to a crate, then its pushes one way), each with
+  // a sentence from what the pushes do (explain-sokoban.js).
+  var lesson = null, lessonTimer = 0, parked = null;
+  function playPiece(dirs, done) {
+    var i = 0;
+    lessonTimer = setInterval(function () {
+      if (i >= dirs.length) { clearInterval(lessonTimer); lessonTimer = 0; done(); return; }
+      step(dirs[i++]);
+    }, WATCH_MS);
+  }
+  function lessonNext(ctl, pieces, idx) {
+    if (lesson !== ctl) return;
+    if (idx >= pieces.length) { ctl.finish(T('explain.sokoban.done', { n: moves })); return; }
+    var ex = root.ZimiExplain.sokoban(S, st, pieces[idx]);
+    ctl.offer(ex.text, function () { if (lesson === ctl) playPiece(pieces[idx].moves, function () { lessonNext(ctl, pieces, idx + 1); }); });
+  }
   ZimiShell.game({
+    watch: {
+      script: 'explain-sokoban.js', unit: 'move',
+      start: function (ctl) {
+        parked = kept(); load(cur); lesson = ctl;
+        ctl.say(T('explain.sokoban.intro'));
+        lessonNext(ctl, root.ZimiExplain.sokobanPieces(S, st, levels[cur].m), 0);
+      },
+      // takeover: play on from here (Undo works); stop: your own game comes back; new: the level picker follows
+      stop: function (kind) {
+        if (lessonTimer) { clearInterval(lessonTimer); lessonTimer = 0; }
+        lesson = null;
+        if (kind === 'takeover') { say(T('sokoban.goal')); draw(); return; }
+        if (!(kind === 'stop' && parked && takeUp(parked))) load(cur);
+        parked = null;
+      }
+    },
     inProgress: function () { return !won && moves > 0; },
     menu: function () { grade = levels[pending].g; return { options: [levelGrid()] }; },
     stats: function () {
@@ -183,7 +216,7 @@
 
   // Leaving keeps the level and the moves made (the position is replayed from them, undo trail and all).
   var TRAIL_KEPT = 5000;
-  function kept() { return moves ? { level: levels[cur].id, trail: trail.slice(-TRAIL_KEPT).join(''), won: won } : null; }
+  function kept() { return moves && !lesson ? { level: levels[cur].id, trail: trail.slice(-TRAIL_KEPT).join(''), won: won } : null; }
   function takeUp(d) {
     var i = d ? levels.findIndex(function (lv) { return lv.id === d.level; }) : -1;
     if (i < 0 || typeof d.trail !== 'string' || d.trail.length > TRAIL_KEPT) return false;

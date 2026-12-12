@@ -742,7 +742,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   // sulking and recovery
   p = grown(); p.food = 5; p.joy = 5; p.clean = 5; p.energy = 80; p.t = T0; P.advance(p, T0 + 0.1 * H);
   check(p.sulking && P.mood(p) === 'sulk', 'pet: low everything makes it sulk');
-  check(P.play(p, 5).msg === 'sulk', 'pet: a sulking pet will not play');
+  { const s = grown(); s.t = T0; s.food = 80; s.clean = 80; s.energy = 80; s.joy = 0; P.advance(s, T0 + 0.01 * H);
+    const j0 = s.joy, full = grown(); full.joy = 0; full.food = full.clean = full.energy = 80; const fullRes = P.play(full, 4);
+    const res = P.play(s, 4);
+    check(s.sulking && res.ok && res.msg === 'playedSulk' && s.joy > j0 && s.joy < full.joy, 'pet: a sulking pet with no joy plays, reluctantly (half the joy)');
+    s.joy = 0; P.play(s, 5); P.play(s, 5); const ev = P.advance(s, s.t + 60000);
+    check(!s.sulking && ev.includes('recovered') && fullRes.msg === 'played', 'pet: enough play lifts the sulk');
+    const tired = grown(); tired.energy = 10; check(P.play(tired, 5).msg === 'playedTired' && tired.energy === 0, 'pet: a tired pet plays and says so'); }
   P.feed(p, 'meal'); P.wash(p); p.joy = 50; p.food = 80;
   const rec = P.advance(p, p.t + 60000);
   check(!p.sulking && rec.includes('recovered'), 'pet: care brings it round');
@@ -774,7 +780,6 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   p.food = 95; check(P.feed(p, 'meal').msg === 'full', 'pet: it refuses food when it is full');
   p = grown(); p.joy = 30; p.energy = 80; p.food = 80; const e0 = p.energy;
   check(P.play(p, 4).ok && p.joy === 30 + 8 + 32 && p.energy === e0 - 10, 'pet: a game with four wins is worth 40 joy and ten energy');
-  p.energy = 10; check(P.play(p, 5).msg === 'tired', 'pet: too tired to play');
   p = grown(); P.lights(p); check(p.asleep && P.feed(p, 'meal').msg === 'asleep' && P.play(p, 1).msg === 'asleep' && P.wash(p).msg === 'asleep', 'pet: lights out and nothing else is done to a sleeping pet');
   P.lights(p); check(!p.asleep, 'pet: lights on wakes it');
   const rr = P.round(P.mulberry(3), 'left'); check((rr.look === 'left') === rr.win, 'pet: a right guess wins a round');

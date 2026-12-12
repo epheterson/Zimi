@@ -13,10 +13,11 @@ import os
 import sys
 
 import pytest
+from tests.phonekit import phone_context
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_games_daily_browser import browser, site  # noqa: E402,F401
+from tests.kit_games_daily_browser import browser, site, pick_room  # noqa: E402,F401
 
 
 def _shelf(browser, site, scheme="light"):  # noqa: F811
@@ -73,10 +74,10 @@ def test_the_daily_row_leads_only_the_unfiltered_shelf(site, browser):  # noqa: 
     assert page.locator(".ar-daily").is_hidden()
     page.click(".sh-chip-all")
     assert page.locator(".ar-daily").is_visible()
-    page.select_option(".sh-room-sel", "kids")
-    # A room keeps the Daily row for its own games (Memory, Echo) rather than hiding it.
-    assert page.locator(".ar-daily a.ar-game:visible").count() == 2
-    page.select_option(".sh-room-sel", "all")
+    pick_room(page, "kids")
+    # The kids room is closed: it has no Daily row.
+    assert page.locator(".ar-daily").is_hidden()
+    pick_room(page, "all")
     assert page.locator(".ar-daily").is_visible()
     ctx.close()
 
@@ -206,7 +207,7 @@ def test_game_of_the_day_that_is_an_everyday_daily_stays_in_its_place(site, brow
     }""", EVERYDAY)
     ctx.close()
     assert day, "no day in 2000 picks one of the seven"
-    ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, has_touch=True, is_mobile=True)
+    ctx = phone_context(browser, device_scale_factor=2)
     page = ctx.new_page()
     # The server's day is the one the shelf goes by: answer it with that day.
     page.route("**/games-day*", lambda r: r.fulfill(status=200, content_type="application/json", body=json.dumps({"day": day[0]})))

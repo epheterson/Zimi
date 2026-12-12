@@ -81,7 +81,7 @@
 
   // ── the page ─────────────────────────────────────────────────────────────
   var Play = root.ArcadePlay, $ = Play.$, T = Play.T;
-  var SWIPE_PX = 22, MAX_BOARD = 560, MAX_ROWS = COLS * 2, CHROME_PX = 120, READY_ARM_MS = 650;
+  var SWIPE_PX = 22, MAX_BOARD = 560, MAX_ROWS = COLS * 2, CHROME_PX = 126, READY_ARM_MS = 650;
   var EAT_MS = 320, DEATH_MS = 720, DEATH_BLINK_MS = 120, BUMP_SCALE = 1.18, BUMP_MS = 200;
   var SETTINGS_KEY = 'zimi.games.snake.settings', BEST_KEY = 'zimi.games.snake.best';
   Play.applyTheme();
@@ -203,8 +203,9 @@
   }
   function finish(won) {
     mode = 'over'; els.pause.disabled = true; Play.pauseLabel(els.pause, false);
+    if (Play.demo) { draw(); return; }   // a demo ends in its own sentence: no best, no end sheet
     var k = modeKey();
-    if (g.score > (best[k] || 0)) { best[k] = g.score; Play.save(BEST_KEY, best); }
+    Play.keepBest(BEST_KEY, best, k, g.score);
     hud();
     if (won) return showEnd(true);
     // The snake blinks in the apple's red and the board jolts, then the sheet comes.
@@ -224,7 +225,65 @@
   els.pause.addEventListener('click', toggle);
   els.page.addEventListener('pointerdown', function () { if (mode === 'paused') resume(); });
   Play.onHidden(pause);
+  // ── Watch and learn: the autopilot ──
+  // A breadth-first search from the head to the apple through cells the body will have left by the time the head gets there;
+  // taken only when the snake can still reach all its room afterwards, else it heads for the roomiest open side.
+  function neighbour(c, name) {
+    var d = DIRS[name], x = c[0] + d[0], y = c[1] + d[1];
+    return g.wrap ? [wrapTo(x, g.cols), wrapTo(y, g.rows)] : [x, y];
+  }
+  function inBoard(c) { return c[0] >= 0 && c[1] >= 0 && c[0] < g.cols && c[1] < g.rows; }
+  function bodyAge() {   // the steps until each body cell is free: its distance from the tail, 0 for an empty cell
+    var a = new Array(g.cols * g.rows).fill(0), n = g.snake.length;
+    g.snake.forEach(function (s, i) { a[s[1] * g.cols + s[0]] = n - i; });
+    return a;
+  }
+  // A walk from the head over the cells free by the time the head gets there. Returns the first direction of the shortest route
+  // to goal (when given) and how many cells were reached.
+  function explore(age, goal, first) {
+    var start = first ? neighbour(g.snake[0], first) : g.snake[0], seen = {}, queue = [{ c: start, first: first || null, d: first ? 1 : 0 }], found = null;
+    seen[start[0] + ',' + start[1]] = true;
+    for (var i = 0; i < queue.length; i++) {
+      var q = queue[i];
+      if (goal && q.first && q.c[0] === goal[0] && q.c[1] === goal[1]) { found = q.first; break; }
+      for (var name in DIRS) {
+        if (!q.first && opposite(name, g.dir)) continue;
+        var nx = neighbour(q.c, name), key = nx[0] + ',' + nx[1];
+        if (seen[key] || !inBoard(nx) || age[nx[1] * g.cols + nx[0]] > q.d + 1) continue;
+        seen[key] = true; queue.push({ c: nx, first: q.first || name, d: q.d + 1 });
+      }
+    }
+    return { first: found, reached: queue.length };
+  }
+  function demoThink() {
+    if (mode !== 'playing' || g.queue.length) return null;
+    var age = bodyAge(), pick = g.food && explore(age, g.food).first, key = 'apple';
+    function roomAfter(name) {
+      var h = neighbour(g.snake[0], name);
+      return inBoard(h) && age[h[1] * g.cols + h[0]] <= 1 ? explore(age, null, name).reached : -1;
+    }
+    if (!pick || roomAfter(pick) < g.snake.length) {   // no route, or one that would box the snake in: the roomiest way instead
+      var best = -1; key = 'space'; pick = null;
+      Object.keys(DIRS).forEach(function (name) {
+        if (opposite(name, g.dir)) return;
+        var r = roomAfter(name);
+        if (r > best) { best = r; pick = name; }
+      });
+    }
+    if (pick) turn(g, pick);
+    return { key: key + g.score, text: key === 'apple' ? T('snake.watch.apple', { n: Play.num(g.score + 1) }) : T('snake.watch.space') };
+  }
+  var held = false;
+  function freezeRun(on) {
+    if (on) { if (mode === 'playing' && !held) { held = true; cancelAnimationFrame(raf); } } else if (held) { held = false; if (mode === 'playing') startLoop(); }
+  }
+  function leaveDemo() {
+    held = false; cancelAnimationFrame(raf); mode = 'ready'; g = createGame(COLS, rows, settings.wrap); els.pause.disabled = true; Play.pauseLabel(els.pause, false); status.say('');
+    hud(); draw(); arm();
+  }
+
   ZimiShell.game({
+    watch: Play.autopilot({ begin: begin, freeze: freezeRun, think: demoThink, idle: leaveDemo, revive: function () { if (mode === 'paused') resume(); }, over: function () { return mode === 'over' ? T('snake.watch.over', { score: Play.num(g.score) }) : ''; } }),
     inProgress: function () { return mode === 'playing' || mode === 'paused'; },
     stats: function () { return [[T('snake.bestWalls'), Play.num(best.walls || 0)], [T('snake.bestWrap'), Play.num(best.wrap || 0)]]; },
     // The walls: solid (the snake stops at them) or wrap through (it comes out the other side). In Settings, where a player looks,

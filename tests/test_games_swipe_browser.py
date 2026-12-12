@@ -18,7 +18,8 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeout  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 GAMES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zimi", "builtin", "games")
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+from tests.phonekit import phone_args  # noqa: E402
 SWIPE_MS = 4000   # how long a swipe that goes nowhere (a wall) is given before the next direction is tried
 
 SWIPE_JS = """([sel, dx, dy]) => {
@@ -41,7 +42,7 @@ def page():
         except Exception as e:   # Playwright without its WebKit build: skip, like the other browser tests
             srv.shutdown()
             pytest.skip("WebKit is not installed: %s" % e)
-        ctx = b.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+        ctx = b.new_context(**phone_args(VIEW))
         pg = ctx.new_page()
         pg.base = "http://127.0.0.1:%d" % srv.server_address[1]
         yield pg

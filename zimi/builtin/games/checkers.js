@@ -291,6 +291,7 @@
     game = { board: apply(game.board, m), turn: other(game.turn), quiet: reset ? 0 : game.quiet + 1 };
     lastSquares = [m.from].concat(m.path.slice(-1));
     glide = [m.from, m.path[m.path.length - 1]]; cueTo = -1;
+    if (m.caps.length) G.cue('capture');
     var computer = G.vsComputer() && !G.watching && !G.human(idxOf(history[history.length - 1].turn));
     note = computer ? T(m.caps.length ? 'checkers.cpu.jumped' : 'checkers.cpu.moved', { from: coord(m.from), to: coord(m.path[m.path.length - 1]) }) : '';
     nextPly();
@@ -301,10 +302,7 @@
     G.later(function () {
       var info = {}, m = chooseMove(game.board, game.turn, G.settings.level, null, info);
       if (!m) return;
-      var ctl = G.watching;
-      if (!ctl) { commit(m); return; }
-      var why = root.ZimiExplain.checkers(Engine, game.board, game.turn, m, { score: info.score });
-      ctl.offer(why.text, function () { if (G.watching === ctl && !G.over) commit(m); });
+      G.computerMove(function () { return root.ZimiExplain.checkers(Engine, game.board, game.turn, m, { score: info.score }).text; }, function () { commit(m); });
     }, COMPUTER_DELAY_MS);
   }
 

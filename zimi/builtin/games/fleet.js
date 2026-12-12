@@ -238,7 +238,7 @@
   }
   // The result of a shot: yours ("A1: hit.") or the computer's ("The computer fired at B2: hit.").
   function shotText(r, cpu, cell) {
-    return T('fleet.' + (cpu ? 'cpu.' : 'shot.') + (r.result === 'miss' || r.result === 'hit' ? r.result : 'sank'), { cell: cell, ship: r.ship ? shipName(r.ship.name) : '' });
+    return T('fleet.' + (cpu ? 'cpu.' : 'shot.') + (r.result === 'miss' || r.result === 'hit' ? r.result : 'sank'), { name: name, cell: cell, ship: r.ship ? shipName(r.ship.name) : '' });
   }
   function onEnemy(x, y) {
     if (phase !== 'battle') return;
@@ -306,25 +306,68 @@
     stats: function () { return stats.played ? [T('fleet.record', { won: stats.won, n: stats.played })].concat(stats.bestShots ? [T('fleet.best', { n: stats.bestShots })] : []) : []; },
     inProgress: function () { return phase === 'battle' || phase === 'pass' || phase === 'busy'; }
   });
+  function gameData() { return { boards: boards, phase: phase, actor: actor, placeIdx: placeIdx, shotsBy: shotsBy, lastShot: lastShot, sel: sel, horiz: horiz, end: phase === 'over' ? lastEnd : null }; }
+  function restoreGame(d) {
+    if (timer) timer.cancel();
+    boards = d.boards; phase = d.phase; placeIdx = d.placeIdx; shotsBy = d.shotsBy; lastShot = d.lastShot; sel = d.sel; horiz = d.horiz; lastEnd = d.end;
+    setActor(d.actor); paintAll();
+    if (phase === 'over') { say(T('shell.end.' + (d.end.result === 'win' ? 'win' : 'lose'))); UI.end(d.end); }
+  }
+  function resumeGame() {
+    if (phase === 'over') return;
+    if (phase === 'busy') { lastText = ''; timer = Play.later(cpuTurn, CPU_DELAY_MS); return; }   // the computer's shot was on its way
+    if (seats.hotseat() && phase !== 'pass') { handTo(actor, phase); return; }
+    turnMessage();
+  }
+
+  // Watch and learn: the computer plays both fleets, hidden from each other. Fleet A fires on the grid shown as the enemy's.
+  var watch = null, parked = null, DEMO_SIDES = ['fleet.player1', 'fleet.player2'];
+  function watchShot(ctl, side) {
+    if (watch !== ctl) return;
+    var target = boards[1 - side], lens = remainingLens(target), pick = aiShot(target.shots, lens, rng), name = T(DEMO_SIDES[side]);
+    var before = lastText ? lastText + ' ' : '';   // how the last shot came out, then why the next one goes where it does
+    ctl.offer(before + root.ZimiExplain.fleet(Engine, target.shots, lens, pick, name).text, function () {
+      if (watch !== ctl) return;
+      var r = fire(target, pick[0], pick[1]), cell = label(pick[0], pick[1]);
+      shotsBy[side]++; lastShot[side] = pick; setActor(0);
+      if (r.win) {
+        phase = 'over'; paintAll();
+        lastText = ''; ctl.finish(T('explain.fleet.won', { name: name, n: shotsBy[side] }));
+        return;
+      }
+      lastText = T(r.result === 'sank' ? 'explain.fleet.sank' : 'explain.fleet.' + r.result, { name: name, cell: cell, ship: r.ship ? shipName(r.ship.name) : '' });
+      paintAll();
+      watchShot(ctl, 1 - side);
+    });
+  }
   begin();
+  if (root.ZimiShell) root.ZimiShell.game({
+    watch: {
+      script: 'explain-fleet.js', unit: 'turn',
+      start: function (ctl) {
+        if (timer) timer.cancel();
+        parked = phase === 'place' && !boards.some(function (b) { return b.ships.length; }) ? null : gameData();
+        watch = ctl; lastText = '';
+        boards = [randomFleet(rng), randomFleet(rng)]; phase = 'busy'; shotsBy = [0, 0]; lastShot = [null, null]; sel = FLEET.length;
+        setActor(0); paintAll();
+        say(''); ctl.say(T('explain.fleet.intro')); watchShot(ctl, 0);
+      },
+      // takeover and new: a fresh game to place a fleet in; stop: your own game comes back as it was
+      stop: function (kind) {
+        if (!watch) return;
+        var back = parked; watch = null; parked = null; lastText = '';
+        if (back && kind === 'stop') { restoreGame(back); resumeGame(); } else begin();
+      }
+    }
+  });
   // Leaving and coming back: both fleets and every shot, whose turn it is, and the end. Two people come back behind the cover.
   UI.persist({
     save: function () {
       var placed = boards.some(function (b) { return b.ships.length; });
-      return phase === 'place' && !placed ? null : { boards: boards, phase: phase, actor: actor, placeIdx: placeIdx, shotsBy: shotsBy, lastShot: lastShot, sel: sel, horiz: horiz, end: phase === 'over' ? lastEnd : null };
+      return watch || (phase === 'place' && !placed) ? null : { boards: boards, phase: phase, actor: actor, placeIdx: placeIdx, shotsBy: shotsBy, lastShot: lastShot, sel: sel, horiz: horiz, end: phase === 'over' ? lastEnd : null };
     },
-    load: function (d) {
-      if (timer) timer.cancel();
-      boards = d.boards; phase = d.phase; placeIdx = d.placeIdx; shotsBy = d.shotsBy; lastShot = d.lastShot; sel = d.sel; horiz = d.horiz; lastEnd = d.end;
-      setActor(d.actor); paintAll();
-      if (phase === 'over') { say(T('shell.end.' + (d.end.result === 'win' ? 'win' : 'lose'))); UI.end(d.end); }
-    },
-    resume: function () {
-      if (phase === 'over') return;
-      if (phase === 'busy') { lastText = ''; timer = Play.later(cpuTurn, CPU_DELAY_MS); return; }   // the computer's shot was on its way
-      if (seats.hotseat() && phase !== 'pass') { handTo(actor, phase); return; }
-      turnMessage();
-    }
+    load: restoreGame,
+    resume: resumeGame
   });
   root.__fleet = { get mine() { return mine; }, get theirs() { return theirs; }, get phase() { return phase; } };
 })(this);
