@@ -121,18 +121,13 @@ def _order(w):
 
 
 def _record(name):
-    return next((z for z in _srv._zim_list_cache or [] if z.get("name") == name), {})
+    return _srv.zim_record(name) or {}
 
 
 def _project(z):
     # The library keeps the project read from the ZIM's Name; a record from
     # a library read before it did falls back to the filename.
     return z["project"] if "project" in z else project_of(z.get("name"))
-
-
-def _language(z):
-    code = (z.get("language") or "").split(",")[0]
-    return _srv._ISO639_3_TO_1.get(code, code)
 
 
 def wikis():
@@ -154,7 +149,7 @@ def wikis():
                 "project": project,
                 "project_title": PROJECT_TITLES.get(project, ""),
                 "role": ROLES.get(project, "article"),
-                "language": _language(z),
+                "language": _srv.zim_lang1(z),
                 "icon": bool(z.get("has_icon")),
                 "main_path": z.get("main_path") or "",
                 "entries": z.get("entries") or 0,
@@ -503,7 +498,7 @@ def _work_pick(name, day):
     from zimi.previews import _extract_preview_thumbnail
 
     z = _record(name)
-    project, lang = _project(z), _language(z)
+    project, lang = _project(z), _srv.zim_lang1(z)
     role = ROLES.get(project, "article")
     archive = _archive(name)
     fallback = None
@@ -538,7 +533,7 @@ MORE_WORDS_TRIES = 48
 
 
 def _work_words(name, day):
-    lang = _language(_record(name))
+    lang = _srv.zim_lang1(_record(name))
     out = []
     for path, title, html in _pages_of_day(name, day, "word", MORE_WORDS_TRIES):
         got, _ = _judge("word", name, lang, path, title.replace("_", " "), html)
@@ -612,7 +607,7 @@ def _work_otd(name, mmdd):
     from zimi.search import otd_events
 
     archive = _archive(name)
-    out = otd_events(archive, mmdd, _language(_record(name)) or "en")
+    out = otd_events(archive, mmdd, _srv.zim_lang1(_record(name)) or "en")
     # The day with pictures: each event's article's own, where the ZIM keeps
     # them (a nopic build has none, and says so quickly).
     for hit in out:
@@ -905,13 +900,10 @@ def say_card_ahead(card):
     """
     if not card or not card.get("title") or not _srv.bundled("voices"):
         return
-    z = next(
-        (z for z in _srv._zim_list_cache or [] if z.get("name") == card.get("zim")),
-        None,
-    )
+    z = _srv.zim_record(card.get("zim"))
     if z is None or _project(z) != "wiktionary":
         return
-    key = (card["title"], _language(z))
+    key = (card["title"], _srv.zim_lang1(z))
     with _lock:
         if key in _saying:
             return

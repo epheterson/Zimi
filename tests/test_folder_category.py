@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import zimi.server as server  # noqa: E402
 
 from tests.conftest_zim import build_fixture_zim  # noqa: E402
-from tests.test_serve_smoke import REPO_ROOT, _wait_for_ready  # noqa: E402
+from tests.kit_serve_smoke import REPO_ROOT, _wait_for_ready  # noqa: E402
 
 LIVE_PORT = "0"  # the OS picks, so parallel workers never collide
 

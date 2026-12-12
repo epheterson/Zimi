@@ -54,32 +54,34 @@ def _pread(fd, size, offset):
 class _Book:
     """A ZIM's bytes by offset: its file, or a split book's chunks in order
     as the one file they were cut from (zimparts). A read may cross a chunk
-    boundary."""
+    boundary. A chunk's descriptor opens when a read first touches it and
+    stays until close(), so a read opens only the chunks it needs."""
 
     def __init__(self, zim_path):
         from zimi import zimparts
 
-        self._parts = []  # (start, size, fd)
+        self._parts = []  # [start, size, path, fd or None]
         at = 0
-        try:
-            for path in zimparts.parts(zim_path):
-                fd = os.open(path, _OPEN_FLAGS)
-                n = os.fstat(fd).st_size
-                self._parts.append((at, n, fd))
-                at += n
-        except OSError:
-            self.close()
-            raise
+        for path in zimparts.parts(zim_path):
+            n = os.stat(path).st_size
+            self._parts.append([at, n, path, None])
+            at += n
+
+    def _fd(self, part):
+        if part[3] is None:
+            part[3] = os.open(part[2], _OPEN_FLAGS)
+        return part[3]
 
     def pread(self, size, offset):
         out = []
-        for start, n, fd in self._parts:
+        for part in self._parts:
+            start, n = part[0], part[1]
             if size <= 0:
                 break
             if offset >= start + n:
                 continue
             take = min(size, start + n - offset)
-            got = _pread(fd, take, offset - start)
+            got = _pread(self._fd(part), take, offset - start)
             out.append(got)
             size -= len(got)
             offset += len(got)
@@ -88,8 +90,10 @@ class _Book:
         return b"".join(out)
 
     def close(self):
-        for _start, _n, fd in self._parts:
-            os.close(fd)
+        for part in self._parts:
+            if part[3] is not None:
+                os.close(part[3])
+                part[3] = None
         self._parts = []
 
 
@@ -174,12 +178,13 @@ def read(zim_path, offset, start, end):
 
 class RunFile(io.RawIOBase):
     """A located run as a read-only, seekable file (for zipfile: an EPUB
-    over the cap is read member by member, never loaded whole). Each read
-    is a pread; nothing is held between them."""
+    over the cap is read member by member, never loaded whole). One book
+    handle serves every read, opened by the first and closed by close()."""
 
     def __init__(self, zim_path, offset, size):
         super().__init__()
         self._path, self._offset, self._size, self._pos = zim_path, offset, size, 0
+        self._book = None
 
     def readable(self):
         return True
@@ -199,10 +204,18 @@ class RunFile(io.RawIOBase):
         n = min(len(b), self._size - self._pos)
         if n <= 0:
             return 0
-        data = read(self._path, self._offset, self._pos, self._pos + n - 1)
+        if self._book is None:
+            self._book = _Book(self._path)
+        data = self._book.pread(n, self._offset + self._pos)
         b[: len(data)] = data
         self._pos += len(data)
         return len(data)
+
+    def close(self):
+        book, self._book = self._book, None
+        if book is not None:
+            book.close()
+        super().close()
 
     def __len__(self):
         return self._size

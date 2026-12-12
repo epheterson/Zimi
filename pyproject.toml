@@ -39,6 +39,8 @@ dependencies = [
     # LAN peer discovery (mDNS/Zeroconf). Pure-Python; the peer ZIM-sharing
     # transport runs over plain HTTP so it needs no extra binary.
     "zeroconf>=0.149.16",
+    # Windows has no system zone database; zoneinfo reads this package there.
+    "tzdata>=2024.1; sys_platform == 'win32'",
     # BitTorrent accelerator: attempted at install, optional at runtime.
     #
     # libtorrent publishes NO sdist. So on any platform where a wheel is
@@ -134,9 +136,12 @@ addopts = "--ignore=tests/test_article_languages.py --ignore=tests/release"
 # Naming it explicitly still runs it.
 testpaths = ["tests"]
 markers = [
+    "slow: minutes of CPU (engine strength matches); the quick tier leaves it out with -m \"not slow\"",
     "fieldguide_on: runs with ZIMI_FIELDGUIDE=1 (the Field Guide and Help now are off by default)",
     "browser: drives a real browser (Playwright / Chromium); set from the module's source in tests/conftest.py. Quick tier: -m \"not browser\"",
     "xdist_group: pytest-xdist's --dist loadgroup unit (tests/conftest.py puts every module in one, so it places tests as loadfile does)",
     "real_engine: opts a test out of the autouse libtorrent guard (may start a live libtorrent session)",
-    "local_gate: a browser test that needs a real GPU's frame rate; CI's software-GL runners skip it, the full local run (every bake) keeps it",
+    "local_gate: a browser test that moves the 3D view (flights, descents, walks, drives, frame-timed turns) or needs a real GPU's frame rate; CI skips it, scripts/local_gate.py runs it and attests the commit",
+    "screen_walk: one long walk per screen (ZIMI_HUD_SCREENS picks the screens); in the local gate, never in CI",
+    "satellites: draws satellites from the shipped orbital elements; the local gate's drawn clock stays within 30 days of today (tests/browser_env.py)",
 ]

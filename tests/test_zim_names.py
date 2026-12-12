@@ -65,6 +65,12 @@ def test_a_newer_foreign_build_does_not_take_the_english_name(scan_dir):
     }
 
 
+def test_a_much_newer_foreign_build_does_not_make_english_stale(scan_dir):
+    """Staleness is measured within a language: an Aleut edition two years newer does not demote the English one."""
+    old_en, new_ale = "gutenberg_en_all_2024-01.zim", "gutenberg_ale_all_2026-02.zim"
+    assert _scan(scan_dir, old_en, new_ale) == {"gutenberg": old_en, "gutenberg_ale": new_ale}
+
+
 def test_a_richer_foreign_flavor_keeps_the_name_it_holds_today(scan_dir):
     """Flavor still decides first, as it did: the Gwere maxi keeps
     'wiktionary', and the English nopic, hidden before, appears."""
@@ -94,11 +100,11 @@ def test_two_flavors_of_the_other_language_collapse_under_its_name(scan_dir):
         scan_dir,
         EN,
         "gutenberg_ale_all_mini_2026-06.zim",
-        "gutenberg_ale_all_nopic_2025-01.zim",
+        "gutenberg_ale_all_nopic_2025-09.zim",
     )
     assert names == {
         "gutenberg": EN,
-        "gutenberg_ale": "gutenberg_ale_all_nopic_2025-01.zim",
+        "gutenberg_ale": "gutenberg_ale_all_nopic_2025-09.zim",
     }
 
 
@@ -221,7 +227,7 @@ NAS_NAMES = {
     "wikiquote": "wikiquote_en_all_maxi_2026-07.zim",
     "wikiversity": "wikiversity_en_all_maxi_2026-05.zim",
     "wikivoyage": "wikivoyage_en_all_maxi_2026-09.zim",
-    "wiktionary": "wiktionary_en_all_maxi_2024-05.zim",
+    "wiktionary": "wiktionary_en_all_nopic_2026-02.zim",
     "wiktionary_bs": "wiktionary_bs_all_nopic_2026-04.zim",
     "wiktionary_en_simple": "wiktionary_en_simple_all_nopic_2026-04.zim",
     "wiktionary_mt": "wiktionary_mt_all_nopic_2026-07.zim",

@@ -23,17 +23,20 @@ import zimi.http as zhttp  # noqa: E402
 from zimi.http import ZimHandler  # noqa: E402
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CLOSE_NOTICED_S = 10  # the bound on noticing a closed stream (a check each _EVENTS_PEER_CHECK_S); a pass takes about one
 
 
 @pytest.fixture
 def port(monkeypatch):
-    monkeypatch.setattr(zhttp, "_EVENTS_HEARTBEAT_S", 0.1)  # a closed stream is noticed at its next write
+    monkeypatch.setattr(zhttp, "_EVENTS_HEARTBEAT_S", 60)  # no heartbeat in a test: the socket check alone finds a close
     monkeypatch.setattr(zhttp, "_EVENTS_MAX_PER_IP", 2)
     monkeypatch.setattr(zhttp, "_EVENTS_MAX_STREAMS", 3)
     monkeypatch.setattr(zhttp, "_events_open", {})
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield httpd.server_address[1]
+    # A stream leaves within a socket check of its close; one still leaving would count against the next test.
+    _wait(lambda: not zhttp._events_open, secs=CLOSE_NOTICED_S)
     httpd.shutdown()
 
 
@@ -116,12 +119,13 @@ def test_a_closed_stream_gives_its_place_back(port):
     b, _ = _open(port, "8.8.8.8")
     assert _open(port, "8.8.8.8")[1].status == 429
     a.close()
-    assert _wait(lambda: zhttp._events_open.get("8.8.8.8") == 1)
+    # The stream looks at its socket every _EVENTS_PEER_CHECK_S, with no write needed to find the close.
+    assert _wait(lambda: zhttp._events_open.get("8.8.8.8") == 1, secs=CLOSE_NOTICED_S)
     c, r = _open(port, "8.8.8.8")
     assert r.status == 200
     for x in (b, c):
         x.close()
-    assert _wait(lambda: not zhttp._events_open), "nothing left counted"
+    assert _wait(lambda: not zhttp._events_open, secs=CLOSE_NOTICED_S), "nothing left counted"
 
 
 def test_the_page_waits_after_a_refusal_instead_of_asking_again_at_once():

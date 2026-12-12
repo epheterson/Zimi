@@ -17,7 +17,11 @@ seconds of layout would otherwise hold this server's interpreter, and a render
 that runs over its time is killed, not waited on. One at a time with a short
 line behind it; past that the server is busy (a 503 the page retries once).
 A frozen desktop build has no `python -m` and renders on the request's thread.
-The same document asked again is the PDF already made, while it is kept.
+The same document asked again is the PDF already made, while it is kept; and
+the finished books are also kept beside the data (a few, newest first), under
+the document's hash and the renderer's own code, so a second request after the
+reader's copy expired, or a restart, is a file read: the book changes only
+when the Almanac's data or the date does.
 """
 
 import hashlib
@@ -46,6 +50,8 @@ QUEUE_DEPTH = 2
 RENDER_QUEUE_SECONDS = 60
 # When a busy server asks the page to try again (the 503's Retry-After).
 RETRY_AFTER_SECONDS = 5
+# How many finished books stay beside the data for the next request of the same document.
+BOOKS_KEPT = 4
 # Paper the client may ask for; anything else is A4.
 PAPER_SIZES = ("A4", "Letter")
 # A file name: its characters kept to what a download dialog takes.
@@ -221,8 +227,61 @@ def _render(html, paper):
             _pending -= 1
 
 
+_renderer_tag = None
+
+
+def _renderer():
+    """A short hash of the code that sets the book, so a changed renderer never answers with an older book."""
+    global _renderer_tag
+    if _renderer_tag is None:
+        h = hashlib.sha256()
+        for mod in ("almanacbook.py", "almanacmath.py"):
+            try:
+                with open(os.path.join(os.path.dirname(__file__), mod), "rb") as f:
+                    h.update(f.read())
+            except OSError:
+                pass
+        _renderer_tag = h.hexdigest()[:16]
+    return _renderer_tag
+
+
+def _book_path(key):
+    return os.path.join(_dir(), "books", key + ".pdf")
+
+
+def _kept_book(key):
+    """The bytes of a finished book kept beside the data, or None."""
+    path = _book_path(key)
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        os.utime(path)   # newest first when the oldest go
+        return data if data.startswith(b"%PDF") else None
+    except OSError:
+        return None
+
+
+def _keep_book(key, data):
+    path = _book_path(key)
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+        books = sorted(
+            (os.path.join(os.path.dirname(path), f) for f in os.listdir(os.path.dirname(path)) if f.endswith(".pdf")),
+            key=os.path.getmtime,
+            reverse=True,
+        )
+        for old in books[BOOKS_KEPT:]:
+            os.remove(old)
+    except OSError as e:
+        log.info("almanac pdf: book not kept: %s", e)
+
+
 def _key(html, paper, name):
-    h = hashlib.sha256()
+    h = hashlib.sha256(_renderer().encode())
     for part in (paper, name, html):
         h.update(part.encode("utf-8", "surrogatepass") + b"\0")
     return h.hexdigest()
@@ -243,7 +302,10 @@ def make(html, paper, name):
         if got and os.path.exists(got[0]):
             _files[pdf_id] = (got[0], got[1], time.time())
             return pdf_id, got[1]
-    data = _render(html, paper)
+    data = _kept_book(key)
+    if data is None:
+        data = _render(html, paper)
+        _keep_book(key, data)
     d = _dir()
     os.makedirs(d, exist_ok=True)
     pdf_id = secrets.token_urlsafe(18)

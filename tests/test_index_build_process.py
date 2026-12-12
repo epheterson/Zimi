@@ -18,7 +18,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_nonlatin_redirect import _build  # noqa: E402
+from tests.kit_nonlatin_redirect import _build  # noqa: E402
 from zimi import interlang as _interlang  # noqa: E402
 from zimi import search as _search  # noqa: E402
 from zimi import server as _server  # noqa: E402

@@ -32,7 +32,6 @@ builds, fetched at the person's tap and run as separate programs).
 
 import collections
 import gzip
-import hashlib
 import importlib
 import json
 import logging
@@ -50,7 +49,7 @@ import urllib.request
 import zipfile
 from collections import namedtuple
 
-from zimi import outbound, subproc
+from zimi import outbound, pinned, subproc
 from zimi.safety import join_inside, loggable
 
 log = logging.getLogger("zimi")
@@ -66,6 +65,7 @@ CONNECT_TIMEOUT_S = 30
 #: A download larger than its pinned size by this factor is refused (the pin is the promise).
 SIZE_SLACK = 1.05
 MB = 1_000_000
+NPM_CACHE_DIR = ".npm-cache"   # npm's cache for one install, inside its work folder, removed after
 
 # ── recipes ──────────────────────────────────────────────────────────────────
 
@@ -76,6 +76,8 @@ MB = 1_000_000
 Archive = namedtuple("Archive", "dest strip files skip single", defaults=((), ""))
 #: pip packages installed with ``--target`` into ``dest``.
 Pip = namedtuple("Pip", "requirements dest size")
+#: One pinned file written as ``dest`` (a path inside the add-on): ``pin`` is (url, sha256, bytes), the same on every CPU.
+Plain = namedtuple("Plain", "dest pin")
 #: An npm package installed under ``dest``, with the Node an earlier Archive put in ``node``.
 Npm = namedtuple("Npm", "package dest node size")
 #: ``key``: the add-on. ``parts``: in install order. ``bins``/``pypath``: folders (inside the add-on) put on PATH
@@ -343,6 +345,34 @@ def _check_video(root):
         raise RuntimeError("ffmpeg is not on the path")
 
 
+RAPIDOCR = "3.10.0"
+ONNXRUNTIME = "1.32.0"
+#: The packages the ``ocr`` add-on installs by pip; a frozen app unpacks one pinned set for all of them (addon_wheels).
+OCR_REQUIREMENTS = ("rapidocr", "onnxruntime")
+_OCR_MODEL = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v" + RAPIDOCR + "/onnx/PP-OCRv5/rec/%s_PP-OCRv5_rec_mobile.onnx"
+#: The recognizers for the scripts the wheel's own models (Chinese, English and the Latin languages) do not read:
+#: {script: (file name, pin)}. Each carries its own character list; fetched with the add-on, at the same yes.
+OCR_MODELS = {
+    "cyrillic": ("cyrillic.onnx", (_OCR_MODEL % "cyrillic", "90f761b4bfcce0c8c561c0cb5c887b0971d3ec01c32164bdf7374a35b0982711", 8_074_092)),
+    "arabic": ("arabic.onnx", (_OCR_MODEL % "arabic", "c1192e632d0baa9146ae5b756a0e635e3dc63c1733737ebfd1629e87144e9295", 8_023_828)),
+    "devanagari": ("devanagari.onnx", (_OCR_MODEL % "devanagari", "d6f0a906580e3fa6b324a318718f1f31f268b6ea8ef985f91c2012a37f52c91e", 7_940_361)),
+}
+OCR_MODELS_DIR = "models"
+
+
+def _host_ocr():
+    """The host already reads scans: a Tesseract PyMuPDF can use."""
+    from zimi import ocr
+
+    return ocr._pymupdf_with_tessdata() is not None
+
+
+def _check_ocr(root):
+    from zimi import ocr
+
+    ocr.check_addon(root)
+
+
 def _custom_warc2zim(root, say):
     """The sidecar venv cannot move, so it is built where the importer looks for it, with uv (an archive part) and the
     Python 3.14 warc2zim needs, which uv fetches."""
@@ -452,8 +482,36 @@ ADDONS = (
         None,
         _custom_reddit,
     ),
+    # Reads scanned PDFs (ocr.py): RapidOCR (Apache-2.0) on onnxruntime (MIT), CPU only. The wheel carries the
+    # Chinese, English and Latin-script models; the Cyrillic, Arabic and Devanagari recognizers come beside it.
+    Addon(
+        "ocr",
+        "2",
+        (
+            Pip(("rapidocr==" + RAPIDOCR, "onnxruntime==" + ONNXRUNTIME), "site", 120 * MB),
+            *(Plain(OCR_MODELS_DIR + "/" + name, pin) for name, pin in OCR_MODELS.values()),
+        ),
+        (),
+        ("site",),
+        {"ZIMI_OCR_MODELS": OCR_MODELS_DIR},
+        (),
+        _host_ocr,
+        _check_ocr,
+        None,
+    ),
 )
 BY_KEY = {a.key: a for a in ADDONS}
+
+
+def frozen_unavailable(key):
+    """Whether a frozen desktop app cannot add ``key`` here: its wheels are not pinned for this OS, CPU and Python
+    (onnxruntime publishes none for macOS on Intel), so the install says "unsupported" instead of failing partway."""
+    if not _frozen() or key != "ocr":
+        return False
+    from zimi import addon_wheels
+
+    return (_abi(), target()) not in addon_wheels.OCR_WHEELS
+
 #: Not installed here: the Dictionary's voices keep their own setting, download and progress (voices.py).
 DELEGATED = ("voices",)
 #: What the warc2zim step fetches beyond its archive: Python 3.14 (uv) and the package, about.
@@ -658,26 +716,16 @@ def _fetch(url, sha256, size, to, base_done, total):
     from zimi import server as _srv
 
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    h = hashlib.sha256()
-    got = 0
-    with (
-        urllib.request.urlopen(
-            req, timeout=CONNECT_TIMEOUT_S, context=_srv.SSL_CTX
-        ) as resp,
-        open(to, "wb") as f,
-    ):
-        while True:
-            _checkpoint()
-            chunk = resp.read(CHUNK)
-            if not chunk:
-                break
-            got += len(chunk)
-            if got > size * SIZE_SLACK:
-                raise ValueError("download larger than pinned")
-            h.update(chunk)
-            f.write(chunk)
-            _set(done=base_done + got, total=total)
-    if h.hexdigest() != sha256:
+    got, digest = pinned.stream_to(
+        urllib.request.urlopen(req, timeout=CONNECT_TIMEOUT_S, context=_srv.SSL_CTX),
+        to,
+        limit=size * SIZE_SLACK,
+        chunk_size=CHUNK,
+        too_big="download larger than pinned",
+        before=_checkpoint,
+        after=lambda _chunk, total_got: _set(done=base_done + total_got, total=total),
+    )
+    if digest != sha256:
         raise ValueError("checksum mismatch")
     return got
 
@@ -713,7 +761,10 @@ def _wheels(requirements):
     t, abi, out = target(), _abi(), []
     for req in requirements:
         name = _requirement_name(req)
-        if name == "playwright":
+        if name in OCR_REQUIREMENTS:
+            if not any(p is w.OCR_WHEELS[(abi, t)][0] for p in out):  # one runtime for all its packages: once
+                out += w.OCR_WHEELS[(abi, t)]
+        elif name == "playwright":
             out += [
                 w.PLAYWRIGHT_WHEELS[t],
                 w.GREENLET_WHEELS[(abi, t)],
@@ -780,6 +831,15 @@ def _do_part(part, work, total, done_before):
         finally:
             os.unlink(tmp)
         return size
+    if isinstance(part, Plain):
+        _set(step=os.path.basename(part.dest))
+        url, sha, size = part.pin
+        dest = join_inside(work, part.dest)
+        if dest is None:
+            raise ValueError("file outside the add-on")
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        _fetch(url, sha, size, dest, done_before, total)
+        return size
     if isinstance(part, Pip) and _frozen():
         return _install_wheels(part, work, total, done_before)
     if isinstance(part, Pip):
@@ -801,21 +861,32 @@ def _do_part(part, work, total, done_before):
     if isinstance(part, Npm):
         _set(step="npm")
         node, npm_cli, node_bin = _node_files(work, part)
-        env = dict(os.environ, PATH=node_bin + os.pathsep + os.environ.get("PATH", ""))
-        _run(
-            [
-                node,
-                npm_cli,
-                "install",
-                "-g",
-                "--prefix",
-                os.path.join(work, part.dest),
-                "--no-fund",
-                "--no-audit",
-                part.package,
-            ],
-            env=env,
+        # npm keeps its cache under $HOME; a container's user often has none ("/"), and /.npm is not
+        # writable there. The cache lives in the work folder for this one install and goes after it.
+        cache = os.path.join(work, NPM_CACHE_DIR)
+        env = dict(
+            os.environ,
+            PATH=node_bin + os.pathsep + os.environ.get("PATH", ""),
+            npm_config_cache=cache,
+            npm_config_update_notifier="false",
         )
+        try:
+            _run(
+                [
+                    node,
+                    npm_cli,
+                    "install",
+                    "-g",
+                    "--prefix",
+                    os.path.join(work, part.dest),
+                    "--no-fund",
+                    "--no-audit",
+                    part.package,
+                ],
+                env=env,
+            )
+        finally:
+            shutil.rmtree(cache, ignore_errors=True)
         return part.size
     raise TypeError(part)
 
@@ -925,7 +996,7 @@ def install(key, actor=None):
         return False, "unknown"
     if POLICY.mode()[0] == outbound.NEVER:
         return False, "never"
-    if not supported():
+    if not supported() or frozen_unavailable(key):
         return False, "unsupported"
     if available(key):
         return False, "installed"
@@ -940,6 +1011,31 @@ def install(key, actor=None):
 
 def cancel():
     _set(cancel=True)
+
+
+#: error text -> short code, first match wins; the page words each code (offline_fail_<code>).
+_FAILURES = (
+    ("browser would not start", "browser"),
+    ("checksum mismatch", "verify"),
+    ("larger than pinned", "verify"),
+    ("no space left", "space"),
+    ("did not answer", "start"),
+    ("urlerror", "net"),
+    ("httperror", "net"),
+    ("timed out", "net"),
+    ("timeout", "net"),
+    ("connection", "net"),
+    ("name or service", "net"),
+    ("ssl", "net"),
+    (" failed", "install"),
+)
+
+
+def failure_code(error):
+    """A plain reason for an install's error text, as a code: browser, verify, space, start, net, install or other.
+    The page words it; the error itself stays in the log."""
+    low = str(error or "").lower()
+    return next((code for needle, code in _FAILURES if needle in low), "other")
 
 
 def refusal(key, what):
@@ -1006,7 +1102,7 @@ def status():
         way = _way(a.key)
         if way and not sup and way.note and way.how != "addon":  # an add-on Way on a machine with none pinned would say to go where it cannot be had
             row["note"] = way.note
-        if way and way.how == "absent":
+        if (way and way.how == "absent") or frozen_unavailable(a.key):
             row["absent"] = True
         if st.get("key") == a.key:
             row["progress"] = {

@@ -42,8 +42,14 @@ _state = {
 }
 
 
+# Held for a phase change and for a cancel's look at the phase, so a cancel can never land between a run
+# saying it is over and its letting go of the stop flag.
+_phase_lock = threading.Lock()
+
+
 def _set(**kw):
-    _state.update(kw)
+    with _phase_lock:
+        _state.update(kw)
 
 
 # Set to stop a running check after the block it is reading.
@@ -63,10 +69,11 @@ def get_state():
 def cancel_check():
     """Stop the running check; True when one was running. It ends as
     ``cancelled`` with the books it finished in its report."""
-    if _state["phase"] != "running":
-        return False
-    _stop.set()
-    return True
+    with _phase_lock:
+        if _state["phase"] != "running":
+            return False
+        _stop.set()
+        return True
 
 
 def _count_bytes(n):

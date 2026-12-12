@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import zimi.library as library  # noqa: E402
 import zimi.manage as manage  # noqa: E402
 import zimi.server as server  # noqa: E402
-from tests.test_create_routes import _Handler, _get, _post  # noqa: E402
+from tests.kit_create_routes import _Handler, _get, _post  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

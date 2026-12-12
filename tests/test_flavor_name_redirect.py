@@ -15,7 +15,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_nonlatin_redirect import TARGET, TestNonLatinRedirect  # noqa: E402
+from tests.kit_nonlatin_redirect import TARGET, TestNonLatinRedirect  # noqa: E402
 
 
 class TestFlavorNameRedirect(TestNonLatinRedirect):

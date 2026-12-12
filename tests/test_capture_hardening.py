@@ -22,7 +22,7 @@ import zimi.creator as creator  # noqa: E402
 import zimi.manage as manage  # noqa: E402
 import zimi.netguard as netguard  # noqa: E402
 import zimi.video as video  # noqa: E402
-from tests.test_creator_site import (  # noqa: E402,F401
+from tests.kit_creator_site import (  # noqa: E402,F401
     BASE,
     HOST,
     PORT,

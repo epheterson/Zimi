@@ -588,7 +588,7 @@ def note_app_items(name, app, n):
         return
     if n <= 0:
         return
-    entry = next((z for z in _zim_list_cache or [] if z.get("name") == name), None)
+    entry = zim_record(name)
     if entry is None or (entry.get("items") or {}).get(app) == n:
         return
     entry["items"] = dict(entry.get("items") or {}, **{app: n})
@@ -604,9 +604,20 @@ def note_app_items(name, app, n):
     _update_disk_cache(_apply)
 
 
+def zim_record(name):
+    """The library's record of the ZIM ``name`` (None when it is not listed)."""
+    return next((z for z in _zim_list_cache or [] if z.get("name") == name), None)
+
+
+def zim_lang1(rec):
+    """A ZIM record's first language, as the two-letter code where there is one."""
+    code = ((rec or {}).get("language") or "").split(",")[0]
+    return _ISO639_3_TO_1.get(code, code)
+
+
 def app_items_known(name, app):
     """Whether ``app`` has counted what the ZIM ``name`` holds already."""
-    entry = next((z for z in _zim_list_cache or [] if z.get("name") == name), None)
+    entry = zim_record(name)
     return bool(entry and (entry.get("items") or {}).get(app))
 
 
@@ -1680,7 +1691,7 @@ def _migrate_stray_torrent_files():
         return
     if not strays:
         return
-    tdir = os.path.join(ZIMI_DATA_DIR, "bt", "torrents")
+    tdir = torrents_dir()
     try:
         os.makedirs(tdir, exist_ok=True)
     except OSError:
@@ -1751,6 +1762,14 @@ MAX_SEARCH_LIMIT = (
 MAX_CONTENT_BYTES = (
     10 * 1024 * 1024
 )  # 10 MB — skip snippet extraction for entries larger than this
+TORRENT_MAX_BYTES = 5 * 1024 * 1024  # the most a held .torrent may be
+
+
+def torrents_dir():
+    """Where the .torrent files Zimi holds live."""
+    return os.path.join(ZIMI_DATA_DIR, "bt", "torrents")
+
+
 MAX_SERVE_BYTES = (
     50 * 1024 * 1024
 )  # 50 MB — refuse to serve entries larger than this (prevents OOM)
@@ -1784,6 +1803,7 @@ MAX_BACKUP_BODY = 8 * 1024 * 1024  # 8 MB — backup import + /userdata save
 _BYTES_PER_KB = 1000
 _BYTES_PER_MB = 1000**2
 _BYTES_PER_GB = 1000**3
+_BYTES_PER_TB = 1000**4
 
 # Where GB stops being written to one decimal. Below ten, a tenth is real
 # information about a ZIM; above it, "115 GB" beats "115.5 GB" in a list.
@@ -1806,6 +1826,8 @@ def format_bytes(n):
     if n < _BYTES_PER_GB:
         mb = n / _BYTES_PER_MB
         return f"{mb:.0f} MB" if mb >= _MB_WHOLE_FROM else f"{mb:.1f} MB"
+    if n >= _BYTES_PER_TB:
+        return f"{n / _BYTES_PER_TB:.1f} TB"
     gb = n / _BYTES_PER_GB
     return f"{gb:.0f} GB" if gb >= _GB_WHOLE_FROM else f"{gb:.1f} GB"
 
@@ -2898,8 +2920,10 @@ def _set_listing(listing):
     global _zim_list_cache, _listing_seen
     mark_auto_update_skips(listing)
     _zim_list_cache = listing
+    # updated_at: stamped when a file changed on disk, so a replacement of the same name and size is a change too (the windows
+    # compare the same field, app.js _zimIdentity).
     seen = frozenset(
-        (z.get("name"), z.get("file"), z.get("size_bytes"), z.get("entries"))
+        (z.get("name"), z.get("file"), z.get("size_bytes"), z.get("entries"), z.get("updated_at"))
         for z in listing or []
     )
     if seen != _listing_seen:
@@ -3088,8 +3112,9 @@ def _zim_base_name(filename):
     # collision rule (_FLAVOR_RANK) keeps the richer file.
     name = re.sub(r"_(?:maxi|nopic|mini)$", "", name)
     # StreetZim: osm-hawaii-2026-09-08 -> osm-hawaii, so the name survives an
-    # update and the catalog's toggle can tell installed from not.
-    name = re.sub(r"^(osm-.+?)-2\d{3}-\d{2}-\d{2}$", r"\1", name)
+    # update and the catalog's toggle can tell installed from not. A second
+    # build of the day carries a letter (osm-canada-2026-10-24b), same name.
+    name = re.sub(r"^(osm-.+?)-2\d{3}-\d{2}-\d{2}[a-z]?$", r"\1", name)
     # Append language suffix for non-English ZIMs
     if not is_english and lang_code:
         # Normalize 3-letter to 2-letter
@@ -3196,15 +3221,42 @@ def _zim_build_rank(filename):
     )
 
 
+#: A richer flavour holds a name against a newer, poorer one only while it is within this many months of it: a
+#: maxi two years behind a nopic is a stale book, not a fuller one.
+_RICHER_STALE_MONTHS = 12
+
+
+def _month_number(date):
+    """``2026-07b`` as a month count (year * 12 + month); None when there is no date."""
+    m = re.match(r"(\d{4})-(\d{2})", date or "")
+    return int(m.group(1)) * 12 + int(m.group(2)) if m else None
+
+
+def _zim_build_ranks(filenames):
+    """_zim_build_rank of each file, but a build more than _RICHER_STALE_MONTHS behind the newest one of its own
+    language in the set ranks below all of those still current, whatever its flavour. Per language: another
+    language's newer edition says nothing about whether this one is stale, and must not take the English name."""
+    ranks = [_zim_build_rank(f) for f in filenames]
+    months = [_month_number(r[2]) for r in ranks]
+    langs = [_zim_lang_key(f.lower()) for f in filenames]
+    newest = {}
+    for lang, m in zip(langs, months):
+        if m is not None:
+            newest[lang] = max(m, newest.get(lang, m))
+    return [
+        r if m is None or newest[lang] - m <= _RICHER_STALE_MONTHS else (0,) + r[1:]
+        for r, m, lang in zip(ranks, months, langs)
+    ]
+
+
 def _zim_pick(cands):
     """The build that holds a name among same-name candidates, (tier, path)
-    in scan order: the root tier first, then the richest by _zim_build_rank;
-    a tie keeps the earlier file."""
+    in scan order: the root tier first, then the richest by _zim_build_rank
+    among those not stale (_zim_build_ranks); a tie keeps the earlier file."""
     top = min(tier for tier, _path in cands)
-    return max(
-        (path for tier, path in cands if tier == top),
-        key=lambda path: _zim_build_rank(zimparts.book_filename(path)),
-    )
+    paths = [path for tier, path in cands if tier == top]
+    ranks = _zim_build_ranks([zimparts.book_filename(p) for p in paths])
+    return paths[max(range(len(paths)), key=lambda i: (ranks[i], -i))]
 
 
 def _own_copy_first(name, cands):
@@ -3380,8 +3432,14 @@ def library_rel(path):
     return "/".join(rel.split(os.sep) + [book])
 
 
+def _flavour_of(path):
+    """``maxi`` / ``nopic`` / ``mini`` of a library file's name; "" for an untagged build."""
+    m = _FLAVOR_TOKEN_RE.search(zimparts.book_filename(path).lower())
+    return m.group(1) if m else ""
+
+
 def older_copies():
-    """The superseded files, for Manage > Storage: ``[{file, size_bytes, replaced_by}]``, biggest first. ``file``
+    """The superseded files, for Manage > Storage: ``[{file, size_bytes, replaced_by, kind}]``, biggest first. ``file``
     is the path under the library root (a split book by its book name, its size across every chunk), so a Delete
     acts on that file and no other of the same name."""
     out = []
@@ -3390,7 +3448,16 @@ def older_copies():
             size = zimparts.size(path)
         except OSError:
             continue
-        out.append({"file": library_rel(path), "size_bytes": size, "replaced_by": library_rel(winner)})
+        out.append(
+            {
+                "file": library_rel(path),
+                "size_bytes": size,
+                "replaced_by": library_rel(winner),
+                # Another flavour of the book the winner serves (a nopic beside a maxi) is one Zimi was asked to
+                # keep, not a leftover of an update: Storage lists it as "Also have".
+                "kind": "also" if _flavour_of(path) != _flavour_of(winner) else "older",
+            }
+        )
     return sorted(out, key=lambda r: (-r["size_bytes"], r["file"]))
 
 
@@ -3741,13 +3808,14 @@ def _save_disk_cache(file_cache):
 
 
 def _extract_zim_date(filename):
-    """Extract the date portion from a ZIM filename. Returns (base_name, date_str) or (base_name, None)."""
-    m = re.search(r"_(\d{4}-\d{2})\.zim$", filename)
+    """Extract the date portion from a ZIM filename. Returns (base_name, date_str) or (base_name, None).
+    Kiwix re-issues a month under a letter (``_2026-07b``); the letter stays in the date, which orders 07 before 07b."""
+    m = re.search(r"_(\d{4}-\d{2}[a-z]?)\.zim$", filename)
     if m:
         base = filename[: m.start()]
         return base, m.group(1)
     # StreetZim dates its builds to the day, with dashes: osm-hawaii-2026-09-08.zim
-    m = re.match(r"^(osm-.+?)-(\d{4}-\d{2}-\d{2})\.zim$", filename)
+    m = re.match(r"^(osm-.+?)-(\d{4}-\d{2}-\d{2}[a-z]?)\.zim$", filename)
     if m:
         return m.group(1), m.group(2)
     return filename.replace(".zim", ""), None
@@ -4711,9 +4779,8 @@ def _zim_holder_keeps(held, path):
     held_tier, new_tier = _zim_tier(held), _zim_tier(path)
     if held_tier != new_tier:
         return held_tier < new_tier
-    return _zim_build_rank(os.path.basename(held)) > _zim_build_rank(
-        os.path.basename(path)
-    )
+    held_rank, new_rank = _zim_build_ranks([os.path.basename(held), os.path.basename(path)])
+    return held_rank > new_rank
 
 
 def register_zim_file(path, removed_files=(), removed_paths=()):
@@ -4984,6 +5051,9 @@ def release_zim_handles(names):
         for n in names:
             _fts_pool.pop(n, None)
             _fts_zim_locks.pop(n, None)
+    from zimi import epub
+
+    epub.forget(names)
 
 
 def _drop_registered(gone, dead_files):

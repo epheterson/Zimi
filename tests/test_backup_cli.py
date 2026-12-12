@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import zimi.server as server  # noqa: E402
 
-from tests.test_serve_smoke import REPO_ROOT  # noqa: E402
+from tests.kit_serve_smoke import REPO_ROOT  # noqa: E402
 
 
 def _run_cli(args, cwd=None):

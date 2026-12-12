@@ -30,7 +30,7 @@ import zimi.library as library  # noqa: E402
 import zimi.search as search  # noqa: E402
 import zimi.server as server  # noqa: E402
 
-from tests.test_serve_smoke import REPO_ROOT, _wait_for_ready  # noqa: E402
+from tests.kit_serve_smoke import REPO_ROOT, _wait_for_ready  # noqa: E402
 
 
 @pytest.fixture

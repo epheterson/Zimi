@@ -177,7 +177,7 @@ def test_a_picture_is_served_without_deadlocking_the_reader(tmp_path, monkeypatc
     server. A timeout is the assertion: a hang is a failure, not a wait."""
     import urllib.request
 
-    from tests.test_unregister_zim import _start_server
+    from tests.kit_unregister_zim import _start_server
     from zimi.zimwriter import atomic_zim_creator, zim_static_item_class
 
     zdir = tmp_path / "zims"

@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_best_answer_live import fresh, served  # noqa: E402,F401  (fixtures)
+from tests.kit_best_answer_live import fresh, served  # noqa: E402,F401  (fixtures)
 
 QUESTION = "how to purify water"
 
@@ -50,7 +50,7 @@ def test_a_restricted_session_is_never_given_a_card_made_for_all_access(served):
 
 
 def test_a_limited_public_visitor_is_never_given_a_card_made_for_all_access(served):
-    from test_public_access import _FakeHandler
+    from tests.kit_public_access import _FakeHandler
 
     from zimi import users
 

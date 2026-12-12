@@ -457,9 +457,11 @@ def test_a_handed_off_download_is_not_resumed_by_zimi_after_a_restart(box):
 def test_nomad_refusing_a_download_is_an_error_not_a_hang(box):
     fake, url, nomad = box
     _turn_on(url)
-    fake.httpd.RequestHandlerClass.do_POST = lambda self: self._send(
+    # The request is read before the refusal: a server that answers and closes with the body unread resets the
+    # connection on Windows, and the client sees no answer at all.
+    fake.httpd.RequestHandlerClass.do_POST = lambda self: (self._body(), self._send(
         409, {"message": "A download for this URL is already in progress"}
-    )
+    ))
     dl_id, err = library._start_download(URL, size_bytes=1000)
     assert dl_id is None and "already in progress" in err
 

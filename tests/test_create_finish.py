@@ -28,13 +28,14 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import zimi.manage as manage  # noqa: E402
-from tests.test_create_routes import (  # noqa: E402,F401
+from tests.kit_create_routes import (  # noqa: E402,F401
     _get,
     _post,
     _wait_done,
     clean_job,
     stub_engine,
 )
+from tests.kit_create_finish import mini_site  # noqa: E402,F401
 
 # ── the route ───────────────────────────────────────────────────────────────
 
@@ -189,40 +190,8 @@ def test_a_finish_that_raced_job_startup_is_not_lost():
 # stub. This is the CLI-SIGINT semantics test, minus the signal.
 
 
-def _chain_page(i):
-    return (
-        f"<html><head><title>Page {i}</title></head>"
-        f'<body><h1>Page {i}</h1><a href="/p{i + 1}.html">onward</a></body></html>'
-    ).encode()
 
 
-@pytest.fixture
-def mini_site():
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.path == "/robots.txt" or not (
-                self.path == "/" or self.path.startswith("/p")
-            ):
-                self.send_error(404)
-                return
-            i = 0 if self.path == "/" else int(self.path[2:].split(".")[0])
-            body = _chain_page(i)
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *_a):
-            pass
-
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    try:
-        yield f"http://127.0.0.1:{srv.server_address[1]}"
-    finally:
-        srv.shutdown()
-        srv.server_close()
 
 
 def test_a_supplied_stop_flag_ends_the_crawl_and_still_writes_a_zim(

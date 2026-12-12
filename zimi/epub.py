@@ -201,6 +201,14 @@ class Book:
         self._base = posixpath.dirname(package)
         self._read_package(root)
 
+    def close(self):
+        """Let go of the zip, and with it a file held open in the ZIM."""
+        with self._lock:
+            try:
+                self._zip.close()
+            except (OSError, ValueError):
+                pass
+
     # ── the zip ────────────────────────────────────────────────────────────
 
     def has(self, member):
@@ -537,12 +545,27 @@ def book_in_zim(zim, epub_path):
                 _misses.popitem(last=False)
             return None
         _cache[key] = book
+        evicted = []
         while len(_cache) > CACHE_BOOKS or (
             len(_cache) > 1
             and sum(b.kept_bytes() for b in _cache.values()) > CACHE_BYTES
         ):
-            _cache.popitem(last=False)
+            evicted.append(_cache.popitem(last=False)[1])
+    for old in evicted:
+        old.close()
     return book
+
+
+def forget(names):
+    """Drop every kept book (and miss) of these ZIMs, closing the files they
+    hold open, so the ZIM can be deleted or replaced."""
+    names = set(names)
+    with _cache_lock:
+        books = [_cache.pop(k) for k in [k for k in _cache if k[0] in names]]
+        for k in [k for k in _misses if k[0] in names]:
+            del _misses[k]
+    for b in books:
+        b.close()
 
 
 def respond(zim, entry_path):
@@ -583,5 +606,7 @@ def respond(zim, entry_path):
 
 def _reset_for_tests():
     with _cache_lock:
+        for b in _cache.values():
+            b.close()
         _cache.clear()
         _misses.clear()

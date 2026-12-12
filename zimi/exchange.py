@@ -233,9 +233,7 @@ def answer_html(raw):
 def _archive(name):
     from zimi.search import _get_fts_archive
 
-    entry = next(
-        (z for z in (_srv._zim_list_cache or []) if z.get("name") == name), None
-    )
+    entry = _srv.zim_record(name)
     if not entry or entry.get("kind") != "qa" or not _srv.zim_allowed(name):
         return None, None
     try:

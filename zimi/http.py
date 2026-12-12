@@ -15,7 +15,9 @@ import logging
 import os
 import random as _random
 import re
+import select
 import shutil
+import socket
 import sys
 import threading
 import time
@@ -26,6 +28,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs, unquote, quote
 
 import zimi.server as _srv
+from zimi import almanacfiles as _almanacfiles
 from zimi import bestanswer as _bestanswer
 from zimi import bookpages as _bookpages
 from zimi import changes as _changes
@@ -159,12 +162,16 @@ _EVENTS_RETRY_MS = 5000
 # many may be open is capped: all together, and per client (the real client
 # address, _client_ip: a few windows of one person, not a few thousand of one
 # script; not for this machine or the local network reached directly, which the
-# rate limiter leaves unlimited too, and whose closed tabs hold a slot until the
-# next heartbeat notices). A full server answers 429 with Retry-After; the page waits that long
-# (app.js _LIVE_RETRY_MS) rather than asking again at once.
+# rate limiter leaves unlimited too). A full server answers 429 with
+# Retry-After; the page waits that long (app.js _LIVE_RETRY_MS) rather than
+# asking again at once. A closed tab gives its slot back within
+# _EVENTS_PEER_CHECK_S: the stream looks at its socket that often, because a
+# write to a closed peer can still succeed once, so the heartbeat alone takes
+# up to two of them to notice.
 _EVENTS_MAX_STREAMS = 256
 _EVENTS_MAX_PER_IP = 8
 _EVENTS_FULL_RETRY_S = 60
+_EVENTS_PEER_CHECK_S = 1
 _events_open = {}  # client ip -> streams open now
 _events_lock = threading.Lock()
 
@@ -178,6 +185,16 @@ def _events_enter(ip, per_client=True):
         ):
             return False
         _events_open[ip] = _events_open.get(ip, 0) + 1
+        return True
+
+
+def _peer_gone(sock):
+    """True when the client has closed its end: the socket reads as ready with
+    nothing to read. A client sends nothing on an open stream."""
+    try:
+        ready, _, _ = select.select([sock], [], [], 0)
+        return bool(ready) and sock.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
         return True
 
 
@@ -234,6 +251,8 @@ _ALMANAC_BACKGROUND_PATHS = frozenset(("/almanac-links", "/almanac-place"))
 _rate_buckets_almanac = {}  # {ip: [timestamps]}
 _rate_buckets_login = {}  # {ip: [timestamps]} — POST /login
 _rate_lock = threading.Lock()
+# A signed-in account's bucket: its name behind a prefix no address can start with.
+_ACCOUNT_RATE_KEY = "account:"
 
 # How long a browser may reuse a ZIM entry without asking.
 #
@@ -273,6 +292,7 @@ def own_zims_version():
 # tap is instant and a voice downloaded or removed is heard a minute later
 # at most (the server keeps its own cache).
 VOICE_MAX_AGE_S = 60
+VOICE_SAMPLE_MAX_AGE_S = 86400  # a clip ships with the build and changes with it
 
 # Verified Bearer credentials, keyed by digest so the PBKDF2 check runs once
 # per credential per TTL — not on every polled request.
@@ -1161,15 +1181,20 @@ except FileNotFoundError:
 # one definition for Home, the Almanac and the Games) go in the same way.
 _PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 _TOKENS_MARK = "<!--@tokens.css@-->"
+# The kit's two stylesheets, in the order every page reads them: the tokens (properties), then the shared rules that use them.
+_KIT_CSS = ("tokens.css", "kit.css")
 _FOOTER_MARKS = (
     ("<!--@zimifooter.css@-->", "zimifooter.css", "<style>\n", "</style>"),
     ("<!--@zimifooter.js@-->", "zimifooter.js", "<script>\n", "</script>"),
 )
 try:
-    with open(os.path.join(_PKG_DIR, "static", "tokens.css"), encoding="utf-8") as f:
-        SEARCH_UI_HTML = SEARCH_UI_HTML.replace(
-            _TOKENS_MARK, "<style>\n" + f.read() + "</style>", 1
-        )
+    _kit_css = []
+    for _kit_name in _KIT_CSS:
+        with open(os.path.join(_PKG_DIR, "static", _kit_name), encoding="utf-8") as f:
+            _kit_css.append(f.read())
+    SEARCH_UI_HTML = SEARCH_UI_HTML.replace(
+        _TOKENS_MARK, "<style>\n" + "".join(_kit_css) + "</style>", 1
+    )
 except OSError as e:
     log.warning("the shell is served without its design tokens: %s", e)
 for _mark, _name, _open, _close in _FOOTER_MARKS:
@@ -1200,6 +1225,13 @@ def _inline_lang_codes(js):
 # This eliminates manual version bumping — any file change gets a new URL automatically.
 _STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 _ASSET_BUNDLE_HASH = "dev"  # overridden below when the static dir is present
+_i18n_hash = _alm_i18n_hash = "0"  # likewise
+_ALMANAC_CODE_FILES = frozenset(
+    f for f in _almanacfiles.ALL if f.endswith((".js", ".css"))
+)
+# Each Almanac script's and stylesheet's content hash, read once: the key the
+# served pages carry, checked on every versioned request (_stale_almanac_key).
+_ALMANAC_CODE_HASHES = {}
 if os.path.isdir(_STATIC_DIR):
 
     def _static_hash(fname):
@@ -1257,24 +1289,22 @@ if os.path.isdir(_STATIC_DIR):
     # Inject build config into inline script so app.js can read versioned values.
     # Template has: var __ZIMI_CONFIG = {discoverStamp:'disc6',i18nHash:'0'};
     _build_stamp = _static_hash("app.js")[:6]
-    _i18n_hash = (
-        hashlib.md5(
-            b"".join(
-                open(os.path.join(_STATIC_DIR, "i18n", f), "rb").read()
-                # Home's words and the Almanac's (i18n/almanac/), in one name order.
-                for f in sorted(
-                    os.path.relpath(
-                        os.path.join(d, n), os.path.join(_STATIC_DIR, "i18n")
-                    )
-                    for d, _dirs, names in os.walk(os.path.join(_STATIC_DIR, "i18n"))
-                    for n in names
-                )
-                if f.endswith(".json")
-            )
-        ).hexdigest()[:8]
-        if os.path.isdir(os.path.join(_STATIC_DIR, "i18n"))
-        else "0"
-    )
+    def _i18n_dir_hash(sub):
+        """What the words in ``i18n/<sub>`` say, as a short token. Home's folder and the Almanac's are hashed apart, so a
+        changed Almanac string does not make every window fetch Home's file again."""
+        folder = os.path.join(_STATIC_DIR, "i18n", sub)
+        if not os.path.isdir(folder):
+            return "0"
+        digest = hashlib.md5()
+        for n in sorted(os.listdir(folder)):
+            path = os.path.join(folder, n)
+            if n.endswith(".json") and os.path.isfile(path):
+                with open(path, "rb") as f:
+                    digest.update(f.read())
+        return digest.hexdigest()[:8]
+
+    _i18n_hash = _i18n_dir_hash("")
+    _alm_i18n_hash = _i18n_dir_hash("almanac")
     # The data files under /static that pages fetch at their own names (the 3D view's models, maps and tables, the stars, the world
     # map). /static is sent immutable for a year, so a file whose content changed under the same name is only fetched afresh when its
     # address changes: each carries its own content hash, which the page's _almAsset adds to the address as ?v=. A file that did not
@@ -1305,9 +1335,10 @@ if os.path.isdir(_STATIC_DIR):
         return out
 
     STATIC_DATA_HASHES = _static_data_hashes()
+    _ALMANAC_CODE_HASHES = {f: _static_hash(f) for f in _ALMANAC_CODE_FILES}
     SEARCH_UI_HTML = SEARCH_UI_HTML.replace(
         "discoverStamp:'disc6'", f"discoverStamp:'d{_build_stamp}'"
-    ).replace("i18nHash:'0'", f"i18nHash:'{_i18n_hash}'")
+    ).replace("i18nHash:'0'", f"i18nHash:'{_i18n_hash}',almI18nHash:'{_alm_i18n_hash}'")
     SEARCH_UI_HTML = SEARCH_UI_HTML.replace(
         "assets:{}", "assets:" + json.dumps(STATIC_DATA_HASHES, separators=(",", ":"))
     )
@@ -1326,6 +1357,7 @@ if os.path.isdir(_STATIC_DIR):
             _static_hash("app.js")
             + _static_hash("app.css")
             + _static_hash("tokens.css")
+            + _static_hash("kit.css")
             + _static_hash("zimifooter.css")
             + _static_hash("zimifooter.js")
             + _static_hash("readaloud.js")  # Read aloud, fetched on first use
@@ -1333,27 +1365,9 @@ if os.path.isdir(_STATIC_DIR):
                 "debuglog.js"
             )  # the debug log's recorder, fetched while the server's log is on
             + _static_hash("manage.js")  # the Library Manager, fetched on first use
-            + _static_hash("almanac.js")
-            + _static_hash("almanac.css")
-            # Almanac was split into sibling modules; all of them must feed the
-            # bundle hash or a change to one ships behind a stale SW cache.
-            + _static_hash("almanac-orrery.js")
-            + _static_hash("almanac-sky.js")
-            + _static_hash("almanac-skygl.js")
-            + _static_hash("almanac-onesky.js")
-            + _static_hash("almanac-skyfacts.js")
-            + _static_hash("almanac-skyscene.js")
-            + _static_hash("capability.js")
-            + _static_hash("zone-places.js")
-            + _static_hash("almanac-vsop87.js")
-            + _static_hash("almanac-ephem.js")
-            + _static_hash("almanac-earth.js")
-            + _static_hash("almanac-reference.js")
-            + _static_hash("almanac-tables.js")
-            + _static_hash("almanac-reference.css")
-            + _static_hash("almanac-navdata.js")
-            + _static_hash("almanac-tides.js")
-            + _static_hash("almanac-tides.css")
+            # Every Almanac file feeds the bundle hash (the one list, almanacfiles.py)
+            # or a change to one ships behind a stale SW cache.
+            + "".join(_static_hash(f) for f in _almanacfiles.ALL)
             + _static_hash("highlights.js")
             + _static_hash("bookmath.js")
             + _static_hash("find.js")
@@ -1365,34 +1379,6 @@ if os.path.isdir(_STATIC_DIR):
             + _static_hash("books.html")
             + _static_hash("dictionary.html")
             + _static_hash("mapflow.js")
-            + _static_hash("almanac-maps.js")
-            + _static_hash("almanac-look.js")
-            + _static_hash("almanac-oneland.js")
-            + _static_hash("almanac-skyland.js")
-            + _static_hash("almanac-sun.js")
-            + _static_hash("almanac-staticglobe.js")
-            + _static_hash("almanac-skyfind.js")
-            + _static_hash("almanac-terrain.js")
-            + _static_hash("almanac-terrainshade.js")
-            + _static_hash("almanac-standlook.js")
-            + _static_hash("almanac-standhost.js")
-            + _static_hash("almanac-standgl.js")
-            + _static_hash("almanac-stand.js")
-            + _static_hash("almanac-oneair.js")
-            + _static_hash("almanac-sites.js")
-            + _static_hash("almanac-sites-ground.js")
-            + _static_hash("almanac-sites-drive.js")
-            + _static_hash("almanac-sites-launch.js")
-            + _static_hash("almanac-sites-trail.js")
-            + _static_hash("almanac-missions.js")
-            + _static_hash("almanac-missions-plan.js")
-            + _static_hash("almanac-sent.js")
-            + _static_hash("almanac-padview.js")
-            + _static_hash("almanac-sats.js")
-            + _static_hash("almanac-orrery3d.js")
-            + _static_hash("almanac-fly.js")
-            + _static_hash("almanac-debug3d.js")
-            + _static_hash("almanac-gamesky.js")
             + _static_hash("fieldguide.html")
             + _static_hash("fieldguide-card.js")
             + _static_hash("fieldguide-offline.js")
@@ -1405,6 +1391,7 @@ if os.path.isdir(_STATIC_DIR):
             + _static_hash("pdfreader.css")
             + _static_hash("pdfreader.js")
             + _i18n_hash
+            + _alm_i18n_hash
             + hashlib.md5(
                 json.dumps(STATIC_DATA_HASHES, sort_keys=True).encode()
             ).hexdigest()[
@@ -1470,14 +1457,21 @@ def _offline_urls():
             if n.startswith("craft-site-") and n.endswith(".bin")
         }
     # A data file is asked for as <path>?v=<its hash> (the page's _almAsset): kept at that address, so offline it is the exact one.
-    found = {
-        (
-            u + "?v=" + STATIC_DATA_HASHES[u[len("/static/") :]]
-            if "?" not in u and u[len("/static/") :] in STATIC_DATA_HASHES
-            else u
-        )
-        for u in found
-    }
+    # The Almanac's lazy scripts and stylesheets are asked for at the build (_almAsset): kept there too, never under a bare address that
+    # a page would have to reach by dropping the key (which let a page run files of two builds).
+    build = _asset_version()
+
+    def kept_address(u):
+        rel = u[len("/static/") :]
+        if "?" in u:
+            return u
+        if rel in STATIC_DATA_HASHES:
+            return u + "?v=" + STATIC_DATA_HASHES[rel]
+        if rel in _ALMANAC_CODE_FILES or (rel.startswith("earth/") and rel.endswith(".js")):
+            return u + "?v=" + build
+        return u
+
+    found = {kept_address(u) for u in found}
     versioned = {u.split("?")[0] for u in found if "?" in u}
     found = {u for u in found if "?" in u or u not in versioned}
     if _srv.fieldguide_enabled():
@@ -1513,8 +1507,16 @@ def _almanac_words_urls():
         names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
     except OSError:
         return []
-    ver = globals().get("_i18n_hash", "0")
-    return ["/static/i18n/almanac/%s?v=%s" % (n, ver) for n in names]
+    return ["/static/i18n/almanac/%s?v=%s" % (n, _alm_i18n_hash) for n in names]
+
+
+def _stale_almanac_key(rel_path, version):
+    """Whether an Almanac script or stylesheet is asked for at the key of another build: not this file's content hash, not
+    the build, not a bare or numeric legacy key. Every file of the 3D view is asked for at one of those two (the
+    rewritten address in app.js, or _almAsset's build key), so any other key is a page that is not this build."""
+    if rel_path not in _ALMANAC_CODE_FILES or not version or version.isdigit():
+        return False
+    return version not in (_ALMANAC_CODE_HASHES.get(rel_path), _asset_version())
 
 
 def _asset_version():
@@ -2451,7 +2453,7 @@ _NIGHT_STAMP = (
 _APP_ASSETS = (
     (
         _APPS_CSS_MARK,
-        ("tokens.css", "apps.css"),
+        (*_KIT_CSS, "apps.css"),
         _NIGHT_STAMP + b"<style>\n",
         b"</style>",
     ),
@@ -2912,10 +2914,11 @@ class ZimHandler(BaseHTTPRequestHandler):
         limited, is_w_content = _rate_class(parsed.path)
         if limited:
             background = parsed.path in _ALMANAC_BACKGROUND_PATHS
+            rate_key, api_limit = self._rate_subject()
             limit = (
                 RATE_LIMIT_ALMANAC
                 if background
-                else (None if is_w_content else self._rate_limit_for_request())
+                else (None if is_w_content else api_limit)
             )
             keeping = (
                 is_w_content
@@ -2925,7 +2928,7 @@ class ZimHandler(BaseHTTPRequestHandler):
             if keeping:
                 limit = RATE_LIMIT_CONTENT * RATE_LIMIT_KEEP_FACTOR
             retry_after = _check_rate_limit(
-                self._client_ip(),
+                rate_key,
                 content=is_w_content or background,
                 limit=limit,
                 buckets=(
@@ -3763,6 +3766,8 @@ class ZimHandler(BaseHTTPRequestHandler):
                     if got is None:
                         return self._json(404, {"error": "not found"})
                     return self._json(200, got)
+                if sub.startswith("voices/sample/"):
+                    return self._voice_sample(unquote(sub[len("voices/sample/") :]))
                 if sub in ("voices", "speak"):
                     return self._dictionary_voice(sub, param)
                 if sub == "sample":
@@ -3911,7 +3916,7 @@ class ZimHandler(BaseHTTPRequestHandler):
                         return self._json(404, {"error": f"ZIM '{zim}' not found"})
                     # A map has no articles; its dice land on a place.
                     if _srv._is_map_zim(zim):
-                        place = _srv._random_map_place(zim)
+                        place = _srv._random_map_place(zim, notable=param("notable") == "1")
                         return self._json(200, place or {"error": "no places found"})
                     # The day's card from a wiki is Zimipedia's pick for
                     # that day, worked out once and kept (wiki.daily_card):
@@ -4092,17 +4097,7 @@ class ZimHandler(BaseHTTPRequestHandler):
                 # code its Language metadata names), so the card need not
                 # guess it from the file name.
                 if is_wiktionary or is_wikiquote:
-                    from zimi import wiki as _wiki
-
-                    _rec = next(
-                        (
-                            x
-                            for x in (_srv._zim_list_cache or [])
-                            if x.get("name") == pick_name
-                        ),
-                        None,
-                    )
-                    chosen["lang"] = _wiki._language(_rec) if _rec else ""
+                    chosen["lang"] = _srv.zim_lang1(_srv.zim_record(pick_name))
                 # XKCD date lookup from archive page (available for clients that want it)
                 # Must hold _zim_lock — _xkcd_date_lookup reads ZIM entries via libzim C API
                 if "xkcd" in pick_name.lower() and param("with_date") == "1":
@@ -4146,7 +4141,9 @@ class ZimHandler(BaseHTTPRequestHandler):
                 return self._serve_catalog_icon(parsed.path[14:])
 
             elif parsed.path.startswith("/static/"):
-                return self._serve_static(parsed.path[8:])  # strip "/static/"
+                return self._serve_static(
+                    parsed.path[8:], (params.get("v") or [""])[0]
+                )  # strip "/static/"
 
             elif parsed.path in ("/favicon.ico", "/favicon.png", "/favicon-64.png"):
                 return self._serve_favicon(parsed.path)
@@ -4159,6 +4156,15 @@ class ZimHandler(BaseHTTPRequestHandler):
 
             elif parsed.path == "/":
                 return self._serve_index()
+
+            elif parsed.path in ("/catalog/search", "/catalog/v2/entries"):
+                # This library as a Kiwix-shaped OPDS feed, for another Zimi
+                # nearby to list and pull from. Same gate as /dl/.
+                return self._serve_nearby_catalog(parsed.query)
+
+            elif parsed.path.startswith("/torrent/"):
+                # The held .torrent of a shared file, next to /dl/. Same gate.
+                return self._serve_nearby_torrent(unquote(parsed.path[9:]))
 
             elif parsed.path.startswith("/dl/"):
                 # /dl/<zim_name_or_file> — serve the whole raw .zim file to a
@@ -4361,9 +4367,7 @@ class ZimHandler(BaseHTTPRequestHandler):
                 return self._handle_display_post(data)
 
             if parsed.path == "/resolve":
-                retry_after = _check_rate_limit(
-                    self._client_ip(), limit=self._rate_limit_for_request()
-                )
+                retry_after = self._api_retry_after()
                 if retry_after > 0:
                     return self._json_rate_limited(retry_after)
                 # Batch cross-ZIM URL resolution: POST {"urls": [...]} → {"results": {...}}
@@ -4390,7 +4394,7 @@ class ZimHandler(BaseHTTPRequestHandler):
                 # Batch Q-ID resolution (closed set) — same public, rate-limited
                 # read as /suggest; the almanac POSTs its full ~250-Q-ID set.
                 retry_after = _check_rate_limit(
-                    self._client_ip(),
+                    self._rate_subject()[0],
                     limit=RATE_LIMIT_ALMANAC,
                     buckets=_rate_buckets_almanac,
                 )
@@ -4404,9 +4408,7 @@ class ZimHandler(BaseHTTPRequestHandler):
                 )
 
             elif parsed.path == "/almanac/pdf":
-                retry_after = _check_rate_limit(
-                    self._client_ip(), limit=self._rate_limit_for_request()
-                )
+                retry_after = self._api_retry_after()
                 if retry_after > 0:
                     return self._json_rate_limited(retry_after)
                 return _almanac_pdf_post(self, data)
@@ -4489,9 +4491,7 @@ class ZimHandler(BaseHTTPRequestHandler):
         if self._setup_gate_block(parsed):
             return
         # Rate limit write endpoints
-        retry_after = _check_rate_limit(
-            self._client_ip(), limit=self._rate_limit_for_request()
-        )
+        retry_after = self._api_retry_after()
         if retry_after > 0:
             return self._json_rate_limited(retry_after)
         try:
@@ -5459,6 +5459,29 @@ class ZimHandler(BaseHTTPRequestHandler):
             return True
         return self._is_private_client()
 
+    def _rate_subject(self):
+        """(bucket key, per-minute API budget) for this request.
+
+        A signed-in account is limited as itself, at the trusted tier, in one
+        bucket across all its devices: behind a reverse proxy every request
+        from one home (or one carrier NAT) arrives from the same address, so a
+        phone and a desktop signed in to the same server shared the anonymous
+        budget there and searches came back "Too many searches in a row". The
+        account comes only from a credential the request carries (a session
+        or a verified SSO identity), never from a forwarded header. Everyone
+        else keeps the address and _rate_limit_for_request's budget."""
+        if not RATE_LIMIT_EXPLICIT and self._is_direct_private_client():
+            return self._client_ip(), 0
+        account = _users.request_account(self)
+        if account:
+            return _ACCOUNT_RATE_KEY + account, RATE_LIMIT_TRUSTED
+        return self._client_ip(), self._rate_limit_for_request()
+
+    def _api_retry_after(self):
+        """Seconds this request must wait on the API budget, or 0."""
+        key, limit = self._rate_subject()
+        return _check_rate_limit(key, limit=limit)
+
     def _rate_limit_for_request(self):
         """Per-minute budget for this request: none (0) for this machine or
         a private-network peer that reached Zimi directly, unless the
@@ -5508,6 +5531,42 @@ class ZimHandler(BaseHTTPRequestHandler):
         if _users.resolve_request_user(self) or _users._request_is_admin(self):
             return True
         return self._is_direct_private_client() or self._peer_share_allowed()
+
+    def _serve_nearby_catalog(self, query=""):
+        """The OPDS feed of this library (zimi/nearbycatalog.py), paged by the
+        `start` and `count` Kiwix's catalog takes."""
+        from zimi import nearbycatalog
+
+        params = parse_qs(query)
+
+        def _int(name, default):
+            try:
+                return int(params[name][0])
+            except (KeyError, IndexError, ValueError):
+                return default
+
+        start, count = _int("start", 0), _int("count", None)
+
+        if not self._peer_share_allowed():
+            return self._json(403, {"error": "peer sharing not available"})
+        self._send(
+            200,
+            nearbycatalog.feed_xml(self.headers.get("Host"), start, count),
+            nearbycatalog.FEED_MIME + "; charset=utf-8",
+            cache="no-cache",
+        )
+
+    def _serve_nearby_torrent(self, name):
+        """A held .torrent (``<file>.zim.torrent``); 404 when none is held."""
+        from zimi import nearbycatalog
+
+        if not self._peer_share_allowed():
+            return self._json(403, {"error": "peer sharing not available"})
+        stem = name[: -len(".torrent")] if name.endswith(".torrent") else ""
+        data = nearbycatalog.read_torrent(stem)
+        if not data:
+            return self._json(404, {"error": "torrent not found"})
+        self._send(200, data, nearbycatalog.TORRENT_MIME, cache="no-cache")
 
     def _serve_zim_file(self, name, ticket="", keep=False):
         """Stream a whole local .zim file to a LAN peer with Range support.
@@ -5625,8 +5684,11 @@ class ZimHandler(BaseHTTPRequestHandler):
         if sub == "voices":
             # ?all=1: every voice and language, as Settings > Languages lists
             # them; anyone sees what is here, an admin alone changes it.
+            picks = self._voice_picks(param)
             payload = (
-                _voices.manage_payload() if param("all") else _voices.page_payload()
+                _voices.manage_payload(picks)
+                if param("all")
+                else _voices.page_payload(picks)
             )
             payload["can_change"] = bool(
                 _srv.ZIMI_MANAGE and _users._request_is_admin(self)
@@ -5654,13 +5716,19 @@ class ZimHandler(BaseHTTPRequestHandler):
             or (engine is not None and engine not in _voices.ENGINES)
         ):
             return self._json(400, {"error": "bad request"})
+        picks = self._voice_picks(param)
+        if kind == "sample" and param("voice"):
+            # Hear on a voice's row: that voice says the sample, whatever the person picked.
+            tag = _voices.pick_tag(lang, param("voice"))
+            if tag:
+                picks = dict(picks, **{tag: param("voice")})
         if param("check"):
-            got = _voices.said(text, lang, accent, engine, limit=limit)
+            got = _voices.said(text, lang, accent, engine, limit=limit, picks=picks)
             if got is None:
                 return self._json(404, {"error": "no voice"})
             return self._uncached(lambda: self._json(200, got))
         try:
-            body = _voices.speak(text, lang, accent, engine, limit=limit)
+            body = _voices.speak(text, lang, accent, engine, limit=limit, picks=picks)
         except _voices.Busy:
             return self._uncached(
                 lambda: self._json(
@@ -5675,6 +5743,36 @@ class ZimHandler(BaseHTTPRequestHandler):
             return self._json(404, {"error": "no voice"})
         return self._send_media(
             body, "audio/wav", "private, max-age=%d" % VOICE_MAX_AGE_S
+        )
+
+    def _voice_picks(self, param):
+        """{tag: voice id}: the voices this requester chose. A signed-in
+        person's are kept with their settings (the password-off server's every
+        browser is the admin's, as for the rest of /userdata). A window with
+        no account keeps its own in the browser and sends them as ?picks=."""
+        from zimi import voices as _voices
+
+        name = _users.request_data_owner(self)
+        if name:
+            return _voices.person_picks(name)
+        return _voices.parse_picks(param("picks"))
+
+    def _voice_sample(self, voice_id):
+        """/dictionary/voices/sample/<voice id>: the clip shipped inside Zimi
+        for an offered voice (never fetched, so offline and Never need
+        nothing); 404 for any other name."""
+        from zimi import voices as _voices
+
+        path = _voices.sample_file(voice_id)
+        if path is None:
+            return self._json(404, {"error": "not found"})
+        try:
+            with open(path, "rb") as f:
+                body = f.read()
+        except OSError:
+            return self._json(404, {"error": "not found"})
+        return self._send_media(
+            body, "audio/mp4", "public, max-age=%d" % VOICE_SAMPLE_MAX_AGE_S
         )
 
     def _send_media(self, body, content_type, cache):
@@ -5806,7 +5904,7 @@ class ZimHandler(BaseHTTPRequestHandler):
                 return d
         return None
 
-    def _serve_static(self, rel_path):
+    def _serve_static(self, rel_path, version=""):
         """Serve a file from the static/ directory with caching and security."""
         # Path traversal protection
         if not rel_path or ".." in rel_path.split("/"):
@@ -5815,6 +5913,11 @@ class ZimHandler(BaseHTTPRequestHandler):
         rel_path = rel_path.lstrip("/")
         if os.path.isabs(rel_path):
             return self._json(400, {"error": "invalid path"})
+        if _stale_almanac_key(rel_path, version):
+            # A page of an older build asking for the Almanac's file at that build's key: answering with this build's
+            # bytes would put them under the old key (in the browser's cache and the worker's) and run them beside the
+            # old build's other files. Refused, so the page's load fails whole and it reloads into the new build.
+            return self._send(409, b"stale build", "text/plain", cache="no-store")
         # The Field Guide's page, card, script and offline bundle: in the tree,
         # unreachable while ZIMI_FIELDGUIDE is off.
         if rel_path.startswith("fieldguide") and not _srv.fieldguide_enabled():
@@ -6569,9 +6672,7 @@ class ZimHandler(BaseHTTPRequestHandler):
         name = _users.request_data_owner(self)
         if not name:
             return self._json(401, {"error": "sign in required"})
-        retry_after = _check_rate_limit(
-            self._client_ip(), limit=self._rate_limit_for_request()
-        )
+        retry_after = self._api_retry_after()
         if retry_after > 0:
             return self._json_rate_limited(retry_after)
         data = data if isinstance(data, dict) else {}
@@ -6644,8 +6745,17 @@ class ZimHandler(BaseHTTPRequestHandler):
         )
         self.wfile.flush()
         ends = time.monotonic() + _EVENTS_MAX_S
+        beat = time.monotonic() + _EVENTS_HEARTBEAT_S
         while time.monotonic() < ends:
-            after, got = _changes.wait_marked(after, name, _EVENTS_HEARTBEAT_S)
+            after, got = _changes.wait_marked(
+                after, name, min(_EVENTS_PEER_CHECK_S, _EVENTS_HEARTBEAT_S)
+            )
+            if not got:
+                if _peer_gone(self.connection):
+                    return
+                if time.monotonic() < beat:
+                    continue
+            beat = time.monotonic() + _EVENTS_HEARTBEAT_S
             place = _changes.place(after).encode()
             # Each change carries its own place, so a drop after one resumes just after it.
             out = b"".join(

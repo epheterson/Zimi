@@ -39,7 +39,7 @@ if _srv.bundled("creator") and _srv.bundled("importer"):
         _try_register,
         capture_proxy_url,
     )
-    from zimi.importer import _run_capture, _run_stream, _venv_bin, build_venv
+    from zimi.importer import _run_capture, _run_stream, _venv_bin, build_venv, venv_runs
 
 log = logging.getLogger("zimi")
 
@@ -264,7 +264,7 @@ def sidecar_status():
     today's requirement and pins; one that is not gets reinstalled when next
     used, online (a sidecar from before the SQLAlchemy pin cannot build)."""
     venv = sidecar_dir()
-    installed = os.path.exists(_exe()) and os.path.exists(os.path.join(venv, _MARKER))
+    installed = venv_runs(venv) and os.path.exists(_exe()) and os.path.exists(os.path.join(venv, _MARKER))
     return {
         "installed": installed,
         "current": installed and _marker_spec(venv) == _SIDECAR_SPEC,
@@ -821,9 +821,7 @@ def post_from_page(text, page, zim):
 def _archive(name):
     from zimi.search import _get_fts_archive
 
-    entry = next(
-        (z for z in (_srv._zim_list_cache or []) if z.get("name") == name), None
-    )
+    entry = _srv.zim_record(name)
     if not entry or entry.get("kind") != "reddit" or not _srv.zim_allowed(name):
         return None, None
     try:

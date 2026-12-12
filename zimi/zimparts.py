@@ -89,7 +89,7 @@ def missing_part(path):
         return None
     names = _chunk_names(path)
     have = len(parts(path))
-    if any(os.path.isfile(p) for p in names[have + 1 :]):
+    if have < len(names) and any(os.path.isfile(p) for p in names[have + 1 :]):
         return os.path.basename(names[have])
     return None
 

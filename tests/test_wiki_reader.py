@@ -28,71 +28,17 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import zimi.renderer as renderer  # noqa: E402
 import zimi.server as srv  # noqa: E402
 from zimi import wiki  # noqa: E402
+from tests.kit_wiki_reader import READY, _boot, _from_zimipedia, _q, served  # noqa: E402,F401
 
 FRAME = "() => document.getElementById('reader-frame').contentDocument"
-READY = "() => { var d = document.getElementById('reader-frame').contentDocument; return !!(d && d.querySelector('.zw-bar')); }"
 
 
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    """One library and one server for the module: the tests read it and keep
-    what they save in their own browser, so rebuilding both for every test
-    (about 0.6 s each) bought nothing."""
-    if not renderer.browser_available():
-        pytest.skip("playwright + chromium are not usable here")
-    from http.server import ThreadingHTTPServer
-
-    import wiki_fixture
-
-    from zimi.http import ZimHandler
-
-    tmp_path = tmp_path_factory.mktemp("wiki-reader")
-    monkeypatch = pytest.MonkeyPatch()
-    zdir = str(tmp_path / "zims")
-    wiki_fixture.build_library(zdir)
-    monkeypatch.setattr(srv, "ZIM_DIR", zdir)
-    monkeypatch.setattr(srv, "ZIMI_DATA_DIR", str(tmp_path / "data"))
-    os.makedirs(str(tmp_path / "data"), exist_ok=True)
-    wiki._reset_for_tests()
-    srv.load_cache(force=True)
-    wiki_fixture.index_wikipedias()
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), ZimHandler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % httpd.server_address[1]
-    httpd.shutdown()
-    monkeypatch.undo()
 
 
-def _boot(pg, base):
-    pg.goto(base + "/")
-    pg.wait_for_function(
-        "() => typeof zimsCache !== 'undefined' && (zimsCache || []).length > 0",
-        timeout=30000,
-    )
-    pg.evaluate("() => document.activeElement && document.activeElement.blur()")
 
 
-def _from_zimipedia(pg, zim, path):
-    """Open an article as Zimipedia's page does: a word to the shell."""
-    pg.evaluate("() => openWiki()")
-    pg.wait_for_function(
-        "() => { var w = document.getElementById('reader-frame').contentWindow; return w && typeof w.tell === 'function' && /wiki\\.html/.test(w.location.pathname); }",
-        timeout=30000,
-    )
-    pg.evaluate(
-        "([z, p]) => document.getElementById('reader-frame').contentWindow.tell({ zimi: 'open', zim: z, path: p })",
-        [zim, path],
-    )
-    pg.wait_for_function(READY, timeout=30000)
-    pg.wait_for_timeout(500)
 
 
-def _q(pg, js):
-    return pg.evaluate(
-        "() => { var f = document.getElementById('reader-frame'), d = f.contentDocument, w = f.contentWindow; return ("
-        + js
-        + "); }"
-    )
 
 
 def test_an_article_from_zimipedia_reads_in_its_reader_on_a_phone(served):
@@ -540,6 +486,84 @@ def test_diving_in_a_card_for_a_link_a_trail_and_read_next(served):
                 "Array.prototype.map.call(d.querySelectorAll('.zw-next b'), function(b) { return b.textContent; })",
             )
             assert nxt == ["Physics", "Energy"], nxt
+        finally:
+            br.close()
+
+
+@pytest.mark.parametrize("device", ["desk", "phone"])
+def test_read_aloud_is_offered_in_the_more_menu_of_an_article(served, device):
+    """While an article is read, the header's reading controls fold into the ... menu on every width: Read aloud is
+    there, for an article in Zimipedia's reader as for any other."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        br = pw.chromium.launch()
+        kw = {"viewport": {"width": 1456, "height": 820}} if device == "desk" else dict(pw.devices["iPhone 13"])
+        pg = br.new_context(**kw).new_page()
+        try:
+            _boot(pg, served)
+            _from_zimipedia(pg, "wikipedia", "Albert_Einstein")
+            assert pg.evaluate("() => _wikiReading"), "the article is in Zimipedia's reader"
+            pg.click(".topbar-more")
+            pg.wait_for_selector("#tbm-tts", state="visible", timeout=5000)
+        finally:
+            br.close()
+
+
+_PNG_1PX = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+def test_a_link_cards_picture_shows_only_once_it_has_arrived(served):
+    """On a desk, a link's card: a picture that will not load is no box at all, and one still on its way is no
+    empty box either; it shows when it lands."""
+    import base64
+
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        br = pw.chromium.launch()
+        # (no service worker: its fetches would pass the routes below by)
+        pg = br.new_page(viewport={"width": 1440, "height": 900}, service_workers="block")
+        held = []
+        pg.route(
+            "**/snippet?*",
+            lambda r: r.fulfill(
+                json={
+                    "snippet": "A line about it.",
+                    "thumbnail": "/zw-test/gone.png" if "Physics" in r.request.url else "/zw-test/slow.png",
+                }
+            ),
+        )
+        pg.route("**/zw-test/gone.png", lambda r: r.fulfill(status=404, body=""))
+        pg.route("**/zw-test/slow.png", lambda r: held.append(r))
+        img = "() => { var i = document.getElementById('reader-frame').contentDocument.querySelector('.zw-card .zw-prev img'); return i && { hidden: i.hidden, h: i.getBoundingClientRect().height }; }"
+        said = "() => { var c = document.getElementById('reader-frame').contentDocument.querySelector('.zw-card .zw-prev-s'); return c && c.textContent.trim(); }"
+        fr = pg.frame_locator("#reader-frame")
+        try:
+            _boot(pg, served)
+            _from_zimipedia(pg, "wikipedia", "Albert_Einstein")
+            fr.locator('p a[href="./Physics"]').click()
+            pg.wait_for_function(said, timeout=10000)
+            pg.wait_for_timeout(600)
+            assert pg.evaluate(img) == {"hidden": True, "h": 0}, "a picture that will not load leaves no box"
+            fr.locator('p a[href="./Energy"]').click()
+            pg.wait_for_function(
+                "() => { var d = document.getElementById('reader-frame').contentDocument, t = d.querySelector('.zw-card .zw-prev-t'), s = d.querySelector('.zw-card .zw-prev-s'); return t && t.textContent === 'Energy' && s.textContent.trim(); }",
+                timeout=10000,
+            )
+            for _ in range(50):
+                if held:
+                    break
+                pg.wait_for_timeout(100)
+            assert held, "the picture was asked for"
+            assert pg.evaluate(img)["hidden"], "no empty box while the picture is on its way"
+            held[0].fulfill(status=200, content_type="image/png", body=base64.b64decode(_PNG_1PX))
+            pg.wait_for_function(
+                "() => { var i = document.getElementById('reader-frame').contentDocument.querySelector('.zw-card .zw-prev img'); return i && !i.hidden && i.getBoundingClientRect().height > 0; }",
+                timeout=5000,
+            )
         finally:
             br.close()
 

@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import zimi.manage as manage  # noqa: E402
 import zimi.renderer as renderer  # noqa: E402
-from tests.test_create_finish import mini_site  # noqa: E402,F401
+from tests.kit_create_finish import mini_site  # noqa: E402,F401
 
 
 def _zimi_droppings(path):

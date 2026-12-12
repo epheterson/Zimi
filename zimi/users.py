@@ -1894,6 +1894,22 @@ def request_data_owner(handler):
         return None
 
 
+def request_account(handler):
+    """The account this request proves it is signed in as, or None: a named
+    user (SSO identity, session cookie or Bearer session) or the primary
+    admin's session. Unlike request_data_owner, never the admin by position
+    (password switched off, a LAN client): only a credential the request
+    carries, so nothing a client can claim (a forwarded address) makes one."""
+    name = resolve_request_user(handler)
+    if name:
+        return name
+    if is_admin_session(_cookie_token(handler)) or is_admin_session(
+        _bearer_token(handler)
+    ):
+        return PRIMARY_ADMIN_DATA
+    return None
+
+
 def games_data_owner(handler):
     """Whose games (/userdata/games) a request reads and writes, or None: a
     person who signed in. Unlike the rest of /userdata, a server with the

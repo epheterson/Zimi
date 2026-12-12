@@ -273,6 +273,9 @@ def _neutralize_finalize(monkeypatch, tmp_path):
     monkeypatch.setattr(library._srv, "_clean_stale_title_indexes", lambda: None)
     monkeypatch.setattr(library._srv, "_build_all_qid_indexes", lambda: None)
     monkeypatch.setattr(library._srv, "_append_history", lambda ev: None)
+    monkeypatch.setattr(
+        library, "_replacement_checks_out", lambda path: True
+    )  # the stand-in file is not a real ZIM
 
 
 def _mk_dl(tmp_path):

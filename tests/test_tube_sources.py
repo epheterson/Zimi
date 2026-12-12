@@ -312,7 +312,7 @@ def test_a_folder_of_ogg_and_m4a_alone_plays_whatever_the_python(tmp_path, monke
     """Python 3.10 to 3.13 know neither .ogg nor .m4a: a folder of them was
     stored as application/octet-stream, wrote no videos.json and never
     reached ZimiTube (Docker and CI run 3.11)."""
-    from test_books_sources import python311_mime_db
+    from tests.kit_books_sources import python311_mime_db
 
     from zimi.creator import create_folder_zim
 

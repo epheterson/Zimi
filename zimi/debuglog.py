@@ -7,9 +7,10 @@ and posts it here; this appends it, as JSON lines, to ``debug/zimi-debug.jsonl``
 the data folder. One file, read in one command, instead of a description and a
 screenshot.
 
-On or off: ZIMI_DEBUG_LOG (1 on, 0 off, wins over the saved choice) or the admin
-switch in Manage (/manage/debuglog), which every open window hears at once
-(changes.py topic "debuglog"). Off, nothing is kept and the client loads nothing.
+Off, 10 minutes, 1 hour, 1 day or always: ZIMI_DEBUG_LOG (1 is always, 0 off, wins over
+the saved choice) or the admin choice in Manage (/manage/debuglog), which every open window
+hears at once (changes.py topic "debuglog"). The server turns it off at the end of the time
+it was given, and the windows hear that too. Off, nothing is kept and the client loads nothing.
 
 The file rolls fast on purpose: at MAX_BYTES it becomes ``.1`` (older ones shift
 to ``.2``...), KEEP files in all, so the disk holds at most KEEP * MAX_BYTES.
@@ -26,7 +27,13 @@ from zimi import changes
 log = logging.getLogger("zimi")
 
 ENV = "ZIMI_DEBUG_LOG"
-PREF = "debug_log"  # the saved choice, in the app prefs file (manage._read_app_update_prefs)
+PREF = "debug_log"  # whether it is on, in the app prefs file (manage._read_app_update_prefs)
+UNTIL_PREF = "debug_log_until"  # when it ends (epoch seconds); 0 or absent is no end
+CHOICE_PREF = "debug_log_choice"  # which duration the person picked, for the row
+CHOICE_OFF = "off"
+CHOICE_ALWAYS = "always"
+DEFAULT_CHOICE = "1h"  # what turning it on picks
+DURATIONS = {"10m": 600, "1h": 3600, "1d": 86400, CHOICE_ALWAYS: 0}  # seconds, in the order the row offers them
 MAX_BYTES = 2 * 1024 * 1024  # a file rolls at this size
 KEEP = 4  # files kept: the live one and KEEP - 1 older
 MAX_EVENTS = 300  # per batch
@@ -48,25 +55,113 @@ def env_locked():
     return _env() is not None
 
 
-def enabled():
-    """Whether the server keeps a debug log now: the environment, then the saved choice."""
+def _saved():
+    from zimi import manage
+
+    return manage._read_app_update_prefs()
+
+
+_expired = None  # the saved end already announced as over
+
+
+def _expire_if_due(now=None, prefs=None):
+    """Turn the log off once its time is up (and tell every open window). True when it did.
+    ``prefs``: the saved prefs when the caller has just read them."""
+    prefs = _saved() if prefs is None else prefs
+    until = prefs.get(UNTIL_PREF) or 0
+    if prefs.get(PREF) is not True or not until:
+        return False
+    if (time.time() if now is None else now) < until:
+        return False
+    global _expired
+    first = until != _expired
+    _expired = until
+    if not _save(False, 0, CHOICE_OFF):
+        log.warning("debug log: could not save that it ended; off until the file can be written")
+    if first:  # once per end: a save that failed must not announce again on every read
+        changes.announce("debuglog", None)
+    return True
+
+
+def enabled(now=None):
+    """Whether the server keeps a debug log now: the environment, then the saved choice
+    until its end (``now`` is for tests)."""
     env = _env()
     if env is not None:
         return env
+    prefs = _saved()
+    if prefs.get(PREF) is not True:
+        return False
+    if _expire_if_due(now, prefs):
+        return False
+    _arm(prefs)
+    return True
+
+
+def _save(on, until, choice):
     from zimi import manage
 
-    return manage._read_app_update_prefs().get(PREF) is True
+    return manage._write_app_update_prefs(
+        **{PREF: bool(on), UNTIL_PREF: until, CHOICE_PREF: choice}
+    )
+
+
+_timer = None
+_timer_for = None
+_ARM_SLACK_S = 0.5  # the timer wakes this long after the end, so the end has passed when it checks
+
+
+def _arm(prefs=None):
+    """Wake at the saved end, so the log goes off (and the windows hear it) with nobody asking."""
+    global _timer, _timer_for
+    until = (_saved() if prefs is None else prefs).get(UNTIL_PREF) or 0
+    if not until or until == _timer_for:
+        return
+    if _timer is not None:
+        _timer.cancel()
+    _timer_for = until
+    _timer = threading.Timer(max(0.0, until - time.time()) + _ARM_SLACK_S, _expire_if_due)
+    _timer.daemon = True
+    _timer.start()
+
+
+def choice():
+    """The saved choice: "off", one of DURATIONS' keys, or "always" (a switch saved before durations existed is always)."""
+    if not enabled():
+        return CHOICE_OFF
+    prefs = _saved()
+    saved = prefs.get(CHOICE_PREF)
+    if saved in DURATIONS:
+        return saved
+    return CHOICE_ALWAYS if not prefs.get(UNTIL_PREF) else CHOICE_OFF
+
+
+def ends_at():
+    """When the saved choice ends (epoch seconds), 0 for none."""
+    return (_saved().get(UNTIL_PREF) or 0) if enabled() and not env_locked() else 0
+
+
+def set_choice(key, now=None):
+    """Save how long the log runs ("off", "10m", "1h", "1d", "always") and tell every open window.
+    False when the environment owns it, or the key is not one."""
+    if env_locked() or (key != CHOICE_OFF and key not in DURATIONS):
+        return False
+    global _timer_for, _expired
+    _expired = None  # a new choice is a new end, to be announced when it comes, whatever its time
+    if key == CHOICE_OFF:
+        _save(False, 0, CHOICE_OFF)
+    else:
+        secs = DURATIONS[key]
+        _save(True, (time.time() if now is None else now) + secs if secs else 0, key)
+    _timer_for = None
+    changes.announce("debuglog", None)
+    _arm()
+    return True
 
 
 def set_enabled(on):
-    """Save the choice and tell every open window. False when the environment owns it."""
-    if env_locked():
-        return False
-    from zimi import manage
-
-    manage._write_app_update_prefs(**{PREF: bool(on)})
-    changes.announce("debuglog", None)
-    return True
+    """The old on/off switch: on is the default duration."""
+    return set_choice(DEFAULT_CHOICE if on else CHOICE_OFF)
 
 
 def log_dir():
@@ -126,7 +221,8 @@ def append(user, build, client, events):
         lines.append(line)
     if not lines:
         return 0
-    data = ("\n".join(lines) + "\n").encode("utf-8")
+    # A lone surrogate (half an emoji cut by a client) cannot be UTF-8: replace it, never drop the batch.
+    data = ("\n".join(lines) + "\n").encode("utf-8", "replace")
     path = log_path()
     try:
         with _lock:

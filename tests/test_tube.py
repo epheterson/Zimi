@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.server as srv  # noqa: E402
 from zimi import tube  # noqa: E402
+from tests.kit_tube import WEBM, YT3_FILES, _library, _yt3_library, _yt3_video  # noqa: E402,F401
 
 TED_FILES = {
     "assets/data.js": (
@@ -54,18 +55,6 @@ YT_FILES = {
 ZIMI_MEDIA = {"media/abc.mp4": b"\x00\x00\x00\x18ftypmp42", "media/def.mp4": b"\x00\x00\x00\x18ftypmp42"}
 
 
-def _library(tmp_path, monkeypatch, zims):
-    from conftest_zim import build_fixture_zim
-
-    zdir = tmp_path / "zims"
-    zdir.mkdir()
-    for filename, metadata, files, *main in zims:
-        build_fixture_zim(str(zdir / filename), metadata, files=files, **({"main_path": main[0]} if main else {}))
-    monkeypatch.setattr(srv, "ZIM_DIR", str(zdir))
-    monkeypatch.setattr(srv, "ZIMI_DATA_DIR", str(tmp_path / "data"))
-    os.makedirs(str(tmp_path / "data"), exist_ok=True)
-    tube._reset_for_tests()
-    srv.load_cache(force=True)
 
 
 def _public(rows):
@@ -430,7 +419,6 @@ def test_a_zero_byte_file_is_as_absent_as_none(tmp_path, monkeypatch):
 # (ted2zim 3.2.1), studio.blender.org_en_open-movies_2026-06 and
 # crashcourse_en_all_2026-05 (youtube2zim 3.5.0).
 
-WEBM = b"\x1a\x45\xdf\xa3webm"
 
 
 def _ted_data(rows):
@@ -510,92 +498,10 @@ def test_ted2zim_3_talks_come_from_every_language_list(tmp_path, monkeypatch):
     assert got["ogv"] == "-/assets/ogvjs"
 
 
-def _yt3_video(vid, title, **extra):
-    v = {
-        "id": vid,
-        "title": title,
-        "description": f"About {title}.",
-        "author": {"channelId": "UC1", "channelTitle": "Blender Studio"},
-        "publicationDate": "2010-09-30T13:28:21Z",
-        "videoPath": f"videos/{vid}/video.webm",
-        "thumbnailPath": f"videos/{vid}/video.webp",
-        "subtitlePath": f"videos/{vid}",
-        "subtitleList": [],
-        "chaptersPath": None,
-        "chapterList": [],
-        "duration": "PT14M48S",
-    }
-    v.update(extra)
-    return json.dumps(v).encode()
 
 
-def _yt3_playlist(slug, videos):
-    return json.dumps(
-        {
-            "id": "PL" + slug,
-            "slug": slug,
-            "author": {"channelTitle": "Blender Studio"},
-            "title": slug,
-            "videos": [
-                {
-                    "slug": s,
-                    "id": i,
-                    "title": t,
-                    "thumbnailPath": f"videos/{i}/video.webp",
-                    "duration": d,
-                }
-                for s, i, t, d in videos
-            ],
-        }
-    ).encode()
 
 
-YT3_FILES = {
-    "index.html": b"<!doctype html><html><body><div id='app'></div></body></html>",
-    "channel.json": json.dumps(
-        {"id": "UC1", "title": "Blender Studio films", "channelName": "Blender Studio"}
-    ).encode(),
-    "playlists.json": json.dumps(
-        {"playlists": [{"slug": "open_movies-tNCz"}, {"slug": "shorts-aB12"}]}
-    ).encode(),
-    "playlists/open_movies-tNCz.json": _yt3_playlist(
-        "open_movies-tNCz",
-        [
-            ("sintel-eRsG", "eRsGyueVLvQ", "Sintel", "PT14M48S"),
-            ("spring-WhWc", "WhWc3b3KhnY", "Spring", "PT7M45S"),
-        ],
-    ),
-    # A second playlist repeats a video: one row, not two.
-    "playlists/shorts-aB12.json": _yt3_playlist(
-        "shorts-aB12",
-        [
-            ("spring-WhWc", "WhWc3b3KhnY", "Spring", "PT7M45S"),
-            ("gone-XXXX", "XXXXgone", "Gone", "PT1M"),
-        ],
-    ),
-    "videos/sintel-eRsG.json": _yt3_video(
-        "eRsGyueVLvQ",
-        "Sintel",
-        subtitleList=[
-            {"code": "en", "name": "English - en"},
-            {"code": "nl-3qLcwtbWM-Y", "name": "Dutch - nl"},
-        ],
-    ),
-    "videos/spring-WhWc.json": _yt3_video(
-        "WhWc3b3KhnY",
-        "Spring",
-        duration="PT7M45S",
-        publicationDate="2019-04-04T00:00:00Z",
-    ),
-    "videos/gone-XXXX.json": _yt3_video("XXXXgone", "Gone"),
-    "index/sintel-eRsG": b'<html><head><meta http-equiv="refresh" content="0;URL=\'../index.html#/watch/sintel-eRsG\'" /></head><body></body></html>',
-    "videos/eRsGyueVLvQ/video.webm": WEBM,
-    "videos/eRsGyueVLvQ/video.webp": b"RIFF....WEBP",
-    "videos/eRsGyueVLvQ/video.en.vtt": b"WEBVTT\n",
-    "videos/eRsGyueVLvQ/video.nl-3qLcwtbWM-Y.vtt": b"WEBVTT\n",
-    "videos/WhWc3b3KhnY/video.webm": WEBM,
-    "assets/ogvjs/ogv.js": b"/* ogv */",
-}
 
 
 def test_youtube2zim_3_videos_come_from_the_playlists(tmp_path, monkeypatch):
@@ -757,9 +663,6 @@ def _ted3_library(tmp_path, monkeypatch, name="ted_mul_desc"):
     return name
 
 
-def _yt3_library(tmp_path, monkeypatch, name="yt3desc"):
-    _library(tmp_path, monkeypatch, [(f"{name}.zim", {"Scraper": "youtube2zim 3.5.0", "Name": name}, YT3_FILES, "index.html")])
-    return name
 
 
 def test_ted2zim_3_descriptions_arrive_from_each_talks_own_file(tmp_path, monkeypatch):

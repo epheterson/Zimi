@@ -19,7 +19,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from tests import test_bootstrap_takeover as takeover  # noqa: E402
+from tests.kit_bootstrap_takeover import ADJACENT, BootstrapHarness  # noqa: E402
 from zimi import manage  # noqa: E402
 
 INTERNET = "8.8.8.8"
@@ -33,23 +33,19 @@ _ENV = (
 )
 
 
-class _Harness(unittest.TestCase):
+class _Harness(BootstrapHarness):
     # The takeover tests' server and helpers, without their tests.
-    _as_peer = takeover.BootstrapTakeoverTests._as_peer
-    _post = takeover.BootstrapTakeoverTests._post
-    _get = takeover.BootstrapTakeoverTests._get
-
     def setUp(self):
         for k in _ENV:
             os.environ.pop(k, None)
         manage._setup_gate = False
-        takeover.BootstrapTakeoverTests.setUp(self)
+        super().setUp()
 
     def tearDown(self):
         for k in _ENV:
             os.environ.pop(k, None)
         manage._setup_gate = False
-        takeover.BootstrapTakeoverTests.tearDown(self)
+        super().tearDown()
 
     def _state(self, headers=None):
         return self._get("/manage/has-password", headers)[1]
@@ -62,7 +58,7 @@ class _Harness(unittest.TestCase):
 class FirstRunAccessTests(_Harness):
     def test_a_neighbour_cannot_answer_the_setup_page(self):
         manage.ensure_setup_key()
-        self._as_peer(takeover.ADJACENT)
+        self._as_peer(ADJACENT)
         for answer in (PW, NO_PW):
             status, body = self._post("/manage/access", answer)
             self.assertEqual(status, 403, body)
@@ -71,7 +67,7 @@ class FirstRunAccessTests(_Harness):
 
     def test_the_key_holder_sets_it_up_from_another_device(self):
         key = manage.ensure_setup_key()
-        self._as_peer(takeover.ADJACENT)
+        self._as_peer(ADJACENT)
         status, body = self._post("/manage/access", PW, {"X-Zimi-Setup-Key": key})
         self.assertEqual(status, 200, body)
         self.assertEqual(body["access"], "password")
@@ -81,7 +77,7 @@ class FirstRunAccessTests(_Harness):
 
     def test_a_wrong_key_answers_nothing(self):
         manage.ensure_setup_key()
-        self._as_peer(takeover.ADJACENT)
+        self._as_peer(ADJACENT)
         status, _ = self._post("/manage/access", NO_PW, {"X-Zimi-Setup-Key": "AAAA-BBBB-CCCC"})
         self.assertEqual(status, 403)
         self.assertEqual(self._state()["access"], "unset")
@@ -106,7 +102,7 @@ class FirstRunAccessTests(_Harness):
 
     def test_a_password_is_asked_for_from_anywhere(self):
         token = self._post("/manage/access", PW)[1]["token"]
-        for peer in (takeover.ADJACENT, INTERNET):
+        for peer in (ADJACENT, INTERNET):
             self._as_peer(peer)
             self.assertEqual(self._get("/manage/status", self._bearer(token))[0], 200)
             self.assertEqual(self._get("/manage/status")[0], 401)
@@ -142,18 +138,18 @@ class FirstRunAccessTests(_Harness):
         stays as saved until its owner turns the password on."""
         manage._write_app_update_prefs(lan_admin=True)
         self.assertEqual(self._state()["access"], "lan")
-        self._as_peer(takeover.ADJACENT)
+        self._as_peer(ADJACENT)
         self.assertEqual(self._get("/manage/status")[0], 200)
         self._as_peer(INTERNET)
         self.assertEqual(self._get("/manage/status")[0], 403)
-        self._as_peer(takeover.ADJACENT)
+        self._as_peer(ADJACENT)
         status, body = self._post("/manage/access", PW)
         self.assertEqual((status, body.get("access")), (200, "password"), body)
         self.assertEqual(self._get("/manage/status")[0], 401)
 
     def test_after_setup_only_the_admin_changes_it(self):
         token = self._post("/manage/access", PW)[1]["token"]
-        self._as_peer(takeover.ADJACENT)
+        self._as_peer(ADJACENT)
         self.assertEqual(self._post("/manage/access", NO_PW)[0], 401)
         status, body = self._post(
             "/manage/access", {"require_password": True, "username": "erica"}, self._bearer(token)
@@ -331,7 +327,7 @@ class PasswordOffTests(_Harness):
 class FreshInstallGateTests(_Harness):
     def test_a_fresh_reachable_install_waits_for_its_setup(self):
         self.assertTrue(manage.init_setup_gate("0.0.0.0"))
-        self._as_peer(takeover.ADJACENT)
+        self._as_peer(ADJACENT)
         self.assertEqual(self._get("/list"), (503, {"error": "setup_pending"}))
         self.assertTrue(self._state()["setup"])
         self._as_peer(INTERNET)
@@ -341,13 +337,13 @@ class FreshInstallGateTests(_Harness):
         manage.init_setup_gate("0.0.0.0")
         key = manage.ensure_setup_key()
         self.assertEqual(self._get("/list")[0], 200)
-        self._as_peer(takeover.ADJACENT)
+        self._as_peer(ADJACENT)
         self.assertEqual(self._get("/list", {"X-Zimi-Setup-Key": key})[0], 200)
 
     def test_finishing_setup_opens_it_and_a_restart_does_not_close_it(self):
         manage.init_setup_gate("0.0.0.0")
         self.assertEqual(self._post("/manage/access", PW)[0], 200)
-        self._as_peer(takeover.ADJACENT)
+        self._as_peer(ADJACENT)
         self.assertEqual(self._get("/list")[0], 200)
         manage._setup_gate = False
         self.assertFalse(manage.init_setup_gate("0.0.0.0"))
@@ -361,7 +357,7 @@ class FreshInstallGateTests(_Harness):
     def test_an_install_that_ran_before_never_waits(self):
         manage.ensure_setup_key()  # every passwordless start since 1.9 left one
         self.assertFalse(manage.init_setup_gate("0.0.0.0"))
-        self._as_peer(takeover.ADJACENT)
+        self._as_peer(ADJACENT)
         self.assertEqual(self._get("/list")[0], 200)
 
     def test_an_untouched_install_from_before_the_setup_key_never_waits(self):
@@ -378,3 +374,76 @@ class FreshInstallGateTests(_Harness):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---- from test_first_run_serve.py ----
+# The first-run page, decided by a real `zimi serve` start.
+#
+# Whether an install ran before is asked of the metadata cache, which the
+# start's own first scan writes. So it has to be asked before that scan, or a
+# fresh install that already has a ZIM would read as one that ran before and
+# never show its page (the 1.13.1 pre-ship review).
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from conftest_zim import build_fixture_zim  # noqa: E402
+from tests.kit_serve_smoke import REPO_ROOT, _wait_for_ready  # noqa: E402
+
+
+def _setup_state(seed_cache):
+    zim_dir = tempfile.mkdtemp(prefix="zimi-firstrun-zims-")
+    data_dir = tempfile.mkdtemp(prefix="zimi-firstrun-data-")
+    log_fd, log_path = tempfile.mkstemp(prefix="zimi-firstrun-log-")
+    os.close(log_fd)
+    build_fixture_zim(os.path.join(zim_dir, "fixture.zim"))
+    if seed_cache:
+        with open(os.path.join(data_dir, "cache.json"), "w", encoding="utf-8") as fh:
+            fh.write("{}")
+    env = dict(
+        os.environ,
+        ZIM_DIR=zim_dir,
+        ZIMI_DATA_DIR=data_dir,
+        ZIMI_AUTO_UPDATE="0",
+        ZIMI_TORRENT="0",
+        ZIMI_OFFLINE="1",
+        ZIMI_PEER_DISCOVERY="0",
+        PYTHONUNBUFFERED="1",
+    )
+    for var in ("ZIMI_MANAGE_PASSWORD", "ZIMI_LAN_ADMIN", "ZIMI_MANAGE_OPEN", "ZIMI_HOST"):
+        env.pop(var, None)
+    with open(log_path, "w", encoding="utf-8") as log_f:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "zimi", "serve", "--port", "0"],
+            cwd=REPO_ROOT, env=env, stdout=log_f, stderr=subprocess.STDOUT,
+        )
+    try:
+        port = _wait_for_ready(proc, log_path)
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/manage/has-password", timeout=10) as r:
+            return json.loads(r.read().decode()).get("setup")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+        for p in (zim_dir, data_dir):
+            shutil.rmtree(p, ignore_errors=True)
+        try:
+            os.remove(log_path)
+        except OSError:  # Windows holds the log a moment after the server exits
+            pass
+
+
+@pytest.mark.parametrize("seed_cache, waits", [(False, True), (True, False)])
+def test_a_fresh_install_with_a_zim_still_shows_its_page(seed_cache, waits):
+    assert _setup_state(seed_cache) is waits

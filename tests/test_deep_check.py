@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from conftest_zim import build_fixture_zim  # noqa: E402
 import zimi.server as server  # noqa: E402
 from zimi import health, zimcheck, zimparts  # noqa: E402
-from test_checksum_check import _flip, _Video  # noqa: E402
+from tests.kit_checksum_check import _flip, _Video  # noqa: E402
 
 
 def _wait(pred, timeout=30):

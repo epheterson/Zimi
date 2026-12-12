@@ -13,7 +13,7 @@ GL_ARGS = os.environ.get(
     "LAUNCHES_GL_ARGS",
     " ".join(WEBGL_ARGS),
 ).split()
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 READY_MS = 400_000
 
 

@@ -22,8 +22,8 @@ import zimi.crawler as crawler  # noqa: E402
 import zimi.creator as creator  # noqa: E402
 import zimi.manage as manage  # noqa: E402
 import zimi.server as _srv  # noqa: E402
-from tests.test_create_routes import _get, _post, clean_job  # noqa: E402,F401
-from tests.test_creator_site import (  # noqa: E402,F401
+from tests.kit_create_routes import _get, _post, clean_job  # noqa: E402,F401
+from tests.kit_creator_site import (  # noqa: E402,F401
     AGENTS,
     BASE,
     REPO_ROOT,
@@ -32,6 +32,7 @@ from tests.test_creator_site import (  # noqa: E402,F401
     fixture_server,
     zimit_docker,
 )
+from tests.kit_capture_defaults import _cli, _store, data_dir  # noqa: E402,F401
 
 SITE = {"mode": "site", "source": "https://www.example.org/docs/"}
 
@@ -44,16 +45,8 @@ def test_the_two_ceilings_manage_mirrors_are_the_tables():
     assert manage.CREATE_MAX_DELAY == crawler.MAX_DELAY
 
 
-@pytest.fixture
-def data_dir(tmp_path, monkeypatch):
-    path = tmp_path / "data"
-    path.mkdir(exist_ok=True)
-    monkeypatch.setattr(_srv, "ZIMI_DATA_DIR", str(path))
-    return path
 
 
-def _store(data_dir, **values):
-    (data_dir / "create_defaults.json").write_text(json.dumps(values), encoding="utf-8")
 
 
 def _opts(**fields):
@@ -223,31 +216,6 @@ def test_a_job_hands_the_options_to_the_engine(monkeypatch, data_dir):
 # ── the CLI ─────────────────────────────────────────────────────────────────
 
 
-def _cli(tmp_path, *args, extra_env=None, offline=False, out="x.zim"):
-    env = {
-        **os.environ,
-        "ZIMI_TORRENT": "0",
-        "ZIMI_DATA_DIR": str(tmp_path / "cli-data"),
-        **(extra_env or {}),
-    }
-    if offline:
-        env["ZIMI_OFFLINE"] = "1"
-    return subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "zimi",
-            "create",
-            *args,
-            "--out",
-            str(tmp_path / out),
-        ],
-        capture_output=True,
-        text=True,
-        cwd=REPO_ROOT,
-        timeout=180,
-        env=env,
-    )
 
 
 def test_cli_flags_reach_the_crawl(fixture_server, tmp_path):

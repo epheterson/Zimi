@@ -25,6 +25,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from zimi import server as _srv
+from zimi import snapcache
 
 log = logging.getLogger("zimi")
 
@@ -39,14 +40,33 @@ CACHE_FILENAME = "streetzim_catalog.json"
 SNAPSHOT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "streetzim-snapshot.json.gz")
 CACHE_TTL_S = 24 * 3600
 FETCH_TIMEOUT_S = 20
+JSON_MAX_BYTES = 8 * 1024 * 1024  # one Archive search or item-metadata answer; a larger one is refused
 _WORKERS = 8
-_ZIM_RE = re.compile(r"^osm-(?P<region>.+?)-(?P<date>\d{4}-\d{2}-\d{2})\.zim$")
-_FEATURE_KEYS = (
-    ("streetzim_satellite", "satellite imagery"),
-    ("streetzim_terrain", "terrain"),
-    ("streetzim_routing", "routing"),
-    ("streetzim_wikidata", "Wikipedia links"),
+# A second build on the same day carries a letter: osm-canada-2026-10-24b.zim.
+_ZIM_RE = re.compile(r"^osm-(?P<region>.+?)-(?P<date>\d{4}-\d{2}-\d{2}[a-z]?)\.zim$")
+# The badges StreetZim shows on its download page, in its order: (badge id,
+# the item's metadata key, a plain label for the summary). Each is a yes/no
+# flag on the Archive item.
+_BADGES = (
+    ("routing", "streetzim_routing", "routing"),
+    ("overture", "streetzim_overture", "place info"),
+    ("terrain", "streetzim_terrain", "terrain"),
+    ("satellite", "streetzim_satellite", "satellite imagery"),
+    ("wikidata", "streetzim_wikidata", "Wikipedia links"),
+    ("photo_search", "streetzim_photo_search", "photo search"),
 )
+# StreetZim's own page sorts its maps into five groups. The Archive items
+# say nothing of them, so they are read from that page (best effort).
+SITE_URL = "https://streetzim.web.app/"
+SITE_MAX_BYTES = 4 * 1024 * 1024  # the listing page read for its groups
+GROUP_COUNT = 5
+_TIER_SPLIT = '<h3 class="maps-tier-header">'
+_SITE_ITEM_RE = re.compile(r"archive\.org/download/(streetzim-[A-Za-z0-9._-]+)/")
+_DOWNLOAD_RE = re.compile(
+    r"^https://archive\.org/download/(?P<identifier>streetzim-[A-Za-z0-9._-]+)/"
+    r"(?P<file>osm-.+?-\d{4}-\d{2}-\d{2}[a-z]?\.zim)$"
+)
+IA_TORRENT_URL = "https://archive.org/download/{identifier}/{identifier}_archive.torrent"
 
 _lock = threading.Lock()
 _refreshing = False
@@ -61,9 +81,7 @@ def _user_agent():
 
 
 def _get_json(url, timeout=FETCH_TIMEOUT_S):
-    req = urllib.request.Request(url, headers={"User-Agent": _user_agent()})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8", "replace"))
+    return json.loads(snapcache.fetch_bytes(url, JSON_MAX_BYTES, timeout).decode("utf-8", "replace"))
 
 
 def _truthy(value):
@@ -82,7 +100,68 @@ def humanize_region(region):
     return " ".join(words)
 
 
-def item_from_metadata(identifier, meta, search_row=None):
+def parse_site_groups(html):
+    """``{identifier: group}`` from StreetZim's download page, group 0..4 in
+    the order the page lists them (continents first, then multi-country
+    regions, countries, US sub-regions, states and cities). Empty when the
+    page is not what it was."""
+    groups = {}
+    for tier, chunk in enumerate(html.split(_TIER_SPLIT)[1:]):
+        if tier >= GROUP_COUNT:
+            break
+        for identifier in _SITE_ITEM_RE.findall(chunk):
+            groups.setdefault(identifier, tier)
+    return groups
+
+
+def fetch_site_groups(timeout=FETCH_TIMEOUT_S):
+    """The groups, or ``{}`` when the page cannot be read: a listing without
+    groups is still a listing."""
+    try:
+        req = urllib.request.Request(SITE_URL, headers={"User-Agent": _user_agent()})
+        with urllib.request.urlopen(req, timeout=timeout, context=_srv.SSL_CTX) as resp:
+            return parse_site_groups(resp.read(SITE_MAX_BYTES).decode("utf-8", "replace"))
+    except Exception as e:
+        log.debug("streetzim: site groups unavailable: %s", e)
+        return {}
+
+
+def is_map_file(filename):
+    """A StreetZim build's file name (osm-<region>-YYYY-MM-DD.zim)."""
+    return bool(_ZIM_RE.match(filename or ""))
+
+
+def torrent_for_url(url):
+    """``(torrent_url, filename)`` for a StreetZim download URL on the
+    Archive, else None. The Archive's torrent for the item lists every dated
+    build in it and the Archive itself as a web seed; the caller selects the
+    one file."""
+    m = _DOWNLOAD_RE.match(url or "")
+    if not m:
+        return None
+    return (
+        IA_TORRENT_URL.format(identifier=m.group("identifier")),
+        urllib.parse.unquote(m.group("file")),
+    )
+
+
+def torrent_url_for_file(filename):
+    """The Archive torrent that holds an installed map's file, found by the
+    map's name in the listing already on hand (never a fetch), else by the
+    naming rule (osm-<region> is item streetzim-<region>)."""
+    m = _ZIM_RE.match(filename or "")
+    if not m:
+        return None
+    name = "osm-" + m.group("region")
+    items, _source, _as_of, _refreshing = get(allow_refresh=False)
+    identifier = next(
+        (i.get("identifier") for i in items if i.get("name") == name and i.get("identifier")),
+        None,
+    )
+    return IA_TORRENT_URL.format(identifier=identifier or "streetzim-" + m.group("region"))
+
+
+def item_from_metadata(identifier, meta, search_row=None, group=None):
     """One catalog entry from an Internet Archive item's metadata, or None
     when the item holds no StreetZim map. Picks the newest dated file."""
     files = meta.get("files") or []
@@ -98,7 +177,9 @@ def item_from_metadata(identifier, meta, search_row=None):
         return None
     date, region, filename, size = best
     md = meta.get("metadata") or {}
-    features = [label for key, label in _FEATURE_KEYS if _truthy(md.get(key, ""))]
+    on = [(bid, label) for bid, key, label in _BADGES if _truthy(md.get(key, ""))]
+    badges = [bid for bid, _ in on]
+    features = [label for _, label in on]
     title = humanize_region(region)
     described = ""
     if search_row and search_row.get("description"):
@@ -113,7 +194,7 @@ def item_from_metadata(identifier, meta, search_row=None):
     summary += ". Built by StreetZim."
     if described and len(described) < 300:
         summary = described
-    return {
+    entry = {
         "name": "osm-" + region,
         "title": title,
         "summary": summary,
@@ -127,8 +208,12 @@ def item_from_metadata(identifier, meta, search_row=None):
         ),
         "source": "streetzim",
         "features": features,
+        "badges": badges,
         "identifier": identifier,
     }
+    if group is not None:
+        entry["group"] = group
+    return entry
 
 
 def fetch_live():
@@ -138,11 +223,17 @@ def fetch_live():
     rows = (listing.get("response") or {}).get("docs") or []
     ids = [r.get("identifier") for r in rows if r.get("identifier")]
     by_id = {r.get("identifier"): r for r in rows}
+    groups = fetch_site_groups()
+    offered = [i for i in ids if i in groups]
+    if offered and len(offered) * 2 >= len(ids):
+        # The page is StreetZim's own list of maps it offers: an Archive item it leaves out is a test or a mirror.
+        # A page that names under half of the listing only partly parsed: it filters nothing.
+        ids = offered
 
     def one(identifier):
         try:
             meta = _get_json(IA_METADATA_URL.format(identifier=identifier))
-            return item_from_metadata(identifier, meta, by_id.get(identifier))
+            return item_from_metadata(identifier, meta, by_id.get(identifier), groups.get(identifier))
         except Exception as e:
             log.debug("streetzim: %s skipped: %s", identifier, e)
             return None
@@ -248,6 +339,86 @@ def get(allow_refresh=True):
         return [], "none", "", _refreshing
     as_of = time.strftime("%Y-%m-%d", time.gmtime(fetched_at)) if fetched_at else ""
     return items, "cache", as_of, _refreshing
+
+
+# The tier StreetZim lists its continent-sized builds in.
+CONTINENT_GROUP = 0
+# A name suffix that marks a build as a smaller edition of the same area: a
+# Light build drops imagery, and the Antarctica Polar build is the south pole
+# drawn in its own projection (a 1 GB cut without place info or Wikipedia
+# links) beside the full Antarctica map. When the full build is in the same
+# tier it already covers that ground, so the variant is not queued; a variant
+# with no full sibling stays.
+_EDITION_SUFFIXES = ("-light", "-polar")
+
+
+def _installed_current(item, installed):
+    """Whether the installed copy of this region is at least this item's build.
+    ``installed`` maps an installed map's short name (osm-<region>) to its
+    build date ('' when unknown, which counts as current)."""
+    key = item.get("name") or ""
+    if key not in installed:
+        return False
+    have = installed[key] or ""
+    return not have or have[:10] >= (item.get("date") or "")[:10]
+
+
+def _inside(box, lng, lat):
+    w, so, e, n = box
+    return so <= lat <= n and ((w <= lng <= e) if w <= e else (lng >= w or lng <= e))
+
+
+def _overlapping(item, installed):
+    """Names of installed maps whose centre lies inside this map's box (a country
+    inside a continent), the map itself excluded."""
+    from zimi import mapregions
+
+    box = mapregions.bounds_for(item.get("name") or "")
+    if not box or mapregions.is_world(box):
+        return []
+    out = []
+    for name in installed:
+        other = mapregions.bounds_for(name)
+        if name == item.get("name") or not other:
+            continue
+        w, so, e, n = other
+        lng = (w + e) / 2 if w <= e else ((w + e + 360) / 2 + 180) % 360 - 180
+        if _inside(box, lng, (so + n) / 2):
+            out.append(name)
+    return out
+
+
+def world_selection(items, installed=None):
+    """The maps one "download the world" action queues: every continent-tier
+    region, less a Light or Polar edition whose full build is also in the
+    tier, less a region already installed at the current build. Returns
+    ``{"items": [...], "count", "bytes", "skipped_installed"}``."""
+    tier = [i for i in items if i.get("group") == CONTINENT_GROUP]
+    names = {i.get("name") for i in tier}
+    installed = installed or {}
+    chosen, have, have_titles = [], 0, []
+    for item in tier:
+        name = item.get("name") or ""
+        if any(name.endswith(s) and name[: -len(s)] in names for s in _EDITION_SUFFIXES):
+            continue
+        if _installed_current(item, installed):
+            have += 1
+            have_titles.append(item.get("title") or name)
+            continue
+        chosen.append(item)
+    chosen.sort(key=lambda i: i.get("title") or "")
+    titles = {i.get("name"): i.get("title") or i.get("name") for i in items}
+    chosen = [
+        dict(i, overlaps=sorted(titles.get(n, n) for n in _overlapping(i, installed)))
+        for i in chosen
+    ]
+    return {
+        "items": chosen,
+        "count": len(chosen),
+        "bytes": sum(int(i.get("size_bytes") or 0) for i in chosen),
+        "skipped_installed": have,
+        "installed_titles": sorted(have_titles),
+    }
 
 
 def _reset_for_tests():

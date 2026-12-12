@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import books_sources_fixture as fx  # noqa: E402
 import zimi.server as srv  # noqa: E402
-from test_books_sources import (  # noqa: E402,F401
+from tests.kit_books_sources import (  # noqa: E402,F401
     _fetch,
     _htdp,
     _libretexts,
