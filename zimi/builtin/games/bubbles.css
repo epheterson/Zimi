@@ -1,0 +1,6 @@
+/* Bubble Pop: the field is the canvas; the wrap holds the score figures that rise off a pop (Play.float). */
+.bb-wrap { position: relative; width: fit-content; max-width: 100%; }
+.bb-main .pl-canvas { cursor: crosshair; }
+/* The figures over a busy field: a solid halo in the page's surface so they read over any bubble, always left to right ("+30"). */
+.bb-wrap .pl-float { font-size: var(--fs-title, 17px); direction: ltr; unicode-bidi: isolate; white-space: nowrap;
+  text-shadow: 0 0 2px var(--surface2), 0 0 4px var(--surface2), 0 0 8px var(--surface2), 0 1px 0 var(--surface2); }

@@ -1,0 +1,84 @@
+/* Word Shake: the letter tiles, the traced path, the word above the grid and the lists. Shared tokens: games.css, play.css.
+   The tiles are a material (cream dice, warm brown dice in dark); a tile on the path turns amber, and each answer has its own
+   mark as well as its own colour: a good word fills its path green, a repeat rings it dashed, a word too short rings it dotted,
+   a non-word fills it red and strikes the word through. */
+:root {
+  --ws-face: #f7f1e2; --ws-face-ink: #26241f; --ws-edge: #cfc4aa; --ws-back: #e4dcc8;
+  --ws-on: #f6c15a; --ws-on-ink: #26241f; --ws-trail: rgba(157, 74, 8, 0.42);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --ws-face: #3a332a; --ws-face-ink: #f3ecdc; --ws-edge: #1f1b16; --ws-back: #2a251f; --ws-on: #f59e0b; --ws-on-ink: #0a0a0b; --ws-trail: rgba(245, 158, 11, 0.45); }
+}
+:root[data-theme="dark"] { --ws-face: #3a332a; --ws-face-ink: #f3ecdc; --ws-edge: #1f1b16; --ws-back: #2a251f; --ws-on: #f59e0b; --ws-on-ink: #0a0a0b; --ws-trail: rgba(245, 158, 11, 0.45); }
+/* Red (games.css): this file's colours as red-on-black, by luminance. */
+:root.gs.night-red { --ws-face: #2a0502; --ws-face-ink: #ff2a14; --ws-edge: #5c0e06; --ws-back: #160000; --ws-on: #ff2a14; --ws-on-ink: #000000; --ws-trail: rgba(255, 42, 20, 0.5); }
+
+.ws-play { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); width: 100%; }
+/* The grid is as wide as the screen allows and as tall as the screen leaves room for; letters keep their own order in any language. */
+.ws-wrap { position: relative; width: min(100%, 460px, max(260px, calc(100dvh - 330px))); box-sizing: border-box; direction: ltr; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.ws-board { --n: 4; container-type: inline-size; display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: calc(var(--sp-2) * 4 / var(--n)); }
+.ws-tile { position: relative; display: grid; place-items: center; aspect-ratio: 1; border-radius: var(--radius); background: var(--ws-face); color: var(--ws-face-ink);
+  box-shadow: inset 0 -3px 0 var(--ws-edge), 0 1px 2px rgba(0, 0, 0, 0.18); cursor: pointer; transition: transform 0.08s ease-out, background-color 0.12s ease-out; }
+.ws-face { position: relative; z-index: 3; font: 750 calc(100cqi / var(--n) * 0.46)/1 var(--font); letter-spacing: -0.02em; pointer-events: none; }
+.ws-tile.qu .ws-face { font-size: calc(100cqi / var(--n) * 0.36); }
+.ws-tile.on { background: var(--ws-on); color: var(--ws-on-ink); box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.18); }
+.ws-tile.last { box-shadow: var(--select); }
+.ws-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The answers on the path: a mark of their own besides the colour. */
+.ws-tile.ok { background: var(--ok); color: var(--on-ok); }
+.ws-tile.repeat { outline: 3px dashed var(--warn); outline-offset: -3px; }
+.ws-tile.short { outline: 3px dotted var(--ink2); outline-offset: -3px; }
+.ws-tile.notWord { background: var(--bad); color: var(--on-bad); }
+.ws-tile.notWord::after { content: ""; position: absolute; left: 18%; right: 18%; top: 50%; height: 3px; border-radius: 2px; background: currentColor; transform: rotate(-35deg); }
+.ws-tile.tumble { animation: ws-tumble 0.38s ease-out both; }
+@keyframes ws-tumble { 0% { transform: translateY(-14px) rotate(-18deg) scale(0.7); opacity: 0; } 70% { transform: rotate(4deg) scale(1.04); opacity: 1; } 100% { transform: none; } }
+/* Face down before the start and while paused: no letters to study off the clock. */
+.ws-hidden .ws-tile { background: var(--ws-back); cursor: default; }
+.ws-trail { position: absolute; inset: var(--sp-3); width: calc(100% - 2 * var(--sp-3)); height: calc(100% - 2 * var(--sp-3)); pointer-events: none; z-index: 2; overflow: visible; }
+.ws-trail polyline { fill: none; stroke: var(--ws-trail); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; vector-effect: none; }
+.ws-cover { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; border: 0; border-radius: var(--r-sheet); background: transparent; cursor: pointer; }
+.ws-cover span { padding: var(--sp-3) var(--sp-5); border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); font: 650 var(--fs-title) var(--font); box-shadow: var(--shadow-popup); }
+/* The points a word earned rise off its last tile, big enough to read over the tiles. */
+.ws-wrap .pl-float { z-index: 5; padding: 4px 10px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 22px; text-shadow: none; box-shadow: var(--shadow-popup); animation-duration: 1.1s; }
+.ws-cover[hidden] { display: none; }
+
+/* The word being traced, above the grid: big letters; an answer shows its mark beside it for a moment. */
+.ws-word { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); min-height: 44px; margin: 0; direction: ltr;
+  font: 750 26px/1 var(--font); letter-spacing: 0.06em; color: var(--ink); }
+.ws-word.empty { font: 500 var(--fs-body)/1.2 var(--font); letter-spacing: 0; color: var(--ink2); }
+.ws-word.long span:first-child { text-decoration: underline 3px var(--accent); text-underline-offset: 6px; }
+.ws-mark { font-size: 22px; }
+.ws-word.ok { color: var(--ok); }
+.ws-word.repeat { color: var(--warn); }
+.ws-word.short { color: var(--ink2); }
+.ws-word.notWord { color: var(--ink2); }
+.ws-word.notWord span:first-child { text-decoration: line-through 3px; }
+
+.ws-actions .ar-btn { min-width: 110px; }
+.ws-actions .ar-btn[aria-disabled="true"] { background: transparent; border-color: var(--line); color: var(--ink3); }
+#ws-time-stat.ws-low b { color: var(--accent); }
+.ws-bump { animation: ws-bump 0.22s ease-out; }
+@keyframes ws-bump { 50% { transform: scale(1.14); } }
+
+/* The lists: what was found (newest first) and, at the end, what was missed (longest first). */
+.ws-list { width: 100%; max-width: 460px; }
+.ws-list h2 { margin: 0 0 var(--sp-2); font: 650 var(--fs-body) var(--font); color: var(--ink); }
+.ws-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin: 0; padding: 0; list-style: none; }
+.ws-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-chip); background: var(--surface2); color: var(--ink); font: 500 var(--fs-body) var(--font); }
+.ws-pts { font-size: var(--fs-small); font-variant-numeric: tabular-nums; color: var(--ink2); }
+.ws-chip.ws-new { animation: ws-pop 0.28s ease-out; }
+@keyframes ws-pop { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.08); opacity: 1; } 100% { transform: none; } }
+.ws-miss { min-height: var(--target); cursor: pointer; }
+.ws-miss[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-glow); }
+@media (hover: hover) { .ws-miss:hover { border-color: var(--accent); } }
+.ws-share { margin: 0 0 var(--sp-2); font-size: var(--fs-small); color: var(--ink2); }
+.ws-none { color: var(--ink2); font-size: var(--fs-body); }
+.ws-how { margin: 0; font-size: var(--fs-small); color: var(--ink); }
+/* At the end the result card sits over the foot of the page: the lists scroll clear of it. */
+.ws-main.ws-over { padding-bottom: 180px; }
+@media (prefers-reduced-motion: reduce) { html:not([data-anim="normal"]):not([data-anim="fast"]) :is(.ws-tile.tumble, .ws-bump, .ws-chip.ws-new) { animation: none; } }
+
+/* Red, generated by scripts/games_red.py from the rules above: do not edit. */
+:root.gs.night-red .ws-tile { box-shadow: inset 0 -3px 0 var(--ws-edge), 0 1px 2px rgba(0, 0, 0, 0.18); }
+:root.gs.night-red .ws-tile.on { box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.18); }
+/* end Red */

@@ -1,0 +1,55 @@
+/* Kakuro: the grid and its clue squares. The pad, tools, notes and the ripple are Sudoku's (sudoku.css); tokens in games.css, play.css.
+   A clue square is dark with a diagonal: the down sum below it on the left, the across sum above it on the right. The grid stays
+   left to right in every language (dir="ltr" on the board), as a printed one does. */
+:root {
+  --kk-block: #4a463e; --kk-clue: #fbfaf6; --kk-diag: rgba(251, 250, 246, 0.5); --kk-on: rgba(251, 250, 246, 0.22); --kk-grid: var(--line-strong); --kk-cell: var(--surface2); --kk-sel: var(--su-sel); --kk-peer: var(--su-peer);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --kk-block: #050506; --kk-clue: #f2f2f5; --kk-diag: rgba(242, 242, 245, 0.45); --kk-on: rgba(242, 242, 245, 0.22); --kk-cell: #2a2a30; --kk-peer: #34343b; }
+}
+:root[data-theme="dark"] { --kk-block: #050506; --kk-clue: #f2f2f5; --kk-diag: rgba(242, 242, 245, 0.45); --kk-on: rgba(242, 242, 245, 0.22); --kk-cell: #2a2a30; --kk-peer: #34343b; }
+/* Red (games.css): this file's colours as red-on-black, by luminance. */
+:root.gs.night-red { --kk-block: #000; --kk-clue: #ff2a14; --kk-diag: rgba(255, 42, 20, 0.5); --kk-on: rgba(255, 42, 20, 0.25); --kk-cell: #260502; --kk-peer: #320703; --kk-sel: #420904; }
+
+.pl-main .kk-board {
+  display: grid; grid-template-columns: repeat(var(--w, 7), var(--cell, 40px)); grid-auto-rows: var(--cell, 40px); gap: 1px;
+  width: max-content; margin: 0 auto; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-sheet); background: var(--surface2);
+  direction: ltr; user-select: none; -webkit-user-select: none; touch-action: manipulation;
+  /* the lines between squares: the gap shows this through */
+  background-image: linear-gradient(var(--kk-grid), var(--kk-grid)); background-origin: content-box; background-clip: content-box;
+}
+.kk-c { position: relative; display: grid; place-items: center; min-width: 0; background: var(--kk-cell); }
+.kk-w { font: 600 calc(var(--cell, 40px) * 0.56)/1 var(--font); font-variant-numeric: tabular-nums; color: var(--ink); cursor: pointer; }
+.kk-w.peer { background: var(--kk-peer); }
+.kk-w.sel { background: var(--kk-sel); box-shadow: inset 0 0 0 2px var(--accent); }
+.kk-w.bad { background: var(--su-bad-bg); color: var(--bad); text-decoration: underline wavy; text-decoration-thickness: 2px; text-underline-offset: 0.1em; }
+.kk-w:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; z-index: 1; }
+.kk-w .su-notes i { font-size: max(var(--fs-caption), calc(var(--cell, 40px) * 0.27)); }
+
+.kk-k, .kk-x { background: var(--kk-block); color: var(--kk-clue); }
+.kk-k { background-image: linear-gradient(to bottom left, transparent calc(50% - 0.75px), var(--kk-diag) calc(50% - 0.75px), var(--kk-diag) calc(50% + 0.75px), transparent calc(50% + 0.75px)); }
+.kk-a, .kk-d { position: absolute; padding: 0 2px; border-radius: 3px; font: 650 max(var(--fs-small), calc(var(--cell, 40px) * 0.34))/1.05 var(--font); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.kk-a { top: 2px; right: 1px; }
+.kk-d { bottom: 2px; left: 1px; }
+.kk-a:empty, .kk-d:empty { display: none; }
+/* the clues of the selected square's runs get a soft plate; a run with a mistake underlines its clue in waves */
+.kk-a.on, .kk-d.on { background: var(--kk-on); }
+.kk-a.bad, .kk-d.bad { text-decoration: underline wavy; text-decoration-thickness: 2px; text-underline-offset: 2px; }
+
+.kk-play { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); width: 100%; }
+.kk-side { display: flex; flex-direction: column; gap: var(--sp-2); width: var(--side, 360px); max-width: 100%; }
+.kk-side .pl-msg { margin: 0; }
+/* the digit sets of the selected square's two runs: one line each, cut with an ellipsis, so nothing below moves */
+.kk-sets { margin: 0; font: 500 var(--fs-small)/1.45 var(--font); color: var(--ink2); font-variant-numeric: tabular-nums; text-align: center; }
+.kk-sets span { display: block; min-height: 1.45em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kk-side .su-pad, .kk-side .su-tools { width: 100%; }
+/* a wide screen: the sets, tools and pad stand beside the grid, so the grid takes the height */
+@media (min-width: 760px) and (min-aspect-ratio: 1/1) {
+  .kk-play { flex-direction: row; justify-content: center; align-items: flex-start; gap: var(--sp-5); }
+  .kk-play .kk-board { margin: 0; }
+  .kk-sets { text-align: start; }
+}
+
+/* a run that comes right ripples along its squares; the win sweeps the grid corner to corner (Sudoku's keyframes) */
+.kk-w.flash { animation: su-flash 0.6s ease-out both; z-index: 2; }
+@media (prefers-reduced-motion: reduce) { html:not([data-anim="normal"]):not([data-anim="fast"]) .kk-w.flash { animation: none; } }

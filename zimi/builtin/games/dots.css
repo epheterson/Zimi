@@ -1,0 +1,19 @@
+/* Dot to Dot: the dots, their labels, the line joined so far, and the picture that fills in at the end.
+   A joined dot is filled, an open one is a ring; the next dot (when it is shown) is larger and ringed twice. */
+.dt-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); width: 100%; }
+.dt-pad { width: min(100%, 440px); aspect-ratio: 1; border: 1px solid var(--line); border-radius: var(--r-sheet); background: var(--surface2); touch-action: none; user-select: none; -webkit-user-select: none; overflow: visible; }
+.dt-shape, .dt-extra { opacity: 0; transition: opacity 0.5s ease-out; }
+.dt-pad[data-done="true"] :is(.dt-shape, .dt-extra) { opacity: 1; }
+.dt-line { fill: none; stroke: var(--ink); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.dt-dot { fill: var(--surface2); stroke: var(--ink); stroke-width: 1.1; }
+.dt-dot[data-s="joined"] { fill: var(--ink); }
+.dt-dot[data-s="next"] { fill: var(--accent); stroke: var(--accent); r: 3.6px; }
+.dt-label { font: 800 6px/1 var(--font); text-anchor: middle; fill: var(--ink); pointer-events: none; }
+.dt-label[data-s="joined"] { fill: var(--ink2); }
+.dt-pad[data-done="true"] :is(.dt-dot, .dt-label, .dt-hit) { display: none; }
+.dt-hit { fill: transparent; cursor: pointer; }
+.dt-hit[data-s="next"] { stroke: var(--accent); stroke-width: 0.7; stroke-dasharray: 2 2; animation: dt-turn 6s linear infinite; transform-box: fill-box; transform-origin: center; }
+.dt-hit:focus-visible { outline: none; stroke: var(--accent); stroke-width: 1.2; }
+@keyframes dt-turn { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { html:not([data-anim="normal"]):not([data-anim="fast"]) :is(.dt-hit, .dt-shape, .dt-extra) { animation: none; transition: none; } }
+:root[data-anim="off"] :is(.dt-hit, .dt-shape, .dt-extra) { animation: none; transition: none; }

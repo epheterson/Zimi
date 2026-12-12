@@ -5,7 +5,7 @@
   'use strict';
 
   // ── the rules ────────────────────────────────────────────────────────────
-  var LEN = 5, TRIES = 6;
+  var LEN = 5, TRIES = 6, WATCH_KEYS_SAVED = 24;   // what the shorter keys of Watch and learn (fiveletters.css) give back to the board, in px
   var DAILY_EPOCH = Date.UTC(2026, 0, 1), DAY_MS = 86400000;
   var RANK = { absent: 0, present: 1, correct: 2 };
 
@@ -57,7 +57,7 @@
   }
 
   // The emoji squares people paste: one row a guess.
-  var SQUARE = { correct: '🟩', present: '🟨', absent: '⬛' };
+  var SQUARE = { correct: '🟧', present: '🟦', absent: '⬛' };
   function shareText(title, guesses, answer, won) {
     var rows = guesses.map(function (gs) { return scoreGuess(gs, answer).map(function (s) { return SQUARE[s]; }).join(''); });
     return title + ' ' + (won ? guesses.length : 'X') + '/' + TRIES + '\n' + rows.join('\n');
@@ -73,9 +73,8 @@
 
   // ── the page ─────────────────────────────────────────────────────────────
   var Play = root.ArcadePlay, $ = Play.$, T = Play.T;
-  var FLIP_MS = 230, HOP_MS = 80, MAX_TILE = 62, GAP = 6, SIDE_PAD = 24, END_DELAY_MS = 500;       // each tile turns over 230 ms after the one before
+  var FLIP_MS = 230, HOP_MS = 80, MAX_TILE = 62, MAX_TILE_PHONE = 84, PHONE_MAX_W = 699, GAP = 6, SIDE_PAD = 24, END_DELAY_MS = 500;       // each tile turns over 230 ms after the one before
   var STATE_KEY = 'zimi.games.fiveletters.state', STATS_KEY = 'zimi.games.fiveletters.stats', LANG_KEY = 'zimi.games.fiveletters.lang';
-  var HOW_KEY = 'zimi.games.fiveletters.how';
   // The how-to-play examples: a guess, the colour of the one letter that matters (its place), and what it says.
   var HOW = [['crane', 0, 'correct', 'fiveletters.how.correct'], ['slate', 2, 'present', 'fiveletters.how.present'], ['fluid', 4, 'absent', 'fiveletters.how.absent']];
   var ROWS = ['qwertyuiop', 'asdfghjkl', '#zxcvbnm<'];
@@ -90,6 +89,7 @@
   // The day is the shell's: a daily's date when the page was opened as one (the server's day), else the device's.
   var today = ZimiShell.day(), dayDate = new Date(+today.slice(0, 4), +today.slice(5, 7) - 1, +today.slice(8, 10));
   var game = null, busy = false;
+  var watch = null, parked = null, played = null;   // Watch and learn: the demo's control, the player's own round and list set aside, what to do when a guess has been shown
   var pendingMode = null, pendingList;   // a choice made in the New game pane, taken when it starts
 
   // The word list: the shipped English one, or (inside Zimi) a Wiktionary of the player's library, whose
@@ -113,7 +113,7 @@
     if (mode === 'practice' && s && s.answer && words.allowed[s.answer]) return s;
     return blank(mode);
   }
-  function persist() { stored[skey(game.mode)] = game; Play.save(STATE_KEY, stored); }
+  function persist() { if (watch) return; stored[skey(game.mode)] = game; Play.save(STATE_KEY, stored); }
 
   // A word from the Wiktionary: the day's for the daily (the same for everyone on this Zimi), else by chance.
   function fetchWord(mode) {
@@ -160,8 +160,12 @@
   function spacer() { var g = document.createElement('span'); g.className = 'fl-kgap'; g.setAttribute('aria-hidden', 'true'); return g; }
   function layout() {
     var vw = document.documentElement.clientWidth, vh = window.innerHeight;
-    var byWidth = Math.floor((vw - SIDE_PAD - GAP * (LEN - 1)) / LEN), byHeight = Math.floor((vh - 52 - 250 - GAP * (TRIES - 1)) / TRIES);
-    els.board.style.setProperty('--tile', Math.max(38, Math.min(MAX_TILE, byWidth, byHeight)) + 'px');
+    // Watch and learn puts its strip (up to six lines of words) above the board and shortens the keys, so the tiles give back what both take.
+    var strip = document.querySelector('.gs-watch'), watching = document.documentElement.classList.contains('gs-watching');
+    var stripH = strip && !strip.hidden ? strip.offsetHeight : 0, keysSaved = watching ? WATCH_KEYS_SAVED : 0;
+    // On a phone the keyboard rests at the bottom, so the board grows into the room that frees, up to the width of the screen.
+    var byWidth = Math.floor((vw - SIDE_PAD - GAP * (LEN - 1)) / LEN), byHeight = Math.floor((vh - 52 - 250 + keysSaved - stripH - GAP * (TRIES - 1)) / TRIES);
+    els.board.style.setProperty('--tile', Math.max(38, Math.min(vw <= PHONE_MAX_W ? MAX_TILE_PHONE : MAX_TILE, byWidth, byHeight)) + 'px');
   }
 
   function tileLabel(ch, st) { return ch ? T('fiveletters.tile', { letter: ch, state: T('fiveletters.' + st) }) : T('fiveletters.empty'); }
@@ -197,10 +201,6 @@
     return [ex, note];
   }
   ZimiShell.game({ help: function () { return { examples: howExamples() }; } });
-  function showHow() {
-    Play.save(HOW_KEY, { seen: true });
-    ZimiShell.showHelp();
-  }
   // The resting line says which word this is; a round that is over says how it went.
   function rest() {
     if (game.status === 'won') return praise();
@@ -253,20 +253,20 @@
   function praise() { return T('fiveletters.praise.' + game.guesses.length); }
 
   function type(ch) {
-    if (busy || game.status !== 'playing' || game.current.length >= LEN) return;
+    if (watch || busy || game.status !== 'playing' || game.current.length >= LEN) return;
     game.current += ch; paintRow(game.guesses.length, game.current, null);
     var t = tileEls[game.guesses.length][game.current.length - 1];
     if (!Play.reducedMotion()) { t.classList.remove('pop'); void t.offsetWidth; t.classList.add('pop'); }
   }
   function erase() {
-    if (busy || game.status !== 'playing' || !game.current) return;
+    if (watch || busy || game.status !== 'playing' || !game.current) return;
     game.current = game.current.slice(0, -1); paintRow(game.guesses.length, game.current, null);
   }
   // An illegal word: the row shakes and the line says why for two seconds.
   function refuse(r, text) { ZimiShell.shake(els.board.children[r]); status.reason(text); }
 
   function submit() {
-    if (busy || game.status !== 'playing') return;
+    if (watch || busy || game.status !== 'playing') return;
     var r = game.guesses.length, word = game.current;
     if (word.length < LEN) return refuse(r, T('fiveletters.notEnough'));
     var g = game;
@@ -283,8 +283,12 @@
     game.guesses.push(word); game.current = '';
     if (word === game.answer) game.status = 'won'; else if (game.guesses.length >= TRIES) game.status = 'lost';
     persist();
+    var round = game;   // a round replaced while its row turns over (the demo ending) is not painted on or finished
     var done = function () {
-      busy = false; paintKeys();
+      busy = false;
+      if (round !== game) return;
+      paintKeys();
+      if (watch) { var again = played; played = null; if (again) again(); return; }
       if (game.status === 'won') celebrate(r);
       if (game.status === 'playing') return;
       status.say(rest()); els.actions.hidden = false;
@@ -296,8 +300,8 @@
     busy = true;
     states.forEach(function (st, c) {
       var t = tileEls[r][c];
-      setTimeout(function () { t.classList.add('flip'); }, c * FLIP_MS);
-      setTimeout(function () { t.classList.add(st); t.setAttribute('aria-label', tileLabel(word[c], st)); }, c * FLIP_MS + FLIP_MS / 2);
+      setTimeout(function () { if (round === game) t.classList.add('flip'); }, c * FLIP_MS);
+      setTimeout(function () { if (round === game) { t.classList.add(st); t.setAttribute('aria-label', tileLabel(word[c], st)); } }, c * FLIP_MS + FLIP_MS / 2);
     });
     setTimeout(done, LEN * FLIP_MS + 100);
   }
@@ -313,7 +317,7 @@
 
   // Only the daily counts toward the streak and the spread.
   function record(won) {
-    if (game.mode !== 'daily' || game.counted) return;
+    if (game.mode !== 'daily' || game.counted || !ZimiShell.mayRecord()) return;
     game.counted = true; persist();
     stats.played++;
     if (won) {
@@ -446,6 +450,15 @@
   build();
   layout();
   window.addEventListener('resize', layout);
+  (function followStrip() {   // the strip is made after this page and each sentence of Watch and learn is a different height
+    var seen = null;
+    function follow() {
+      layout();
+      var strip = document.querySelector('.gs-watch');
+      if (strip && strip !== seen && window.ResizeObserver) { seen = strip; new ResizeObserver(layout).observe(strip); }
+    }
+    new MutationObserver(follow).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  })();
   loadStats();
   game = load('daily');
   // The day's word is the daily (the shelf's Daily row, the streak); its squares are the share line.
@@ -458,7 +471,7 @@
   // day is not kept; a Wiktionary's round keeps itself (state per list) and is asked for again.
   ZimiShell.persist({
     // A Wiktionary's round is kept whole (the list it came from, the word, the guesses), so a changed or unreachable library cannot alter it.
-    save: function () { return game && (game.guesses.length || game.current) ? { game: game, list: cur } : null; },
+    save: function () { return !watch && game && (game.guesses.length || game.current) ? { game: game, list: cur } : null; },
     load: function (kept) {
       var g = kept && kept.game;
       if (!g || !g.answer || (g.mode === 'daily' && g.date !== today)) return false;
@@ -468,8 +481,41 @@
       if (game.status !== 'playing') finish();
     }
   });
-  $('fl-help').addEventListener('click', showHow);
-  if (!Play.load(HOW_KEY, {}).seen) showHow();
+  // Watch and learn: a solver plays a word from the shipped list; each guess is offered with why it is the next one, and the colours
+  // of the last guess are read out first (explain-words.js). The player's own round and word list are set aside and come back.
+  function watchStep(ctl, list, lead) {
+    if (watch !== ctl) return;
+    var X = root.ZimiExplain.words, first = !game.guesses.length, word = X.fivePick(Engine, list, game.guesses);
+    ctl.offer((lead ? lead + ' ' : '') + X.fiveWhy(Engine, word, list, first), function () {
+      if (watch !== ctl) return;
+      var r = game.guesses.length, left = X.fiveFilter(Engine, list, word, game.answer);
+      game.current = word; paintRow(r, word, null);
+      played = function () {
+        if (watch !== ctl) return;
+        var text = X.fiveResult(Engine, word, game.answer, left.length);
+        if (game.status === 'won') { paintAll(); ctl.finish(text + ' ' + T('explain.five.won', { word: word.toUpperCase(), n: game.guesses.length })); return; }
+        if (game.status === 'lost') { paintAll(); ctl.finish(text); return; }
+        watchStep(ctl, left, text);
+      };
+      play(r, word);
+    });
+  }
+  ZimiShell.game({
+    watch: {
+      script: 'explain-words.js', unit: 'step',
+      start: function (ctl) {
+        parked = { game: game, cur: cur, known: libKnown }; watch = ctl; cur = null; libKnown = {};
+        game = { mode: 'practice', answer: root.ZimiExplain.words.fiveAnswer(Engine, words.answers), guesses: [], current: '', status: 'playing' };
+        paintAll(); ctl.say(T('explain.five.intro')); watchStep(ctl, words.answers.slice());
+      },
+      // takeover: the demo's round goes on as yours; stop: your own round and list come back; new: the New game pane follows
+      stop: function (kind) {
+        watch = null; played = null;
+        if (kind === 'takeover') { loadStats(); persist(); paintAll(); return; }
+        game = parked.game; cur = parked.cur; libKnown = parked.known; parked = null; loadStats(); paintAll();
+      }
+    }
+  });
   findLists();
   // A read-only window onto the live game, for the browser tests.
   root.__five = { get game() { return game; }, get list() { return cur; }, get busy() { return busy; } };

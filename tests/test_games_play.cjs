@@ -277,7 +277,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   check(F.dailyAnswer(words, d1) !== F.dailyAnswer(words, d3), 'five: the daily word changes at midnight');
   check(F.dayNumber(d3) === F.dayNumber(d1) + 1 && F.dayNumber(new Date(2026, 0, 1)) === 0, 'five: day numbers count from 1 January 2026');
   check(F.dateKey(d1) === '2026-10-24', 'five: the date key is local and zero padded');
-  check(F.shareText('Five Letters', ['stone', 'crane'], 'crane', true) === 'Five Letters 2/6\n' + F.scoreGuess('stone', 'crane').map(s => ({ correct: '🟩', present: '🟨', absent: '⬛' })[s]).join('') + '\n🟩🟩🟩🟩🟩', 'five: the share text is one row of squares a guess');
+  check(F.shareText('Five Letters', ['stone', 'crane'], 'crane', true) === 'Five Letters 2/6\n' + F.scoreGuess('stone', 'crane').map(s => ({ correct: '🟧', present: '🟦', absent: '⬛' })[s]).join('') + '\n🟧🟧🟧🟧🟧', 'five: the share text is one row of squares a guess');
 }
 
 // ── Snake ───────────────────────────────────────────────────────────────────

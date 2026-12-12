@@ -1,0 +1,11 @@
+/* The line pictures shared by the Coloring book and the Picture slide puzzle: a picture is paper (a material), so it keeps its
+   own white in dark; a grid of picture buttons is the book's shelf and the puzzle's picture choice. */
+.cp-pic { display: block; width: 100%; height: 100%; }
+.cp-grid { display: grid; grid-template-columns: repeat(var(--cp-cols, 3), minmax(0, 1fr)); gap: var(--sp-2); width: 100%; }
+.cp-tile { position: relative; aspect-ratio: 1; padding: 0; overflow: hidden; border: 2px solid var(--line-strong); border-radius: var(--radius); background: var(--surface2); cursor: pointer; touch-action: manipulation; }
+.cp-tile:active { scale: 0.96; }
+.cp-tile[aria-pressed="true"] { border-color: var(--select-ring); box-shadow: var(--select); }
+@media (hover: hover) { .cp-tile:hover { border-color: var(--accent); } }
+@media (min-width: 640px) { .cp-grid { --cp-cols: 6; } }
+/* Red keeps a picture as shades of red: the crayons are told apart by their marks and names. */
+:root.night-red .cp-pic { filter: var(--red-picture); }

@@ -65,10 +65,12 @@
     name: [$('pg-a-name'), $('pg-b-name')], score: [$('pg-a-score'), $('pg-b-score')], side: [$('pg-a'), $('pg-b')], bank: [$('pg-a-bank'), $('pg-b-bank')], pend: [$('pg-a-pend'), $('pg-b-pend')] };
   var line = Play.status(els.msg);
   var settings = Play.load(SETTINGS_KEY, { opp: 'cpu', level: 'hard' }), stats = Play.load(STATS_KEY, { a: 0, b: 0 });
+  if (root.ZimiShell) root.ZimiShell.presetLevel(settings, function () { Play.save(SETTINGS_KEY, settings); });   // the kids room starts on Easy
   var g = createGame(Play.randomSeed()), timer = null, note = '';
 
-  function cpuSeat(i) { return settings.opp === 'cpu' && i === 1; }
-  function nameOf(i) { return settings.opp === 'cpu' ? T(i === 0 ? 'board.you' : 'board.zimi') : T('pig.player', { n: i + 1 }); }
+  var watch = null, parked = null;   // Watch and learn: the demo's control, the player's own game set aside
+  function cpuSeat(i) { return !!watch || settings.opp === 'cpu' && i === 1; }
+  function nameOf(i) { return !watch && settings.opp === 'cpu' ? T(i === 0 ? 'board.you' : 'board.zimi') : T('pig.player', { n: i + 1 }); }
   function mine() { return !g.over && !cpuSeat(g.turn); }
 
   function base() {
@@ -105,7 +107,7 @@
 
   function end(replay) {
     var w = g.winner, opts = { after: replay ? 0 : END_AFTER_MS };
-    if (!replay) { stats[w === 0 ? 'a' : 'b']++; Play.save(STATS_KEY, stats); }
+    if (!replay && ZimiShell.mayRecord()) { stats[w === 0 ? 'a' : 'b']++; Play.save(STATS_KEY, stats); }
     if (settings.opp === 'cpu') { opts.result = w === 0 ? 'win' : 'lose'; line.say(T(w === 0 ? 'shell.end.win' : 'shell.end.lose')); }
     else { opts.result = 'win'; opts.name = nameOf(w); line.say(T('shell.end.wins', { name: opts.name })); }
     paint();
@@ -175,7 +177,7 @@
 
   // Leaving keeps the scores, the turn's total, the die and where the dice generator stood; a finished game comes back to its end sheet.
   function kept() {
-    if (!g.scores[0] && !g.scores[1] && !g.pot && !g.die) return null;
+    if (watch || !g.scores[0] && !g.scores[1] && !g.pot && !g.die) return null;
     return { g: Engine.snapshot(g), opp: settings.opp, level: settings.level };
   }
   function takeUp(d) {
@@ -190,6 +192,36 @@
     if (cpuSeat(g.turn)) timer = Play.later(cpuStep, CPU_DELAY_MS);
     return true;
   }
+  // Watch and learn: both sides are the computer; each roll or hold is offered with the reason (explain-dice.js), a 1 and a win said with the next sentence.
+  function watchStep(ctl, lead) {
+    if (watch !== ctl) return;
+    if (g.over) { ctl.finish(T('explain.pig.won', { name: nameOf(g.winner), goal: g.goal })); return; }
+    var s = root.ZimiExplain.dice.pig(Engine, g, nameOf(g.turn));
+    ctl.offer((lead ? lead + ' ' : '') + s.text, function () {
+      if (watch !== ctl) return;
+      var who = g.turn, pot = g.pot, face = 0;
+      if (s.act === 'hold') hold(g); else { face = roll(g); tumble(); }
+      paint(); say();
+      watchStep(ctl, face === BUST ? T('explain.pig.bust', { name: nameOf(who), pot: pot }) : '');
+    });
+  }
+  ZimiShell.game({
+    watch: {
+      script: 'explain-dice.js', unit: 'step',
+      start: function (ctl) {
+        if (timer) timer.cancel();
+        parked = { g: g, note: note }; watch = ctl; g = createGame(Play.randomSeed()); note = '';
+        paint(); ctl.say(T('explain.pig.intro')); watchStep(ctl);
+      },
+      // takeover: the demo's game goes on as yours; stop: your own game comes back; new: the New game pane follows
+      stop: function (kind) {
+        watch = null;
+        if (kind === 'takeover') { paint(); say(); if (cpuSeat(g.turn)) timer = Play.later(cpuStep, CPU_DELAY_MS); return; }
+        g = parked.g; note = parked.note; parked = null; paint(); say();
+        if (!g.over && cpuSeat(g.turn)) timer = Play.later(cpuStep, CPU_DELAY_MS);   // the computer's turn the demo cut short goes on
+      }
+    }
+  });
   begin();
   ZimiShell.persist({ save: kept, load: takeUp });
   root.__pig = { get g() { return g; } };

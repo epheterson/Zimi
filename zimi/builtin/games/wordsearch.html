@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Word Search - ZimiGames</title>
+<link rel="stylesheet" href="games.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="kidkit.css">
+<link rel="stylesheet" href="wordsearch.css">
+<!-- zimi-shell --><script src="shell.js"></script><!-- /zimi-shell -->
+</head>
+<body>
+<header class="ar-bar">
+  <a class="ar-back" href="index.html" aria-label="Back to ZimiGames">&lsaquo;</a>
+  <h1>Word Search</h1>
+  <button class="ar-btn" id="ws-new" type="button" hidden data-t="shell.menu.new">New game</button>
+</header>
+
+<main class="pl-main">
+  <div class="pl-hud">
+    <div class="pl-stat"><small data-t="wordsearch.found.label">Found</small><b id="ws-found">0</b></div>
+    <div class="pl-stat"><small data-t="play.time">Time</small><b id="ws-time" data-gs-timer>0:00</b></div>
+    <div class="pl-stat"><small data-t="play.best">Best</small><b id="ws-best">-</b></div>
+  </div>
+  <p class="pl-msg" id="ws-msg"></p>
+  <div class="ws-board">
+    <div class="ws-grid" id="ws-grid" aria-label="The letters" data-t-aria="wordsearch.grid"></div>
+    <svg class="ws-marks" id="ws-marks" aria-hidden="true" preserveAspectRatio="none"></svg>
+  </div>
+  <ul class="ws-words" id="ws-words" aria-label="Words to find" data-t-aria="wordsearch.list"></ul>
+</main>
+
+<script src="util.js"></script>
+<script src="playkit.js"></script>
+<script src="pictures.js"></script>
+<script src="wordlists.js"></script>
+<script src="kidkit.js"></script>
+<script src="wordsearch.js"></script>
+<!-- zimi-recent --><script defer src="recent.js"></script><!-- /zimi-recent -->
+<!-- zimi-about --><footer class="gm-about"><a href="about.html#game=wordsearch.html">About Word Search</a></footer><!-- /zimi-about -->
+</body>
+</html>

@@ -11,14 +11,14 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import game_ready  # noqa: E402
-from test_games_dicekids_browser import (
+from tests.kit_games_dicekids_browser import (
     END_SHEET,
     fits_the_phone,
     open_game,
     sheet_text,
     tap,
 )  # noqa: E402
-from test_games_persist_browser import browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import browser, served  # noqa: E402,F401
 
 MY_TURN = "() => __whoisit.mine || __whoisit.g.over"
 # What Zimi's own strategy would do for the person: ask this question, or guess this face.

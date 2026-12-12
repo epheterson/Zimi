@@ -16,7 +16,7 @@
   function createGame(pairs, seed) {
     var rng = mulberry(seed === undefined ? root.ZimiUtil.newSeed() : seed), ids = [], i;
     for (i = 0; i < pairs; i++) ids.push(i, i);
-    for (i = ids.length - 1; i > 0; i--) { var j = Math.floor(rng() * (i + 1)), t = ids[i]; ids[i] = ids[j]; ids[j] = t; }
+    root.ZimiUtil.shuffle(ids, rng);
     return { cards: ids.map(function (id) { return { id: id, up: false, done: false }; }), first: -1, pending: null, moves: 0, pairs: pairs, found: 0, over: false };
   }
 
@@ -57,10 +57,13 @@
   var els = { grid: $('mm-grid'), moves: $('mm-moves'), pairs: $('mm-pairs'), best: $('mm-best'), msg: $('mm-msg'), who: $('mm-players'), nu: $('mm-new') };
   var status = Play.status(els.msg);
   var settings = Play.load(SETTINGS_KEY, { set: 'animals', size: 'medium', people: 1 }), best = Play.load(BEST_KEY, {});
+  // The kids room starts on Easy, which for Memory is the fewest pairs.
+  if (root.ZimiShell) root.ZimiShell.presetOnce('level', function () { settings.size = 'small'; Play.save(SETTINGS_KEY, settings); });
   var g = null, timer = null, buttons = [], pics;
   // People sharing the screen take turns: a match keeps the turn, a miss passes it. Nothing is hidden.
   var seats = null, turn = 0, scores = [];
-  function people() { return Math.max(1, Math.min(MAX_PEOPLE, settings.people || 1)); }
+  var watch = null, parked = null, seenIds = {};   // Watch and learn: the demo's control, the player's own game set aside, what the demo has seen face up
+  function people() { return watch ? 1 : Math.max(1, Math.min(MAX_PEOPLE, settings.people || 1)); }
   function multi() { return seats && seats.hotseat(); }
   function newSeats() {
     var n = people();
@@ -83,7 +86,7 @@
   function resolveNow() { if (resolve(g) && multi()) { turn = (turn + 1) % scores.length; if (!g.over) status.say(T('memory.turn', { name: seats.name(turn) })); } }
   // A daily is sixteen cards whatever size the player keeps for their own games, so its table, best and save all say medium.
   function isDaily() { return !!(root.ZimiShell && root.ZimiShell.daily); }
-  function sizeNow() { return isDaily() ? 'medium' : settings.size; }
+  function sizeNow() { return watch ? 'small' : isDaily() ? 'medium' : settings.size; }
   function bestKey() { return settings.set + '.' + sizeNow(); }
 
   function cols(n) { return n <= 12 ? 3 : 4; }
@@ -123,7 +126,8 @@
     if (timer) { timer.cancel(); timer = null; }
     var had = !!g.pending; resolveNow(); if (had) paint();
   }
-  function pick(i) {
+  function pick(i, own) {
+    if (watch && own !== watch) return;   // a demo is not played over
     if (g.over) return;
     settle();
     var r = flip(g, i);
@@ -141,6 +145,7 @@
   }
 
   function finish() {
+    if (watch) return;   // a demo ends in its own sentence, not the sheet
     var k = bestKey();
     paint();
     els.grid.classList.add('won');   // the whole table lifts in a wave before the sheet
@@ -150,7 +155,7 @@
       ZimiShell.endSheet(win.length > 1 ? { result: 'draw', after: END_AFTER_MS, stats: [[T('memory.pairs'), Play.num(top)]] } : { result: 'win', name: seats.name(win[0]), after: END_AFTER_MS, stats: [[T('memory.pairs'), Play.num(top)]] });
       return;
     }
-    if (!best[k] || g.moves < best[k]) { best[k] = g.moves; Play.save(BEST_KEY, best); }
+    Play.keepBest(BEST_KEY, best, k, g.moves, true);
     paint();
     status.say(T('memory.done', { n: g.moves }));
     ZimiShell.endSheet({ result: 'win', after: END_AFTER_MS, stats: [[T('memory.moves'), Play.num(g.moves)], [T('play.best'), Play.num(best[k])]] });
@@ -164,7 +169,7 @@
     if (n < 2) return host;
     var sx = root.ZimiSeats.create({ id: 'memory', seats: n }), saved = root.ZimiSeats.loadNames(n);
     for (var i = 0; i < n; i++) (function (i) {
-      var inp = document.createElement('input'); inp.type = 'text'; inp.className = 'mm-name'; inp.maxLength = 14; inp.value = saved[i]; inp.setAttribute('aria-label', T('memory.nameFor', { n: i + 1 }));
+      var inp = document.createElement('input'); root.ZimiUtil.plainName(inp, 'seat-' + (i + 1)); inp.className = 'mm-name'; inp.maxLength = 14; inp.value = saved[i]; inp.setAttribute('aria-label', T('memory.nameFor', { n: i + 1 }));
       inp.addEventListener('change', function () { sx.setName(i, inp.value); inp.value = root.ZimiSeats.loadNames(n)[i]; });
       host.appendChild(inp);
     })(i);
@@ -196,10 +201,54 @@
     }
   });
 
+  // Watch and learn: a small table played the way a person remembers it. A card turned face up is remembered; a first card whose twin
+  // has been seen goes straight to it, a known pair is played at once, anything else is a card nobody knows yet.
+  function planFlip() {
+    var down = [], known = [], i, j, pool, at;
+    g.cards.forEach(function (c, k) { if (!c.done && (!c.up || (g.pending && g.pending.indexOf(k) >= 0))) { down.push(k); if (seenIds[k] !== undefined) known.push(k); } });
+    if (g.first >= 0) {
+      for (i = 0; i < known.length; i++) if (seenIds[known[i]] === g.cards[g.first].id) return { i: known[i], key: 'twin', n: known[i] + 1, pic: picName(g.cards[known[i]]) };
+    } else {
+      for (i = 0; i < known.length; i++) for (j = i + 1; j < known.length; j++) if (seenIds[known[i]] === seenIds[known[j]]) return { i: known[i], key: 'knownFirst', n: known[i] + 1, m: known[j] + 1, pic: picName(g.cards[known[i]]) };
+    }
+    pool = down.filter(function (k) { return seenIds[k] === undefined; });
+    if (!pool.length) pool = down;
+    at = pool[Math.floor(Math.random() * pool.length)];
+    return { i: at, key: g.first >= 0 ? 'second' : 'newFirst', n: at + 1 };
+  }
+  function watchStep(mine) {
+    if (watch !== mine) return;
+    if (g.over) { mine.finish(T('memory.watch.done', { n: g.moves })); return; }
+    var plan = planFlip();
+    mine.offer(T('memory.watch.' + plan.key, plan), function () {
+      if (watch !== mine) return;
+      pick(plan.i, mine); seenIds[plan.i] = g.cards[plan.i].id;
+      watchStep(mine);
+    });
+  }
+  ZimiShell.game({
+    watch: {
+      script: null, unit: 'step',
+      start: function (ctl) {
+        settle(); parked = { g: g, seats: seats, turn: turn, scores: scores }; watch = ctl; seenIds = {};
+        g = createGame(SIZES.small); newSeats(); build();
+        ctl.say(T('memory.watch.intro')); watchStep(ctl);
+      },
+      // takeover: the demo's table goes on as yours; stop: your own game comes back; new: the New game pane follows
+      stop: function (kind) {
+        watch = null; settle();
+        if (kind === 'takeover') { parked = null; status.say(T('memory.start')); return; }
+        if (parked) { g = parked.g; seats = parked.seats; turn = parked.turn; scores = parked.scores; parked = null; build(); }
+      }
+    }
+  });
+
   // Leaving and coming back keeps the table: the deal, what is up, the turn and the scores (a mismatched pair is turned back first).
   function kept() {
-    if (!g || (g.moves === 0 && g.first < 0)) return null;
-    return { set: settings.set, size: sizeNow(), people: people(), cards: g.cards.map(function (c) { return [c.id, c.up && !(g.pending && g.pending.indexOf(g.cards.indexOf(c)) >= 0) ? 1 : 0, c.done ? 1 : 0]; }),
+    if (watch || !g || (g.moves === 0 && g.first < 0)) return null;
+    // The table's own size and seats, not the settings: a table taken over from a demo is small and solo whatever they say.
+    var size = Object.keys(SIZES).filter(function (k) { return SIZES[k] * 2 === g.cards.length; })[0] || sizeNow();
+    return { set: settings.set, size: size, people: scores.length || people(), cards: g.cards.map(function (c) { return [c.id, c.up && !(g.pending && g.pending.indexOf(g.cards.indexOf(c)) >= 0) ? 1 : 0, c.done ? 1 : 0]; }),
       first: g.first, moves: g.moves, found: g.found, over: g.over,
       turn: g.pending && multi() ? (turn + 1) % scores.length : turn, scores: scores };   // a miss waiting to turn back has already passed the turn
   }

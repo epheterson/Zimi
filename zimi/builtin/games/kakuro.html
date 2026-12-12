@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kakuro - ZimiGames</title>
+<link rel="stylesheet" href="games.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="sudoku.css">
+<link rel="stylesheet" href="kakuro.css">
+<!-- zimi-shell --><script src="shell.js"></script><!-- /zimi-shell -->
+</head>
+<body>
+<header class="ar-bar">
+  <a class="ar-back" href="index.html" aria-label="Back to ZimiGames">&lsaquo;</a>
+  <h1>Kakuro</h1>
+  <span class="ar-stat" id="kk-clock" role="timer" aria-label="Time" data-t-aria="play.time">0:00</span>
+  <button class="ar-btn" id="kk-undo" type="button" disabled data-t="board.undo">Undo</button>
+  <button class="ar-btn" id="kk-new" type="button" hidden data-t="shell.menu.new">New game</button>
+</header>
+
+<main class="pl-main">
+  <div class="kk-play">
+    <div class="kk-board" id="kk-board" dir="ltr" aria-label="Kakuro board" data-t-aria="kakuro.board"></div>
+    <div class="kk-side">
+      <p class="kk-sets" id="kk-sets"><span id="kk-sets-a"></span><span id="kk-sets-d"></span></p>
+      <p class="pl-msg" id="kk-msg"></p>
+      <div class="gs-actionrow su-tools" role="group" aria-label="Tools" data-t-aria="sudoku.tools">
+        <button class="ar-btn" id="kk-hint" type="button" data-t="sudoku.hint">Hint</button>
+        <button class="ar-btn" id="kk-pencil" type="button" aria-pressed="false" data-t="sudoku.pencil">Pencil</button>
+        <button class="ar-btn" id="kk-erase" type="button" aria-label="Clear the cell" data-t="sudoku.erase" data-t-aria="sudoku.eraseCell">Erase</button>
+      </div>
+      <div class="su-pad" id="kk-pad" role="group" aria-label="Digits" data-t-aria="sudoku.digits"></div>
+    </div>
+  </div>
+</main>
+
+<script src="util.js"></script>
+<script src="playkit.js"></script>
+<script src="kakuro-engine.js"></script>
+<script src="kakuro.js"></script>
+<!-- zimi-recent --><script defer src="recent.js"></script><!-- /zimi-recent -->
+<!-- zimi-about --><footer class="gm-about"><a href="about.html#game=kakuro.html">About Kakuro</a></footer><!-- /zimi-about -->
+</body>
+</html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Music pad - ZimiGames</title>
+<link rel="stylesheet" href="games.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="musicpad.css">
+<!-- zimi-shell --><script src="shell.js"></script><!-- /zimi-shell -->
+</head>
+<body>
+<header class="ar-bar">
+  <a class="ar-back" href="index.html" aria-label="Back to ZimiGames">&lsaquo;</a>
+  <h1>Music pad</h1>
+  <button class="ar-btn" id="mp-new" type="button" hidden data-t="shell.menu.new">New game</button>
+</header>
+
+<main class="pl-main">
+  <p class="pl-msg" id="mp-msg"></p>
+  <button class="ar-btn mp-icon-btn" id="mp-soundon" type="button" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-t="musicpad.soundOn">Turn sound on</span></button>
+  <div class="mp-tunes" id="mp-tunes" role="group" aria-label="Tunes to follow" data-t-aria="musicpad.tunes"></div>
+  <div class="mp-dots" id="mp-dots" aria-hidden="true"></div>
+  <div class="mp-bars" id="mp-bars" role="group" aria-label="The bars" data-t-aria="musicpad.bars"></div>
+  <div class="mp-animals" id="mp-animals" role="group" aria-label="Animals" data-t-aria="musicpad.animals"></div>
+  <div class="pl-row">
+    <button class="ar-btn mp-icon-btn" id="mp-rec" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle class="mp-rec-dot" cx="12" cy="12" r="6.5" fill="currentColor"/><rect class="mp-rec-stop" x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="currentColor"/></svg><span id="mp-rec-text" data-t="musicpad.record">Record</span></button>
+    <button class="ar-btn mp-icon-btn" id="mp-play" type="button" aria-pressed="false" disabled><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="mp-play-go" d="M8 5.5v13l10.5-6.5z" fill="currentColor"/><rect class="mp-play-stop" x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="currentColor"/></svg><span id="mp-play-text" data-t="musicpad.play">Play back</span></button>
+  </div>
+</main>
+
+<script src="util.js"></script>
+<script src="playkit.js"></script>
+<script src="pictures.js"></script>
+<script src="musicpad.js"></script>
+<!-- zimi-recent --><script defer src="recent.js"></script><!-- /zimi-recent -->
+<!-- zimi-about --><footer class="gm-about"><a href="about.html?qid=Q165666">About Music pad</a></footer><!-- /zimi-about -->
+</body>
+</html>
