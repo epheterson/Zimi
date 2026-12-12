@@ -299,7 +299,7 @@
   root.ZimiSkat = api;
 
   // ── The page ────────────────────────────────────────────────────────────
-  var AI_MS = 650, HOLD_MS = 1000, SWEEP_MS = 380, ROUNDS_KEY = 'skat.rounds', ROUND_CHOICES = [6, 12];
+  var AI_MS = 650, HOLD_MS = 1000, SWEEP_MS = 380, ROUNDS_KEY = 'skat.rounds', ROUND_CHOICES = [6, 12], WATCH_DEALS = 2;
   function boot() {
     var t, board, session, view = { sweep: null, flash: '', sel: [], touched: false, note: '' }, tg, seats, who, mine;
     // Who is acting now: the declarer while picking, discarding and declaring, else the player to bid or play.
@@ -353,8 +353,35 @@
       return out;
     }
 
+    // Watch and learn: the bidding, the skat and the declaration each offered with a sentence (explain-tricks.js words the cards).
+    function watchDeal(st) {
+      var seat = actor(st), E = root.ZimiExplain.tricks, a, ids, ns, name = who(seat), go = function (next) { return function () { session.follow(next); drive(); }; };
+      if (st.phase === 'passout') { tg.watchStep(TX('explain.skat.passout'), function () { session.follow(nextHand(st, Z.shuffled(Math.random), true)); tg.deal(); }); return true; }
+      if (st.phase === 'bid') {
+        a = aiBid(st, seat);
+        tg.watchStep(E.bid(a === 'bid' ? 'skatBid' : a === 'hold' ? 'skatHold' : 'skatPass', { who: name, n: st.bid.waiting === 'caller' ? nextBid(st.bid.value) : st.bid.value }).text, go(bidAct(st, seat, a)));
+        return true;
+      }
+      if (st.phase === 'pick') {
+        a = aiPick(st, seat);
+        tg.watchStep(E.bid(a === 'take' ? 'skatTake' : 'skatThrow', { who: name, n: bidValue(st) }).text, go(pickAct(st, seat, a)));
+        return true;
+      }
+      if (st.phase === 'discard') {
+        ids = aiDiscard(st, seat);
+        tg.watchStep(E.bid('skatDiscard', { who: name, a: Z.cardName(ids[0]), b: Z.cardName(ids[1]) }).text, go(discard(st, seat, ids)));
+        return true;
+      }
+      if (st.phase === 'declare') {
+        a = aiDeclare(st, seat); ns = declare(st, seat, a.type, a.suit);
+        tg.watchStep(E.bid(a.type === 'null' ? 'skatNull' : 'skatDeclare', { who: name, game: handWord(ns.game), need: NEED }).text, go(ns));
+        return true;
+      }
+      return false;
+    }
     function drive() {
       var st = session.state;
+      if (tg.watching && watchDeal(st)) return;
       if (st.phase === 'passout') { session.later(function () { view.note = ''; session.follow(nextHand(st, Z.shuffled(Math.random), true)); tg.deal(); }, 1100); return; }
       if (st.phase === 'bid') { if (seats.person(st.turn)) seats.ensure(st.turn, tg.repaint); else session.later(aiBidTurn, AI_MS); return; }
       if (st.phase === 'pick' || st.phase === 'discard' || st.phase === 'declare') { if (seats.person(st.declarer)) seats.ensure(st.declarer, tg.repaint); else session.later(aiDeclarerTurn, AI_MS); return; }
@@ -411,15 +438,24 @@
     }
     function whyNot(st) { var lead = effSuit(st.trick[0].id, st.game); return lead === TRUMP ? TX('skat.followTrump') : TX('cards.follow', { suit: TX('cards.suit.' + SUIT_NAMES[lead]) }); }
     function newSeries() {
-      var rounds = Z.store.get(ROUNDS_KEY, 6);
-      tg.restart(newGame(Z.shuffled(Math.random), ROUND_CHOICES.indexOf(rounds) >= 0 ? rounds : 6, Math.floor(Math.random() * SEATS)));
+      var rounds = tg.watching ? WATCH_DEALS : Z.store.get(ROUNDS_KEY, 6);
+      tg.restart(newGame(Z.shuffled(Math.random), tg.watching || ROUND_CHOICES.indexOf(rounds) >= 0 ? rounds : 6, Math.floor(Math.random() * SEATS)));
     }
 
     tg = T.trickGame({
       id: 'skat', n: SEATS, view: view, ms: { ai: AI_MS, hold: HOLD_MS, sweep: SWEEP_MS }, drive: drive, handEnd: 'handEnd', actor: actor, control: function (st) { return st.turn; },
       seatOpts: { cpuNames: [0, 1, 2].map(root.ZimiSeats.cpuName) },   // three players, no partners: named computers from the shared list
       winner: function (st) { return trickWinner(st.trick, st.game); }, resolve: resolveTrick, nextHand: nextHand, handOver: handOver, gameOver: gameOver,
-      legal: isLegal, why: whyNot, play: playCard, aiPlay: aiCard, pretap: tapSkat, clear: function () { view.note = ''; view.sel = []; view.touched = false; }
+      legal: isLegal, why: whyNot, play: playCard, aiPlay: aiCard, pretap: tapSkat, clear: function () { view.note = ''; view.sel = []; view.touched = false; },
+      watch: {
+        intro: 'explain.tricks.intro.skat', lines: resultLines,
+        R: {
+          name: function (seat) { return who(seat); }, legal: legalPlays, trump: function (st) { return st.game.type === 'null' ? -1 : TRUMP; },
+          suit: function (id, st) { return effSuit(id, st.game); }, power: function (id, st) { return power(id, st.game); },
+          winner: function (tr, st) { return trickWinner(tr, st.game); }, partner: function () { return -1; },
+          suitName: function (s) { return s === TRUMP ? TX('explain.tricks.trump') : TX('cards.suit.' + SUIT_NAMES[s]); }
+        }
+      }
     });
     seats = tg.seats; mine = tg.mine; who = seats.name;
     t = tg.create({

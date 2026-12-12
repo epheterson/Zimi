@@ -354,8 +354,20 @@
       var st = session.state;
       if (st.phase === 'handEnd') { handOver(); return; }
       if (st.phase === 'over') { gameOver(); return; }
+      if (watch) { watchTurn(st); return; }
       if (seats.person(st.turn)) { seats.ensure(st.turn, repaint); return; }
       session.later(aiTurn, seats.people().some(function (p) { return st.hands[p].length; }) ? AI_MS : 350);
+    }
+    // Watch and learn: every seat is a computer; each play or pass is offered with its sentence, and taken when the driver says.
+    var watch = null, words = function () { return root.ZimiExplain.shedding; };
+    var wordsOf = { name: nm, classify: function (ids) { return classify(R, ids); }, describe: function (c) { return describe(R, c); }, legal: function (st, seat) { return legalPlays(R, st, seat); }, opening: function () { return openingCard(R); }, cardName: Z.cardName };
+    function watchStep(text, fn) {
+      watch.offer(text, fn);
+    }
+    function watchTurn(st) {
+      var seat = st.turn, pick = game.aiPlay(st, seat);
+      var say = pick ? words().play(wordsOf, st, seat, pick) : words().pass(wordsOf, st, seat);
+      watchStep(say.text, function () { session.follow(pick ? game.play(st, seat, pick) : game.pass(st, seat)); drive(); });
     }
     function aiTurn() {
       var st = session.state;
@@ -391,9 +403,13 @@
       return true;
     }
     function lineFor(st) { var r = st.result; return st.hands.map(function (h, i) { return nm(i) + ' ' + (r.points[i] > 0 ? '+' : '') + r.points[i] + ' (' + st.scores[i] + ')'; }).join(' · '); }
-    function handOver() { var st = session.state; T.lineSheet(TX('cards.fact.hand', { n: st.handNo + 1 }), [lineFor(st), TX(R.firstOut ? 'climb.pay' : 'climb.order')], [{ label: TX('cards.nextHand'), primary: true, onclick: startNextHand }]); }
+    function handOver() {
+      var st = session.state;
+      if (watch) { watchStep(lineFor(st) + ' ' + TX(R.firstOut ? 'climb.pay' : 'climb.order') + ' ' + TX('explain.tricks.nextFollows'), startNextHand); return; }
+      T.lineSheet(TX('cards.fact.hand', { n: st.handNo + 1 }), [lineFor(st), TX(R.firstOut ? 'climb.pay' : 'climb.order')], [{ label: TX('cards.nextHand'), primary: true, onclick: startNextHand }]); }
     function gameOver() {
       var st = session.state, w = game.gameWinner(st.scores), V = seats.view(), hot = seats.hotseat();
+      if (watch) { watch.finish(TX('climb.reached', { name: nm(w), target: R.target }) + ' ' + lineFor(st) + ' ' + TX('explain.tricks.wholeGame')); return; }
       if (w === V && !hot) session.win(st.scores[V]); else session.lose(hot ? { name: nm(w) } : '', [TX('climb.reached', { name: nm(w), target: R.target }), lineFor(st)], hot ? undefined : st.scores[V]);
     }
     function startNextHand() {
@@ -416,9 +432,20 @@
       stat: function (sec, st) { return TX('climb.stat', { n: st.scores[seats.view()], target: R.target }); },
       cascadeOrder: function (st) { return st.table.map(function (id) { return { id: id }; }); },
       winLines: function (sec, st) { return [TX('climb.reachedYou', { target: R.target, scores: st.scores.join(', ') })]; },
-      rules: game.rulesText
+      rules: game.rulesText, saveOff: function () { return !!watch; }, undoOff: function () { return !!watch; }
     });
     board = t.board; session = t.session;
+    if (root.ZimiShell) root.ZimiShell.game({
+      watch: {
+        script: 'explain-shedding.js', unit: 'step',
+        start: function (ctl) { watch = ctl; seats.demo(true); newGame(); ctl.say(TX('explain.climbing.intro')); },
+        // takeover: you play South from here; stop: a fresh game; new: the game's own New game follows.
+        stop: function (kind, pending) {
+          watch = null; seats.demo(false);
+          if (kind === 'stop') newGame(); else if (kind === 'takeover') { repaint(); if (pending) drive(); }
+        }
+      }
+    });
     game.session = session; game.board = board;
     if (root.ResizeObserver) new root.ResizeObserver(function () { t.paint(); }).observe(d.getElementById('zc-table'));
     d.addEventListener('keydown', function (e) {

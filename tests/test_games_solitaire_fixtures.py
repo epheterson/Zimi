@@ -7,7 +7,7 @@ sheet or the win. At each step the table's digest (state, stat strip, fact line,
 pile's mark) rolls into one trace; at each checkpoint the fixture also keeps the words on screen. Refactoring the page wiring
 the games share (cards.js solitairePage) must leave the fixtures as they are.
 
-Record (only for a change of rules or wording): ZIMI_RECORD_SOLITAIRE=1 pytest tests/test_games_solitaire_fixtures.py
+Record (only for a change of rules, of wording, or of where a layout puts the cards): ZIMI_RECORD_SOLITAIRE=1 pytest tests/test_games_solitaire_fixtures.py
 Look at what the table showed: ZIMI_SOLITAIRE_DEBUG=<dir> writes each game's steps and checkpoints there.
 Screenshots at 390 px in WebKit, one at each checkpoint, for a before/after compare of the pixels (nothing is asserted):
 ZIMI_SOLITAIRE_SHOTS=<dir> pytest tests/test_games_solitaire_fixtures.py   (then cmp the two directories)
@@ -25,7 +25,7 @@ pytest.importorskip("playwright")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright.sync_api import sync_playwright  # noqa: E402
-from test_games_trick_fixtures import GAMES, INIT, VIEW, served  # noqa: E402,F401
+from tests.kit_games_trick_fixtures import GAMES, INIT, VIEW, served  # noqa: E402,F401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures", "games_solitaire")
@@ -50,6 +50,8 @@ NO_MOTION = """
 # that text in the open sheet; ("run", ms); ("check", label) keeps the words and a digest of the table.
 WIN_NEAR = [("force", "session.reset(api.almostWon())"), ("run", 300)]
 STUCK = "doc.querySelector('.ar-sheet:not([hidden])') && api.isStuck && api.isStuck(st)"
+# The win cascade flies every card (a full deck takes about half a minute) before the end sheet: room for it.
+WIN_STEPS = 1200
 END = "doc.querySelector('.ar-sheet:not([hidden]) .gs-primary') && session.won"
 TAP_STOCK = "var e = document.querySelector('[data-pile=stock]'), o = { bubbles: true, pointerId: 1, pointerType: 'touch', button: 0, clientX: 1, clientY: 1 }; e.dispatchEvent(new PointerEvent('pointerdown', o)); e.dispatchEvent(new PointerEvent('pointerup', o))"
 # FreeCell, one deal from the end: Q and J of spades are out of the foundation (J in a column, Q in a cell), the K alone.
@@ -101,7 +103,7 @@ SCRIPTS = {
             ("check", "auto-finish ready"),
             ("tap", 10),
             ("run", 1500),
-            ("until", END, 400),
+            ("until", END, WIN_STEPS),
             ("check", "won, auto-finished"),
             ("text", "New game", 0),
             ("play", 20),
@@ -157,7 +159,7 @@ SCRIPTS = {
             ("check", "auto chain ready"),
             ("tap", 49),
             ("run", 1500),
-            ("until", END, 400),
+            ("until", END, WIN_STEPS),
             ("check", "won, auto-moved"),
             ("text", "New game", 0),
             ("click", "#zc-menu", 0),
@@ -172,7 +174,7 @@ SCRIPTS = {
             ("tap", 51),
             ("run", 600),
             ("check", "auto off, played by hand"),
-            ("until", END, 400),
+            ("until", END, WIN_STEPS),
             ("check", "won by hand"),
             ("click", ".gs-menu-btn", 0),
             ("check", "shell menu"),

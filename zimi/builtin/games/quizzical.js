@@ -177,10 +177,11 @@
   // The end of a round: a score game with no win state, so "Game over" with the score and the best here.
   function finish() {
     var best = Play.load(BEST_KEY, {}), key = wikiZim || 'mini', mine = best[key] || 0;
-    if (score > mine) { best[key] = score; Play.save(BEST_KEY, best); }
+    Play.keepBest(BEST_KEY, best, key, score);
     status.say(Lib.verdictLine(T, 'quizzical.verdict.', verdict(score, round.length)));
+    var last = round[round.length - 1], card = last && last.path && last.zim && Lib.articleCard(T, last.zim, last.path, last.answer);
     ZimiShell.endSheet({
-      result: 'over', text: Lib.verdictLine(T, 'quizzical.verdict.', verdict(score, round.length)),
+      result: 'over', text: Lib.verdictLine(T, 'quizzical.verdict.', verdict(score, round.length)), extra: card ? [card] : [],
       stats: [[T('play.score'), T('quizzical.of', { n: score, total: round.length })], [T('play.best'), Play.num(Math.max(score, mine))]]
     });
     done = true;
@@ -205,6 +206,7 @@
     } else work = Promise.resolve(null);
     work.then(function (qs) {
       building = false; els.kind.classList.remove('gl-loading');
+      if (ZimiShell.defer(qs || miniRound(root.QUIZZICAL_MINI, QUESTIONS, Math.random))) return;   // the demo has the page: this round waits for it to end
       round = qs || miniRound(root.QUIZZICAL_MINI, QUESTIONS, Math.random);
       els.card.classList.remove('busy'); showQuestion();
       if (!qs && wikiZim) status.reason(T('quizzical.builtIn'), 4000);
@@ -214,9 +216,44 @@
   els.choices.addEventListener('click', function (e) { var b = e.target.closest('.qz-choice'); if (b) answer(+b.dataset.i); });
   els.next.addEventListener('click', advance);
   els.newBtn.addEventListener('click', newRound);
+  // Watch and learn: two questions played on the page (a right answer, then a wrong one) from the round on screen, the player's own set aside.
+  var tourCard = null;
+  var watchApi = {
+    script: 'tour.js', unit: 'step',
+    tour: function () {
+      return root.ZimiTour.session({
+        main: function () { return els.card.parentNode; }, done: T('explain.rk.done'),
+        park: function () { return { round: round, at: at, score: score, answered: answered, picked: picked, done: done }; },
+        demo: function () {
+          round = round.length >= 2 ? round.slice(0, 2) : miniRound(root.QUIZZICAL_MINI, 2, Math.random);
+          at = 0; score = 0; done = false; picked = -1;
+          showQuestion();
+        },
+        steps: function () {
+          return root.ZimiTour.quizSteps({
+            how: 'explain.rk.qz', qs: round, answer: answer, advance: advance, card: els.card, choices: els.choices, next: els.next,
+            label: function (c) { return Lib.iso(c); },
+            tail: function (last) {
+              tourCard = last.path && last.zim && Lib.articleCard(T, last.zim, last.path, last.answer);
+              if (tourCard) els.card.parentNode.insertBefore(tourCard, els.choices);
+            }
+          });
+        },
+        restore: function (back, got) {
+          if (tourCard) { tourCard.remove(); tourCard = null; }
+          round = back.round; at = back.at; score = back.score; answered = false; picked = back.picked; done = back.done;
+          if (got && !back.round.length) round = got;
+          if (!round.length) { if (!building) newRound(); return; }
+          showQuestion();
+          if (back.answered) { score -= back.picked === round[at].choices.indexOf(round[at].answer) ? 1 : 0; answer(back.picked); }
+        }
+      });
+    }
+  };
   ZimiShell.game({
+    watch: watchApi,
     about: function () { return Lib.note(T, 'questions', wikiZim); },
-    inProgress: function () { return !done && !building && (at > 0 || answered); },
+    inProgress: function () { return !ZimiShell.isWatching() && !done && !building && (at > 0 || answered); },
     stats: function () {
       var best = Play.load(BEST_KEY, {}), keys = Object.keys(best);
       return keys.length ? [[T('play.best'), Play.num(Math.max.apply(null, keys.map(function (k) { return best[k]; })))]] : [];
@@ -240,7 +277,9 @@
     } else { if (kept) ZimiShell.forget(); newRound(); }
   });
   ZimiShell.persist({
-    save: function () { return round.length && (at > 0 || answered) ? { zim: wikiZim, round: round, at: at, score: score, picked: answered ? picked : -1, done: done } : null; }
+    save: function () {
+      return round.length && (at > 0 || answered) ? { zim: wikiZim, round: round, at: at, score: score, picked: answered ? picked : -1, done: done } : null;
+    }
   });
   root.__quiz = { get round() { return round; }, get zim() { return wikiZim; }, get at() { return at; } };
 })(this);

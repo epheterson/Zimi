@@ -37,7 +37,7 @@
   root.ZimiEightOff = api;
 
   function boot() {
-    K.page({ rules: R, id: 'eightoff', title: 'Eight Off', cols: COLS, place: place,
+    K.page({ rules: R, id: 'eightoff', watch: 'eightoff.watch.intro', watchSolve: true, title: 'Eight Off', cols: COLS, place: place,
       deal: function () { return newState(Z.shuffled(Z.random())); }, almostWon: api.almostWon });
   }
   if (root.document && root.document.getElementById('zc-table')) boot();

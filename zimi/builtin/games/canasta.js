@@ -584,8 +584,22 @@
       btn(TX('canasta.clear'), sel.length > 0, clearSel);
     }
     function reveal(next) { session.follow(next); drive(); }
+    // Watch and learn: both seats computers; each draw, take, meld and discard offered with its sentence (explain-rummy.js).
+    var watch = null;
+    var wordsOf = { name: nm, cardName: cardName, rankName: rankName, requirement: requirement };
+    function watchTurn(st) {
+      var next = aiStep(st);
+      if (next === st) next = discardFallback(st);
+      watch.step(root.ZimiExplain.rummy.canasta(wordsOf, st, next).text, function () { session.follow(next); drive(); });
+    }
     function drive() {
       var st = session.state;
+      if (watch && watch.on) {
+        if (st.phase === 'handEnd') watch.step(T.sayLines(resultLines(st)) + ' ' + TX('explain.tricks.nextFollows'), startNextHand);
+        else if (st.phase === 'over') watch.on.finish(T.sayLines(resultLines(st)) + ' ' + TX('explain.tricks.wholeGame'));
+        else watchTurn(st);
+        return;
+      }
       if (st.phase === 'handEnd') { handOver(); return; }
       if (st.phase === 'over') { gameOver(); return; }
       if (seats.person(st.turn)) seats.ensure(st.turn, repaint); else session.later(aiTurn, AI_MS);
@@ -694,9 +708,14 @@
       menuExtra: function () {
         return [T.choiceRow(TX('truco.playTo'), TARGET_KEY, TARGETS.map(function (n) { return { label: String(n), value: n }; }), DEFAULT_TARGET, function () { /* next game */ }), Z.h('p', { class: 'zc-note', text: TX('canasta.targetNote') })];
       },
-      rules: TX('canasta.rules')
+      rules: TX('canasta.rules'), saveOff: function () { return !!(watch && watch.on); }, undoOff: function () { return !!(watch && watch.on); }
     });
     board = t.board; session = t.session;
+    watch = T.watcher({
+      seats: seats, script: 'explain-rummy.js', intro: 'explain.canasta.intro',
+      begin: function () { view.sel = []; view.flash = ''; session.reset(newHand(T.shuffleOf(allIds(), Math.random), [0, 0], 0, targetNow())); deal(); },
+      fresh: newGame, resume: function (again) { repaint(); if (again) drive(); }
+    });
     api.session = session; api.board = board; api.drive = drive;
     if (root.ResizeObserver) new root.ResizeObserver(function () { t.paint(); }).observe(table);
     d.addEventListener('keydown', function (e) {

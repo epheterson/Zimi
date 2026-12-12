@@ -19,11 +19,6 @@
     for (var r = 1; r <= HEIR; r++) for (var k = 0; k < COUNTS[r]; k++) d.push(r);
     return d;
   }
-  function shuffle(a, rng) {
-    for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rng() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; }
-    return a;
-  }
-
   function createGame(n, seed, cpuFlags) {
     n = Math.max(MIN_PLAYERS, Math.min(MAX_PLAYERS, n || 3));
     var rng = root.ZimiUtil.counted(seed === undefined ? Math.floor(Math.random() * 4294967296) : seed);
@@ -40,7 +35,7 @@
   function startRound(g, starter) {
     g.round++;
     g.roundEnd = null; g.last = null; g.log = [];
-    g.deck = shuffle(fullDeck(), g.rng);
+    g.deck = root.ZimiUtil.shuffle(fullDeck(), g.rng);
     g.aside = g.deck.pop();
     g.faceUp = [];
     if (g.n === 2) for (var k = 0; k < SET_ASIDE_FACE_UP; k++) g.faceUp.push(g.deck.pop());
@@ -301,10 +296,11 @@
     guess: $('cr-guess'), guessText: $('cr-guess-text'), ranks: $('cr-ranks'), guessCancel: $('cr-guess-cancel'),
     peek: $('cr-peek'), peekText: $('cr-peek-text'), peekCard: $('cr-peekcard'), peekOk: $('cr-peek-ok'),
     round: $('cr-round'), roundTitle: $('cr-round-title'), roundText: $('cr-round-text'), reveal: $('cr-reveal'), roundNext: $('cr-round-next'),
-    cards: $('cr-cards'), list: $('cr-list'), cardsClose: $('cr-cards-close'),
-    sheet: $('cr-sheet'), n: $('cr-n'), go: $('cr-go') };
+    cards: $('cr-cards'), list: $('cr-list'), cardsClose: $('cr-cards-close') };
   var settings = Play.load(SETTINGS_KEY, { players: 3 }), stats = Play.load(STATS_KEY, { played: 0, won: 0 });
   var g, seats, timer = null, sel = -1, choosing = false, counted = false, flashTimer = 0, lastLog = '';
+  var watch = null, parked = null;   // Watch and learn: the demo's control, and the player's own table set aside while it runs
+  var DEMO_PLAYERS = 3;
 
   // One drawing for each rank, in a 40 by 40 box. Colour never carries the rank alone: the number, the name and the shape do too.
   var EMBLEM = {
@@ -355,8 +351,8 @@
     seatPlayers(settings.players);
     counted = false;
   }
-  function nm(i) { return seats.isYou(i) ? T('board.you') : g.players[i].name; }
-  function myTurn() { return !g.over && !g.roundEnd && seats.person(g.turn) && (!seats.hotseat() || seats.view() === g.turn); }
+  function nm(i) { return !watch && seats.isYou(i) ? T('board.you') : g.players[i].name; }
+  function myTurn() { return !watch && !g.over && !g.roundEnd && seats.person(g.turn) && (!seats.hotseat() || seats.view() === g.turn); }
   function curRank() { return sel >= 0 ? g.players[g.turn].hand[sel] : 0; }
 
   function paintSeats() {
@@ -372,8 +368,12 @@
       else if (p.shield) head.appendChild(el('span', 'cr-tag cr-tag-safe', T('courtier.safe')));
       row.appendChild(head);
       var played = el('div', 'cr-played');
+      if (watch) played.appendChild(el('span', 'cr-group', T('courtier.played')));   // the demo names its two groups of cards
       p.played.forEach(function (r) { played.appendChild(miniEl(r)); });
-      if (!p.out && i !== seats.view()) played.appendChild(backEl('cr-miniback'));   // an opponent's hidden card; yours is in your hand
+      if (watch) {   // the demo shows every hand, set apart from the cards already played
+        if (!p.out) { var held = el('span', 'cr-held'); held.appendChild(el('span', 'cr-group', T('courtier.held'))); p.hand.forEach(function (r) { held.appendChild(miniEl(r)); }); played.appendChild(held); }
+      }
+      else if (!p.out && i !== seats.view()) played.appendChild(backEl('cr-miniback'));   // an opponent's hidden card; yours is in your hand
       row.appendChild(played);
       row.setAttribute('aria-label', p.out ? T('courtier.seat.out', { name: nm(i) }) : T('courtier.seat.ok', { name: nm(i), n: p.played.length }));
       if (pickable.indexOf(i) >= 0) {
@@ -395,6 +395,8 @@
   }
   function paintHand() {
     els.hand.textContent = '';
+    els.hand.hidden = !!watch;
+    if (watch) return;
     var V = seats.view(), me = g.players[V], hide = seats.hotseat() && (seats.viewer < 0 || g.turn !== V);
     if (!me || me.out) { els.hand.appendChild(el('p', 'cr-handnote', T('courtier.youOut'))); return; }
     me.hand.forEach(function (r, i) {
@@ -410,7 +412,8 @@
   }
   function paintStatus() {
     if (g.over || g.roundEnd) return;
-    if (myTurn()) els.msg.textContent = choosing ? T('courtier.chooseTarget') : sel >= 0 ? T('courtier.power.' + curRank()) : T(seats.isYou(g.turn) ? 'courtier.turn.you' : 'courtier.turn.name', { name: nm(g.turn) });
+    if (watch) els.msg.textContent = '';
+    else if (myTurn()) els.msg.textContent = choosing ? T('courtier.chooseTarget') : sel >= 0 ? T('courtier.power.' + curRank()) : T(seats.isYou(g.turn) ? 'courtier.turn.you' : 'courtier.turn.name', { name: nm(g.turn) });
     else els.msg.textContent = g.players[g.turn].ai ? T('courtier.thinking', { name: nm(g.turn) }) : T('seats.passTo', { name: nm(g.turn) });
   }
   function paint() {
@@ -474,6 +477,13 @@
     var by = nm(ev.by), parts = [];
     parts.push(T(ev.target >= 0 ? 'courtier.ev.on' : 'courtier.ev.play', { name: by, card: rankName(ev.rank), target: ev.target >= 0 ? nm(ev.target) : '' }));
     if (ev.guess) parts.push(T('courtier.ev.named', { card: rankName(ev.guess) }));
+    var out = evOutcome(ev);
+    if (out) parts.push(out);
+    return parts.join(' ');
+  }
+  // What a play did, once played: the wrong guess, a discard, who is out, a tie, shelter, a swap.
+  function evOutcome(ev) {
+    var by = nm(ev.by), parts = [];
     if (ev.rank === SCOUT && ev.target >= 0 && !ev.out.length) parts.push(T('courtier.res.wrong'));
     if (ev.redraw) parts.push(T('courtier.res.discard', { name: nm(ev.target), card: rankName(ev.discard) }));
     ev.out.forEach(function (i) { parts.push(T('courtier.res.out', { name: nm(i) })); });
@@ -542,7 +552,7 @@
     if (seats.hotseat()) { won = true; text = T('courtier.end.hot', { name: nm(g.winner) }); title = T('shell.end.wins', { name: nm(g.winner) }); }
     else {
       won = seats.person(g.winner);
-      if (!already) { stats.played++; if (won) stats.won++; Play.save(STATS_KEY, stats); counted = true; }
+      if (!already && ZimiShell.mayRecord()) { stats.played++; if (won) stats.won++; Play.save(STATS_KEY, stats); counted = true; }
       text = T(won ? 'courtier.end.win' : 'courtier.end.wins', { name: g.players[g.winner].name }) + ' ' + T('courtier.end.record', { won: stats.won, played: stats.played });
       title = T(won ? 'shell.end.win' : 'shell.end.lose');
     }
@@ -564,44 +574,96 @@
   });
   els.cardsClose.addEventListener('click', function () { Play.closeSheet(els.cards); });
 
-  function paintN() {
-    els.n.textContent = '';
-    for (var n = MIN_PLAYERS; n <= MAX_PLAYERS; n++) {
-      var b = el('button', null, Play.num(n));
-      b.type = 'button';
-      b.setAttribute('aria-pressed', String(settings.players === n));
-      (function (k) { b.addEventListener('click', function () { settings.players = k; Play.save(SETTINGS_KEY, settings); paintN(); }); })(n);
-      els.n.appendChild(b);
-    }
-    var host = $('cr-seatsblock');
-    host.textContent = '';
-    host.appendChild(root.ZimiSeats.create({ id: 'courtier', seats: settings.players }).block());
+  // Menu > New game: how many play and who sits where. Nothing applies until New game is pressed.
+  var draft = null, seatsBox = null;
+  function paintSeatsBlock() {
+    seatsBox.textContent = '';
+    seatsBox.appendChild(root.ZimiSeats.create({ id: 'courtier', seats: draft.players }).block());
   }
-  function showSheet() { paintN(); Play.openSheet(els.sheet, '#cr-go'); }
+  function menuOptions() {
+    draft = { players: settings.players };
+    seatsBox = el('div', 'gs-seats');
+    var choices = [];
+    for (var n = MIN_PLAYERS; n <= MAX_PLAYERS; n++) choices.push([n, Play.num(n)]);
+    var count = Play.optionRow(T('dominoes.numPlayers'), choices, draft.players, function (v) { draft.players = v; paintSeatsBlock(); });
+    paintSeatsBlock();
+    return { options: [count, seatsBox] };
+  }
   function begin() {
     if (timer) timer.cancel();
     newTable(); sel = -1; choosing = false; lastLog = '';
-    Play.closeSheet(els.sheet); paint(); seats.begin(function () { paint(); schedule(); }, g.turn);
+    paint(); seats.begin(function () { paint(); schedule(); }, g.turn);
   }
-  els.go.addEventListener('click', begin);
-  els.nu.addEventListener('click', function () { if (timer) timer.cancel(); showSheet(); });
+  els.nu.addEventListener('click', function () {
+    if (draft) { settings.players = draft.players; draft = null; Play.save(SETTINGS_KEY, settings); }
+    begin();
+  });
   document.addEventListener('keydown', function (e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || !els.sheet.hidden || !els.round.hidden || !els.guess.hidden || !els.peek.hidden || !myTurn()) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('.ar-sheet:not([hidden])') || !myTurn()) return;
     if (e.key === '1' || e.key === '2') { var i = +e.key - 1; if (i < g.players[g.turn].hand.length) { e.preventDefault(); tapCard(i); } }
     else if (e.key === 'Escape' && choosing) { choosing = false; paint(); }
   });
 
   function started() { return g.round > 1 || g.players.some(function (p) { return p.played.length > 0; }); }
   newTable(); paint();
+
+  // Watch and learn: three computers, every hand face up. Each play is offered with the hand it came from, why the card was
+  // chosen and what it did (explain-courtier.js), played on a copy of the table first so the sentence knows the outcome.
+  var WORDS = { nm: nm, rankName: rankName, outcome: evOutcome };
+  function watchStep(ctl) {
+    if (watch !== ctl) return;
+    if (g.roundEnd) {
+      ctl.offer(root.ZimiExplain.courtier.round(g, WORDS), function () {
+        if (watch !== ctl) return;
+        if (g.over) { paint(); ctl.finish(T('explain.courtier.won', { name: nm(g.winner) })); return; }
+        nextRound(g); lastLog = ''; paint(); watchStep(ctl);
+      });
+      return;
+    }
+    var m = aiMove(g), ev = play(Engine.restore(Engine.snapshot(g)), m.idx, m.target, m.guess);
+    ctl.offer(root.ZimiExplain.courtier.move(Engine, g, m, ev, WORDS), function () {
+      if (watch !== ctl) return;
+      lastLog = evText(play(g, m.idx, m.target, m.guess));
+      paint(); watchStep(ctl);
+    });
+  }
   ZimiShell.game({
     table: '#cr-table',
-    inProgress: function () { return !g.over && started(); },
+    menu: menuOptions,
+    watch: {
+      script: 'explain-courtier.js', unit: 'step',
+      start: function (ctl) {
+        if (timer) timer.cancel();
+        parked = { g: g, seats: seats, sel: sel, choosing: choosing, counted: counted, lastLog: lastLog };
+        watch = ctl; sel = -1; choosing = false; lastLog = '';
+        Play.closeSheet(els.round);
+        g = createGame(DEMO_PLAYERS, undefined, [true, true, true]); seatPlayers(DEMO_PLAYERS);
+        g.players.forEach(function (p, i) { p.ai = true; p.name = T('pig.player', { n: i + 1 }); });
+        paint(); ctl.say(T('courtier.watch.intro')); watchStep(ctl);
+      },
+      // takeover: the demo's table goes on as yours; stop: your own table comes back; new: the New game pane follows
+      stop: function (kind) {
+        watch = null;
+        if (kind === 'takeover') {
+          seatPlayers(g.players.length); counted = false;
+          if (g.roundEnd && !g.over) nextRound(g);
+          lastLog = ''; paint();
+          if (g.over) finish(true); else seats.begin(function () { paint(); schedule(); }, g.turn);
+          return;
+        }
+        g = parked.g; seats = parked.seats; sel = parked.sel; choosing = parked.choosing; counted = parked.counted; lastLog = parked.lastLog;
+        paint();
+        if (g.roundEnd && !g.over) showRound(); else schedule();   // a round that ended as the demo began gets its sheet (Next round) back
+        parked = null;
+      }
+    },
+    inProgress: function () { return !watch && !g.over && started(); },
     stats: function () { return stats.played ? [[T('cards.stats.played'), Play.num(stats.played)], [T('cards.stats.won'), Play.num(stats.won)]] : []; }
   });
-  showSheet();
+  seats.begin(function () { paint(); schedule(); }, g.turn);
   // Never lose a game: the table (every card, who is out, the favors, where the generator stood) and whether the game was counted.
   ZimiShell.persist({
-    save: function () { return started() ? { g: Engine.snapshot(g), counted: counted, log: lastLog } : null; },
+    save: function () { return !watch && started() ? { g: Engine.snapshot(g), counted: counted, log: lastLog } : null; },
     load: function (data) {
       var saved = data && data.g;
       if (!saved || !Array.isArray(saved.players) || saved.players.length < MIN_PLAYERS || !saved.deck) return false;
@@ -609,7 +671,7 @@
       seatPlayers(g.players.length);
       counted = !!data.counted; lastLog = typeof data.log === 'string' ? data.log : '';
       sel = -1; choosing = false;
-      Play.closeSheet(els.sheet);
+      if (timer) timer.cancel();
       paint();
       if (g.roundEnd) { showRound(); return true; }
       seats.begin(function () { paint(); schedule(); }, g.turn);

@@ -25,7 +25,7 @@ from games_wait import (
     visible,
 )  # noqa: E402,F401
 from playwright.sync_api import sync_playwright  # noqa: E402
-from test_games_persist_browser import GAMES as SHIPPED_GAMES, VIEW  # noqa: E402
+from tests.kit_games_persist_browser import GAMES as SHIPPED_GAMES, VIEW  # noqa: E402
 
 XDIST_SPLIT = 3   # independent cases, cheap module fixtures: dealt over workers (tests/conftest.py)
 XDIST_SPLIT_ALL = True
@@ -587,7 +587,8 @@ def test_ur_movable_pieces_and_destinations_look_different(browser, served):
 
 
 # 12a. Inside Zimi the header holds Hnefatafl's whole name (it was cut to "Hnefat..." once the other buttons arrived).
-from test_games_final_fixes import _open as _zimi_open, zimi  # noqa: E402,F401
+from tests.kit_games_final_fixes import _open as _zimi_open, zimi  # noqa: E402,F401
+from tests.phonekit import phone_args  # noqa: E402
 
 TITLE_FITS = """() => { const e = document.getElementById('game-title'), r = document.createRange(); r.selectNodeContents(e);
   const cs = getComputedStyle(e), pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
@@ -649,7 +650,7 @@ def test_hex_has_a_rules_line_about_your_edges(browser, served):
 
 
 def test_undo_arrow_is_not_mirrored_in_arabic(zimi, webkit_browser):  # noqa: F811
-    ctx = webkit_browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = webkit_browser.new_context(**phone_args(VIEW))
     ctx.add_init_script(
         "try { localStorage.setItem('zimi_ui_lang', 'ar'); } catch (e) {}"
     )

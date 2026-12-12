@@ -67,7 +67,7 @@
   root.ZimiAcesUp = api;
 
   function boot() {
-    K.page({ rules: R, id: 'acesup', title: 'Aces Up', cols: COLS, place: place, refuse: 'sol.why.stockEmpty', cascade: cascade,
+    K.page({ rules: R, id: 'acesup', watch: 'acesup.watch.intro', watchWords: { foundation: 'explain.acesup.out' }, title: 'Aces Up', cols: COLS, place: place, refuse: 'sol.why.stockEmpty', cascade: cascade,
       deal: function () { return newState(Z.shuffled(Z.random())); }, almostWon: almostWon });
   }
   if (root.document && root.document.getElementById('zc-table')) boot();

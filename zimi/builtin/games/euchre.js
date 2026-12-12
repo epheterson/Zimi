@@ -285,9 +285,20 @@
 
     function drive() {
       var st = session.state;
-      if (st.phase === 'order1' || st.phase === 'order2') { if (seats.person(st.turn)) seats.ensure(st.turn, tg.repaint); else session.later(aiCall, AI_MS); return; }
-      if (st.phase === 'discard') { if (seats.person(st.dealer)) seats.ensure(st.dealer, tg.repaint); else session.later(aiDiscardTurn, AI_MS); return; }
+      if (st.phase === 'order1' || st.phase === 'order2') { if (tg.watching) watchCall(st); else if (seats.person(st.turn)) seats.ensure(st.turn, tg.repaint); else session.later(aiCall, AI_MS); return; }
+      if (st.phase === 'discard') { if (tg.watching) watchDiscard(st); else if (seats.person(st.dealer)) seats.ensure(st.dealer, tg.repaint); else session.later(aiDiscardTurn, AI_MS); return; }
       tg.turn(st);
+    }
+    // Watch and learn: each call, pass and discard is offered with its reason.
+    function watchCall(st) {
+      var seat = st.turn, d1 = st.phase === 'order1', c = d1 ? aiOrder(st, seat) : aiName(st, seat);
+      var kind = !c.call ? (d1 ? 'euchrePass1' : 'euchrePass2') : c.alone ? 'euchreAlone' : d1 ? 'euchreOrder' : 'euchreName';
+      var text = root.ZimiExplain.tricks.bid(kind, { who: who(seat), suit: suitWord(d1 ? Z.suit(st.upcard) : c.suit || 0) }).text;
+      tg.watchStep(text, function () { session.follow(!c.call ? pass(st) : d1 ? orderUp(st, seat, c.alone) : nameTrump(st, seat, c.suit, c.alone)); drive(); });
+    }
+    function watchDiscard(st) {
+      var out = aiDiscard(st), text = root.ZimiExplain.tricks.bid('euchreDiscard', { who: who(st.dealer), up: Z.cardName(st.upcard), card: Z.cardName(out) }).text;
+      tg.watchStep(text, function () { session.follow(discard(st, out)); drive(); });
     }
     function calledNote(st, seat) { return TX(st.alone ? 'euchre.called.alone' : 'euchre.called', { name: who(seat), suit: suitWord(st.trump) }); }
     function aiCall() {
@@ -318,6 +329,10 @@
       id: 'euchre', n: SEATS, view: view, ms: { ai: AI_MS, hold: HOLD_MS, sweep: SWEEP_MS }, drive: drive, handEnd: 'handEnd', actor: actor, control: function (st) { return st.turn; },
       size: trickSize, winner: function (st) { return trickWinner(st.trick, st.trump); }, resolve: resolveTrick, nextHand: nextHand, handOver: handOver, gameOver: gameOver,
       legal: isLegal, why: whyNot, play: playCard, aiPlay: aiPick, clear: function () { view.note = ''; view.alone = false; },
+      watch: {
+        intro: 'explain.tricks.intro.euchre', lines: handLines,
+        R: { name: who, legal: legalPlays, trump: function (st) { return st.trump; }, suit: function (id, st) { return effSuit(id, st.trump); }, power: function (id, st) { return power(id, st.trump); }, winner: function (tr, st) { return trickWinner(tr, st.trump); }, partner: function (s) { return (s + 2) % SEATS; } }
+      },
       pretap: function (st, id) {
         if (st.phase === 'discard' && mine(st.dealer)) { session.commit(discard(st, id)); drive(); return true; }
       }

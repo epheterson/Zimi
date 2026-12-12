@@ -60,9 +60,11 @@
   // The row laid out in lines of COLS; a pile's cards are stacked with a nudge so its depth shows.
   function place(state, m) {
     var P = state.piles, rows = Z.solitaireRows(m), r = row(state), cards = [], slots = [], lineH = Math.round(m.ch * (1 + ROW_GAP_SHARE));
-    var last = 0;
+    var last = 0, lines = Math.ceil(NAMES.length / COLS);
+    // The block is the full deal's lines, so the piles keep their place as the row shortens.
+    var top = rows.top + Z.centerLift(m, rows.top, rows.top + (lines - 1) * lineH + m.ch);
     r.forEach(function (name, n) {
-      var px = m.left + (n % COLS) * m.step, py = rows.top + Math.floor(n / COLS) * lineH, p = P[name];
+      var px = m.left + (n % COLS) * m.step, py = top + Math.floor(n / COLS) * lineH, p = P[name];
       p.forEach(function (c, k) {
         var seen = k - (p.length - STACK_SHOWN), nudge = seen > 0 ? seen * STACK_NUDGE : 0;
         cards.push({ id: c.id, pile: name, idx: k, x: px + nudge, y: py + nudge, up: true, hidden: seen < 0 });
@@ -91,7 +93,7 @@
   root.ZimiAccordion = api;
 
   function boot() {
-    K.page({ rules: api, id: 'accordion', title: 'Accordion', cols: COLS, place: place, cascade: cascade,
+    K.page({ rules: api, id: 'accordion', watch: 'accordion.watch.intro', watchScript: 'explain-pairs.js', watchPlan: function (st) { return root.ZimiExplain.pairs.accordion(api, Z, st); }, title: 'Accordion', cols: COLS, place: place, cascade: cascade,
       deal: function () { return newState(Z.shuffled(Z.random())); }, almostWon: almostWon });
   }
   if (root.document && root.document.getElementById('zc-table')) boot();

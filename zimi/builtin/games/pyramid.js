@@ -114,8 +114,9 @@
     var P = state.piles, cw = m.cw, ch = m.ch, picked = view && view.picked;
     var x = function (col) { return m.left + col * m.step; };
     // Stock, waste and the taken pile are one row right under the bar; the pyramid under it, its rows stepping to fill the height.
-    var rows = Z.solitaireRows(m), y2 = rows.top, y1 = rows.cols, slots = [], cards = [];
+    var rows = Z.solitaireRows(m), slots = [], cards = [];
     var rowStep = Math.max(Z.indexStep(ch), Math.min(ch * ROW_STEP_MAX_SHARE, (rows.room - ch) / (ROWS - 1)));
+    var lift = Z.centerLift(m, rows.top, rows.cols + rowStep * (ROWS - 1) + ch), y2 = rows.top + lift, y1 = rows.cols + lift;   // the whole block sits in the middle of the felt
     var height = Math.max(m.H, y1 + rowStep * (ROWS - 1) + ch + m.pad);
     var at = function (p) { return { x: x(COLS / 2 - 0.5 - rowOf(p) / 2 + colOf(p)), y: y1 + rowOf(p) * rowStep }; };
 
@@ -145,6 +146,7 @@
   // ── The page ────────────────────────────────────────────────────────────
   function boot() {
     var page, session, board, view = { picked: null };
+    var watch = Z.solitaireWatch({ script: 'explain-clearing.js', intro: 'pyramid.watch.intro', won: isWon, plan: function (st) { return root.ZimiExplain.clearing.pyramid(api, Z, st); } });
 
     function paintSub() { var st = session && session.state; if (!st) return; page.el.sub.textContent = isStuck(st) ? TX('cards.noMoves') : TX('pyr.redeals', { n: MAX_REDEALS - st.redeals }); }
     function select(pile) { view.picked = pile; board.refresh(); }
@@ -162,6 +164,7 @@
     function newGame() { view.picked = null; session.reset(newState(Z.shuffled(Z.random()))); paintSub(); }
 
     page = Z.solitairePage({
+      saveOff: watch.active, blocked: watch.active,
       refuse: function () { page.note(TX('pyr.why.noRedeals')); },
       rules: api, id: 'pyramid', fact: true, cols: COLS, gapShare: 0, heightShare: HEIGHT_SHARE, enterTaps: true, newGame: newGame, tap: tap, stock: drawStock,
       place: function (st, m) { return place(st, m, view); },
@@ -177,6 +180,7 @@
       openMenu: function () { page.menu('Pyramid', [Z.h('p', { class: 'zc-note', text: TX('pyr.rules') })]); }
     });
     session = page.session; board = page.board;
+    watch.attach(page);
     page.start();
   }
 

@@ -57,7 +57,7 @@
   root.ZimiCalculation = api;
 
   function boot() {
-    K.page({ rules: R, id: 'calculation', title: 'Calculation', cols: COLS, place: place,
+    K.page({ rules: R, id: 'calculation', watch: 'calculation.watch.intro', watchWords: { foundation: 'explain.calculation.foundation', fromWaste: 'explain.calculation.fromDeck', fromWasteEmpty: 'explain.calculation.fromDeckEmpty' }, title: 'Calculation', cols: COLS, place: place,
       deal: function () { return newState(Z.shuffled(Z.random())); }, almostWon: almostWon });
   }
   if (root.document && root.document.getElementById('zc-table')) boot();

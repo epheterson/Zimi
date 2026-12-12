@@ -102,7 +102,7 @@
   function withDetails(round) { round.forEach(function (q) { q.detail = detailOf(q); }); return round; }
 
   root.RoundKit.run({
-    id: 'highlow', what: 'facts',
+    id: 'highlow', what: 'facts', watch: 'explain.rk.hl',
     kinds: { population: 'highlow.kind.population', area: 'highlow.kind.area', height: 'highlow.kind.height', length: 'highlow.kind.length' },
     text: { choosing: 'highlow.choosing', alt: 'round.pictureAlt' },
     label: function (c, q) { return countryOf(q, c); },

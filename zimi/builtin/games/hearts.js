@@ -245,7 +245,7 @@
     var d = root.document, el = Z.pageEls(), board, session, view = { chosen: [], sweep: null, flash: '', viewer: 0, hideHand: false, passer: 0, picks: [] }, tg, seats;
     Z.ensureSprite();
     // Watch and learn: the driver's controller. While it runs every seat is a computer and names are compass points.
-    var watch = null, watchWaiting = false, X = function () { return root.ZimiExplain.hearts; };
+    var watch = null, X = function () { return root.ZimiExplain.hearts; };
     var person = function (seat) { return !watch && seats.person(seat); };
     var nm = function (seat) { return watch ? [TX('bridge.seat.south'), TX('cards.seat.west'), TX('cards.seat.north'), TX('cards.seat.east')][seat] : seats.name(seat); };
     // Who is acting now: the person picking their pass, or the player to lead or follow.
@@ -260,7 +260,7 @@
     var status = Z.h('div', { class: 'ct-status', role: 'status' }, [statusText, statusBtn]);
     el.table.appendChild(scoreRow); el.table.appendChild(status);
     var statusAction = null, chipMemo = {};
-    statusBtn.addEventListener('click', function () { if (statusAction) statusAction(); });
+    CT.statusButton(statusBtn, statusText, function (text) { board.say(text); }, function () { return statusAction; });
 
     function paintHud() {
       var st = session && session.state, m = board && board.metrics();
@@ -292,10 +292,9 @@
       // The bar already says which hand it is, and the pass direction is in the instruction: only the hearts state leads a play line.
       var fact = st.phase === 'play' ? TX(st.broken ? 'hearts.broken' : 'hearts.notBroken') : '';
       statusText.textContent = text && fact && !view.flash && (fact + ' \u00b7 ' + text).length <= CT.STATUS_MAX ? fact + ' \u00b7 ' + text : (text || fact);
-      statusBtn.textContent = label; statusBtn.hidden = !label;
-      statusBtn.disabled = !action; statusAction = action;
-      // The one thing to do next is the filled amber button (Pass once three cards are chosen); until then it is a quiet ghost.
-      statusBtn.classList.toggle('gs-primary', !!action);
+      // The one thing to do next is the filled amber button (Pass once three cards are chosen); until then a quiet ghost that,
+      // tapped, shakes the instruction.
+      CT.readyButton(statusBtn, label, action); statusAction = action;
       el.sub.textContent = '';
     }
     function flash(text) { view.flash = text; board.say(text); paintHud(); session.later(function () { view.flash = ''; paintHud(); }, FLASH_MS); }
@@ -329,8 +328,7 @@
     }
     // Watch and learn: each step is offered with its sentence, and taken when the driver says.
     function watchStep(text, fn) {
-      var mine = watch; watchWaiting = true;
-      mine.offer(text, function () { watchWaiting = false; if (watch === mine) fn(); });
+      watch.offer(text, fn);
     }
     function watchDrive(st) {
       if (st.phase === 'pass') {
@@ -442,9 +440,9 @@
           ctl.say(TX('hearts.watchIntro'));
         },
         // takeover: you play South from here; stop: a fresh game; new: the game's own New game follows.
-        stop: function (kind) {
-          var waiting = watchWaiting; watch = null; watchWaiting = false;
-          if (kind === 'takeover') { view.chosen = []; view.picks = []; refresh(); if (waiting) drive(); }
+        stop: function (kind, pending) {
+          watch = null;
+          if (kind === 'takeover') { view.chosen = []; view.picks = []; refresh(); if (pending) drive(); }
           else if (kind === 'stop') newGame();
         }
       }
