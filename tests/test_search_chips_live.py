@@ -17,7 +17,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-PHONE = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 QUERY = 'mercury -planet "the sun" OR fire lang:en in:wiki'
 
 
@@ -359,4 +359,42 @@ def test_an_older_search_landing_late_never_replaces_a_newer_one(served, monkeyp
             "allResults === window._newer && currentSource === 'survival_en_test'"
         ), "the older search landed over the newer one"
         assert pg.evaluate("allResults.results.length") > 0
+        br.close()
+
+
+def test_no_title_match_while_the_content_search_runs_is_not_no_results(served, monkeypatch):
+    """On a big library the full-text pass can take most of a minute. A word
+    no title holds ("treat" is only in the Water article's text) drew
+    "No results found" under "Searching article content… (22s)": both at
+    once, and the results came after. While the content search runs, the page
+    says only that it is searching."""
+    from playwright.sync_api import sync_playwright
+
+    release = _hold_full_pass(monkeypatch)
+    with sync_playwright() as pw:
+        br = pw.chromium.launch()
+        pg = br.new_page(viewport=PHONE, service_workers="block")
+        errors = []
+        pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.goto(served + "/")
+        pg.wait_for_function("() => typeof doSearch === 'function' && _manageProbed", timeout=30000)
+        pg.evaluate("() => { doSearch('treat', true); }")
+        pg.wait_for_function("() => document.getElementById('fts-indicator')", timeout=15000)
+        assert pg.evaluate("() => allResults && allResults.partial && !(allResults.results || []).length"), "the quick pass found a title"
+        pg.wait_for_timeout(1500)   # the indicator's clock has ticked: still pending
+        state = pg.evaluate(
+            "() => ({ text: document.getElementById('output').innerText,"
+            " empty: !!document.querySelector('#output .empty'),"
+            " searching: !!document.getElementById('fts-indicator') })"
+        )
+        assert state["searching"], state
+        assert not state["empty"] and "No results found" not in state["text"], state
+        release.set()
+        pg.wait_for_function("() => allResults && !allResults.partial", timeout=20000)
+        pg.wait_for_timeout(300)
+        # Once the answer is whole, nothing found is said again.
+        assert pg.evaluate(
+            "() => !!document.querySelector('#output .result') || document.getElementById('output').innerText.indexOf('No results found') >= 0"
+        )
+        assert not errors, errors
         br.close()

@@ -84,7 +84,7 @@ const rows = [
   el = { innerHTML: '', querySelector: () => null };
   answer = { offline: true, rows: rows.map(r => Object.assign({}, r, { state: r.id === 'nearby' ? 'lan' : 'off' })) };
   await ctx._renderNetSection();
-  ok('offline says so in the folded line', /<summary>Offline \(ZIMI_OFFLINE\)/.test(el.innerHTML));
+  ok('offline says so in the folded line', /<summary>Zimi is set to offline/.test(el.innerHTML));
   ok('offline, no row offers a switch ZIMI_OFFLINE has taken', !/net-go/.test(el.innerHTML));
 
   el = { innerHTML: '', querySelector: () => null };

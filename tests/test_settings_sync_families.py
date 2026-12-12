@@ -56,12 +56,13 @@ FAMILIES = {
         "zimi_maps_source",
     ],
     "almanac": [
-        "zimi_almanac_place",
         "zimi_almanac_clocks",
+        "zimi_almanac_moments",
         "zimi_almanac_clocks_view",
         "zimi_almanac_units",
         "zimi_sky_settings",
         "zimi_ae_orbits",
+        "zimi_ae_craft_light",
         "zimi_ae_sats_all",
         "zimi_ae_sats_gps",
         "zimi_alm_landmarks",
@@ -94,6 +95,11 @@ def test_every_family_key_is_a_pref_key():
     keys = set(_pref_keys())
     for family, names in FAMILIES.items():
         assert set(names) <= keys, (family, sorted(set(names) - keys))
+
+
+def test_the_almanacs_place_stays_on_the_device():
+    assert "zimi_almanac_place" not in _pref_keys()
+    assert "zimi_almanac_clocks" in _pref_keys()
 
 
 @pytest.mark.parametrize("family", sorted(FAMILIES))

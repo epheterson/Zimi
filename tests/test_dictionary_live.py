@@ -27,12 +27,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import dictionary_fixture as fx  # noqa: E402
-import test_voices as tv  # noqa: E402
+import tests.kit_voices as tv  # noqa: E402
 import zimi.renderer as renderer  # noqa: E402
 import zimi.server as srv  # noqa: E402
 from tests.waiting import until  # noqa: E402
 from zimi import dictionary as dic  # noqa: E402
 from zimi import voices  # noqa: E402
+from tests.phonekit import phone_args, PHONE_VIEW  # noqa: E402
 
 SHOTS = os.environ.get("ZIMI_SHOTS", "")
 VOICES = """(() => {
@@ -411,7 +412,7 @@ def test_say_is_the_servers_audio_and_the_download_line_follows_the_setting(
         str(tmp_path / "piper")
     ], "the fake Piper, found on PATH"
 
-    def fetched(tag):
+    def fetched(tag, pin=None):
         tv.install(tag)
         with voices._lock:
             voices._download.clear()
@@ -471,7 +472,7 @@ def test_say_is_the_servers_audio_and_the_download_line_follows_the_setting(
             f.wait_for_function("() => (%s)() !== ''" % OFFER)
             _tap(f, "[data-get='fr']")
             f.wait_for_function("() => (%s)() === ''" % OFFER, timeout=10000)
-            assert "fr" in voices.installed()
+            assert voices.installed_tag("fr")
             _shot(pg, "voice-installed")
             pg.reload()
             f = open_eau()
@@ -636,7 +637,7 @@ def test_the_download_line_moves_cancels_fails_and_goes(piper_here, monkeypatch)
     open_eau, errors = piper_here
     steps = {"fail": False}
 
-    def fetch(tag):
+    def fetch(tag, pin=None):
         with voices._lock:
             total = voices._download["total"]
         for i in range(1, 9):
@@ -699,7 +700,7 @@ def test_the_download_line_moves_cancels_fails_and_goes(piper_here, monkeypatch)
     )
     # Done: the line goes, and Say is the server's.
     f.wait_for_function("() => (%s)() === ''" % LINE_FR, timeout=DL_WAIT_MS)
-    assert "fr" in voices.installed()
+    assert voices.installed_tag("fr")
     f.eval_on_selector(SAY_FR, "b => b.click()")
     f.wait_for_function("() => window.__played.length > 0")
     assert f.evaluate("() => window.__said") == []
@@ -887,7 +888,7 @@ def test_a_busy_voice_stays_and_a_missing_one_goes(piper_here, monkeypatch):
     monkeypatch.setattr(
         voices,
         "said",
-        lambda text, lang, accent="", engine=None, limit=None: (
+        lambda text, lang, accent="", engine=None, limit=None, picks=None: (
             None if engine == "espeak" else {"made": False, "failed": False}
         ),
     )
@@ -930,10 +931,7 @@ def _until(fn, what):
 
 
 VOICES_WRAP = "#ms-voices-wrap"
-# Each engine's row: [name, its languages and version, on, locked on].
-ENGINES = "() => [...document.querySelectorAll('#ms-voices-wrap .voice-engine')].map(r => [r.querySelector('.share-row-title').textContent, r.querySelector('.voice-meta').textContent, r.querySelector('input') ? r.querySelector('input').checked : null, r.querySelector('input') ? r.querySelector('input').disabled : null])"
 PREFS = "() => JSON.parse(localStorage.zimi_voice_prefs || '{}')"
-HEAR = VOICES_WRAP + " .voice-engine[data-engine='%s'] .voice-hear"
 LIST = "#ms-lang-list"
 FOLD = "#ms-lang-fold"
 SHOW = "#ms-lang-filters"
@@ -941,11 +939,7 @@ ROW = LIST + " .lang-row[data-lang='%s']"
 # The open checklist: [code, checked, locked] for each row, in order.
 LANG_ROWS = "() => [...document.querySelectorAll('#ms-lang-list .lang-row')].map(r => [r.dataset.lang, r.getAttribute('aria-checked') === 'true', r.hasAttribute('aria-disabled')])"
 YOURS = "() => JSON.parse(localStorage.zimi_pref_languages || '[]')"
-GRID = VOICES_WRAP + " .vg"
-# The voices grid: the column heads, and each row's cells by state.
-GRID_HEADS = "() => [...document.querySelectorAll('#ms-voices-wrap .vg-head .vg-h')].map(h => h.textContent)"
-GRID_CELLS = "() => Object.fromEntries([...document.querySelectorAll('#ms-voices-wrap .vg-row[data-lang]')].map(r => [r.dataset.lang, [...r.querySelectorAll('.vg-cell')].map(c => c.firstElementChild.dataset.s)]))"
-CELL = GRID + " .vg-row[data-lang='%s'] .vg-cell:nth-child(%d) > *"
+GRID = VOICES_WRAP + " .vp"
 
 
 def _settings_voices(pg, served):
@@ -1005,11 +999,6 @@ def _settings_languages(pg, served, open_list=True):
     pg.eval_on_selector("#ms-languages", "e => e.scrollIntoView({ block: 'start' })")
 
 
-def _cell(pg, lang, flavor):
-    """A cell of the grid, by its column's head."""
-    col = pg.evaluate(GRID_HEADS).index(flavor) + 2
-    return CELL % (lang, col)
-
 
 def _shots(pg, name):
     """One look at a state: phone and desktop, light and dark."""
@@ -1026,15 +1015,11 @@ def _shots(pg, name):
     pg.emulate_media(color_scheme="light")
 
 
-def _engine(pg, name, force=False):
-    pg.click(VOICES_WRAP + " .voice-engine:has-text('%s') .switch" % name, force=force)
-
-
 def _slow_fetch(monkeypatch, steps):
     """A download that takes its time (60 steps of a quarter second) until
     steps["go"] is False, then lands; Cancel stops it."""
 
-    def fetch(tag):
+    def fetch(tag, pin=None):
         with voices._lock:
             total = voices._download["total"]
         for i in range(1, 60):
@@ -1048,7 +1033,7 @@ def _slow_fetch(monkeypatch, steps):
                 break
         with voices._lock:
             voices._download.clear()
-        tv.install(tag)
+        tv.install(tag, pin.id if pin else None)
 
     monkeypatch.setattr(voices, "_fetch_voice", fetch)
 
@@ -1200,147 +1185,104 @@ def test_the_checklist_is_the_top_bar_menu_and_zimis_own_stays_checked(
     assert not errors, errors
 
 
-def test_the_voices_grid_shows_what_is_here_what_can_come_and_what_cannot(
-    piper_here, served
+def test_the_voices_list_shows_what_is_here_what_can_come_and_what_cannot(
+    piper_here, monkeypatch, served
 ):
-    """Eric, 2026-10-05: "under Voices some sort of... languages list with
-    like dots representing the coverage for each language across all four
-    voice flavors". A row per language (Zimi's first, by its own name with
-    Zimi's name for it), a column per flavor here; a cell is green where the
-    flavor says it now, a download where it can come, green with ✕ for a
-    Clear voice downloaded for that language, grey where none can."""
+    """A row per language (Zimi's first, by its own name with Zimi's name for
+    it), the voice that says it as its value. Open, a voice not here shows what
+    it costs (an admin's); Never (ZIMI_OFFLINE is Never too) shows only the
+    voices here."""
+    monkeypatch.setattr(voices, "_say_voices", lambda: {})
     open_eau, errors = piper_here
     tv.install("fr")
     pg = open_eau().page
     _settings_voices(pg, served)
-    assert pg.evaluate(GRID_HEADS) == ["Clear", "Device"]
-    cells = pg.evaluate(GRID_CELLS)
-    assert cells["fr"] == ["rm", "on"], cells
-    assert cells["en"] == ["get", "on"], cells
-    assert cells["es"] == ["get", "none"], cells
-    assert cells["zh"] == ["none", "none"], cells
-    assert list(cells)[:10] == [
-        "en",
-        "fr",
-        "de",
-        "es",
-        "pt",
-        "ru",
-        "zh",
-        "ar",
-        "hi",
-        "he",
-    ]
-    assert pg.text_content(GRID + " .vg-row[data-lang='fr'] .vg-own") == "French"
-    assert pg.text_content(GRID + " .vg-row[data-lang='fr'] .vg-zimi") == "Français"
-    assert (
-        pg.get_attribute(_cell(pg, "fr", "Clear"), "aria-label")
-        == "French, Clear: downloaded, remove"
-    )
-    assert (
-        pg.get_attribute(_cell(pg, "es", "Clear"), "aria-label")
-        == "Spanish, Clear: download (63 MB)"
-    )
-    assert (
-        pg.get_attribute(_cell(pg, "en", "Device"), "title") == "English, Device: ready"
-    )
-    assert (
-        pg.get_attribute(_cell(pg, "zh", "Clear"), "aria-label")
-        == "Chinese, Clear: not available"
-    )
-    # The rest of what a flavor says, folded under All languages.
-    fold = GRID + " .vg-all"
-    assert pg.text_content(fold + " .share-row-title").startswith("All languages (")
-    assert pg.get_attribute(fold, "aria-expanded") == "false"
-    assert "nl" not in cells
-    pg.click(fold)
-    assert pg.evaluate(GRID_CELLS)["nl"] == ["get", "none"]
-    pg.click(fold)
-    # Fewer Zimi languages, fewer rows.
-    pg.evaluate("() => _setPrefLanguages(['en', 'fr'])")
-    pg.evaluate("() => _paintVoices()")
-    assert list(pg.evaluate(GRID_CELLS)) == ["en", "fr"]
-    pg.evaluate("() => _setPrefLanguages([])")
-    _settings_voices(pg, served)
-    pg.eval_on_selector(GRID, "e => e.scrollIntoView({ block: 'start' })")
+    langs = pg.eval_on_selector_all(GRID + " .vp-item", "rs => rs.map(r => r.dataset.lang)")
+    assert langs[:2] == ["en", "fr"], langs
+    fr = GRID + " .vp-item[data-lang='fr']"
+    assert pg.text_content(fr + " .vp-name") == "French"
+    assert pg.text_content(fr + " .vp-sub") == "Français"
+    assert pg.text_content(fr + " .vp-val") == "Siwis"
+    # French has a Natural voice not here too: the row opens, and says what each costs.
+    pg.click(fr + " .vp-lang")
+    heads = pg.eval_on_selector_all(fr + " .vp-head-name", "hs => hs.map(h => h.textContent.trim().split(' ')[0])")
+    assert heads == ["Clear", "Natural"], heads
+    assert pg.is_visible(fr + " .vp-voice.vp-on .vp-check")
+    assert "MB" in pg.text_content(fr + " [data-voice^='kokoro:'] .vp-end")
     assert pg.evaluate("() => document.documentElement.scrollWidth") <= 390
-    _shots(pg, "voices-grid-clear-here")
-    # Never (ZIMI_OFFLINE is Never too): nothing to download.
+    _shots(pg, "voices-list-clear-here")
+    # Never: nothing to download, so a language with only voices to fetch has no row.
     voices.POLICY.set("never")
     _settings_voices(pg, served)
-    assert not pg.query_selector(GRID + " .vg-get")
-    assert pg.evaluate(GRID_CELLS)["es"] == ["none", "none"]
+    assert not pg.query_selector(GRID + " .vp-end:has-text('MB')")
+    assert not pg.query_selector(GRID + " .vp-item[data-lang='es']")
     assert not errors, errors
 
 
-def test_a_cell_downloads_in_place_with_progress_and_cancel(
+def test_a_voice_downloads_in_place_with_progress_and_cancel(
     piper_here, monkeypatch, served
 ):
-    """A download cell downloads that voice where it is: a thin bar under
-    its row and Cancel; done, the cell is green."""
+    """A voice not here downloads where it is: a ring in its row that a tap
+    cancels; done, it is the pick."""
+    monkeypatch.setattr(voices, "_say_voices", lambda: {})
     open_eau, errors = piper_here
     steps = {"go": True}
     _slow_fetch(monkeypatch, steps)
     pg = open_eau().page
     _settings_voices(pg, served)
-    get = _cell(pg, "es", "Clear")
-    pg.click(get)
-    bar = GRID + " .vg-dl .voice-progress"
-    pg.wait_for_selector(bar, timeout=STATE_MS)
-    first = pg.text_content(bar)
+    pg.evaluate("() => { _voiceOpen = 'es'; _paintVoices(); }")
+    voice = GRID + " .vp-voice[data-voice='piper:es_ES-davefx-medium']"
+    pg.wait_for_selector(voice, timeout=STATE_MS)
+    pg.click(voice + " .vp-pick")
+    ring = voice + " .vp-ring"
+    pg.wait_for_selector(ring, timeout=STATE_MS)
+    pct = voice + " .vp-pct"
+    first = pg.text_content(pct)
     pg.wait_for_function(
         "([s, t]) => document.querySelector(s).textContent !== t",
-        arg=[bar, first],
+        arg=[pct, first],
         timeout=STATE_MS,
     )
-    assert pg.evaluate(GRID_CELLS)["es"][0] == "busy"
     assert pg.evaluate("() => document.documentElement.scrollWidth") <= 390
-    pg.eval_on_selector(GRID + " .vg-dl", "e => e.scrollIntoView({ block: 'center' })")
-    _shots(pg, "voices-grid-downloading")
-    pg.click(GRID + " .vg-dl button:has-text('Cancel')")
-    pg.wait_for_function("s => !document.querySelector(s)", arg=bar, timeout=STATE_MS)
-    assert voices.downloading() == {} and "es-ES" not in voices.installed()
+    _shots(pg, "voices-downloading")
+    pg.click(voice + " .vp-pick")  # the ring cancels
+    pg.wait_for_function("s => !document.querySelector(s)", arg=ring, timeout=STATE_MS)
+    assert voices.downloading() == {} and voices.installed_tag("es-ES") is None
     steps["go"] = False
-    pg.click(_cell(pg, "es", "Clear"))
-    _until(lambda: "es-ES" in voices.installed(), "the voice never came")
+    pg.click(voice + " .vp-pick")
+    _until(lambda: voices.installed_tag("es-ES"), "the voice never came")
+    # It is the pick, and Spanish having one voice, its row has nothing left to open.
     pg.wait_for_function(
-        "() => (window.__vg = [...document.querySelectorAll(\"#ms-voices-wrap .vg-row[data-lang='es'] .vg-cell > *\")].map(c => c.dataset.s))[0] === 'rm'",
+        "s => document.querySelector(s) && document.querySelector(s).textContent.startsWith('Davefx')",
+        arg=GRID + " .vp-item[data-lang='es'] .vp-val",
         timeout=STATE_MS,
     )
     assert not errors, errors
 
 
-def test_x_then_remove_removes_a_clear_voice(piper_here, served):
-    """A downloaded Clear voice's dot shows ✕ (a pointer's hover; a touch's
-    first tap); ✕ asks once, then the voice goes."""
+def test_a_clear_voice_is_removed_after_a_question(piper_here, monkeypatch, served):
+    """A voice that is here (an admin's) has a remove button; it asks once, then the voice goes."""
+    monkeypatch.setattr(voices, "_say_voices", lambda: {})
     open_eau, errors = piper_here
     tv.install("fr")
     pg = open_eau().page
     _settings_voices(pg, served)
-    rm = _cell(pg, "fr", "Clear")
-    x = rm + " .vg-x"
-    assert pg.is_hidden(x)
-    pg.click(rm)
-    assert pg.is_visible(x), "a touch's first tap shows ✕"
-    assert "fr" in voices.installed()
+    pg.evaluate("() => { _voiceOpen = 'fr'; _paintVoices(); }")
+    rm = GRID + " .vp-voice[data-voice='piper:fr_FR-siwis-medium'] .vp-rm"
     pg.click(rm)
     pg.wait_for_selector(".pw-box[role='alertdialog'] h3", timeout=STATE_MS)
-    assert pg.text_content(".pw-box[role='alertdialog'] h3") == "Remove the Clear voice for French?"
+    assert pg.text_content(".pw-box[role='alertdialog'] h3") == "Remove the Siwis voice for French?"
     pg.click("#ac-ok")
-    _until(lambda: "fr" not in voices.installed(), "the voice was never removed")
-    pg.wait_for_function(
-        "() => document.querySelector(\"#ms-voices-wrap .vg-row[data-lang='fr'] .vg-cell > *\").dataset.s === 'get'",
-        timeout=STATE_MS,
-    )
+    _until(lambda: voices.installed_tag("fr") is None, "the voice was never removed")
     assert not errors, errors
 
 
-def test_natural_is_one_download_for_its_languages(
+def test_natural_is_one_download_for_its_voices(
     piper_here, monkeypatch, served, tmp_path
 ):
-    """Natural (Kokoro) is one download for its languages: each of their
-    cells offers it, with the Natural row's Get; one fills them all, and
-    it is removed on its row or from any of its cells."""
+    """Natural (Kokoro) is one download: each of its voices offers it, the
+    header says so; downloaded, the header has its Remove (a second tap)."""
+    monkeypatch.setattr(voices, "_say_voices", lambda: {})
     open_eau, errors = piper_here
     runner = tv.fake_piper(tmp_path)
     monkeypatch.setattr(voices, "kokoro_command", lambda: [runner, "kokoro"])
@@ -1348,119 +1290,47 @@ def test_natural_is_one_download_for_its_languages(
     _slow_fetch(monkeypatch, steps)
     pg = open_eau().page
     _settings_voices(pg, served)
-    natural = VOICES_WRAP + " .voice-engine[data-engine='kokoro']"
+    pg.evaluate("() => { _voiceOpen = 'fr'; _paintVoices(); }")
+    natural = GRID + " .vp-item[data-lang='fr'] .vp-group[aria-label='Natural']"
+    pg.wait_for_selector(natural, timeout=STATE_MS)
     mb = round(voices._bytes(voices.KOKORO_TAG) / 1e6)
-    assert pg.text_content(natural + " .set-btn[data-primary]") == "Get (%d MB)" % mb
-    assert not pg.query_selector(natural + " .switch"), "nothing to switch yet"
-    assert pg.evaluate(GRID_HEADS)[0] == "Natural"
-    _shots(pg, "voices-grid-nothing")
-    cells = pg.evaluate(GRID_CELLS)
-    for c in ("en", "es", "fr", "hi", "pt", "zh"):
-        assert cells[c][0] == "get", (c, cells)
-    assert cells["de"][0] == "none", cells
-    pg.click(_cell(pg, "es", "Natural"))
-    _until(lambda: voices.KOKORO_TAG in voices.installed(), "Natural never came")
-    # Downloaded, each of its languages can take it away again, the question
-    # naming them all (Eric, 2026-10-05: "allow also removing natural the
-    # same way").
-    pg.wait_for_function(
-        "() => document.querySelector(\"#ms-voices-wrap .vg-row[data-lang='zh'] .vg-cell > *\").dataset.s === 'rm'",
-        timeout=DL_WAIT_MS,
-    )
-    cells = pg.evaluate(GRID_CELLS)
-    for c in ("en", "es", "fr", "hi", "pt", "zh"):
-        assert cells[c][0] == "rm", (c, cells)
-    tv.install("fr")
-    _settings_voices(pg, served)
-    pg.eval_on_selector(GRID, "e => e.scrollIntoView({ block: 'start' })")
-    _shots(pg, "voices-grid-natural-and-clear")
-    pg.eval_on_selector(natural, "e => e.scrollIntoView({ block: 'center' })")
-    assert "7 languages" in pg.text_content(natural + " .voice-meta")
+    assert "%d MB" % mb in pg.text_content(natural + " .vp-voice .vp-end")
+    assert "One download" in pg.text_content(natural + " .vp-head")
+    assert not pg.query_selector(natural + " [data-confirm]"), "nothing to remove yet"
+    pg.click(natural + " .vp-voice .vp-pick")
+    _until(lambda: voices._kokoro_rec(voices.installed()), "Natural never came")
     rm = natural + " [data-confirm]"
+    pg.wait_for_selector(rm, timeout=DL_WAIT_MS)
     pg.click(rm)
     assert pg.text_content(rm) == "Remove?"
     pg.click(rm)
-    _until(lambda: voices.KOKORO_TAG not in voices.installed(), "Natural stayed")
+    _until(lambda: not voices._kokoro_rec(voices.installed()), "Natural stayed")
     assert not errors, errors
 
 
-def test_a_reader_sees_the_voices_and_nothing_to_get_or_remove(
+def test_a_reader_sees_the_voices_here_and_nothing_to_get_or_remove(
     piper_here, monkeypatch, served
 ):
-    """Not an admin (Eric, 2026-10-03: "All users see all available only
-    admins can add"): the grid's dots say what is here; no download, no ✕,
-    no Natural Get or Remove, no downloads setting."""
+    """Not an admin: the voices here to hear and pick; no size to tap, no
+    remove, no Natural Remove, no downloads setting."""
     from zimi import users
 
+    monkeypatch.setattr(voices, "_say_voices", lambda: {})
     open_eau, errors = piper_here
     tv.install("fr")
     monkeypatch.setattr(users, "_request_is_admin", lambda h: False)
     pg = open_eau().page
     _settings_voices(pg, served)
-    cells = pg.evaluate(GRID_CELLS)
-    assert cells["fr"] == ["on", "on"] and cells["es"] == ["none", "none"], cells
+    langs = pg.eval_on_selector_all(GRID + " .vp-item", "rs => rs.map(r => r.dataset.lang)")
+    assert "fr" in langs and "es" not in langs, langs
     for sel in (
-        GRID + " .vg-get",
-        GRID + " .vg-rm",
-        GRID + " button.set-btn",
+        GRID + " .vp-rm",
+        GRID + " .vp-end:has-text('MB')",
         "#voices-mode",
         VOICES_WRAP + " [data-confirm]",
         VOICES_WRAP + " [data-primary]",
     ):
         assert not pg.query_selector(sel), sel
-    pg.eval_on_selector(GRID, "e => e.scrollIntoView({ block: 'start' })")
-    _shots(pg, "voices-grid-reader")
-    assert not errors, errors
-
-
-def test_a_count_of_languages_lists_them(piper_here, served):
-    """ "When I hover over 118 languages why not show me what's in the
-    list": an engine's count names its languages in its title, and a tap
-    (a phone has no hover) shows them as a line under the row."""
-    open_eau, errors = piper_here
-    tv.install("fr")
-    pg = open_eau().page
-    _settings_voices(pg, served)
-    count = VOICES_WRAP + " .voice-engine[data-engine='device'] .voice-count"
-    assert pg.text_content(count) == "2 languages"
-    assert pg.get_attribute(count, "title") == "English, Français"
-    assert not pg.query_selector(VOICES_WRAP + " .voice-langs")
-    pg.click(count)
-    assert pg.get_attribute(count, "aria-expanded") == "true"
-    line = VOICES_WRAP + " .voice-engine[data-engine='device'] .voice-langs"
-    assert pg.text_content(line) == "English, Français"
-    pg.click(count)
-    assert not pg.query_selector(line)
-    assert "built into the device" in pg.text_content(
-        VOICES_WRAP + " .voice-engine[data-engine='device'] .voice-what"
-    )
-    assert not errors, errors
-
-
-def test_system_and_device_are_one_on_the_servers_own_mac(
-    piper_here, monkeypatch, served
-):
-    """Eric, 2026-10-05: "Wouldn't System on a Mac and Device be the same!?
-    Why two?" On the server's own Mac (localhost, or the desktop app) the
-    page's voices are System's: Device goes. System says what it is."""
-    open_eau, errors = piper_here
-    monkeypatch.setattr(voices, "_say_voices", lambda: {"en": {"US": "Samantha"}})
-    pg = open_eau().page
-    _settings_voices(pg, served)
-    assert served.startswith("http://127.0.0.1")
-    heads = pg.evaluate(GRID_HEADS)
-    assert "System" in heads and "Device" not in heads, heads
-    assert not pg.query_selector(VOICES_WRAP + " .voice-engine[data-engine='device']")
-    assert "heard on every device" in pg.text_content(
-        VOICES_WRAP + " .voice-engine[data-engine='say'] .voice-what"
-    )
-    # Elsewhere (another host), both, told apart.
-    assert (
-        pg.evaluate(
-            "() => { const r = _LOCAL_HOST_RE; return r.test('zimi.example.lan'); }"
-        )
-        is False
-    )
     assert not errors, errors
 
 
@@ -1493,88 +1363,6 @@ def test_the_dictionarys_voices_opens_settings_voices(piper_here, served):
             timeout=STATE_MS,
         )
         assert "manage=languages" in pg.url, (address, pg.url)
-    assert not errors, errors
-
-
-def test_voices_are_rows_with_names_versions_and_hear(piper_here, monkeypatch, served):
-    """Eric, 2026-10-03: "why do all have a nice name except Piper";
-    "the playback is shit it takes a long time and has no indicator it's
-    working and is one short word". Each engine here is a row with a
-    friendly name, how many languages it says and its version, and a
-    switch; an admin's downloads setting is one line under them. Hear asks the
-    server for a sentence of the session's sample words in Zimi's
-    language, shows it is working from the tap until the audio plays and
-    playing until it ends; Piper with no English says French words."""
-    open_eau, errors = piper_here
-    tv.install("fr")
-    monkeypatch.setattr(voices, "_espeak_voices", lambda: {"fr": {"FR": "fr-fr"}})
-    pg = open_eau().page
-    _settings_voices(pg, served)
-    rows = pg.evaluate(ENGINES)
-    assert [r[0] for r in rows] == ["Clear", "Basic", "Device"], rows
-    assert (
-        rows[0][1].startswith("1 language · Piper") and voices.PIPER_REVISION in rows[0][1]
-    ), rows
-    assert rows[2][1] == "2 languages", rows
-    assert not pg.query_selector(
-        "#ms-voice-pref, #ms-voice-remember"
-    ), "no preferred voice, no remember switch"
-    assert pg.query_selector("#voices-mode"), "an admin's downloads setting"
-    assert pg.evaluate("() => document.documentElement.scrollWidth") <= 390
-    _shots(pg, "voices-rows")
-    # Hear, held: the audio does not start until the test lets it.
-    pg.evaluate(
-        """() => { window.__played = []; window.__release = null;
-      HTMLMediaElement.prototype.play = function() { var a = this; window.__played.push(a.src);
-        return new Promise(r => { window.__release = () => { a.onplaying && a.onplaying(); r(); }; }); }; }"""
-    )
-    sample = "() => JSON.parse(sessionStorage.zimi_voice_sample || '{}')"
-    pg.click(HEAR % "piper")
-    pg.wait_for_selector(HEAR % "piper" + ".working")
-    pg.wait_for_function("() => window.__release")
-    heard = pg.evaluate("() => window.__played")[-1]
-    assert (
-        "/dictionary/speak?sample=1&text=" in heard
-        and "&lang=fr&engine=piper" in heard
-    ), heard
-    words = pg.evaluate(sample)["fr"]
-    assert words and all(w in urllib.parse.unquote(heard) for w in words), (
-        words,
-        heard,
-    )
-    _shot(pg, "voices-hear-working")
-    pg.evaluate("() => window.__release()")
-    pg.wait_for_selector(HEAR % "piper" + ".playing")
-    _shot(pg, "voices-hear-playing")
-    # A second tap stops it.
-    pg.click(HEAR % "piper")
-    assert pg.eval_on_selector(
-        HEAR % "piper",
-        "b => !b.classList.contains('playing') && !b.classList.contains('working')",
-    )
-    # Zimi's language: the sentence, the same words all session.
-    pg.click(HEAR % "device")
-    pg.wait_for_function("() => window.__said.length > 0")
-    said = pg.evaluate("() => window.__said")[-1]
-    en = pg.evaluate(sample)["en"]
-    assert said[0].startswith("Some dictionary words are: ") and said[2] == "en", said
-    assert all(w in said[0] for w in en), (en, said)
-    pg.wait_for_function(
-        "s => !document.querySelector(s).classList.contains('working')",
-        arg=HEAR % "device",
-    )
-    pg.click(HEAR % "device")
-    pg.wait_for_function("() => window.__said.length > 1")
-    assert (
-        pg.evaluate("() => window.__said")[-1][0] == said[0]
-    ), "the same words all session"
-    # The server's cap lets the sentence through, and only with sample=1.
-    sentence = "Some dictionary words are: water, river, ocean, island, lighthouse."
-    code = pg.evaluate(
-        "u => fetch(u).then(r => r.status)",
-        "/dictionary/speak?lang=fr&engine=espeak&text=" + urllib.parse.quote(sentence),
-    )
-    assert code == 400
     assert not errors, errors
 
 
@@ -1614,54 +1402,6 @@ def test_say_remembers_the_last_voice_used(piper_here, monkeypatch, served):
     assert not errors, errors
 
 
-def test_an_engine_switched_off_is_never_asked_and_the_last_stays_on(
-    piper_here, monkeypatch, served
-):
-    """Eric, 2026-10-03: "a voices with toggles maybe for the various ones".
-    Piper off: Say's menu has no Piper and no word is asked of it, French's
-    default (Piper's) falling to the next voice on, by name. The last voice
-    on cannot be switched off."""
-    open_eau, errors = piper_here
-    tv.install("fr")
-    monkeypatch.setattr(voices, "_espeak_voices", lambda: {"fr": {"FR": "fr-fr"}})
-    pg = open_eau().page
-    pg.evaluate(
-        "() => { localStorage.zimi_voice_prefs = JSON.stringify({ voice: 'piper' }); }"
-    )
-    _settings_voices(pg, served)
-    _engine(pg, "Clear")
-    assert pg.evaluate(PREFS) == {"voice": "", "off": ["piper"]}
-    assert pg.eval_on_selector(
-        HEAR % "piper", "b => b.disabled"
-    ), "an engine off is not heard"
-    _shots(pg, "voices-engine-off")
-    f = open_eau()
-    _tap(f, CARET_FR)
-    assert [e for _n, _d, e in f.evaluate(MENU_FR)] == ["espeak", "device", None]
-    f.click(".hw h1")
-    f.evaluate("() => { window.__played = []; }")
-    _tap(f, SAY_FR)
-    f.wait_for_function("() => window.__played.length > 0", timeout=10000)
-    f.wait_for_timeout(500)
-    played = f.evaluate("() => window.__played")
-    assert "&engine=espeak&" in played[0], played
-    assert not [u for u in played if "engine=piper" in u or "engine=" not in u], played
-    # Basic and Device off too: Clear, the last one on, stays on.
-    _settings_voices(pg, served)
-    _engine(pg, "Clear")
-    _engine(pg, "Basic")
-    _engine(pg, "Device")
-    assert [[r[0], r[2], r[3]] for r in pg.evaluate(ENGINES)] == [
-        ["Clear", True, True],
-        ["Basic", False, False],
-        ["Device", False, False],
-    ]
-    _engine(pg, "Clear", force=True)
-    assert pg.evaluate(PREFS)["off"] == ["espeak", "device"]
-    assert pg.eval_on_selector(VOICES_WRAP + " .voice-engine input", "i => i.checked")
-    assert not errors, errors
-
-
 def test_the_front_offers_more_words_even_when_the_day_brought_none(served):
     """Eric, 2026-10-04: "I still want more than one word on dictionary
     homepage". A day that answered with no other words (or failed) still
@@ -1670,7 +1410,7 @@ def test_the_front_offers_more_words_even_when_the_day_brought_none(served):
 
     with sync_playwright() as pw:
         br = pw.chromium.launch()
-        ctx = br.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        ctx = br.new_context(**phone_args(PHONE_VIEW))
         pg = ctx.new_page()
         pg.route("**/dictionary/today?*", lambda r: r.fulfill(status=200, content_type="application/json",
                                                               body='{"day": "x", "words": [], "more": []}'))
@@ -1683,32 +1423,25 @@ def test_the_front_offers_more_words_even_when_the_day_brought_none(served):
             br.close()
 
 
-def test_clear_is_offered_on_its_row_the_current_language_first(piper_here, monkeypatch, served):
-    """Clear sits under Natural and offers the language Zimi is in, with a
-    ▾ for the other checked ones and "All N languages" last (Eric,
-    2026-10-06). Each engine says in one word how quick it is."""
+def test_a_signed_out_pick_is_the_voice_the_dictionary_says_a_word_in(piper_here, monkeypatch):
+    """A window with no account keeps its picks in the browser. The word's
+    speaker asks the server for them, the same as Settings and Discover do."""
     open_eau, errors = piper_here
-    steps = {"go": False}
-    _slow_fetch(monkeypatch, steps)
+    tv.install("fr")
+    pick = {"fr": "piper:fr_FR-siwis-medium"}
+    asked = []
+    said = voices.speak
+
+    def spy(text, lang, accent="", engine=None, limit=voices.TEXT_MAX, fetch=True, picks=None):
+        asked.append(picks)
+        return said(text, lang, accent, engine, limit=limit, fetch=fetch, picks=picks)
+
+    monkeypatch.setattr(voices, "speak", spy)
     pg = open_eau().page
-    _settings_voices(pg, served)
-    clear = VOICES_WRAP + " .voice-engine[data-engine='piper']"
-    pg.wait_for_selector(clear)
-    order = pg.eval_on_selector_all(VOICES_WRAP + " .voice-engine", "rs => rs.map(r => r.dataset.engine)")
-    assert order.index("piper") == order.index("kokoro") + 1 if "kokoro" in order else order[0] == "piper", order
-    assert pg.text_content(clear + " .voice-what") == "Slow"
-    assert pg.text_content(clear + " .set-btn[data-primary]").startswith("Get (") and pg.text_content(clear + " .set-btn-sub") == "English"
-    pg.eval_on_selector(VOICES_WRAP, "e => e.scrollIntoView({ block: 'start' })")
-    _shots(pg, "voices-clear-get")
-    pg.click(clear + " .voice-split-more")
-    _shots(pg, "voices-clear-menu")
-    rows = pg.eval_on_selector_all(clear + " .voice-pick-row", "bs => bs.map(b => b.textContent)")
-    assert rows[-1].startswith("All ") and "languages" in rows[-1], rows
-    pg.click(clear + " .set-btn[data-primary]")
-    _until(lambda: voices.downloading().get("tag") == "en-US", "English never started")
-    _until(lambda: "en-US" in voices.installed(), "English never came")
-    time.sleep(1.5)
-    assert [t for t in voices.installed() if voices.VOICES.get(t) and voices.VOICES[t].engine == voices.PIPER] == ["en-US"], "only English came"
+    pg.evaluate("p => { localStorage.zimi_voice_picks = JSON.stringify(p); }", pick)
+    f = open_eau()
+    _tap(f, SAY_FR)
+    _until(lambda: pick in asked, "the server was asked for the browser's pick: %r" % asked)
     assert not errors, errors
 
 
@@ -1839,11 +1572,11 @@ def test_speaking_off_hides_every_voice_and_offers_to_remove_them(piper_here, se
     pg.click(remove)
     pg.click(remove)
     pg.wait_for_function("s => !document.querySelector(s)", arg=remove, timeout=DL_WAIT_MS)
-    assert "fr" not in voices.installed()
+    assert voices.installed_tag("fr") is None
     # On again: every voice control is back.
     pg.click(SPEAKING + " + .switch-slider")
     pg.wait_for_function("() => _speakingOn() && !document.documentElement.classList.contains('zimi-quiet')")
-    assert pg.eval_on_selector_all(VOICES_WRAP + " .voice-engine", "rs => rs.length") > 0
+    assert pg.eval_on_selector_all(VOICES_WRAP + " .vp-item", "rs => rs.length") > 0
     f = open_eau()
     assert f.evaluate("() => getComputedStyle(document.querySelector('[data-say]:not([hidden])')).display") != "none"
     assert errors == []

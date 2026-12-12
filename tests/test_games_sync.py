@@ -16,7 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_settings_sync import (
+from tests.kit_settings_sync import (
     ADMIN_PW,
     _cookie,
     _Handler,
@@ -333,3 +333,117 @@ def test_a_new_account_cannot_take_a_name_someone_goes_by(data):
     assert users.set_display_name("bob", "Carol")[0]
     assert users.create_user("carol", "pw123") == (False, "name taken")
     assert users.create_user("dave", "pw123") == (True, None)
+
+
+# ---- from test_games_ludo_red_players.py ----
+# Ludo in Red: the four players' yards and tokens sit on four clearly separate steps of red (they were within 70 points of 255 of
+# each other, 95 to 166 by luminance), and each token has a ring of its own.
+#
+# Run: pytest tests/test_games_ludo_red_players.py -v
+import os
+import re
+
+CSS = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zimi", "builtin", "games", "ludo.css"), encoding="utf-8").read()
+PLAYERS = ["#c13d3b", "#3d9555", "#d9a42d", "#3066b6"]   # ludo.js COLORS
+
+
+def _red_fill(hex_colour):
+    m = re.search(r'night-red :is\(\.ld-yard, \.ld-center, \.ld-disc\)\[fill="%s"\][^{]*\{ fill: (#[0-9a-f]{6}) !important' % hex_colour, CSS)
+    assert m, hex_colour
+    return m.group(1)
+
+
+def _lum(h):
+    r, g, b = (int(h[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.299 * r + 0.587 * g + 0.114 * b
+
+
+def test_each_player_has_its_own_step_of_red():
+    lums = [_lum(_red_fill(c)) for c in PLAYERS]
+    assert lums == sorted(lums)
+    assert all(b - a >= 20 for a, b in zip(lums, lums[1:])), lums
+
+
+def test_each_player_has_its_own_ring_and_a_readable_number():
+    for c in (1, 2, 3):
+        assert re.search(r"night-red \.ld-disc\.c%d \{ stroke:" % c, CSS), c
+    assert "night-red .ld-num.c2, :root.gs.night-red .ld-num.c3 { fill: #1e0402" in CSS
+
+
+# ---- from test_games_pa_shelf.py ----
+# The shelf's art: every tile has a drawing, not a flat colour.
+#
+# Snap's tile was a green rectangle (thumbs/snap.svg, 141 bytes) beside the drawn tiles of its neighbours.
+#
+# Run: pytest tests/test_games_pa_shelf.py -v
+import os
+import re
+
+GAMES = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "zimi",
+    "builtin",
+    "games",
+)
+THUMBS = os.path.join(GAMES, "thumbs")
+MIN_DRAWN_ELEMENTS = 4  # a background rectangle and at least three shapes on it
+
+
+def drawn_elements(svg):
+    return len(re.findall(r"<(?!/|\?|!)(?!svg\b)[a-zA-Z]", svg))
+
+
+def test_every_thumbnail_is_a_drawing_not_a_flat_colour():
+    flat = []
+    for name in sorted(os.listdir(THUMBS)):
+        if not name.endswith(".svg"):
+            continue
+        with open(os.path.join(THUMBS, name), encoding="utf-8") as f:
+            svg = f.read()
+        if drawn_elements(svg) < MIN_DRAWN_ELEMENTS:
+            flat.append((name, drawn_elements(svg)))
+    assert not flat, "tiles with no drawing on them: %s" % flat
+
+
+def test_every_shelf_tile_has_its_thumbnail():
+    with open(os.path.join(GAMES, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    pages = set(re.findall(r'<a class="ar-game" href="([a-z0-9/]+)\.html"', html))
+    missing = sorted(
+        p for p in pages if not os.path.exists(os.path.join(THUMBS, p + ".svg"))
+    )
+    assert not missing, missing
+
+
+# ---- from test_games_start_log.py ----
+# A game's failed-start report lands in the server log as one line, whatever the client posted.
+import logging
+
+import zimi.http as zhttp
+
+
+def test_a_posted_line_break_cannot_forge_a_second_log_line(caplog):
+    zhttp._games_start_logged.clear()
+    with caplog.at_level(logging.WARNING, logger="zimi"):
+        zhttp._log_games_start({"outcome": "failed", "page": "x.html", "why": "boom\nZimiGames start: ok on fake.html"})
+    lines = [r.getMessage() for r in caplog.records if "ZimiGames start" in r.getMessage()]
+    assert len(lines) == 1
+    assert "\n" not in lines[0] and "\\n" in lines[0]
+
+
+# ---- from test_games_zimcity_notices.py ----
+# ZimCity's licence notices name files that ship beside them (the GPL's text is COPYING.txt in zimcity/).
+import os
+import re
+
+DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zimi", "builtin", "games", "zimcity")
+
+
+def test_every_licence_file_a_notice_names_ships():
+    text = open(os.path.join(DIR, "NOTICE-cities.txt"), encoding="utf-8").read()
+    named = set(re.findall(r'the file "([A-Za-z.]+)"', text))
+    assert named, "the notice names the GPL's file"
+    for name in named:
+        here = os.path.exists(os.path.join(DIR, name))
+        mapped = re.search(r'"%s"[^\n]*is ([A-Za-z.]+) beside this file' % re.escape(name), text)
+        assert here or (mapped and os.path.exists(os.path.join(DIR, mapped.group(1)))), name

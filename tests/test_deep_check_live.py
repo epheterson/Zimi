@@ -41,7 +41,7 @@ def served(tmp_path, monkeypatch):
     from http.server import ThreadingHTTPServer
 
     from conftest_zim import build_fixture_zim
-    from test_checksum_check import _flip
+    from tests.kit_checksum_check import _flip
     import zimi.server as srv
     from zimi.http import ZimHandler
 

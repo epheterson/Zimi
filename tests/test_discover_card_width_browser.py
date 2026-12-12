@@ -21,7 +21,7 @@ def test_discover_cards_are_260_on_a_phone(width):
         pytest.skip("playwright + chromium are not usable here")
     from playwright.sync_api import sync_playwright
 
-    css = "".join(open(os.path.join(STATIC, n), encoding="utf-8").read() for n in ("tokens.css", "app.css"))
+    css = "".join(open(os.path.join(STATIC, n), encoding="utf-8").read() for n in ("tokens.css", "kit.css", "app.css"))
     with sync_playwright() as p:
         b = p.chromium.launch()
         page = b.new_context(viewport={"width": width, "height": 844}, is_mobile=True).new_page()

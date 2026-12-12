@@ -86,7 +86,7 @@
   // cfg: { id, seats, cpuNames (by seat, optional), seatLabels (optional), onChange() }
   function create(cfg) {
     var n = cfg.seats, kinds = cleanKinds((read(PREFIX + cfg.id + '.seats', {}) || {}).kinds, n), names = loadNames(Math.max(n, 4));
-    var S = { n: n, viewer: -1, covering: false };
+    var S = { n: n, viewer: -1, covering: false }, demo = null;   // demo: the kinds to restore after Watch and learn
     var chosen = kinds.slice();   // what the Players rows show and save; kinds (the live game's seats) takes it at the next deal
 
     S.kinds = function () { return kinds.slice(); };
@@ -94,11 +94,16 @@
     S.people = function () { return peopleOf(kinds); };
     S.hotseat = function () { return peopleOf(kinds).length >= 2; };
     // The seat whose hand is face up: the one person alone, or whoever last took the screen.
-    S.view = function () { return S.hotseat() && S.viewer >= 0 ? S.viewer : peopleOf(kinds)[0]; };
+    S.view = function () { return demo ? 0 : S.hotseat() && S.viewer >= 0 ? S.viewer : peopleOf(kinds)[0]; };
+    // Watch and learn: every seat a computer named by its compass point, South face up, until demo(false).
+    S.demo = function (on) {
+      if (on && !demo) { demo = kinds; kinds = kinds.map(function () { return 'cpu'; }); S.viewer = -1; }
+      else if (!on && demo) { kinds = demo; demo = null; }
+    };
     S.rel = function (seat) { return relOf(seat, S.view(), n); };
     S.compass = function (seat) { return compassName(n, S.rel(seat)); };
     S.name = function (seat) {
-      if (kinds[seat] === 'cpu') return n === 2 ? ZIMI : cfg.cpuNames ? cfg.cpuNames[seat] : S.compass(seat);
+      if (kinds[seat] === 'cpu') return demo ? pointName((COMPASS[n] || COMPASS[4])[S.rel(seat)]) : n === 2 ? ZIMI : cfg.cpuNames ? cfg.cpuNames[seat] : S.compass(seat);
       return S.hotseat() ? names[seat] : T('cards.you');
     };
     // "You" is spoken to the viewer only; a sentence about someone else uses their name.
@@ -143,7 +148,7 @@
     // A fresh deal or game: nobody has seen it. With several people the first person-to-move's
     // screen comes up first (or the first person if a computer opens); with one person, no handoff.
     S.begin = function (done, first) {
-      kinds = chosen.slice();
+      if (!demo) kinds = chosen.slice();   // a demo keeps every seat a computer across its hands
       S.covering = false;
       var old = root.document && root.document.querySelector && root.document.querySelector('.zs-cover');
       if (old) old.remove();
@@ -178,7 +183,7 @@
           b.addEventListener('click', function () { S.chooseKind(i, k[0]); refresh(); if (onChange) onChange(); });
           seg.appendChild(b);
         });
-        input.type = 'text'; input.maxLength = MAX_NAME; input.value = names[i]; input.setAttribute('aria-label', T('seats.nameFor', { n: i + 1 }));
+        root.ZimiUtil.plainName(input, 'seat-' + (i + 1)); input.maxLength = MAX_NAME; input.value = names[i]; input.setAttribute('aria-label', T('seats.nameFor', { n: i + 1 }));
         input.addEventListener('change', function () { S.setName(i, input.value); input.value = names[i]; });
         row.appendChild(el('label', null, opts.labels ? opts.labels[i] : T('seats.seatN', { n: i + 1 })));
         row.appendChild(seg); row.appendChild(input); box.appendChild(row); rows.push({ seg: seg, input: input });

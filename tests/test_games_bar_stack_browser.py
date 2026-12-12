@@ -1,5 +1,6 @@
 """The game bar on a phone: a stat that would cut the title ("2048" as "2." beside "148 · Bestwert 148" at 390 px in
-German) goes on a second line under the title; where it fits beside the title (English) the bar is as it was.
+German) goes on a second line under the title; where it fits beside the title the bar is as it was. With Help in every
+game's bar the English stat no longer fits beside the name at 390 px either, so "fits beside" is shown at 480 px.
 
 Run: ZIMI_TORRENT=0 ZIMI_OFFLINE=1 pytest tests/test_games_bar_stack_browser.py -v
 """
@@ -10,7 +11,8 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import browser, served  # noqa: E402,F401
+from tests.phonekit import phone_args, PHONE_VIEW  # noqa: E402
 
 BAR = """() => { const bar = document.querySelector('.ar-bar'), h1 = bar.querySelector('h1');
   return { stack: bar.classList.contains('gs-bar-stack'), cut: h1.scrollWidth > h1.clientWidth + 0.5,
@@ -18,11 +20,11 @@ BAR = """() => { const bar = document.querySelector('.ar-bar'), h1 = bar.querySe
 
 
 @pytest.mark.parametrize(
-    "lang,stat,stacked",
-    [("de", "148 · Bestwert 148", True), ("en", "148 · Best 148", False)],
+    "lang,stat,width,stacked",
+    [("de", "148 · Bestwert 148", 390, True), ("en", "148 · Best 148", 390, True), ("en", "148 · Best 148", 480, False)],
 )
-def test_2048_keeps_its_name_whole(browser, served, lang, stat, stacked):
-    ctx = browser.new_context(viewport={"width": 390, "height": 700})
+def test_2048_keeps_its_name_whole(browser, served, lang, stat, width, stacked):
+    ctx = browser.new_context(viewport={"width": width, "height": 700})
     page = ctx.new_page()
     page.goto("%s/2048.html#lang=%s&dir=ltr" % (served, lang))
     page.wait_for_selector(".gs-ready .ar-bar")
@@ -32,7 +34,7 @@ def test_2048_keeps_its_name_whole(browser, served, lang, stat, stacked):
     assert not got["cut"], got
     assert got["stack"] is stacked, got
     assert got["h"] == 56, got  # the bar keeps its height
-    assert got["right"] <= 390 - 16 + 1, got  # Menu stays inside the gutter
+    assert got["right"] <= width - 16 + 1, got  # Menu stays inside the gutter
     ctx.close()
 
 
@@ -59,7 +61,7 @@ def test_snake_keeps_its_name_whole_when_pause_turns_to_resume(browser, served):
 def test_snake_title_keeps_its_size_while_playing(browser, served):
     """"Snake" beside "Apples 12 · Best 34" at 390 px was stepped down to 14px to squeeze in, which read as a cut title: the stat
     goes under the title first, and the title stays at the size every other game's has."""
-    ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(PHONE_VIEW))
     page = ctx.new_page()
     page.goto("%s/snake.html#lang=en&dir=ltr" % served)
     page.wait_for_selector(".gs-sp-play")

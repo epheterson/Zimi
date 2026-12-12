@@ -1,14 +1,16 @@
 /* ZimiGames: one stylesheet for the shelf and every game. Self-contained:
    the ZIM opens in Kiwix too, where nothing of Zimi's own styles exists. */
-/* Tokens. Neutrals, amber and the type, radius and spacing steps are Zimi's own (zimi/static/app.css) under the
-   names the games already use, so a game's CSS follows them without changing. A game's CSS uses a hex literal only
-   for a material (felt, wood, card faces, suits, pieces, tiles), never for a UI neutral: docs/design/games.md. */
+/* Zimi's tokens and shared rules, staged beside this file from zimi/static (almanacstage.SHARED): colour and its themes
+   (dark, light, Red), type in rem, radius, space, touch, time, and the section label, scroller bars and focus ring. */
+@import url("tokens.css");
+@import url("kit.css");
+/* The games' names for the kit's tokens, so a game's CSS follows them without changing. What is left to declare here is the
+   games' own: materials (felt, wood, card faces, suits, pieces, tiles), selection, overlay depth and the page's measure.
+   A game's CSS uses a hex literal only for a material, never for a UI neutral: docs/design/games.md. */
 :root {
-  --ground: #f2efe8; --surface: #fbfaf6; --surface2: #ffffff; --line: #e4dfd4; --line-strong: #8c826f;
-  --ink: #26241f; --ink2: #6a675e; --ink3: #6f6b60;
-  /* Amber, the only accent. Text and outlines use #9d4a08; white text on it is 7:1, so it also fills a button. */
-  --accent: #9d4a08; --accent-ink: #ffffff;
-  --accent-glow: rgba(180, 83, 9, 0.10); --accent-line: rgba(180, 83, 9, 0.28);
+  --ground: var(--bg); --line: var(--border); --line-strong: var(--border-strong);
+  --ink: var(--text); --ink2: var(--text2); --ink3: var(--text3);
+  --accent: var(--amber); --accent-ink: var(--on-amber); --accent-glow: var(--amber-glow); --accent-line: var(--amber-border);
   --select-ring: #f59e0b; --legal: rgba(245, 158, 11, 0.3);
   /* Selection: a dark 1px inner stroke and a 3px amber outer ring, so it reads on wood, felt and amber alike. */
   --select: 0 0 0 1px rgba(26, 18, 9, 0.85), 0 0 0 4px var(--select-ring);
@@ -22,21 +24,13 @@
   /* Paper (a game box's lid) and the ink laid over felt. */
   --paper: #f7f2e7; --paper-text: #2a2118; --paper-ink: #6b5d4a; --paper-edge: #b8ad96; --on-felt: #fff; --on-felt-rgb: 255, 255, 255;
   --wood: #b88a58; --wood-dark: #8f6538; --wood-grain: 70, 40, 14; --wood-veil: transparent;
-  /* Shape, space, type: three radii (6 chips and cells, 10 buttons and cards, 14 sheets and panels), a 4px grid,
-     six type steps and the display size. */
-  --r-chip: 6px; --radius: 10px; --r-sheet: 14px; --gap: 12px;
-  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --gutter: 16px;
-  --fs-caption: 11px; --fs-small: 13px; --fs-body: 15px; --fs-title: 17px; --fs-sheet: 20px; --fs-brand: 26px; --fs-display: 32px;
-  --target: 44px; --bar-h: 56px; --column: 960px; --board-max: 720px;
+  --gap: 12px; --bar-h: 56px; --bar-icon: 22px; --column: 960px; --board-max: 720px;
   --font: -apple-system, Inter, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --ground: #0a0a0b; --surface: #141416; --surface2: #1c1c20; --line: #27272b; --line-strong: #27272b;
-    --ink: #e8e8ed; --ink2: #8a8a94; --ink3: #6e6e7a;
-    --accent: #f59e0b; --accent-ink: #0a0a0b; --accent-glow: rgba(245, 158, 11, 0.08); --accent-line: rgba(245, 158, 11, 0.25);
     --shadow-popup: 0 8px 32px rgba(0, 0, 0, 0.5); --scrim: rgba(0, 0, 0, 0.6);
     --felt: #17382a; --felt-deep: #0e2219; --felt-line: rgba(255, 255, 255, 0.1);
     --wood: #4a3524; --wood-dark: #2e2015; --wood-grain: 0, 0, 0; --wood-veil: rgba(18, 10, 4, 0.5);
@@ -45,9 +39,6 @@
   }
 }
 :root[data-theme="dark"] {
-  --ground: #0a0a0b; --surface: #141416; --surface2: #1c1c20; --line: #27272b; --line-strong: #27272b;
-  --ink: #e8e8ed; --ink2: #8a8a94; --ink3: #6e6e7a;
-  --accent: #f59e0b; --accent-ink: #0a0a0b; --accent-glow: rgba(245, 158, 11, 0.08); --accent-line: rgba(245, 158, 11, 0.25);
   --shadow-popup: 0 8px 32px rgba(0, 0, 0, 0.5); --scrim: rgba(0, 0, 0, 0.6);
   --felt: #17382a; --felt-deep: #0e2219; --felt-line: rgba(255, 255, 255, 0.1);
   --wood: #4a3524; --wood-dark: #2e2015; --wood-grain: 0, 0, 0; --wood-veil: rgba(18, 10, 4, 0.5);
@@ -55,33 +46,50 @@
   color-scheme: dark;
 }
 
-/* Red: Zimi's night-vision theme (shell.js adds night-red, and data-theme="dark" for the code that reads it, to <html> when the shell chose Red; the same
-   values as the shell's own Red, app.css :root.night-red). Deep red on black, no white or blue light anywhere. Every game
-   draws from these names, so the tokens are the whole theme; only a canvas or a wasm puzzle that paints its own colours takes
-   a filter, on the canvas alone (--red-picture, below). */
+
+/* Red: Zimi's night-vision theme (shell.js adds night-red, and data-theme="dark" for the code that reads it, to <html> when the shell chose Red).
+   The neutrals and the accent are the kit's own Red (tokens.css :root.night-red); what follows is the games' materials in it. Deep red
+   on black, no white or blue light anywhere. Every game draws from these names, so the tokens are the whole theme; only a canvas or a
+   wasm puzzle that paints its own colours takes a filter, on the canvas alone (--red-picture, below). */
 :root.gs.night-red {
-  --ground: #000; --surface: #0d0000; --surface2: #160000; --line: #5c0e06; --line-strong: #7c1408;
-  --ink: #ff2a14; --ink2: #f01a0a; --ink3: #f01a0a;
-  --accent: #ff2a14; --accent-ink: #000; --accent-glow: rgba(255, 32, 16, 0.16); --accent-line: rgba(255, 32, 16, 0.4);
   --select-ring: #ff2a14; --legal: rgba(255, 32, 16, 0.3); --select: 0 0 0 1px #000, 0 0 0 4px var(--select-ring);
   --shadow-popup: 0 8px 32px #000; --scrim: rgba(0, 0, 0, 0.7);
   --felt: #1c0300; --felt-deep: #0d0100; --felt-line: rgba(255, 32, 16, 0.22);
-  --card: #1f0400; --card-edge: rgba(255, 32, 16, 0.5); --suit-red: #ff3a1e; --suit-black: #e8180a;
+  --card: #1f0400; --card-edge: rgba(255, 32, 16, 0.5); --suit-red: #ff3a1e; --suit-black: #c8190c;
   --bevel-hi: #5c0e06; --bevel-lo: #000; --tile: #2a0502;
   --wood: #3a0a04; --wood-dark: #220502; --wood-grain: 0, 0, 0; --wood-veil: rgba(0, 0, 0, 0.82);
   --room-table: #1c0300; --room-table-deep: #0d0100; --room-wood: #3a0a04; --room-wood-dark: #220502;
   --paper: #1f0400; --paper-text: #ff2a14; --paper-ink: #f01a0a; --paper-edge: #5c0e06; --on-felt: #ff3c28; --on-felt-rgb: 255, 60, 40;
   --room-glow: none; --room-lift: none; --room-texture: none;
   --red-picture: grayscale(1) brightness(.22) sepia(1) hue-rotate(-42deg) saturate(12);
+  --red-picture-lift: grayscale(1) brightness(.62) sepia(1) hue-rotate(-42deg) saturate(12);   /* the same picture, for art that sits on black rather than on a card */
   color-scheme: dark;
 }
 :root.gs.night-red a:not([class]) { color: var(--accent); }
 /* Pictures (the shelf's thumbnails, a game's art) to red monochrome, as the shell does its own. */
-:root.night-red :is(img, video, .ar-game-art, .gs-sp-art, svg.cs-pc, .bg-caps svg) { filter: var(--red-picture); }
-/* The drawn materials of a few games (tiles, boards, faces), which paint colour of their own: the same picture, never their labels. */
-:root.night-red :is(.mj-t, .m4-t, .fl-c, .cc-hole, .cc-pg-art, .st-box, svg.dp-world, .wi-face, .wi-q, svg.ld-svg,
-  .jg-piece, .jg-ghost, svg.wm-svg, .wk-board, .gp-board svg, svg.ct-face, svg.ct-board, .ct-sq, .ct-bridge, .ct-end, #ct-board svg,
-  [class*="-pc"], .wk-pip, .mm-face, svg.pi-fig, svg.jg-lines, .xq-pc, .jg-pc, .cc-marble, .zc-big, .zc-idx-std, .zc-body, .ms-face, [class*="wi-"] svg) { filter: var(--red-picture); }
+:root.night-red :is(img, video, .red-pic, .ar-game-art, .gs-sp-art, svg.cs-pc, .bg-caps svg) { filter: var(--red-picture); }
+/* The drawn materials of a few games (tiles, faces), which paint colour of their own the picture cannot keep apart: the same picture,
+   never their labels. A game that paints its own Red (tokens and rules under :root.gs.night-red) is not listed: this filter over
+   its board or pieces collapsed the two sides it tells apart into one dark maroon. A board and its score pips take the picture
+   until the game sets --red-board: none with its Red tokens. */
+:root.night-red :is(.mj-t, .m4-t, .cc-hole, .cc-pg-art, .wi-face, .wi-q, svg.ld-svg, .jg-piece, .jg-ghost,
+  .zc-face > svg[style*="color:#"], svg.ct-face, svg.ct-board, .ct-sq, .ct-bridge, .ct-end, #ct-board svg,
+  .mm-face, .cc-marble, .ms-face, [class*="wi-"] svg) { filter: var(--red-picture); }
+/* A card's face is drawn in currentColor, the suit colour the game sets (--suit-red, --suit-black), so those strokes keep it; what a
+   deck paints with a colour of its own (gold, the Italian and Spanish figures, a court's dress) takes the picture. */
+:root.night-red :is(.zc-big, .zc-idx-std, .zc-body) :is([fill^="#"], [stroke^="#"]) { filter: var(--red-picture); }
+/* Round stones (Go, Gomoku, Morris, Backgammon, Go problems) are gradients, which no token reaches: black stays near black, white is
+   the brightest red, so the two sides stay apart by lightness. */
+:root.gs.night-red :is(#wk-stone-b, #gp-b) stop:nth-child(1) { stop-color: #7a1a10; }
+:root.gs.night-red :is(#wk-stone-b, #gp-b) stop:nth-child(2) { stop-color: #2c0805; }
+:root.gs.night-red :is(#wk-stone-b, #gp-b) stop:nth-child(3) { stop-color: #0c0201; }
+:root.gs.night-red :is(#wk-stone-w, #gp-w) stop:nth-child(1) { stop-color: #ff4a30; }
+:root.gs.night-red :is(#wk-stone-w, #gp-w) stop:nth-child(2) { stop-color: #e01c0e; }
+:root.gs.night-red :is(#wk-stone-w, #gp-w) stop:nth-child(3) { stop-color: #a01208; }
+:root.night-red :is(.wk-board, .wk-pip) { filter: var(--red-board, var(--red-picture)); }
+/* The shared piece figures (Xiangqi, Janggi, Shogi) draw the cannon's highlight in a fixed light grey: on the piece's red face it takes the face's colour. */
+:root.gs.night-red svg.pi-fig [fill="#ececec"] { fill: var(--jg-face, var(--xq-disc, #dc1c0e)); }
+:root.gs.night-red svg.pi-fig [stroke="#ececec"] { stroke: var(--jg-face, var(--xq-disc, #dc1c0e)); }
 /* A Mahjong tile's glyphs are blue, green and red ink on a face that is itself red now: by luminance the three sit within a few points
    of it (87 to 93 against 96), so the symbols vanish. In Red every ink goes near-black; the cream highlights stay. Both Mahjong games. */
 :root.gs.night-red :is(.mj-t, .m4-t) svg [fill^="#"]:not([fill="#f7f2e4"]):not([fill="#fff3c4"]) { fill: #2a0402; }
@@ -96,8 +104,6 @@
 html, body { margin: 0; height: 100%; }
 body { background: var(--ground); color: var(--ink); font: var(--fs-body)/1.45 var(--font); -webkit-tap-highlight-color: transparent; }
 button { font: inherit; color: inherit; }
-/* Focus is a 2px amber ring at a 2px offset on everything. */
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* A game's bar: back to the shelf, the game's name, one stat, Undo (or Pause), Menu. 56px tall; the bar and the page share
    one centred column on wide screens (960px), so Back and Menu never sit a whole desktop apart. */
@@ -114,7 +120,7 @@ button { font: inherit; color: inherit; }
    the bar, so the ring is the ink at 28 percent. */
 /* Shown only without scripts (shell.js marks the root gs-js): Kiwix JS's restricted mode strips them. */
 html.gs-js .gs-needjs { display: none; }
-.gs-needjs { margin: 12px auto; max-width: 30em; padding: 0 var(--gutter); font-size: 14px; text-align: center; opacity: .8; }
+.gs-needjs { margin: 12px auto; max-width: 30em; padding: 0 var(--gutter); font-size: 0.875rem; text-align: center; opacity: .8; }
 /* The screen's safe edges (the home indicator, a notch in landscape). In a page of its own they are the browser's; inside
    Zimi's reader the frame hears 0 from WebKit, so the shell measures how far the frame reaches into Zimi's own and sets
    these on the root (shell.js, hostInsets). Use these, never env(safe-area-inset-*), in a game. */
@@ -134,6 +140,16 @@ html.gs-js .gs-needjs { display: none; }
 .ar-btn[hidden] { display: none; }
 /* A bar button that is not available keeps its room so Menu never moves; it is unseen and unreachable. */
 .ar-bar .ar-btn.gs-absent { visibility: hidden; }
+/* Hint and Help, the same two icons in every game's bar (shell.js barHintAndHelp): a 44px square, the icon a mask in the
+   button's own ink, the button's words kept for a screen reader but not drawn. Undo and Menu are drawn the same way only
+   when the name would not fit beside their words (gs-bar-tight, shell.js fitTitle), with the buttons a step closer. */
+:is(.ar-bar, .gs-ready .ar-bar).gs-bar-tight { gap: var(--sp-1); }
+.ar-bar.gs-bar-tight > .ar-stat:empty { display: none; }   /* a clock that is off holds no room the name needs */
+.ar-bar.gs-bar-two > h1 { white-space: normal; text-wrap: balance; line-height: 1.15; max-height: 2.3em; }
+.ar-bar :is(.gs-bar-ic, .gs-bar-tight > .gs-bar-ic-tight):not([hidden]) { flex: none; display: inline-grid; place-items: center; width: var(--target); min-width: var(--target); height: var(--target); min-height: var(--target); padding: 0; font-size: 0; }
+.ar-bar :is(.gs-bar-ic, .gs-bar-tight > .gs-bar-ic-tight) > :is(svg, img) { display: none; }   /* the page's own picture; a span of words stays (size 0), it is the button's name */
+.ar-bar :is(.gs-bar-ic, .gs-bar-tight > .gs-bar-ic-tight) > * { font-size: 0; }
+.ar-bar :is(.gs-bar-ic, .gs-bar-tight > .gs-bar-ic-tight)::before { content: ""; width: var(--bar-icon); height: var(--bar-icon); background: currentColor; -webkit-mask: var(--gs-bar-ic) center / contain no-repeat; mask: var(--gs-bar-ic) center / contain no-repeat; }
 /* Hover is for a pointer: on a touch screen the last tap leaves the finger's place "hovered" and a second option looks chosen. */
 @media (hover: hover) { .ar-btn:hover { border-color: var(--accent); color: var(--accent); } }
 .ar-btn[aria-pressed="true"], .ar-btn.gs-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
@@ -143,23 +159,21 @@ html.gs-js .gs-needjs { display: none; }
 /* The bar's one stat: a single value in 13px tabular sans. */
 .ar-stat { font: 600 var(--fs-small) var(--font); font-variant-numeric: tabular-nums; color: var(--ink2); white-space: nowrap; }
 
-/* Pages that are not a felt table: the content starts under the bar, in one centred column. Space falls below it. */
-.pl-main, .bg-main, .ms-main, .mj-main { flex: 1 0 auto; justify-content: flex-start; width: 100%; max-width: var(--column); margin-inline: auto; padding-bottom: max(var(--sp-5), var(--safe-b)); }
-@media (min-width: 700px) { .pl-main, .bg-main, .ms-main, .mj-main { justify-content: center; } }
+/* Pages that are not a felt table: one centred column, and the board with its controls sits in the middle of the room under
+   the bar, so the space left over is two even margins and never one empty half of the screen. A page taller than the screen
+   starts at the top (safe). The foot keeps clear of the home indicator: --page-foot, which the kits' own padding uses too. */
+:root { --foot-clear: calc(var(--safe-b) + var(--sp-2)); --page-foot: max(var(--sp-5), var(--foot-clear)); }   /* a control never ends flush on the indicator's strip: --foot-clear leaves a breath over it */
+.pl-main, .bg-main, .ms-main, .mj-main { flex: 1 0 auto; justify-content: safe center; width: 100%; max-width: var(--column); margin-inline: auto; padding-bottom: var(--page-foot); }
 body:has(> main:is(.pl-main, .bg-main, .ms-main, .mj-main)) { display: flex; flex-direction: column; min-height: 100vh; min-height: 100svh; height: auto; }
 /* A card table runs to the foot of the screen: the felt fills the home indicator's strip and the table keeps its cards above it
    (padding on the body showed the page colour there, a white band under Blackjack on an iPhone). */
 body.zc-game .zc-table { padding-bottom: var(--safe-b); }
-/* The primary action is where the thumb is: a page whose own children include a row holding a .gs-primary button (or one marked
-   .gs-dock) docks that row at the bottom safe area, and everything above it is centred in the space left (two equal spacers).
-   Taller than the screen, the row stays pinned over the content on a ground-coloured fade. Touch screens at phone height and up:
-   a mouse is near the board, and a landscape phone has no room to spare. */
+/* A game's main action (Roll, Shoot, Check, Place) sits right under its board in every game, in the row the page wrote it in:
+   the whole column is centred, so the action is next to what it acts on. On a touch screen a page taller than the screen keeps
+   a last row in reach: pinned over the content, its own foot standing in for the page's so nothing shows in the indicator's strip. */
 @media (pointer: coarse) and (min-height: 560px) {
-  :is(.pl-main, .bg-main):is(:has(> .gs-dock), :has(> * > .gs-primary)) { padding-bottom: 0; }
-  :is(.pl-main, .bg-main):is(:has(> .gs-dock), :has(> * > .gs-primary))::before,
-  :is(.pl-main, .bg-main):is(:has(> .gs-dock), :has(> * > .gs-primary))::after { content: ""; flex: 1 1 0; min-height: 0; }
-  :is(.pl-main, .bg-main):is(:has(> .gs-dock), :has(> * > .gs-primary))::after { order: 1; }
-  :is(.pl-main, .bg-main) > :is(.gs-dock, :has(> .gs-primary)) { order: 2; align-self: stretch; position: sticky; bottom: 0; z-index: 3; padding: var(--sp-4) 0 max(var(--sp-4), var(--safe-b)); background: linear-gradient(to bottom, transparent, var(--ground) var(--sp-4)); }
+  :is(.pl-main, .bg-main) > :is(.gs-dock, :has(> .gs-primary)):last-child { position: sticky; bottom: 0; z-index: 3; margin-bottom: calc(-1 * var(--page-foot)); padding-bottom: var(--page-foot); background: var(--ground); box-shadow: 0 calc(-1 * var(--sp-1)) var(--sp-1) var(--ground); }
+  html.gs-watching .cr-main { min-height: 0; }
 }
 /* Bare grids (2048, Sudoku, Minesweeper, Sokoban) sit in one frame: radius 14, a 1px line, surface2, 12px padding.
    A wood board is its own frame and gets no card around it; felt tables stay full bleed. */
@@ -172,6 +186,8 @@ body.zc-game .zc-table { padding-bottom: var(--safe-b); }
 .ar-sheet[hidden] { display: none; }
 /* The end of a game sits at the bottom, under the board just finished (a mate, a solved grid), with the scrim lighter: the position stays to be seen. */
 .ar-sheet.gs-end { place-items: end center; padding-bottom: max(var(--gutter), var(--safe-b, 0px)); background: color-mix(in srgb, var(--scrim) 45%, transparent); }
+/* On a desktop-sized window the board's controls sit under the board, where a bottom sheet would cover them: the end sheet centres, like Menu. */
+@media (min-width: 900px) { .ar-sheet.gs-end { place-items: center; padding-bottom: var(--gutter); } }
 .gs-daily-streak { margin: 0 0 var(--sp-2); font-size: var(--fs-small); color: var(--ink2); }
 /* The veil covers the game, never the bar: Back, the stat and Menu stay at full strength (Menu is how the sheet closes). */
 body:has(> .ar-bar) .ar-sheet { top: var(--bar-h); }
@@ -225,6 +241,8 @@ body:not(:has(> .ar-bar)) .ar-sheet-card h2::before { content: ""; display: inli
 @media (max-width: 360px) { .gs-setup .gs-row { flex-wrap: wrap; } .gs-setup .gs-seg { flex: 1 1 100%; } .gs-setup .gs-seg .ar-btn { flex: 1 1 0; } }
 .ar-sheet-card:has(.gs-setup) .ar-sheet-actions { position: sticky; z-index: 2; bottom: -20px; margin: var(--sp-3) -20px -20px; padding: var(--sp-2) 20px 20px; background: var(--surface2); box-shadow: 0 -12px 10px -2px var(--surface2); }
 .ar-sheet-card:has(.gs-setup) { max-height: calc(100vh - var(--bar-h, 0px) - 2 * var(--gutter, 16px)); }
+/* A sheet that already asks "Players" for how many says it once: the seats under it need no second heading of the same word. */
+.ar-sheet-card:has([data-t="seats.players"]) .gs-seats > .gs-subhead { display: none; }
 /* A setup sheet whose options outgrow the screen (Odd One Out, Courtier): Start stays at the card's foot on a fade, so what scrolls under it reads
    as more. A short landscape screen gives the options the room: the blurb goes, the padding shrinks, the scrollbar shows. */
 :is(#oo-sheet, #cr-sheet) .ar-sheet-card { padding-bottom: 0; scrollbar-width: thin; }
@@ -259,9 +277,8 @@ body:not(:has(> .ar-bar)) .ar-sheet-card h2::before { content: ""; display: inli
 .gs-flash { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Reduced motion, once. The shell sets data-anim="off" when the device asks for less motion (unless Animation was chosen),
-   so this one rule serves every game; a page without the shell falls back to the media query. */
+   so this one rule serves every game; a page without the shell falls back to the kit's gate (kit.css). */
 html[data-anim="off"] *, html[data-anim="off"] *::before, html[data-anim="off"] *::after { animation-duration: 0.001ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; transition-delay: 0s !important; scroll-behavior: auto !important; }
-@media (prefers-reduced-motion: reduce) { html:not([data-anim]) *, html:not([data-anim]) *::before, html:not([data-anim]) *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; } }
 
 /* The shelf (ZimiGames' main page). Plain HTML lists every game; shelf.js adds the
    views: Lobby (a feed of art tiles) and Index (search first, one section at a
@@ -279,7 +296,7 @@ html[data-anim="off"] *, html[data-anim="off"] *::before, html[data-anim="off"] 
 .sh-tools { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex: 1 1 0; min-width: 0; }
 .sh-search { position: relative; display: flex; align-items: center; flex: 1 1 auto; max-width: 340px; color: var(--ink3); }
 .sh-search svg { position: absolute; left: 11px; pointer-events: none; }
-.sh-search input { width: 100%; height: 36px; padding: 0 12px 0 33px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; -webkit-appearance: none; appearance: none; }
+.sh-search input { width: 100%; height: 36px; padding: 0 12px 0 33px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; font-size: 1rem; -webkit-appearance: none; appearance: none; }
 .sh-search input::placeholder { color: var(--ink3); }
 .sh-search input:focus-visible { outline-offset: 0; border-color: var(--accent); }
 @media (min-width: 700px) { .sh-search input { font-size: var(--fs-body); } }
@@ -289,11 +306,11 @@ html[data-anim="off"] *, html[data-anim="off"] *::before, html[data-anim="off"] 
 
 /* One line under the header: the room (a pill with its list lying over it), the type chips scrolling sideways, then one button
    for the view and the order. Every control is a 44px target; nothing wraps at 360px. */
-.sh-room-pick { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; box-sizing: border-box; height: 32px; padding: 0 10px 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.sh-room-pick { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; box-sizing: border-box; height: 32px; padding: 0 10px 0 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); font-size: 0.75rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .sh-room-pick svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .sh-room-pick.sh-room-on { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
 .sh-room-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
-.sh-room-sel { position: absolute; inset: -7px 0; width: 100%; height: auto; margin: 0; opacity: 0; cursor: pointer; font-size: 16px; border: 0; }
+.sh-room-sel { position: absolute; inset: -7px 0; width: 100%; height: auto; margin: 0; opacity: 0; cursor: pointer; font-size: 1rem; border: 0; }
 .sh-opt { flex: none; display: grid; place-items: center; width: 44px; height: 44px; margin-inline-end: -8px; padding: 0; border: 0; border-radius: var(--radius); background: none; color: var(--ink2); cursor: pointer; }
 .sh-opt:hover { color: var(--ink); background: var(--ground); }
 .sh-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -317,44 +334,13 @@ html[data-anim="off"] *, html[data-anim="off"] *::before, html[data-anim="off"] 
   html.gs-hosted [data-view="index"] .sh-bar .sh-tools { margin-inline-start: auto; }
 }
 html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
-/* Every sideways scroller's bar, one rule: the twin of Zimi's tokens.css hscroll block, which this ZIM cannot load. A
-   finger swipes and sees no bar; a mouse gets a thin bar, always there but clear, that takes the thumb's colour on hover,
-   so a row never jumps when it shows. A new scroller adds .hscroll, or its name here. */
-:root { --hs-thumb: var(--ink3); }
-.hscroll, .sh-nav, .ar-daily .ar-games, .ar-featured .ar-games, .ar-world .ar-games, .ar-table, .rc-trail { scrollbar-width: none; }
-.hscroll::-webkit-scrollbar, .sh-nav::-webkit-scrollbar, .ar-daily .ar-games::-webkit-scrollbar,
-  .ar-featured .ar-games::-webkit-scrollbar, .ar-world .ar-games::-webkit-scrollbar, .ar-table::-webkit-scrollbar,
-  .rc-trail::-webkit-scrollbar { display: none; }
-@media (hover: hover) and (pointer: fine) {
-  /* Chrome and Safari: a ::-webkit-scrollbar of our own is a classic bar, drawn even where the system's bars are overlays
-     (macOS), and always there, so it never changes the row's height. The standard properties go back to auto here: once
-     either is set, Chrome ignores ::-webkit-scrollbar. The thumb reads its colour from a property of the row, set on
-     hover: Chrome does not repaint a thumb styled by row:hover::-webkit-scrollbar-thumb, but it does when the row's own
-     style changes. */
-  .hscroll, .sh-nav, .ar-daily .ar-games, .ar-featured .ar-games, .ar-world .ar-games, .ar-table, .rc-trail { scrollbar-width: auto; scrollbar-color: auto; --hs-now: transparent; }
-  .hscroll:hover, .sh-nav:hover, .ar-daily .ar-games:hover, .ar-featured .ar-games:hover, .ar-world .ar-games:hover,
-    .ar-table:hover, .rc-trail:hover { --hs-now: var(--hs-thumb); }
-  .hscroll::-webkit-scrollbar, .sh-nav::-webkit-scrollbar, .ar-daily .ar-games::-webkit-scrollbar,
-    .ar-featured .ar-games::-webkit-scrollbar, .ar-world .ar-games::-webkit-scrollbar,
-    .ar-table::-webkit-scrollbar, .rc-trail::-webkit-scrollbar { display: block; width: 6px; height: 6px; background: transparent; }
-  .hscroll::-webkit-scrollbar-thumb, .sh-nav::-webkit-scrollbar-thumb,
-    .ar-daily .ar-games::-webkit-scrollbar-thumb, .ar-featured .ar-games::-webkit-scrollbar-thumb,
-    .ar-world .ar-games::-webkit-scrollbar-thumb, .ar-table::-webkit-scrollbar-thumb,
-    .rc-trail::-webkit-scrollbar-thumb { background: var(--hs-now); border-radius: 3px; }
-  /* Firefox, which has no ::-webkit-scrollbar: the standard thin bar, clear until hover. */
-  @supports not selector(::-webkit-scrollbar) {
-    .hscroll, .sh-nav, .ar-daily .ar-games, .ar-featured .ar-games, .ar-world .ar-games, .ar-table, .rc-trail { scrollbar-width: thin; scrollbar-color: transparent transparent; }
-    .hscroll:hover, .sh-nav:hover, .ar-daily .ar-games:hover, .ar-featured .ar-games:hover, .ar-world .ar-games:hover,
-      .ar-table:hover, .rc-trail:hover { scrollbar-color: var(--hs-thumb) transparent; }
-  }
-}
 /* Section chips (Lobby) and tabs (Index phone); Index desktop turns them into a rail. */
 /* Sideways only: no vertical scroll or bounce (touch-action), and the padding is room for the focus ring and the chip's hit area, which the clip would otherwise cut. */
 .sh-nav { display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; overscroll-behavior: contain; touch-action: pan-x; margin: -2px -16px 16px; padding: 4px 16px; }
 /* A finger's row: the 28px chips' 44px hit areas need 8px above and below inside the clip. */
 @media (pointer: coarse) { .sh-nav { padding-top: 8px; padding-bottom: 8px; margin-top: -6px; margin-bottom: 12px; } .sh-bar .sh-nav, [dir] .sh-bar .sh-nav { margin-top: -4px; margin-bottom: -4px; } }
 /* The Library Manager's filter pill (app.css .pill): 28px, 12px type, quiet ink, a glow on hover, the chosen one filled with the accent. */
-.sh-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 28px; padding: 0 14px 1px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink2); font: inherit; font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: color 0.2s, background 0.2s, border-color 0.2s; }
+.sh-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 28px; padding: 0 14px 1px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink2); font: inherit; font-size: 0.75rem; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: color 0.2s, background 0.2s, border-color 0.2s; }
 .sh-chip[hidden] { display: none; }
 .sh-chip:hover { border-color: var(--accent-line); color: var(--ink); background: var(--accent-glow); }
 .sh-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -371,8 +357,9 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 
 /* Sections and tiles. */
 .ar-section[hidden] { display: none; }
-.ar-section + .ar-section { margin-top: 28px; }
-/* The section label, as Zimi's tokens.css draws it on Home and in the apps (13, strong, caps, the quiet ink). */
+.ar-shelf { --sh-row-gap: 28px; }
+.ar-section + .ar-section { margin-top: var(--sh-row-gap); }
+/* The section label, as Zimi's kit.css draws it on Home and in the apps (13, strong, caps, the quiet ink). */
 .ar-section h2 { margin: 0 0 12px; font-size: var(--fs-small); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink2); }
 .ar-games { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px; }
 .ar-game { content-visibility: auto; contain-intrinsic-size: auto 150px; display: flex; flex-direction: column; text-decoration: none; color: inherit; border-radius: var(--r-sheet); overflow: hidden; background: var(--surface2); border: 1px solid var(--line); transition: transform 0.15s, border-color 0.15s; }
@@ -382,8 +369,10 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 .ar-game-live { object-fit: cover; }
 .ar-game-icon { object-fit: contain; background: var(--tile); padding: 6px; }
 .ar-game-text { min-width: 0; padding: 10px 12px 12px; }
-.ar-game-text strong { display: block; font-size: 15px; line-height: 1.3; }
+.ar-game-text strong { display: block; font-size: 0.9375rem; line-height: 1.3; }
 .ar-game-text span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--ink2); font-size: var(--fs-small); line-height: 1.35; }
+.ar-game-text .gs-like { display: block; margin-top: 3px; color: var(--ink2); font-size: calc(var(--fs-small) - 1px); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar-daily .gs-like, :is(.ar-featured, .ar-world) .gs-like, [data-view="index"] .ar-game .gs-like { display: none; }
 @media (max-width: 560px) { .ar-games { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .ar-game-text { padding: 9px 10px 11px; } }
 
 /* Families: a card that opens to its variants. Without the shelf script the wrapper vanishes and the tiles flow as ever. */
@@ -418,7 +407,7 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 
 /* Lobby: Continue is a row you scroll, the day's game sits beside it. */
 /* The same rhythm as the sections below (.ar-section + .ar-section): 28 between a section's last row and the next label. */
-.sh-top { display: flex; flex-wrap: wrap; align-items: stretch; gap: 28px; margin-bottom: 28px; }
+.sh-top { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--sh-row-gap); margin-bottom: var(--sh-row-gap); }
 .sh-top[hidden] { display: none; }
 .sh-top .ar-section { margin: 0; }
 .ar-continue[hidden] { display: none; }
@@ -429,7 +418,7 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 .ar-daily-line { color: var(--ink2); font-size: var(--fs-small); font-weight: 500; font-variant-numeric: tabular-nums; }
 /* A 44px target that does not make Daily's label taller than the others' (it hangs into the room above and below). */
 .ar-daily-stats { margin-inline-start: auto; font: inherit; font-size: var(--fs-small); font-weight: 600; color: var(--accent); background: none; border: 0; padding: 6px 2px; min-height: 44px; margin-block: -12.5px; cursor: pointer; }
-.ar-daily .ar-games, :is(.ar-featured, .ar-world) .ar-games { display: flex; gap: 10px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; touch-action: pan-x; scroll-snap-type: x proximity; scroll-padding-inline: 16px; margin: 0 -16px; padding: 2px 16px 6px; }
+.ar-daily .ar-games, :is(.ar-featured, .ar-world) .ar-games { display: flex; gap: 10px; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; touch-action: pan-x; scroll-snap-type: x proximity; scroll-padding-inline: 16px; margin: 0 -16px -6px; padding: 2px 16px 6px; }
 .ar-daily, :is(.ar-featured, .ar-world) { --daily-w: 132px; }
 /* A mouse's way along a row (recent.js mouseRow): a round chevron at each end, over the middle of the art, shown only
    while there is more that way. Only where a pointer hovers; a finger swipes. */
@@ -457,10 +446,10 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 /* Every Daily tile the same size: the same art crop, a name on one line. The day's game wears a small badge along the foot of its art (the done tick has the top corner). */
 .ar-daily .ar-game-text strong, :is(.ar-featured, .ar-world) .ar-game-text strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ar-daily .ar-game-art, :is(.ar-featured, .ar-world) .ar-game-art { aspect-ratio: 16 / 9; height: auto; }
-.ar-feature-tag { position: absolute; top: calc(var(--daily-w) * 9 / 16 - 26px); inset-inline-start: 6px; max-width: calc(100% - 12px); padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ar-feature-tag { position: absolute; top: calc(var(--daily-w) * 9 / 16 - 26px); inset-inline-start: 6px; max-width: calc(100% - 12px); padding: 2px 8px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 0.6875rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Where the everyday seven end and the rest begin: a little more room, no label. */
 .ar-daily .ar-daily-main + .ar-game:not(.ar-daily-main) { margin-inline-start: 14px; }
-.ar-done-mark { position: absolute; top: 6px; inset-inline-end: 6px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 14px; font-weight: 700; line-height: 1; }
+.ar-done-mark { position: absolute; top: 6px; inset-inline-end: 6px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 0.875rem; font-weight: 700; line-height: 1; }
 [data-view="index"] .ar-daily .ar-games, [data-view="index"] :is(.ar-featured, .ar-world) .ar-games { display: flex; }
 [data-view="index"] .ar-daily .ar-game, [data-view="index"] :is(.ar-featured, .ar-world) .ar-game { flex: 0 0 var(--daily-w); flex-direction: column; align-items: stretch; gap: 0; padding: 0; }
 [data-view="index"] .ar-daily .ar-game-art, [data-view="index"] :is(.ar-featured, .ar-world) .ar-game-art { flex: none; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 0; }
@@ -472,8 +461,6 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
   [data-view="index"] .sh-tools { display: contents; }
   [data-view="index"] .sh-search { order: 3; flex: 1 0 100%; max-width: none; }
 }
-[data-view="index"] .sh-top { display: block; margin-bottom: 18px; }
-[data-view="index"] .sh-top[hidden] { display: none; }
 /* As many columns of rows as fit (one on a phone): a single row 650px wide with its words at one end read as empty. */
 [data-view="index"] .ar-games { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; }
 [data-view="index"] .ar-game { flex-direction: row; align-items: center; gap: 12px; padding: 6px 12px 6px 6px; border-radius: var(--r-sheet); }
@@ -481,7 +468,7 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 [data-view="index"] .ar-game-art, [data-view="index"] .ar-game-icon { flex: 0 0 96px; width: 96px; height: 54px; aspect-ratio: auto; border-radius: var(--r-chip); }
 [data-view="index"] .ar-game-icon { padding: 4px; }
 [data-view="index"] .ar-game-text { flex: 1; padding: 0; }
-[data-view="index"] .ar-game-text strong { font-size: 15px; }
+[data-view="index"] .ar-game-text strong { font-size: 0.9375rem; }
 [data-view="index"] .ar-game-text span { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 [data-view="index"] .ar-game::after { content: ""; flex: none; width: 7px; height: 7px; margin: 0 4px 0 2px; border-top: 2px solid var(--ink3); border-right: 2px solid var(--ink3); transform: rotate(45deg); }
 /* The day's game, under the tabs on a phone: one row, on All only. */
@@ -489,12 +476,12 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
   [data-view="index"] .sh-body { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; align-items: start; }
   [data-view="index"] .sh-rail { position: sticky; top: 16px; }
   [data-view="index"] .sh-nav { flex-direction: column; gap: 2px; margin: 0 0 22px; padding: 0; border: 0; overflow: visible; touch-action: auto; }
-  [data-view="index"] .sh-chip { height: 34px; width: 100%; justify-content: space-between; padding: 0 12px; border: 0; border-radius: var(--r-chip); background: none; font-size: 13px; font-weight: 600; }
+  [data-view="index"] .sh-chip { height: 34px; width: 100%; justify-content: space-between; padding: 0 12px; border: 0; border-radius: var(--r-chip); background: none; font-size: 0.8125rem; font-weight: 600; }
   [data-view="index"] .sh-chip[aria-pressed="true"], [data-view="index"] .sh-chip[aria-pressed="true"]:hover { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
   [data-view="index"] .sh-chip:hover { background: var(--surface); }
   [data-view="index"] .sh-chip-recent:not([hidden]) { display: inline-flex; }
   [data-view="index"] .sh-chip-sep { width: auto; height: 1px; margin: 10px 12px; }
-  [data-view="index"] .sh-rail-head { display: block; margin: 14px 12px 6px; font-size: 11px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink3); }
+  [data-view="index"] .sh-rail-head { display: block; margin: 14px 12px 6px; font-size: 0.6875rem; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink3); }
 }
 .ar-foot { margin-top: 32px; color: var(--ink2); font-size: var(--fs-small); }
 /* The credits: closed until asked for, the long list of licences out of the way of the games. */
@@ -510,7 +497,7 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 .sh-wait .sh-list { visibility: hidden; }
 
 /* What and when, on a tile: small chips. Index shows them on every row; any other order shows them in Lobby too. */
-.sh-meta { display: none; flex-wrap: wrap; gap: 4px; margin-top: 6px; font-size: 11px; line-height: 1.3; }
+.sh-meta { display: none; flex-wrap: wrap; gap: 4px; margin-top: 6px; font-size: 0.6875rem; line-height: 1.3; }
 [data-view="index"] .sh-meta, .ar-shelf:not([data-sort="sections"]) .sh-meta { display: flex; }
 [data-view="index"] .sh-meta { flex-wrap: nowrap; overflow: hidden; margin-top: 3px; }
 .sh-meta em { font-style: normal; padding: 1px 7px; border-radius: 999px; background: var(--ground); border: 1px solid var(--line); color: var(--ink2); white-space: nowrap; }
@@ -525,7 +512,7 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 .sh-note { font-size: var(--fs-small); font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--ink2); }
 [data-sort="oldest"] .sh-group { margin-left: 6px; padding-left: 18px; border-left: 2px solid var(--line); }
 [data-sort="oldest"] .sh-group h2::before { content: ""; position: absolute; left: -26px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--ground); }
-[data-sort="oldest"] .sh-gt, [data-sort="region"] .sh-gt { font-size: 15px; letter-spacing: 0; text-transform: none; }
+[data-sort="oldest"] .sh-gt, [data-sort="region"] .sh-gt { font-size: 0.9375rem; letter-spacing: 0; text-transform: none; }
 [data-sort="region"] .sh-group h2 { gap: 12px; }
 .sh-map { flex: none; width: 120px; height: 60px; color: var(--ink3); border-radius: 6px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
 .sh-land { fill: currentColor; opacity: 0.45; }
@@ -558,7 +545,7 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 .ar-box-label { display: block; padding: 6px 2px 2px; }
 .ar-box:not(.ar-lead) .ar-box-label { padding-left: calc(var(--ov) + 2px); }
 /* A name wraps onto more lines before it is cut ("Crucigrama mini", "Cinco letras"), and only after three (a narrow box under another) does it end in dots. */
-.ar-box-label strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 13px; line-height: 1.25; overflow: hidden; overflow-wrap: normal; word-break: normal; hyphens: manual; }
+.ar-box-label strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; font-size: 0.8125rem; line-height: 1.25; overflow: hidden; overflow-wrap: normal; word-break: normal; hyphens: manual; }
 /* recent.js fitNames: a word too wide even at its smallest size ends in an ellipsis on one line, never broken in two. */
 .ar-box-label strong.ar-name-cut { display: block; white-space: nowrap; text-overflow: ellipsis; }
 .ar-box-label small { display: block; margin-top: 1px; font-size: var(--fs-caption); line-height: 1.3; color: var(--paper-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
@@ -568,7 +555,7 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
   .ar-table { --bw: 116px; --ov: 54px; padding: 22px 12px 26px; }
   .ar-box-label small { white-space: normal; min-height: 2.6em; }
   .ar-box:not(.ar-lead) .ar-box-label { padding-right: 0; padding-left: calc(var(--ov) + 1px); }
-  .ar-box:not(.ar-lead) .ar-box-label strong { font-size: 12px; }
+  .ar-box:not(.ar-lead) .ar-box-label strong { font-size: 0.75rem; }
   .ar-box:not(.ar-lead) .ar-box-label small { display: none; }
 }
 @media (min-width: 700px) { .ar-table { --bw: 168px; --ov: 36px; padding: 30px 32px 34px; } }
@@ -632,7 +619,7 @@ html[data-anim="fast"] :not(.bg-spin, .gs-turn i) { transition-duration: 0.1s !i
 .gs-more:visited { color: var(--ink); }
 .gs-more:hover, .gs-more:focus-visible { border-color: var(--accent); }
 .gs-more-text { display: grid; gap: 2px; min-width: 0; font-size: var(--fs-small); line-height: 1.3; }
-.gs-more-text small { font-size: 12px; font-weight: 650; letter-spacing: 0.02em; color: var(--ink2); }
+.gs-more-text small { font-size: 0.75rem; font-weight: 650; letter-spacing: 0.02em; color: var(--ink2); }
 .gs-more-chev { flex: none; color: var(--ink3); }
 .gs-more:hover .gs-more-chev { color: var(--accent); }
 [dir="rtl"] .gs-more-chev { transform: scaleX(-1); }
@@ -640,7 +627,7 @@ html[data-anim="fast"] :not(.bg-spin, .gs-turn i) { transition-duration: 0.1s !i
 .gs-scope { display: grid; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .gs-scope > span { font-size: var(--fs-small); font-weight: 600; color: var(--ink2); }
 .gs-scope .gs-seg { display: flex; } .gs-scope .gs-seg .ar-btn { flex: 1; }
-.gs-link { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--ink2); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.gs-link { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--ink2); font-size: 0.8125rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .gs-link:hover { color: var(--accent); }
 dl.gs-help { margin: 0; }
 .gs-help dt { margin: 0 0 2px; font-size: var(--fs-small); font-weight: 650; color: var(--ink2); }
@@ -673,6 +660,8 @@ dl.gs-help { margin: 0; }
 .gs-earned .gs-got > span:first-child { color: var(--accent); font-weight: 700; }
 .gs-share-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin: 0 0 var(--sp-3); }
 .gs-daily-tag { font-size: var(--fs-small); font-weight: 650; color: var(--accent); }
+/* In the end sheet and in the bar the tag is a quiet label, not an accent word that reads as a link. */
+.ar-bar .gs-daily-tag, .gs-share-row .gs-daily-tag { color: var(--ink2); font-weight: 500; cursor: default; }
 .gs-daily-flag { display: none; }   /* shown only inside Zimi, where the bar's name is hidden (shell.js HOST_CSS) */
 .gs-card .zc-row { margin: 6px 0; }
 .gs-card .zs-seats { margin: 6px 0; }
@@ -682,17 +671,21 @@ dl.gs-help { margin: 0; }
 .gs-seat-row > label { flex: 0 0 64px; }
 .gs-seat-row > .gs-seg { flex: 1 1 0; min-width: 0; }
 @media (max-width: 420px) { .gs-seat-row { flex-wrap: wrap; } .gs-seat-row > .gs-seg { flex: 1 1 0; } .gs-seat-row .gs-seat-name { flex: 1 1 100%; } }
-.gs-seat-name { flex: 1 1 100%; min-width: 0; min-height: var(--target); padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; -webkit-appearance: none; }
+.gs-seat-name { flex: 1 1 100%; min-width: 0; min-height: var(--target); padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; font-size: 1rem; -webkit-appearance: none; }
 .gs-seat-name:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .gs-card .zc-note { margin: 0; }
 
 /* Watch and learn: one sentence under the bar, and the controls. */
 .gs-watch { display: grid; gap: 8px; padding: 10px 16px 12px; background: var(--accent-glow); border-bottom: 1px solid var(--line); }
 .gs-watch[hidden] { display: none; }
+.gs-tour-mark { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
 .gs-watch-eyebrow { font-size: var(--fs-small); font-weight: 650; color: var(--ink2); }
-.gs-watch-text { margin: 0; min-height: 2.8em; font-size: 15px; line-height: 1.4; }
+.gs-watch-text { margin: 0; min-height: 2.8em; font-size: 0.9375rem; line-height: 1.4; }
 .gs-watch-ctl { display: flex; flex-wrap: wrap; gap: 6px; }
 .gs-watch-ctl .ar-btn { padding: 0 12px; }
+.gs-watch-ctl[hidden] { display: none; }
+/* A demo has no clock worth reading and nothing of the player's to undo. */
+html.gs-watching :is(#zc-undo, #zc-stat, #wk-undo, #sk-undo) { display: none; }
 @media (max-width: 420px) { .gs-watch { padding: 8px 12px 10px; } }
 .gs-history { color: var(--ink); }
 .gs-meta:empty { display: none; }
@@ -780,7 +773,7 @@ html.gs-hosted .gs-rest { bottom: calc(max(var(--gutter), var(--safe-b, 0px)) + 
 
 /* The start splash: the game's art and name, one Play, chips for the choices, one line. Over the playfield, under the bar and every sheet.
    It leaves at once (no exit); the only motion is the art and name settling in, and reduced motion has none. */
-.gs-splash { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: var(--gutter); background: color-mix(in srgb, var(--ground) 93%, transparent); cursor: pointer; }
+.gs-splash { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: var(--gutter); background: var(--ground); cursor: pointer; }   /* opaque: a playfield or a touch pad showing faintly through read as a fault */
 body:has(> .ar-bar) .gs-splash { top: var(--bar-h); }
 .gs-sp-card { display: grid; justify-items: center; gap: var(--sp-3); width: min(320px, 100%); text-align: center; }
 .gs-sp-art { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border: 1px solid var(--line); border-radius: var(--r-sheet); box-shadow: var(--shadow-popup); background: var(--surface2); }
@@ -792,6 +785,19 @@ body:has(> .ar-bar) .gs-splash { top: var(--bar-h); }
 body:has(> .gs-splash) .pl-msg { visibility: hidden; }
 :root:not([data-anim="off"]) .gs-sp-card { animation: gs-sp-in 220ms ease-out; } @keyframes gs-sp-in { from { opacity: 0; transform: translateY(8px) scale(0.97); } }
 @media (max-height: 520px) { .gs-sp-art { display: none; } }
+/* The intro (the Menu's first pane on a first visit and under Help): the picture, the history, how to play, then Watch and Play. */
+.gs-intro-art { display: block; margin: 0 0 var(--sp-3); flex: none; max-height: 30vh; }
+.gs-card > * { flex-shrink: 0; }
+.gs-card > .gs-intro-actions { position: sticky; z-index: 2; bottom: -20px; margin: auto -20px -20px; padding: var(--sp-2) 20px 20px; background: var(--surface2); box-shadow: 0 -12px 10px -2px var(--surface2); }
+/* The splash's buttons: the main one (New game, or Resume when a game is under way) takes the full row, the rest share the row under it. */
+.gs-intro-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.gs-intro-actions .ar-btn { flex: 1 1 40%; min-width: 0; white-space: normal; }
+.gs-intro-actions .gs-primary { flex: 1 1 100%; order: -1; }
+.ar-sheet-actions.gs-intro-actions .ar-btn:not(.gs-primary), .ar-sheet-actions.gs-intro-actions:has(.gs-primary) .ar-btn:not(.gs-primary) { border: 1px solid var(--line); background: var(--surface); color: var(--ink); min-height: 44px; }
+.gs-intro-actions .gs-intro-watch { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding-inline: 8px; white-space: nowrap; }
+.gs-intro-actions .gs-intro-watch:first-child:nth-last-child(2) { flex-basis: 100%; }
+.gs-intro-story { margin-bottom: var(--sp-3); }
+.gs-card .gs-intro-story + .gs-how { margin-top: var(--sp-3); }
 
 /* The loss: the board dims under a veil, a ring closes in on the pebble and the pebble settles into the middle. No confetti, no scatter. */
 .gs-moment-lose { background: color-mix(in srgb, var(--ink) 26%, transparent); animation: gs-lose-veil 520ms ease-out both; }
@@ -808,8 +814,13 @@ body:has(> .gs-splash) .pl-msg { visibility: hidden; }
 .gs-newgame { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); width: 100%; min-height: 56px; padding: 0 var(--sp-4); border: 1px solid var(--accent); border-radius: var(--radius); background: var(--accent); color: var(--accent-ink); font-size: var(--fs-title); font-weight: 650; cursor: pointer; }
 .gs-newgame:hover { background: var(--accent); filter: brightness(1.06); }
 .gs-newgame::after, .gs-tile::after { content: none; }
-.gs-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-2); border: 0; background: none; overflow: visible; }
-.gs-grid .gs-tile, .gs-grid .gs-item + .gs-item { border-top: 1px solid var(--line); }
+.gs-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--sp-2); border: 0; background: none; overflow: visible; }
+/* Six columns, two to a tile: three to a row, and a short last row can sit centred (shell.js centreLastRow). */
+.gs-grid > *, .gs-grid .gs-tile { grid-column: span 2; }
+.gs-grid .gs-tile-mid { grid-column: 3 / span 2; }
+.gs-grid .gs-tile-left { grid-column: 2 / span 2; }
+.gs-grid .gs-tile-right { grid-column: 4 / span 2; }
+.gs-grid .gs-item + .gs-item:not(.gs-tile) { border-top: 1px solid var(--line); }
 .gs-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: auto; min-width: 0; min-height: 72px; padding: var(--sp-2) 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); text-align: center; font-size: var(--fs-small); line-height: 1.2; white-space: normal; cursor: pointer; }
 .gs-tile .gs-item-l { font-weight: 600; overflow-wrap: anywhere; }
 .gs-tile .gs-icon { flex: none; color: var(--ink2); }
@@ -876,6 +887,17 @@ html[data-room="kids"] .ar-section > h2 { position: relative; margin-bottom: 20p
 html[data-room="kids"] .ar-section > h2::after { content: ""; position: absolute; inset-inline-start: 0; bottom: -10px; width: 44px; height: 6px; background: var(--accent);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='6'%3E%3Cpath d='M1 3Q6 0 11 3T22 3T33 3T43 3' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E") 0 0 / 44px 6px no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='6'%3E%3Cpath d='M1 3Q6 0 11 3T22 3T33 3T43 3' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E") 0 0 / 44px 6px no-repeat; }
+
+/* The kids room is one grid of big pictures and their names, (shelf.js sets data-closed). Sections,
+   groups and families flatten into the one grid; the rows above the list and the credits go; the header and the rail stay as in every room. */
+.ar-shelf[data-closed] .sh-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
+.ar-shelf[data-closed] .sh-list :is(.ar-section, .ar-games, .sh-fam, .sh-fam .sh-fam-panel) { display: contents; }
+.ar-shelf[data-closed] .sh-list .ar-section[hidden], .ar-shelf[data-closed] .sh-list .sh-fam[hidden] { display: none; }
+.ar-shelf[data-closed] .ar-section > h2, .ar-shelf[data-closed] .sh-fam-card, .ar-shelf[data-closed] #ar-credits { display: none; }
+.ar-shelf[data-closed] .ar-game-text { padding: 10px 10px 14px; text-align: center; }
+.ar-shelf[data-closed] .ar-game-text strong { font-size: 20px; line-height: 1.25; }
+.ar-shelf[data-closed] .ar-game-text > span, .ar-shelf[data-closed] .sh-meta, .ar-shelf[data-closed] .ar-game-text .gs-like { display: none; }
+@media (min-width: 600px) { .ar-shelf[data-closed] .sh-list { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 18px; } }
 
 /* Arcade: the cabinets' light. A neon edge on every tile, headings lit like a marquee. */
 html[data-room="arcade"] .ar-game { border-color: var(--accent-line); }

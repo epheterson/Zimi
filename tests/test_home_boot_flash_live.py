@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.renderer as renderer  # noqa: E402
 import zimi.server as srv  # noqa: E402
-from test_home_apps_live import HOME  # noqa: E402
+from tests.kit_home_apps_live import HOME  # noqa: E402
 
 # One entry per frame in which anything the eye could catch changed.
 RECORD = r"""

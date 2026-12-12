@@ -26,7 +26,7 @@ def served(tmp_path_factory):
         pytest.skip("playwright + chromium are not usable here")
     from http.server import ThreadingHTTPServer
 
-    from test_big_entries import build_library
+    from tests.kit_big_entries import build_library
     import zimi.server as srv
     from zimi.http import ZimHandler
 

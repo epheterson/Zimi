@@ -22,6 +22,9 @@ END = "/* end Red */"
 RED = ":root.gs.night-red"
 HEX = re.compile(r"#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
 RGB = re.compile(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)")
+# The kit's stylesheets sit beside games.css only as copies of zimi/static's (tests/conftest.py, the own-ZIM build);
+# their Red lives in tokens.css itself, so they are not the Games' own sheets.
+SHARED = ("tokens.css", "kit.css")
 SKIP_AT = ("@keyframes", "@-webkit-keyframes", "@font-face", "@page", "@property", "@import", "@charset")
 
 
@@ -192,11 +195,14 @@ def generated(path):
     return source + ("\n%s\n%s\n%s\n" % (BEGIN, "\n".join(rules), END) if rules else "")
 
 
+def sheets():
+    """The Games' own stylesheets, by file name."""
+    return [fn for fn in sorted(os.listdir(GAMES)) if fn.endswith(".css") and fn not in SHARED]
+
+
 def main(argv):
     stale = []
-    for fn in sorted(os.listdir(GAMES)):
-        if not fn.endswith(".css"):
-            continue
+    for fn in sheets():
         path = os.path.join(GAMES, fn)
         want = generated(path)
         with open(path, encoding="utf-8") as f:

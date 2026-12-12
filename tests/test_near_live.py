@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.renderer as renderer  # noqa: E402
 
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 ROWS = """() => Array.from(document.querySelectorAll('.result.map-place')).map(a =>
   [a.dataset.title, (a.querySelector('.snippet') || {}).textContent || ''])"""
 
@@ -32,7 +32,7 @@ def served(tmp_path_factory):
         pytest.skip("playwright + chromium are not usable here")
     from http.server import ThreadingHTTPServer
 
-    import test_mapplaces as fixture
+    import tests.kit_mapplaces as fixture
     from conftest_zim import build_fixture_zim
 
     import zimi.server as srv

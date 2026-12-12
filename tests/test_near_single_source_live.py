@@ -31,14 +31,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.renderer as renderer  # noqa: E402
 
-VIEW = {"width": 390, "height": 844}
-
-
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 def _serve(tmp, with_map):
     """A library of exactly one source: the map, or an article source."""
     from http.server import ThreadingHTTPServer
 
-    import test_place_autocomplete as fixture
+    import tests.kit_place_autocomplete as fixture
     from conftest_zim import build_fixture_zim
 
     import zimi.server as srv

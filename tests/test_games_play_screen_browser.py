@@ -8,11 +8,12 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.phonekit import phone_args  # noqa: E402
 
 
 def _open(browser, served, game):
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(VIEW))
     page = ctx.new_page()
     page.goto("%s/%s.html" % (served, game))
     page.wait_for_function("() => document.documentElement.classList.contains('gs-ready')")

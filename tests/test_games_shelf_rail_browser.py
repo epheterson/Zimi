@@ -10,7 +10,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_final_fixes import _shelf, chromium, playwright_driver, zimi  # noqa: E402,F401
+from tests.kit_games_final_fixes import _shelf, chromium, playwright_driver, zimi  # noqa: E402,F401
 
 BOXES = """() => { const r = s => { const b = document.querySelector(s).getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right }; };
   const h = document.querySelector('.ar-shelf > header');

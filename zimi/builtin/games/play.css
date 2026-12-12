@@ -4,21 +4,29 @@
 :root {
   --pad-key: 56px;
   --p-i: #1e9ec4; --p-o: #d4a40f; --p-t: #8a55c9; --p-s: #3d9a4a; --p-z: #d1473f; --p-j: #3a63c9; --p-l: #dc7a1b;
-  --ok: #2e7d4f; --warn: #b7791f; --bad: #c0392b;
   --cell: #ece8de; --cell-line: #e1dccf;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --p-i: #3fc1e8; --p-o: #f0c52e; --p-t: #b184ee; --p-s: #62c470; --p-z: #ef6a60; --p-j: #6f93f0; --p-l: #f59a45;
-    --ok: #4cae78; --warn: #e0a84a; --bad: #ec6b5c; --cell: #1c1c20; --cell-line: #232328;
+    --cell: #1c1c20; --cell-line: #232328;
   }
 }
 :root[data-theme="dark"] {
   --p-i: #3fc1e8; --p-o: #f0c52e; --p-t: #b184ee; --p-s: #62c470; --p-z: #ef6a60; --p-j: #6f93f0; --p-l: #f59a45;
-  --ok: #4cae78; --warn: #e0a84a; --bad: #ec6b5c; --cell: #1c1c20; --cell-line: #232328;
+  --cell: #1c1c20; --cell-line: #232328;
 }
 
-.pl-main { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-3) var(--sp-5); }
+/* The marks for a revealed answer (Flags, First lines, Higher or lower, Quizzical, Timeline): a check on the right one, a cross on the
+   chosen wrong one, in the badge the tile already has. The number gives way to the mark; the badge keeps its size. */
+:is(.rk-choice, .qz-choice, .tl-item).right :is(.rk-num, .qz-num, .tl-pos),
+:is(.rk-choice, .qz-choice, .tl-item).wrong :is(.rk-num, .qz-num, .tl-pos) { font-size: 0; line-height: 0; }
+:is(.rk-choice, .qz-choice, .tl-item).right :is(.rk-num, .qz-num, .tl-pos)::after,
+:is(.rk-choice, .qz-choice, .tl-item).wrong :is(.rk-num, .qz-num, .tl-pos)::after { font: 700 var(--fs-body)/1 var(--font); }
+:is(.rk-choice, .qz-choice, .tl-item).right :is(.rk-num, .qz-num, .tl-pos)::after { content: "\2713"; }
+:is(.rk-choice, .qz-choice, .tl-item).wrong :is(.rk-num, .qz-num, .tl-pos)::after { content: "\2715"; }
+
+.pl-main { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-3) var(--page-foot); }
 .pl-canvas { display: block; touch-action: none; user-select: none; -webkit-user-select: none; border-radius: var(--radius); border: 1px solid var(--line); background: var(--surface); }
 /* The status line: one sentence, 15px, in ink. The long rule lives in How to play, never in a footnote. */
 .pl-msg { min-height: 1.4em; margin: 0; font-size: var(--fs-body); font-weight: 500; text-align: center; }
@@ -60,7 +68,7 @@
   .pl-pad-r { grid-area: auto; flex: 1 1 0; grid-auto-flow: column; grid-auto-columns: 1fr; min-height: var(--pad-key); max-height: 96px; }
   .pl-pad-r:empty { display: none; }
   .pl-pad .pl-key, .pl-pad .pl-act { width: 100%; height: 100%; min-width: 0; min-height: var(--pad-key); border-radius: var(--radius); }
-  .pl-pad .pl-dir { font-size: 26px; }
+  .pl-pad .pl-dir { font-size: 1.625rem; }
 }
 /* A desktop with a keyboard and a mouse has no use for the pad. */
 @media (min-width: 700px) and (pointer: fine) { .pl-pad { display: none; } }
@@ -84,11 +92,11 @@
 .pl-opt em { font: 600 var(--fs-small) var(--mono); color: var(--ink2); font-style: normal; }
 
 /* Dice, colour pegs, hold keys and the shared board bits (the dice, arcade and kids games). */
-:root { --g-red: #d1473f; --g-blue: #3a63c9; --g-green: #3d9a4a; --g-gold: #d4a40f; --g-purple: #8a55c9; --g-teal: #1e9ec4; --die: #fbfaf5; --die-pip: #26241f; --die-edge: #b9b4a6; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --g-red: #ef6a60; --g-blue: #6f93f0; --g-green: #62c470; --g-gold: #f0c52e; --g-purple: #b184ee; --g-teal: #3fc1e8; } }
-:root[data-theme="dark"] { --g-red: #ef6a60; --g-blue: #6f93f0; --g-green: #62c470; --g-gold: #f0c52e; --g-purple: #b184ee; --g-teal: #3fc1e8; }
+:root { --g-red: #983430; --g-blue: #3062b3; --g-green: #85dea7; --g-gold: #b98632; --g-purple: #9a6ad0; --g-teal: #1e9ec4; --die: #fbfaf5; --die-pip: #26241f; --die-edge: #b9b4a6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --g-red: #d35d62; --g-blue: #6694db; --g-green: #b0e8c6; --g-gold: #ead24a; --g-purple: #b184ee; --g-teal: #3fc1e8; } }
+:root[data-theme="dark"] { --g-red: #d35d62; --g-blue: #6694db; --g-green: #b0e8c6; --g-gold: #ead24a; --g-purple: #b184ee; --g-teal: #3fc1e8; }
 /* Red (games.css): this file's colours as red-on-black, by luminance. */
-:root.gs.night-red { --p-i: #9f140a; --p-o: #c1180c; --p-t: #9e140a; --p-s: #9d140a; --p-z: #911209; --p-j: #931209; --p-l: #ac160b; --ok: #8b1109; --warn: #ae160b; --bad: #901209; --cell: #1c0402; --cell-line: #240402; --g-red: #911209; --g-blue: #931209; --g-green: #9d140a; --g-gold: #c1180c; --g-purple: #9e140a; --g-teal: #9f140a; --die: #fa1f10; --die-pip: #240502; --die-edge: #b4170b; }
+:root.gs.night-red { --p-i: #9f140a; --p-o: #c1180c; --p-t: #9e140a; --p-s: #9d140a; --p-z: #911209; --p-j: #931209; --p-l: #ac160b; --cell: #1c0402; --cell-line: #240402; --g-red: #911209; --g-blue: #931209; --g-green: #e41b0d; --g-gold: #c1180c; --g-purple: #9e140a; --g-teal: #9f140a; --die: #fa1f10; --die-pip: #240502; --die-edge: #b4170b; }
 .pl-die { position: relative; width: var(--die-size, 52px); height: var(--die-size, 52px); padding: calc(var(--die-size, 52px) * 0.12); display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); border: 1px solid var(--die-edge); border-radius: calc(var(--die-size, 52px) * 0.2); background: var(--die); box-shadow: 0 2px 0 var(--die-edge); cursor: pointer; touch-action: manipulation; }
 .pl-die i { display: block; place-self: center; width: 78%; height: 78%; border-radius: 50%; background: transparent; }
 .pl-die i.on { background: var(--die-pip); }
@@ -101,6 +109,7 @@
 .pl-peg[data-c="0"] { background: var(--g-red); } .pl-peg[data-c="1"] { background: var(--g-blue); } .pl-peg[data-c="2"] { background: var(--g-green); }
 .pl-peg[data-c="3"] { background: var(--g-gold); } .pl-peg[data-c="4"] { background: var(--g-purple); } .pl-peg[data-c="5"] { background: var(--g-teal); }
 .pl-peg[data-c] { border-color: rgba(0, 0, 0, 0.35); color: #fff; }
+.pl-peg[data-c="2"] { color: #26241f; }
 .pl-peg[data-c="3"], .pl-peg[data-c="5"] { color: #111; }
 .pl-peg:disabled { cursor: default; opacity: 1; }
 .pl-row { display: flex; gap: 8px; justify-content: center; align-items: center; flex-wrap: wrap; }
@@ -133,6 +142,7 @@
 
 /* Red, generated by scripts/games_red.py from the rules above: do not edit. */
 :root.gs.night-red .pl-peg[data-c] { border-color: rgba(0, 0, 0, 0.35); color: #ff2010; }
+:root.gs.night-red .pl-peg[data-c="2"] { color: #240502; }
 :root.gs.night-red .pl-peg[data-c="3"], :root.gs.night-red .pl-peg[data-c="5"] { color: #110201; }
 :root.gs.night-red .pl-arena { background: #0e0201; }
 /* end Red */

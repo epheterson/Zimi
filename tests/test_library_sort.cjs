@@ -193,7 +193,7 @@ check(sandboxCalls.reordered === 0 && sandboxCalls.rebuilt === 0,
     'the order control reads as its order beside a sort mark, the select inside it');
   const css = fs.readFileSync(path.join(__dirname, '..', 'zimi', 'static', 'app.css'), 'utf8');
   const wrap = (css.match(/\.lib-sort-wrap \{[^}]*\}/) || [''])[0], sel = (css.match(/\.lib-sort-wrap \.lib-sort \{[^}]*\}/) || [''])[0];
-  check(/font-size: 12px/.test(wrap) && /opacity: 0/.test(sel) && /font-size: 16px/.test(sel), 'heading-sized text; the select unseen, 16px so iOS does not zoom');
+  check(/font-size: 0\.75rem/.test(wrap) && /opacity: 0/.test(sel) && /font-size: 1rem/.test(sel), 'heading-sized text; the select unseen, 16px so iOS does not zoom');
 }
 
 if (failures) { console.error(failures + ' failure(s)'); process.exit(1); }

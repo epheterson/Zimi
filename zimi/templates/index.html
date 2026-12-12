@@ -74,6 +74,17 @@
     settle();
   }
   apply();
+  // A device that has never settled its theme (nothing stored, and app.js has not yet heard who is asking): the page
+  // is the same for everyone, so the account's theme is not in it, and the OS's choice painted first would be
+  // replaced a moment later when the account's came down. Until app.js knows (_themeSettled), or two seconds pass,
+  // the page stays unseen: a blank in the OS's colour, never the page in the wrong theme. Once per device.
+  try {
+    if (!localStorage.getItem('zimi_app_theme') && !localStorage.getItem('zimi_theme_known')) {
+      el.classList.add('theme-pending');
+      window.__THEME_HOLD_MS = 2000; // the one bound: app.js waits on the account's settings for no longer than this
+      setTimeout(function(){ el.classList.remove('theme-pending'); }, window.__THEME_HOLD_MS);
+    }
+  } catch(e) {}
   // Booting straight into the almanac (#almanac in the URL): stamp a class
   // synchronously, before the first paint, so the home/library view is never
   // visible first — CSS hides #main-view and shows the dark almanac shell
@@ -153,11 +164,13 @@ if (/^#almanac(\?|$)/.test(location.hash)) _almPreloadFiles(true);
     <span class="kbd">/</span>
     <div id="suggest-dropdown" class="suggest-dropdown"></div>
   </div>
-  <!-- A ZimiGames page, in place of the search box: the game's name, its Undo or Pause and its Menu
-       (the page says what it has, _syncGameHead). Shown only on a game page. -->
+  <!-- A ZimiGames page, in place of the search box: the game's name, then its Undo or Pause, Hint, Help and Menu,
+       always in that order (the page says which it has, _syncGameHead). Shown only on a game page. -->
   <div id="game-head" class="game-head" hidden>
     <span id="game-title" class="game-title"></span>
     <button type="button" id="game-act-btn" class="reader-btn" hidden onclick="_gameDo('act')"></button>
+    <button type="button" id="game-hint-btn" class="reader-btn" hidden title="Hint" data-i18n-title="game_hint" aria-label="Hint" data-i18n-aria="game_hint" onclick="_gameDo('hint')"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/></svg></button>
+    <button type="button" id="game-help-btn" class="reader-btn" hidden title="How to play" data-i18n-title="game_help" aria-label="How to play" data-i18n-aria="game_help" aria-haspopup="dialog" onclick="_gameDo('help')"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.6 9.4a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1.1 1-1.1 1.7M12 17h.01"/></svg></button>
     <button type="button" id="game-menu-btn" class="reader-btn" hidden title="Menu" data-i18n-title="game_menu" aria-label="Menu" data-i18n-aria="game_menu" aria-haspopup="dialog" onclick="_gameDo('menu')"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/></svg></button>
   </div>
   <!-- Create a ZIM. Home view only, and only for an admin — it writes to the

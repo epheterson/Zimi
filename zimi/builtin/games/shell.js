@@ -41,7 +41,9 @@
      ZimiShell.reducedMotion()       the one answer: Animation is Off, which is the default where the device asks for less motion and gives way to a choice.
      ZimiShell.settings, .anim(), .ms(n), .sound(), .stripClock(text)   as before.
 
-     ZimiShell.persist({ save, load })
+     ZimiShell.persist({ save, load, started })
+         (`started(data)`, optional: false when the kept state is only a board that was dealt, so the splash offers New game, not Resume.
+         A game that keeps its own state outside persist says so with ZimiShell.game({ resumable: fn }).)
          Never lose a game: leaving a game and coming back puts the same position on the screen. `save()` returns
          the game's state as plain JSON (null when there is nothing worth keeping: no move made yet). The shell
          calls it when the page is hidden or closed and shortly after every tap or key, and keeps the result in
@@ -71,16 +73,12 @@
   // glow, lift and texture are the shelf's own light (games.css); wood is the shelf's table. tests/test_games_rooms_theme.py holds
   // every text pair here to WCAG AA.
   var GRAIN = 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'160\' height=\'160\'%3E%3Cfilter id=\'n\'%3E%3CfeTurbulence type=\'fractalNoise\' baseFrequency=\'.9\' numOctaves=\'2\' stitchTiles=\'stitch\'/%3E%3CfeColorMatrix values=\'0 0 0 0 .45 0 0 0 0 .38 0 0 0 0 .25 0 0 0 .09 0\'/%3E%3C/filter%3E%3Crect width=\'160\' height=\'160\' filter=\'url(%23n)\'/%3E%3C/svg%3E")';
+  function policyOf(room, key) { return room && room.policy ? room.policy[key] : undefined; }
   var ROOMS = [
     { id: 'all', key: 'shelf.room.all', filter: null, tokens: null },
-    { id: 'kids', key: 'shelf.room.kids', filter: { kind: 'kids', also: ['fourinarow.html', 'dotsandboxes.html', 'crazyeights.html', 'higherlower.html', 'jigsaw.html', 'ludo.html'] }, favorites: ['fourinarow.html', 'memory.html', 'noughts.html', 'snakesandladders.html', 'ludo.html', 'dotsandboxes.html', 'crazyeights.html', 'jigsaw.html'], tokens: {
-      light: { ground: '#faefd6', surface: '#fff6dd', surface2: '#fffce2', line: '#ded3bb', strong: '#7f7358', ink: '#191731', ink2: '#4a4968', ink3: '#585776', accent: '#b12d26', accentInk: '#ffffff', table: '#214f7c', tableDeep: '#0b3c67', wood: '#e3bf86', woodDark: '#c79b57', glow: 'radial-gradient(50% 35% at 12% 0%, rgba(255,205,60,.34), transparent 70%), radial-gradient(45% 30% at 96% 6%, rgba(110,180,255,.26), transparent 70%)', lift: '2px 2px 0 var(--line-strong)', texture: GRAIN },
-      dark: { ground: '#17112a', surface: '#221d37', surface2: '#2c2642', line: '#3b3653', strong: '#787198', ink: '#f1ebd5', ink2: '#b7b19c', ink3: '#9e9884', accent: '#f9d544', accentInk: '#0a0a0c', table: '#002a4e', tableDeep: '#00183b', wood: '#7a5c36', woodDark: '#553d22', glow: 'radial-gradient(50% 35% at 12% 0%, rgba(255,214,70,.15), transparent 70%), radial-gradient(45% 30% at 96% 6%, rgba(140,120,255,.22), transparent 70%)', lift: '2px 2px 0 rgba(0,0,0,.45)', texture: GRAIN }
-    } },
-    { id: 'arcade', key: 'shelf.room.arcade', filter: { kind: 'arcade' }, favorites: ['snake.html', 'stacker.html', 'pinball.html', 'bricks.html', 'paddles.html', 'rocks.html', 'hopper.html', 'muncher.html'], tokens: {
-      light: { ground: '#efeafa', surface: '#f9f4ff', surface2: '#fef9ff', line: '#d6d1e1', strong: '#777182', ink: '#1c152f', ink2: '#4f4866', ink3: '#5d5574', accent: '#b01474', accentInk: '#ffffff', table: '#462e69', tableDeep: '#341b55', wood: '#5b3f8f', woodDark: '#3d2766', glow: 'radial-gradient(60% 40% at 6% -4%, rgba(210,40,150,.15), transparent 70%), radial-gradient(55% 38% at 100% 0%, rgba(40,160,220,.13), transparent 70%)', lift: '0 2px 0 var(--accent-line)', texture: 'none' },
-      dark: { ground: '#060212', surface: '#0e081b', surface2: '#171226', line: '#2a253b', strong: '#797291', ink: '#ede8f7', ink2: '#b3aebc', ink3: '#9a96a3', accent: '#4ae9f9', accentInk: '#0a0a0c', table: '#271143', tableDeep: '#17002f', wood: '#2f1d58', woodDark: '#190e36', glow: 'radial-gradient(60% 40% at 6% -4%, rgba(255,40,160,.26), transparent 70%), radial-gradient(55% 38% at 100% 0%, rgba(40,230,250,.17), transparent 70%)', lift: '0 0 0 1px rgba(74,233,249,.2), 0 0 20px -2px rgba(74,233,249,.24)', texture: 'none' }
-    } },
+    // policy: what the room decides for the games opened from it, read through Shell.policy(key). level and sound are where a game starts
+    // (a default, never a lock: a choice made in the game stands for that game); layout: 'grid' shows the room as one grid of big tiles
+    // (shelf.js shows one grid and a held control to leave; a game's Menu drops Stats, History and About).
     { id: 'night', key: 'shelf.room.night', filter: { minPlayers: 3 }, favorites: ['hearts.html', 'holdem.html', 'bridge.html', 'spades.html', 'dominoes.html', 'yacht.html', 'ludo.html', 'mahjong4.html'], tokens: {
       light: { ground: '#f8e3c1', surface: '#ffedcb', surface2: '#fff4d2', line: '#d5c1a0', strong: '#87714b', ink: '#2c1302', ink2: '#634632', ink3: '#715440', accent: '#983e1b', accentInk: '#ffffff', table: '#682229', tableDeep: '#520c17', wood: '#8a5a33', woodDark: '#5e3a1e', glow: 'radial-gradient(75% 55% at 50% -10%, rgba(255,196,100,.55), rgba(255,196,100,.14) 55%, transparent 76%)', lift: '0 10px 20px -12px rgba(80,40,0,.5)', texture: 'none' },
       dark: { ground: '#180b03', surface: '#211409', surface2: '#2b1d12', line: '#392a1f', strong: '#887363', ink: '#f8e9d2', ink2: '#bdaf99', ink3: '#a49680', accent: '#eeb154', accentInk: '#0a0a0c', table: '#430610', tableDeep: '#2f0003', wood: '#5a3a26', woodDark: '#38220f', glow: 'radial-gradient(75% 55% at 50% -10%, rgba(255,184,92,.28), rgba(255,160,60,.07) 55%, transparent 76%)', lift: 'inset 0 1px 0 rgba(255,225,170,.13), 0 12px 22px -10px rgba(0,0,0,.7)', texture: 'none' }
@@ -88,6 +86,14 @@
     { id: 'solo', key: 'shelf.room.solo', filter: { maxPlayers: 1, notKind: 'arcade' }, favorites: ['solitaire.html', 'sudoku.html', 'minesweeper.html', '2048.html', 'mahjong.html', 'freecell.html'], tokens: {
       light: { ground: '#e9e8df', surface: '#f0efe6', surface2: '#f5f4eb', line: '#cfcec5', strong: '#76756b', ink: '#363631', ink2: '#595853', ink3: '#64635e', accent: '#2c6454', accentInk: '#ffffff', table: '#23504e', tableDeep: '#0d3d3b', wood: '#cdbf9d', woodDark: '#b5a581', glow: 'radial-gradient(80% 45% at 50% 0%, rgba(255,255,255,.45), transparent 72%)', lift: 'none', texture: 'repeating-linear-gradient(0deg, rgba(60,50,20,.035) 0 1px, transparent 1px 3px), repeating-linear-gradient(90deg, rgba(60,50,20,.028) 0 1px, transparent 1px 3px)' },
       dark: { ground: '#0f1516', surface: '#161d1e', surface2: '#1d2425', line: '#282f31', strong: '#70797b', ink: '#cacbc6', ink2: '#9e9f9a', ink3: '#8b8d88', accent: '#8ebea8', accentInk: '#0a0a0c', table: '#022d2b', tableDeep: '#001c1b', wood: '#44504f', woodDark: '#2e3837', glow: 'radial-gradient(80% 45% at 50% 0%, rgba(255,255,255,.045), transparent 72%)', lift: 'none', texture: 'repeating-linear-gradient(0deg, rgba(255,255,255,.022) 0 1px, transparent 1px 3px), repeating-linear-gradient(90deg, rgba(255,255,255,.018) 0 1px, transparent 1px 3px)' }
+    } },
+    { id: 'arcade', key: 'shelf.room.arcade', filter: { kind: 'arcade' }, favorites: ['snake.html', 'stacker.html', 'pinball.html', 'bricks.html', 'paddles.html', 'rocks.html', 'hopper.html', 'muncher.html'], tokens: {
+      light: { ground: '#efeafa', surface: '#f9f4ff', surface2: '#fef9ff', line: '#d6d1e1', strong: '#777182', ink: '#1c152f', ink2: '#4f4866', ink3: '#5d5574', accent: '#b01474', accentInk: '#ffffff', table: '#462e69', tableDeep: '#341b55', wood: '#5b3f8f', woodDark: '#3d2766', glow: 'radial-gradient(60% 40% at 6% -4%, rgba(210,40,150,.15), transparent 70%), radial-gradient(55% 38% at 100% 0%, rgba(40,160,220,.13), transparent 70%)', lift: '0 2px 0 var(--accent-line)', texture: 'none' },
+      dark: { ground: '#060212', surface: '#0e081b', surface2: '#171226', line: '#2a253b', strong: '#797291', ink: '#ede8f7', ink2: '#b3aebc', ink3: '#9a96a3', accent: '#4ae9f9', accentInk: '#0a0a0c', table: '#271143', tableDeep: '#17002f', wood: '#2f1d58', woodDark: '#190e36', glow: 'radial-gradient(60% 40% at 6% -4%, rgba(255,40,160,.26), transparent 70%), radial-gradient(55% 38% at 100% 0%, rgba(40,230,250,.17), transparent 70%)', lift: '0 0 0 1px rgba(74,233,249,.2), 0 0 20px -2px rgba(74,233,249,.24)', texture: 'none' }
+    } },
+    { id: 'kids', key: 'shelf.room.kids', policy: { level: 'easy', sound: 'on', layout: 'grid' }, filter: { kind: 'kids', also: ['fourinarow.html', 'dotsandboxes.html', 'crazyeights.html', 'higherlower.html', 'jigsaw.html', 'ludo.html', 'war.html', 'wordsearch.html', 'guessword.html', 'pictureslide.html'] }, favorites: ['fourinarow.html', 'memory.html', 'noughts.html', 'snakesandladders.html', 'ludo.html', 'dotsandboxes.html', 'crazyeights.html', 'jigsaw.html', 'pet.html'], tokens: {
+      light: { ground: '#faefd6', surface: '#fff6dd', surface2: '#fffce2', line: '#ded3bb', strong: '#7f7358', ink: '#191731', ink2: '#4a4968', ink3: '#585776', accent: '#b12d26', accentInk: '#ffffff', table: '#214f7c', tableDeep: '#0b3c67', wood: '#e3bf86', woodDark: '#c79b57', glow: 'radial-gradient(50% 35% at 12% 0%, rgba(255,205,60,.34), transparent 70%), radial-gradient(45% 30% at 96% 6%, rgba(110,180,255,.26), transparent 70%)', lift: '2px 2px 0 var(--line-strong)', texture: GRAIN },
+      dark: { ground: '#17112a', surface: '#221d37', surface2: '#2c2642', line: '#3b3653', strong: '#787198', ink: '#f1ebd5', ink2: '#b7b19c', ink3: '#9e9884', accent: '#f9d544', accentInk: '#0a0a0c', table: '#002a4e', tableDeep: '#00183b', wood: '#7a5c36', woodDark: '#553d22', glow: 'radial-gradient(50% 35% at 12% 0%, rgba(255,214,70,.15), transparent 70%), radial-gradient(45% 30% at 96% 6%, rgba(140,120,255,.22), transparent 70%)', lift: '2px 2px 0 rgba(0,0,0,.45)', texture: GRAIN }
     } },
   ];
   // Node (the tests, recent.js and librarykit.js there) asks for the hash and the rooms.
@@ -269,8 +275,8 @@
     'calculation.html': true, 'beleaguered.html': true, 'eightoff.html': true, 'montecarlo.html': true,
     'mahjong.html': true, 'sudoku.html': true, 'minesweeper.html': true, 'codebreaker.html': true, 'memory.html': true, '2048.html': true,
     'stacker.html': true, 'snake.html': true, 'blast.html': true, 'echo.html': true, 'rocks.html': true, 'lastline.html': true,
-    'muncher.html': true, 'crossing.html': true, 'quest.html': true,
-    'fiveletters.html': 'own', 'spellingbee.html': 'own', 'minicrossword.html': 'own', 'chesspuzzles.html': 'own',
+    'muncher.html': true, 'crossing.html': true, 'quest.html': true, 'maze.html': true, 'wordsearch.html': true, 'kakuro.html': true,
+    'fiveletters.html': 'own', 'spellingbee.html': 'own', 'minicrossword.html': 'own', 'chesspuzzles.html': 'own', 'wordshake.html': 'own',
     'puzzles/blackbox.html': 'w8h8m5M5', 'puzzles/bridges.html': '7x7i30e10m2d1', 'puzzles/cube.html': 'c4x4', 'puzzles/dominosa.html': '6db',
     'puzzles/fifteen.html': '4x4', 'puzzles/filling.html': '13x9', 'puzzles/flip.html': '5x5c', 'puzzles/flood.html': '12x12c6m5',
     'puzzles/galaxies.html': '7x7dn', 'puzzles/group.html': '6dn', 'puzzles/inertia.html': '10x8', 'puzzles/keen.html': '6dn',
@@ -418,11 +424,15 @@
 
   var listeners = [];
   var settings = Shell.settings = {
-    // The value in force for a game: its own choice, else the global one, else the default.
+    // The value in force for a game: its own choice, else the global one, else the room's, else the default.
     get: function (key, game) {
       var o = (data.games[game || ID] || {})[key];
       if (valid(key, o)) return o;
       if (valid(key, data.g[key])) return data.g[key];
+      var room = policyOf(roomById(roomNow), key);   // the room's starting point: under any choice the player made, for this game or for all
+      if (valid(key, room)) return room;
+      // A game that makes sounds (Echo's pads, the pinball table) plays them until the player turns Sound off.
+      if (key === 'sound' && Shell.gameInfo && Shell.gameInfo.sound) return 'on';
       return key === 'anim' && deviceReducedMotion() ? 'off' : DEFAULTS[key];
     },
     // Has anybody chosen this (so a game should not override it with its own default)?
@@ -453,6 +463,31 @@
     r.setAttribute('data-sound', settings.get('sound'));
   }
   load(); apply();
+  // ── A room's starting point for a game ─────────────────────────────────────────────────────────────────────────────────────────
+  // Shell.policy(key) is what the room decides (ROOMS policy), undefined outside a room that has one. The shell's own settings consult it
+  // (settings.get: the game's own choice, then the room, then the global one). A game's own setting (its level) is handed over once:
+  // Shell.presetOnce('level', function (v) { settings.level = v; save(); }) writes the game's own storage the first time it opens from the
+  // room, so the game starts there and what the player chooses afterwards stays. What was handed over is kept apart from the settings.
+  var PRESET_KEY = 'zimi.games.presets';
+  function presetTakenBefore(key) {
+    var spot = roomNow + ':' + ID + ':' + key, seen = {};
+    try { seen = JSON.parse(root.localStorage.getItem(PRESET_KEY)) || {}; } catch (e) { /* blocked: it applies each time */ }
+    if (seen[spot]) return true;
+    seen[spot] = 1;
+    try { root.localStorage.setItem(PRESET_KEY, JSON.stringify(seen)); } catch (e) { /* private window */ }
+    return false;
+  }
+  Shell.policy = function (key) { return policyOf(roomById(roomNow), key); };
+  Shell.presetOnce = function (key, apply) {
+    var v = Shell.policy(key);
+    if (v === undefined || ID === 'index' || presetTakenBefore(key)) return false;
+    apply(v);
+    return true;
+  };
+  // The common case: a game whose settings object has a `level` and a function that saves it. `allowed` (a list) skips a level the game has not.
+  Shell.presetLevel = function (settings, save, allowed) {
+    return Shell.presetOnce('level', function (v) { if (!allowed || allowed.indexOf(v) >= 0) { settings.level = v; save(); } });
+  };
   d.documentElement.classList.add('gs');
   // Red, the shell's night-vision theme: the shell keeps the choice under zimi_app_theme in this origin's storage, so inside Zimi
   // this page reads it (and follows a change); in Kiwix, another origin, the key is absent and the page stays as it was.
@@ -469,6 +504,21 @@
   }
   followRed();
   root.addEventListener('storage', function (e) { if (e.key === RED_KEY || e.key === null) followRed(); });
+  // Inside Zimi a game is part of the app: it wears Zimi's theme (stamped on Zimi's own <html>), not the device's, and follows
+  // a change. Pinned on the root, so every rule answers the same way: a sheet Zimi could not retune (an import, a style added
+  // later) no longer shows the device's face beside the app's.
+  (function followHostTheme() {
+    var top = null, r = d.documentElement;
+    try { top = inZimi() ? root.parent.document.documentElement : null; } catch (e) { top = null; }
+    if (!top) return;
+    function wear() {
+      var t = top.getAttribute('data-theme');
+      if (t !== 'light' && t !== 'dark') return;
+      if (redOn) pinnedTheme = t; else r.setAttribute('data-theme', t);   // Red is dark underneath; leaving it goes back to the app's
+    }
+    wear();
+    if (root.MutationObserver) new root.MutationObserver(wear).observe(top, { attributes: true, attributeFilter: ['data-theme'] });
+  })();
   // Rapid taps on a board, a pad or a key (ZimiKart, Echo, the arcade) double-tapped into a text selection and the iOS callout.
   // Nothing on a game page is for selecting but its reading: How to play and About, its text, and its fields.
   if (d.head) {
@@ -497,7 +547,16 @@
 
   // ── what a game tells us ──
   var game = Shell.gameInfo = {};
-  Shell.game = function (info) { Object.keys(info || {}).forEach(function (k) { game[k] = info[k]; }); return Shell; };
+  Shell.game = function (info) {
+    var gotWatch = info && info.watch && info.watch !== game.watch;
+    Object.keys(info || {}).forEach(function (k) { game[k] = info[k]; });
+    apply();
+    // A game that hands over its Watch after the splash or the Menu is already up (an engine or a library that answered late,
+    // a second Watch replacing the first): draw the open pane again. The splash and the Menu both read game.watch as they draw.
+    var top = paneStack[paneStack.length - 1];
+    if (gotWatch && sheet && !sheet.hidden && (top === introPane || top === rootPane)) render();
+    return Shell;
+  };
 
   // ── saved games: leaving and coming back never loses the position ──
   // A daily keeps its own save beside the game's ordinary one (zimi.games.save.sudoku@2026-11-04); another day's is dropped.
@@ -523,7 +582,7 @@
   function forgetSave() { Shell.clearRest(); saveUnread = false; root.clearTimeout(saveTimer); try { root.localStorage.removeItem(SAVE_KEY); } catch (e) { /* blocked */ } }
   function writeSave() {
     root.clearTimeout(saveTimer);
-    if (!saver || saveUnread) return;
+    if (!saver || saveUnread || watching || demoGap) return;   // a demo is never the player's game: it keeps nothing
     var data = null;
     try { data = saver.save(); } catch (e) { data = null; }
     try {
@@ -544,14 +603,31 @@
     saveUnread = !!saver && !saver.load && kept !== null && !saveRead;
     if (saver && saver.load && kept !== null) {
       var fits = false;
+      restoring = true;
       try { fits = saver.load(kept) !== false; } catch (e) { fits = false; }
+      restoring = false;
       if (!fits) forgetSave();
+      else dropFinished();
     }
     return Shell;
   };
+  // A finished game that comes back from a save opens on a new one, unless it was finished in this tab's visit (a reload, or back
+  // from a link the end sheet offered), and a daily keeps its day's result. The game's load calls endSheet for the old result; that
+  // call is taken here, and the new game starts once the bar's New button exists.
+  var restoring = false, restoredEnd = false, FINISHED_HERE = 'zimi.games.finishedHere.' + ID;
+  function finishedHere(set) {
+    try { if (set) root.sessionStorage.setItem(FINISHED_HERE, '1'); else return root.sessionStorage.getItem(FINISHED_HERE) === '1'; } catch (e) { return !set; }
+    return true;
+  }
+  function dropFinished() {
+    if (!restoredEnd || !newBtn) return;
+    restoredEnd = false; forgetSave(); newBtn.click();
+  }
   Shell.saved = function () { saveRead = true; saveUnread = false; return readSave(); };
   Shell.peekSave = readSave;   // whether something is kept, without taking it
   Shell.saveNow = writeSave; Shell.forget = forgetSave;
+  // A move the player did not make with a tap (the computer's reply) is kept too: a save written only on a tap holds the position before it.
+  Shell.saveSoon = saveSoon;
 
   // ── the narrator: one line under the bar while a demo runs ──
   var strip = null;
@@ -598,16 +674,48 @@
 
   // ── the bar ──
   var bar, menuBtn, newBtn, extras = [], holder, hasUndo = false;
+  // Hint and Help stand in the bar of every game that has them, in one place and one order: Undo or Pause, Hint, Help, Menu.
+  // Hint is the game's own button (so its handler, its key and its disabled state are the game's), moved out of the page and
+  // drawn as an icon; Help opens How to play. A game without a hint button, or without rules, has no such button.
+  var hintBtn = null, helpBtn = null, BAR_HINT_SELECTOR = 'button[id$="-hint"]';
+  // The icon is a mask over the button, not a child of it: a game that rewrites its button's words cannot wipe it out.
+  // A button that is always an icon is gs-bar-ic; one that gives up its word only when the bar is tight (Undo, Menu) is
+  // gs-bar-ic-tight, drawn as an icon under .gs-bar-tight (fitTitle).
+  function barIcon(btn, name, onlyWhenTight) {
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="' + ICONS[name] + '"/></svg>';
+    btn.classList.add(onlyWhenTight ? 'gs-bar-ic-tight' : 'gs-bar-ic');
+    btn.style.setProperty('--gs-bar-ic', 'url("data:image/svg+xml,' + root.encodeURIComponent(svg) + '")');
+  }
+  function hintOffered() { return !!hintBtn && !hintBtn.hidden && settings.get('hints') !== 'off'; }
+  function openHelp() { openMenu(); paneStack = []; show(helpPane); }
+  function barHintAndHelp() {
+    if (hintBtn) {
+      var row = hintBtn.parentNode;
+      barIcon(hintBtn, 'hint'); hintBtn.classList.add('gs-bar-hint');   // its name stays the game's own word for it
+      bar.appendChild(hintBtn);
+      if (row !== bar && !row.children.length) row.hidden = true;   // a row that held only Hint is no row
+    }
+    if (helpFor(ID)) {
+      helpBtn = h('button', { class: 'ar-btn gs-bar-help', type: 'button', 'aria-haspopup': 'dialog' });
+      barIcon(helpBtn, 'how');
+      helpBtn.addEventListener('click', openHelp);
+      bar.appendChild(helpBtn);
+      var name = function () { helpBtn.title = T('shell.menu.how'); helpBtn.setAttribute('aria-label', helpBtn.title); };
+      name();
+      if (root.ZimiText && root.ZimiText.onChange) root.ZimiText.onChange(name);
+    }
+  }
   function isNewLike(b) { return /(^|-)(new|menu|level|newgame)$/.test(b.id) || /^new\b/i.test(b.textContent.trim()); }
   // data-gs-bar: a page's own button that stays in the bar (like Undo), and is absent while disabled (the puzzles' Redo).
   function keepInBar(b) { return /undo$/.test(b.id) || /pause$/.test(b.id) || b.id === 'ms-flagmode' || b.hasAttribute('data-gs-help') || (b.hasAttribute('data-gs-bar') && !inZimi()); }   // in Zimi's own bar only Undo or Pause fit: the rest go to the Menu
   function buildBar() {
     bar = d.querySelector('.ar-bar');
     if (!bar) return false;
+    hintBtn = d.querySelector(BAR_HINT_SELECTOR);
     var controls = Array.prototype.filter.call(bar.children, function (c) { return c.classList.contains('ar-btn'); });
     controls.forEach(function (b) {
       if (/undo$/.test(b.id)) hasUndo = true;
-      if (keepInBar(b)) return;
+      if (keepInBar(b) || b === hintBtn) return;
       if (b.id === 'zc-menu') { b.hidden = true; return; }
       if (!newBtn && isNewLike(b)) { newBtn = b; b.hidden = true; return; }
       if (isNewLike(b)) { b.hidden = true; return; }
@@ -633,7 +741,10 @@
     // The bar never shifts: Undo has its place from the first frame (disabled until there is a move), and a page's own bar
     // button (the puzzles' Redo) keeps its room too, unseen while disabled.
     Array.prototype.forEach.call(bar.querySelectorAll('[data-gs-bar]:not([id$="undo"])'), hideWhileDisabled);
+    barHintAndHelp();
     bar.appendChild(menuBtn);
+    barIcon(menuBtn, 'settings', true);
+    Array.prototype.forEach.call(bar.querySelectorAll(':scope > button[id$="undo"]'), function (b) { barIcon(b, 'undo', true); });
     // The move timer's thin bar, right under the header.
     mt.label = h('span', { class: 'gs-turn-n', 'aria-hidden': 'true' });
     mt.bar = h('div', { class: 'gs-turn', hidden: '', 'aria-hidden': 'true' }, [h('i'), mt.label]);
@@ -679,9 +790,51 @@
     var m = /(?:^|\/)(puzzles\/)?([^/]+)\.html?$/.exec((root.location && root.location.pathname) || '');
     return m ? (m[1] ? 'puzzles.' : '') + m[2] : '';
   }
+  // A game's shelf picture: thumbs/<stem>.svg, a puzzle's (stem puzzles.<name>) in thumbs/puzzles/<name>.svg.
+  function thumbOf(stem) { return HOME + 'thumbs/' + stem.replace(/^puzzles\./, 'puzzles/') + '.svg'; }
   function gameWord(stem, part) {
     var k = 'game.' + stem + '.' + part;
     return root.ZimiText && root.ZimiText.has(k) ? T(k) : '';
+  }
+  // The names people know a game by (text/<lang>.json game.<stem>.aka: "Simon|Q813197, Genius"): [{name, qid}], the game's own name left out.
+  function foldName(s) { return String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''); }
+  function knownNames(stem) {
+    var own = foldName(gameWord(stem, 'title'));
+    return gameWord(stem, 'aka').split(', ').map(function (part) {
+      var at = part.indexOf('|');
+      return { name: at < 0 ? part : part.slice(0, at), qid: at < 0 ? '' : part.slice(at + 1) };
+    }).filter(function (n) { return n.name && foldName(n.name) !== own; });
+  }
+  // "Like Simon, Genius": the lead-in is the language's (T), each name a node that becomes a link once the library says it has the
+  // article. `names` is [{name, qid}]; the paragraph is returned empty of links until linkKnownNames runs.
+  var LIKE_MARK = '\u0000', LIKE_ON_CARD = 2;
+  function likeLine(names, cls) {
+    var p = h('p', { class: cls }), parts = T('shell.about.like', { names: LIKE_MARK }).split(LIKE_MARK);
+    p.appendChild(d.createTextNode(parts[0]));
+    names.forEach(function (n, i) {
+      if (i) p.appendChild(d.createTextNode(', '));
+      p.appendChild(h('span', { class: 'gs-like-name', 'data-qid': n.qid, text: n.name }));
+    });
+    p.appendChild(d.createTextNode(parts.slice(1).join('')));
+    return p;
+  }
+  // Which encyclopedia articles this library holds (Zimi answers /games-links; anywhere else the names stay plain text). Asked once, and
+  // only when a game's About is opened.
+  var articlesHeld = null;
+  function libraryArticles() {
+    if (!articlesHeld) articlesHeld = typeof fetch !== 'function' ? Promise.resolve({}) : fetch('/games-links').then(function (r) { return r.ok ? r.json() : {}; }).then(function (j) { return (j && j.articles) || {}; }, function () { return {}; });
+    return articlesHeld;
+  }
+  function linkKnownNames(scope) {
+    var spans = Array.prototype.filter.call(scope.querySelectorAll('.gs-like-name[data-qid]'), function (s) { return s.getAttribute('data-qid'); });
+    if (!spans.length) return;
+    libraryArticles().then(function (held) {
+      spans.forEach(function (s) {
+        var found = held[s.getAttribute('data-qid')];
+        if (!found || !found.length || !s.isConnected) return;
+        s.replaceWith(h('a', { class: 'gs-like-name', href: HOME + 'about.html#qid=' + s.getAttribute('data-qid'), text: s.textContent }));
+      });
+    });
   }
   function hrefStem(href) {
     var m = /^(?:\.\/)?(puzzles\/)?([^/?#]+)\.html?(?:[?#].*)?$/.exec(href || '');
@@ -694,6 +847,13 @@
       var title = (a.closest('.ar-daily') && gameWord(stem, 'short')) || gameWord(stem, 'title'), blurb = gameWord(stem, 'tile') || gameWord(stem, 'blurb');
       if (strong && title) strong.textContent = title;
       if (span && blurb) span.textContent = blurb;
+      // The names people know it by ("Simon"): the shelf's search reads them off the tile.
+      var names = gameWord(stem, 'aka') ? gameWord(stem, 'aka').split(', ').map(function (p) { return p.split('|')[0]; }) : [];
+      if (names.length) a.setAttribute('data-aka', names.join(', '));
+      // The card says the first two, quietly ("Like Simon, Genius"); the tile is one link, so they are text here and links in About.
+      var like = knownNames(stem).slice(0, LIKE_ON_CARD), text = a.querySelector('.ar-game-text'), old = a.querySelector('.gs-like');
+      if (old) old.remove();
+      if (like.length && text) text.appendChild(h('small', { class: 'gs-like', text: T('shell.about.like', { names: like.map(function (n) { return n.name; }).join(', ') }) }));
     });
   };
   // The bar's h1 is English in the page; it takes the table's word for the game's title when it still says that title, however it
@@ -716,23 +876,33 @@
   // TITLE_MIN_PX before it is cut with an ellipsis.
   var TITLE_MIN_PX = 12;
   // A stat that would leave the title cut ("2048" as "2." beside "24 · Bestwert 24" at 390 px in German) goes on a second
-  // line under the title (gs-bar-stack), the way a daily's tag does, and the title gets the stat's width; only then does a long
-  // name step down.
+  // line under the title (gs-bar-stack), the way a daily's tag does, and the title gets the stat's width. A name still cut
+  // beside Undo, Hint, Help and Menu takes the words of Undo and Menu (gs-bar-tight: they become icons like the other two);
+  // then the name steps down to TITLE_ONE_LINE_MIN_PX, then takes two lines (gs-bar-two: "International / Draughts"), and
+  // one cut even at the smallest size carries its whole name as its tooltip.
+  var TITLE_ONE_LINE_MIN_PX = 14;
   function fitTitle() {
     var h1 = d.querySelector('.ar-bar h1');
     if (!h1) return;
     var bar = h1.parentNode, stat = bar.querySelector(':scope > .ar-stat');
-    var cut = function () { return h1.scrollWidth > h1.clientWidth + 0.5; };
-    var shrink = function () {
+    var cut = function () { return h1.scrollWidth > h1.clientWidth + 0.5 || h1.scrollHeight > h1.clientHeight + 0.5; };
+    var shrink = function (min) {
       h1.style.fontSize = '';
       var px = parseFloat(root.getComputedStyle(h1).fontSize);
-      while (cut() && px > TITLE_MIN_PX) { px -= 1; h1.style.fontSize = px + 'px'; }
+      while (cut() && px > min) { px -= 1; h1.style.fontSize = px + 'px'; }
     };
-    bar.classList.remove('gs-bar-stack');
+    bar.classList.remove('gs-bar-stack', 'gs-bar-tight', 'gs-bar-two');
     h1.style.fontSize = '';
     // The stat goes under the title before the title is made small: "Snake" at 14px beside "Apples 3 · Best 12" read as cut.
-    if (cut() && !hosted && stat && stat.offsetWidth && stat.textContent.trim()) bar.classList.add('gs-bar-stack');
-    shrink();
+    // A game whose stat is words ("Apples 3 · Best 12") keeps it under the title at every width (data-stat-under), not beside it on a desktop.
+    var always = stat && stat.hasAttribute('data-stat-under');
+    if ((always || cut()) && stat && stat.offsetWidth && stat.textContent.trim()) bar.classList.add('gs-bar-stack');
+    if (cut()) bar.classList.add('gs-bar-tight');
+    shrink(TITLE_ONE_LINE_MIN_PX);
+    // Two lines only where the bar has the height for them: no stat under the name, no tag inside it, and a space to break at.
+    if (cut() && !bar.classList.contains('gs-bar-stack') && !h1.children.length && /\s/.test(h1.textContent.trim())) bar.classList.add('gs-bar-two');
+    shrink(TITLE_MIN_PX);
+    if (cut()) h1.title = h1.textContent.trim(); else h1.removeAttribute('title');
   }
   // The bar changes as the game goes (a score grows, Pause becomes Resume, a button shows or hides): it is laid out again.
   // fitTitle itself changes only the title's style and the bar's class, which are not watched.
@@ -759,17 +929,22 @@
   };
   // A game's one status line: polite for screen readers, say() for the line, reason() for a refusal that gives way
   // to the line before it after two seconds.
+  var statusLines = [];   // every status line made, so a demo can blank them (the player's last result is not the demo's to show)
   Shell.status = function (el) {
     el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
     var line = el.textContent, timer = 0;
-    return {
-      say: function (text) { line = text; root.clearTimeout(timer); el.textContent = text; },
+    var api = {
+      say: function (text) { line = text; root.clearTimeout(timer); if (!watching) el.textContent = text; },
       reason: function (text, ms) {
-        root.clearTimeout(timer); el.textContent = text;
-        timer = root.setTimeout(function () { el.textContent = line; }, ms || REASON_MS);
-      }
+        root.clearTimeout(timer); if (!watching) el.textContent = text;
+        timer = root.setTimeout(function () { if (!watching) el.textContent = line; }, ms || REASON_MS);
+      },
+      show: function (on) { root.clearTimeout(timer); el.textContent = on ? line : ''; }
     };
+    statusLines.push(api);
+    return api;
   };
+  function showStatusLines(on) { statusLines.forEach(function (s) { s.show(on); }); }
 
   // ── the arcade pause: opening the Menu and leaving the page both pause a running game ──
   function pauseButton() { return d.querySelector('.ar-bar [id$="pause"]'); }
@@ -843,6 +1018,7 @@
     api.close = function () {
       if (!api.el) return;
       api.el.remove(); api.el = null;
+      holdSheets(false);
       if (prev && prev.focus && d.contains(prev)) try { prev.focus(); } catch (e) { /* gone */ }
       if (opts.onClose) opts.onClose();
     };
@@ -859,6 +1035,7 @@
     el.addEventListener('pointerdown', function (e) { if (e.target === el) api.close(); });
     sheetKeys(el, card, api.close, !!opts.guard);
     d.body.appendChild(el);
+    holdSheets(true);
     try { card.focus({ preventScroll: true }); } catch (e) { /* no focus */ }
     return api;
   };
@@ -866,10 +1043,25 @@
   // The game's own art and name, one Play, the choices as compact chips and the one line that says how it starts. It sits over the
   // playfield under the bar (Menu and Back stay reachable); a tap on it, Play or the game's own start key ends it at once.
   //   Shell.splash({ hint, chips: [['Best', '120']], onPlay }) -> { close }   (hint and a chip's label may be functions, asked again when the words arrive)
+  // One start, never two: where the launch screen is up (or may yet come up, before the page is ready) the card waits, and the launch
+  // screen's New game is its Play. The card is only drawn when the launch screen is not the start: there is none, or it was closed another way.
+  var booted = false, launchUp = false, waitingStart = null;
   Shell.splash = function (opts) {
+    var entry = { opts: opts, card: null };
+    if (booted && !launchUp) entry.card = splashCard(opts); else waitingStart = entry;
+    return { close: function () { if (waitingStart === entry) waitingStart = null; if (entry.card) entry.card.close(); } };
+  };
+  function drawWaitingStart() { var w = waitingStart; waitingStart = null; if (w) w.card = splashCard(w.opts); }
+  // The launch screen's New game with nothing under way: the waiting start runs (an arcade game begins), as its own Play would.
+  function launchPlay() {
+    var w = waitingStart; waitingStart = null;
+    closeMenu();
+    if (w && w.opts.onPlay) w.opts.onPlay();
+  }
+  function splashCard(opts) {
     var stem = pageStem(), nameNow = function () { return gameWord(stem, 'title') || titleOf(); }, name = nameNow(), art = null, play, el;
     if (stem) {
-      art = h('img', { class: 'gs-sp-art', src: HOME + 'thumbs/' + stem + '.svg', alt: '' });
+      art = h('img', { class: 'gs-sp-art', src: thumbOf(stem), alt: '' });
       art.addEventListener('error', function () { art.remove(); });
     }
     var said = function (v) { return typeof v === 'function' ? v() : v; }, labels = [];
@@ -890,7 +1082,7 @@
     };
     if (root.ZimiText && root.ZimiText.onChange) root.ZimiText.onChange(function () { root.setTimeout(words, 0); });
     return { el: el, close: function () { el.remove(); } };
-  };
+  }
 
   var END_TITLES = { win: 'shell.end.win', lose: 'shell.end.lose', draw: 'shell.end.draw', over: 'shell.end.over' };
 
@@ -901,45 +1093,107 @@
   // sheet being asked for early skips the beat; under reduced motion there is none and the sheet is there at once.
   var BEAT_MS = 1800, LOSS_BEAT_MS = 1100, COUNT_MS = 600, MOMENT_OUT_MS = 300, SKIP_SETTLE_MS = 250, SKIP_GRACE_MS = 450, SCATTER = 14, SCATTER_REACH = 120, CONFETTI = 44, CONFETTI_COLOURS = 5, GOLDEN = 2.399963, HAPTIC = { win: [14, 70, 26], lose: [30] };
   // A game that comes back to its end sheet on reload has had no tap yet: the browser refuses a buzz then and logs an error, so none is tried.
-  function touched() { var ua = root.navigator && root.navigator.userActivation; return !ua || ua.hasBeenActive; }
+  function userActive() { var ua = root.navigator && root.navigator.userActivation; return !ua || ua.hasBeenActive; }
   function haptic(result) {
-    try { if (HAPTIC[result] && root.navigator && root.navigator.vibrate && touched() && !reducedMotion()) root.navigator.vibrate(HAPTIC[result]); } catch (e) { /* no haptics here */ }
+    try { if (HAPTIC[result] && root.navigator && root.navigator.vibrate && userActive() && !reducedMotion()) root.navigator.vibrate(HAPTIC[result]); } catch (e) { /* no haptics here */ }
   }
   Shell.haptic = haptic;
-  // A note, only when the player has turned Sound on (Settings), made only after a tap: one shared context, a soft sine with a short attack.
+  // One shared audio context, made on first use (which follows a tap); none while the page is hidden or Sound is off.
   var audio = null, TONE_GAIN = 0.22, TONE_ATTACK_S = 0.02, NOTE_GAP_MS = 140;
-  Shell.tone = function (freq, ms, gain, delayMs) {
-    if (!Shell.sound()) return;
+  // Sound on means heard: an iPhone mutes a page's sounds and voice with its silent switch unless the page asks for
+  // playback, the way a video does. Asked of this page and the Zimi around it, before the first sound.
+  Shell.wantPlayback = function () {
+    [root, root.parent].forEach(function (w) { try { if (w && w.navigator.audioSession) w.navigator.audioSession.type = 'playback'; } catch (e) { /* another origin, or no audio session here */ } });
+  };
+  function audioCtx() {
+    if (!Shell.sound() || d.hidden) return null;
     try {
+      if (!audio) Shell.wantPlayback();
       audio = audio || new (root.AudioContext || root.webkitAudioContext)();
       if (audio.state === 'suspended') audio.resume();
-      var o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + (delayMs || 0) / MS_PER_S, len = ms / MS_PER_S, peak = gain || TONE_GAIN;
-      o.type = 'sine'; o.frequency.value = freq;
+      return audio;
+    } catch (e) { return null; }   // no audio on this device: play on silently
+  }
+  // A voice: one oscillator with a short attack whose pitch slides from one frequency to another (a chirp, a bark, a hoot).
+  // `wave` is the oscillator's shape, a sine unless named.
+  Shell.glide = function (from, to, ms, gain, delayMs, wave) {
+    var a = audioCtx();
+    if (!a) return;
+    try {
+      var o = a.createOscillator(), g = a.createGain(), t = a.currentTime + (delayMs || 0) / MS_PER_S, len = ms / MS_PER_S, peak = gain || TONE_GAIN;
+      o.type = wave || 'sine'; o.frequency.value = from;
+      if (to !== from) { o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + len); }
       g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + TONE_ATTACK_S); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-      o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t + len + 0.05);
+      o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + len + 0.05);
     } catch (e) { /* no audio on this device: play on silently */ }
   };
-  // A card's sound: a short burst of noise through a band-pass, the snap of card on card. 'lift' is higher and quieter than
-  // 'place'. Only with Sound on, on the same shared context as the notes.
-  var CLICK = { lift: { hz: 3200, gain: 0.05, ms: 22 }, place: { hz: 1900, gain: 0.09, ms: 30 } }, CLICK_Q = 1.4;
-  Shell.click = function (kind) {
-    var c = CLICK[kind] || CLICK.place;
-    if (!Shell.sound()) return;
+  // A note: a soft sine that stays on its pitch.
+  Shell.tone = function (freq, ms, gain, delayMs) { Shell.glide(freq, freq, ms, gain, delayMs); };
+  // A run of notes, one every gapMs: a jingle (silent unless Sound is on).
+  Shell.notes = function (list, ms, gain, gapMs) { list.forEach(function (f, i) { Shell.tone(f, ms, gain, i * gapMs); }); };
+  // A click: a short burst of noise through a band-pass. 'lift' is higher and quieter than 'place' (card on card);
+  // 'wood' is lower and rounder, a piece set on a board.
+  var CLICK = { lift: { hz: 3200, gain: 0.05, ms: 22 }, place: { hz: 1900, gain: 0.09, ms: 30 }, wood: { hz: 700, gain: 0.13, ms: 38 } }, CLICK_Q = 1.4;
+  Shell.click = function (kind, delayMs) {
+    var c = CLICK[kind] || CLICK.place, a = audioCtx();
+    if (!a) return;
     try {
-      audio = audio || new (root.AudioContext || root.webkitAudioContext)();
-      if (audio.state === 'suspended') audio.resume();
-      var n = Math.ceil(audio.sampleRate * c.ms / MS_PER_S), buf = audio.createBuffer(1, n, audio.sampleRate), data = buf.getChannelData(0), i;
+      var n = Math.ceil(a.sampleRate * c.ms / MS_PER_S), buf = a.createBuffer(1, n, a.sampleRate), data = buf.getChannelData(0), i;
       for (i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
-      var src = audio.createBufferSource(), bp = audio.createBiquadFilter(), g = audio.createGain();
+      var src = a.createBufferSource(), bp = a.createBiquadFilter(), g = a.createGain();
       src.buffer = buf; bp.type = 'bandpass'; bp.frequency.value = c.hz; bp.Q.value = CLICK_Q; g.gain.value = c.gain;
-      src.connect(bp); bp.connect(g); g.connect(audio.destination); src.start();
+      src.connect(bp); bp.connect(g); g.connect(a.destination); src.start(a.currentTime + (delayMs || 0) / MS_PER_S);
     } catch (e) { /* no audio on this device: play on silently */ }
   };
   // The end's notes: three rising for a win, two falling for a loss (C5 E5 G5; G4 D4), quiet.
   var END_NOTES = { win: [523, 659, 784], lose: [392, 294] };
-  function endNotes(result) { (END_NOTES[result] || []).forEach(function (f, i) { Shell.tone(f, 420, 0.16, i * NOTE_GAP_MS); }); }
+  function endNotes(result) { Shell.notes(END_NOTES[result] || [], 420, 0.16, NOTE_GAP_MS); }
+  // The named cues the shared kits play, so most games make a sound with no code of their own. Quiet and short: wood and felt,
+  // not beeps. A cue (other than the end's) inside CUE_GAP_MS of the last one is dropped: a board redrawn, a pile of cards flipping
+  // at once, and a kit's own capture cue wins over the generic place the board's redraw would add.
+  var CUE_GAP_MS = 45, RIGHT_GAP_MS = 110, CARD_GAP_MS = 55, lastCueAt = 0;
+  var CUES = {
+    place: function () { Shell.click('wood'); },
+    move: function () { Shell.click('lift'); },
+    capture: function () { Shell.click('wood'); Shell.tone(196, 90, 0.08, 25); },
+    flip: function () { Shell.click('lift'); },
+    deal: function () { Shell.click('lift'); Shell.click('lift', CARD_GAP_MS); Shell.click('place', CARD_GAP_MS * 2); },
+    win: function () { endNotes('win'); },
+    lose: function () { endNotes('lose'); },
+    tick: function () { Shell.tone(988, 45, 0.05); },
+    error: function () { Shell.tone(165, 110, 0.08); },
+    right: function () { Shell.tone(660, 110, 0.12); Shell.tone(880, 160, 0.12, RIGHT_GAP_MS); },
+    wrong: function () { Shell.tone(196, 160, 0.12); }
+  };
+  Shell.cue = function (name) {
+    var now = Date.now(), fn = CUES[name], ending = name === 'win' || name === 'lose';
+    if (!fn || !Shell.sound() || !userActive() || (!ending && now - lastCueAt < CUE_GAP_MS)) return;   // no tap yet: no sound
+    lastCueAt = now; fn();
+  };
+  // A game with no cue of its own (tiles, words, a puzzle's board) still answers an accepted input: a tap or key that changes the
+  // page, with no cue played since, gets a soft tick. The page is watched only for a moment after each input, never standing; the
+  // Menu, sheets and the splash are the shell's, not the game's, and stay as they are. A key held down does not repeat it.
+  var TAP_HEARD_MS = 250, TAP_GAP_MS = 150, TAP_SKIP = '.gs-menu-btn, .gs-sheet, .gs-splash, .gs-moment, .gs-rest, .ar-sheet, [hidden]';
+  var tapAt = 0, tapSeen = 0, tapWatch = null;
+  function inputHeard(e) {
+    var t = e.target;
+    if (e.repeat || !Shell.sound() || !root.MutationObserver || !d.body || d.documentElement.hasAttribute('data-gs-cues') || (t && t.closest && t.closest(TAP_SKIP))) return;   // data-gs-cues: a page that plays its own
+    tapAt = Date.now();
+    if (tapWatch) tapWatch.disconnect();
+    tapWatch = new root.MutationObserver(function () {
+      var now = Date.now();
+      tapWatch.disconnect();
+      if (now - tapAt > TAP_HEARD_MS || lastCueAt >= tapAt || now - tapSeen < TAP_GAP_MS) return;
+      tapSeen = now; Shell.cue('tick');
+    });
+    tapWatch.observe(d.body, { childList: true, subtree: true, attributes: true, characterData: true });
+    root.setTimeout(function () { if (tapWatch && Date.now() - tapAt >= TAP_HEARD_MS) tapWatch.disconnect(); }, TAP_HEARD_MS + 20);
+  }
+  d.addEventListener('pointerdown', inputHeard, true);
+  d.addEventListener('keydown', inputHeard, true);
   // Where the stamp lands: in the free space under what the page shows, never on it; with no such space, where the overlay puts it.
-  var STAMP_PX = 84, STAMP_ROOM_PX = 132;
+  // A centred page has half its spare room under it: a band too low for the full stamp takes a smaller one, down to STAMP_TIGHT_PX.
+  var STAMP_PX = 84, STAMP_ROOM_PX = 132, STAMP_TIGHT_PX = 72;
   function stampSpot(overlay) {
     var at = overlay.querySelector('.gs-m-at'), H = root.innerHeight || 0, base = overlay.getBoundingClientRect().top, bottom = 0, y;
     Array.prototype.forEach.call(d.body.querySelectorAll('*'), function (e) {
@@ -950,7 +1204,10 @@
       else if (r.top < H && r.height >= STAMP_ROOM_PX) bottom = H;   // a board that runs to the bottom leaves no room (a thin footer line down there does not count)
     });
     // Room: the middle of it. None: the stamp keeps its place in the overlay (a spot above the overlay would be clipped away).
-    if (at && H - bottom >= STAMP_ROOM_PX) at.style.top = Math.round(bottom + (H - bottom) / 2 - base) + 'px';
+    var room = H - bottom;
+    if (!at || room < STAMP_TIGHT_PX) return;
+    at.style.top = Math.round(bottom + room / 2 - base) + 'px';
+    if (room < STAMP_ROOM_PX) at.style.transform = 'scale(' + (room / STAMP_ROOM_PX).toFixed(3) + ')';
   }
   function momentNode() {
     var kids = [h('i', { class: 'gs-m-ring' }), h('img', { class: 'gs-m-stamp', src: HOME + 'mark.svg', alt: '' })], i, a, r;
@@ -993,6 +1250,7 @@
   Shell.clearRest = clearRest;
   function showRest(title, label, onNew) {
     clearRest();
+    if (watching) return;   // a demo plays on a board of its own: the player's last result is not its to show
     var btn = h('button', { class: 'ar-btn gs-primary gs-rest-new', type: 'button', text: label });
     btn.addEventListener('click', function () { clearRest(); onNew(); });
     rest = h('div', { class: 'gs-rest', role: 'status' }, [h('p', { text: title }), btn]);
@@ -1055,18 +1313,18 @@
     return Shell.daily && Shell.daily.kind !== 'own' ? Shell.daily.day : null;
   }
   // Counted once a game: the player touched it since the page opened or since the last count (a finished game that comes back from
-  // its save shows its end sheet again, uncounted), and a Watch and learn demo is never the player's.
+  // its save opens on a new game, uncounted), and a Watch and learn demo is never the player's.
   // A round counts for the day it began: an own-daily game played across midnight is still that day's.
   var touched = false, roundDay = null;
   if (d) ['pointerdown', 'keydown'].forEach(function (t) {
     d.addEventListener(t, function (e) {
-      if (e.target && e.target.closest && e.target.closest('.ar-bar, .ar-sheet')) return;
+      if (e.target && e.target.closest && e.target.closest('.ar-bar, .ar-sheet, .gs-watch')) return;
       touched = true;
       dayStarted();
     }, true);
   });
   function countResult(result) {
-    if (!touched || (Shell.isWatching && Shell.isWatching())) return null;
+    if (!touched || !Shell.mayRecord()) return null;
     touched = false;
     var day = roundDaily() && (roundDay || roundDaily());   // still a daily round, and the day it began
     roundDay = null;
@@ -1329,7 +1587,17 @@
   }
   Shell.statsSheet = function () { withDay(function (day) { Shell.sheet({ title: T('stats.title'), body: statsBody(day), actions: [{ label: T('shell.close'), primary: true }] }); }); };
 
+  // End sheets still waiting on their beat, and the ones up: a demo starting takes both away (a saved game's result comes back late).
+  var waitingEnds = [], liveEnds = [];
+  function dropEnds() {
+    waitingEnds.forEach(function (stop) { stop(); }); waitingEnds = [];
+    liveEnds.forEach(function (api) { if (api && api.close) api.close(); }); liveEnds = [];
+    clearRest();
+  }
   Shell.endSheet = function (opts) {
+    if (restoring && !Shell.daily && !finishedHere()) { restoredEnd = true; return; }
+    if (!restoring && !watching) finishedHere(true);
+    if (watching) return;   // a demo ends in its own sentence: no end sheet, no count, no board
     countResult(opts.result || 'over');
     var daily = roundDaily();
     if (daily) opts = Object.assign({}, opts, { extra: (opts.extra || []).concat([opts.ownStreak ? null : streakLine(daily), shareRow(daily, opts.result, opts.stats || [])]).filter(Boolean) });
@@ -1343,7 +1611,7 @@
     var title = opts.title ? String(opts.title) : opts.name ? T(opts.team ? 'shell.end.winsTeam' : 'shell.end.wins', { name: opts.name }) : T(END_TITLES[opts.result] || END_TITLES.over);
     // A figure that is a name and not an amount (a year) says [label, value, 'static']: it never counts up from nothing.
     var chips = (opts.stats || []).slice(0, 2).map(function (s) { return h('span', { class: 'gs-chip' + (s[2] === 'static' ? ' gs-chip-static' : '') }, [h('span', { text: s[0] }), h('b', { text: String(s[1]) })]); });
-    var newGame = function () { dirty = false; clearRest(); if (Shell.daily) leaveDaily(); else if (opts.onNew) opts.onNew(); else if (newBtn) newBtn.click(); };
+    var newGame = function () { assisted = false; dirty = false; clearRest(); if (Shell.daily) leaveDaily(); else if (opts.onNew) opts.onNew(); else if (newBtn) newBtn.click(); };
     var length = opts.result === 'win' ? BEAT_MS : opts.result === 'lose' ? LOSS_BEAT_MS : 0;
     var after = opts.after === undefined ? (length && !reducedMotion() ? length : SHEET_GUARD_MS) : opts.after;
     // A win or a loss always gets its whole beat, even when a game asks for a shorter wait for its own flourish.
@@ -1353,13 +1621,15 @@
     var show = function () {
       if (shown) return;
       shown = true; release(); clearRest();
+      if (watching) return;
+      if (!beat) Shell.cue(opts.result);   // with no beat the sheet is the end (a saved end shown again is silent)
       var started = false, api = Shell.sheet({
         title: title, text: opts.text, guard: true, end: true,
         onClose: function () { if (!started) showRest(title, label, newGame); if (opts.onClose) opts.onClose(); },
         body: (chips.length ? [h('div', { class: 'gs-chips' }, chips)] : []).concat(opts.extra || []),
         actions: [{ label: T('shell.close') }, { label: label, primary: true, keep: true, onclick: function () { started = true; api.close(); newGame(); } }]
       });
-      opened = api && api.el;
+      opened = api && api.el; liveEnds.push(api);
       var card = opened && opened.querySelector('.ar-sheet-card');
       if (card && opts.result && !reducedMotion()) card.classList.add('gs-end-' + opts.result);
       if (opts.result === 'win' && !reducedMotion()) countUp(chips);
@@ -1368,7 +1638,7 @@
     haptic(opts.result);
     if (beat) {
       // The moment lands in the last stretch before the sheet; a game that took longer on its own flourish has finished by then.
-      timers.push(root.setTimeout(function () { if (!shown) { overlay = opts.result === 'win' ? momentNode() : lossNode(); d.body.appendChild(overlay); stampSpot(overlay); endNotes(opts.result); } }, Math.max(0, after - length)));
+      timers.push(root.setTimeout(function () { if (!shown) { overlay = opts.result === 'win' ? momentNode() : lossNode(); d.body.appendChild(overlay); stampSpot(overlay); Shell.cue(opts.result); } }, Math.max(0, after - length)));
     }
     // A tap or key anywhere skips the beat (the sheet is up at once); a tap on the bar (Menu, Back) is the player doing something else.
     var armedAt = Date.now();
@@ -1392,6 +1662,7 @@
     };
     ['pointerdown', 'keydown'].forEach(function (ev) { d.addEventListener(ev, skip, true); });
     timers.push(root.setTimeout(show, after));
+    waitingEnds.push(function () { shown = true; release(); });
   };
 
   // ── the Menu sheet ──
@@ -1404,10 +1675,15 @@
     sheetKeys(sheet, card, function () { if (paneStack.length > 1) back(); else closeMenu(); }, false);
     d.body.appendChild(sheet);
   }
-  // A game's own clock waits while the Menu (and Settings inside it) is open: fn(true) when it opens, fn(false) when it closes.
-  var holdListeners = [];
+  // A game's own clock waits while the Menu (and Settings inside it) or any other sheet is open: fn(true) when the first one
+  // opens, fn(false) when the last one closes (a sheet opened from the Menu does not release the clock early).
+  var holdListeners = [], sheetsUp = 0;
   Shell.onHold = function (fn) { holdListeners.push(fn); };
-  function holdAll(on) { Shell.moveTimer.hold(on); Shell.watchHold(on); holdListeners.forEach(function (fn) { fn(on); }); }
+  function holdSheets(on) {
+    sheetsUp = Math.max(0, sheetsUp + (on ? 1 : -1));
+    if (on ? sheetsUp === 1 : sheetsUp === 0) holdListeners.forEach(function (fn) { fn(on); });
+  }
+  function holdAll(on) { Shell.moveTimer.hold(on); Shell.watchHold(on); holdSheets(on); }
   function openMenu() {
     ensureSheet();
     if (!sheet.hidden) return;
@@ -1422,6 +1698,7 @@
     if (!sheet || sheet.hidden) return;
     sheet.hidden = true; paneStack = [];
     holdAll(false);
+    if (launchUp) { launchUp = false; drawWaitingStart(); }   // closed without New game: the game's own start card is the way in
     if (opener && opener.focus && d.contains(opener)) try { opener.focus(); } catch (e) { /* gone */ }
   }
   Shell.openMenu = openMenu; Shell.closeMenu = closeMenu;
@@ -1455,11 +1732,12 @@
   // New game: one tap when nothing is under way. When a game is, one pane asks ("Start a new game?" and what is lost),
   // with the game's own options in that same pane and Start last; without options its button says New game.
   function startNew() {
-    dirty = false; clearRest(); closeMenu(); stopWatching('new'); if (newBtn) newBtn.click();
+    assisted = false; dirty = false; clearRest(); closeMenu(); stopWatching('new'); if (newBtn) newBtn.click();
   }
   // A daily is one game: New game from it is an ordinary game of the same page, and the daily stays kept (its own save).
   function leaveDaily() {
     writeSave();
+    try { root.sessionStorage.setItem(NOSPLASH_KEY, '1'); } catch (e) { /* the splash shows once more */ }
     var q = (root.location.search || '').replace(/([?&])daily=[^&]*&?/, '$1').replace(/[?&]$/, '');
     root.location.replace(root.location.pathname + q + (root.location.hash || ''));
   }
@@ -1573,10 +1851,18 @@
     if (historyFor(ID)) grid.appendChild(tile('history', T('shell.menu.history'), '', function () { show(historyPane); }));
     grid.appendChild(tile('stats', T('shell.menu.stats'), '', function () { show(statsPane); }));
     if (aboutLink()) grid.appendChild(tile('about', T('shell.menu.about'), '', function () { show(aboutPane); }));
+    centreLastRow(grid);
     card.appendChild(grid);
     var home = homeLine();
     if (home) card.appendChild(home);
     void options;
+  }
+  // The tiles run three to a row; a short last row (one tile or two) sits in the middle instead of leaving an empty cell at its end.
+  var MENU_COLUMNS = 3;
+  function centreLastRow(grid) {
+    var tiles = grid.querySelectorAll('.gs-tile'), n = tiles.length, left = n % MENU_COLUMNS;
+    if (left === 1) tiles[n - 1].classList.add('gs-tile-mid');
+    else if (left === 2) { tiles[n - 2].classList.add('gs-tile-left'); tiles[n - 1].classList.add('gs-tile-right'); }
   }
   function summary() {
     var bits = [];
@@ -1614,7 +1900,7 @@
     if (hasHints()) row('hints');
     if (game.settings) { var own = null; try { own = game.settings(); } catch (e) { own = null; } (own || []).forEach(function (n) { card.appendChild(n); }); }
     row('anim', deviceReducedMotion() && !settings.explicit('anim') ? T('shell.set.reducedNote') : '');
-    // The Sound setting is hidden until a game plays one (none does yet); the preference code and Shell.sound stay for when sounds ship.
+    row('sound');   // every game has the row; it starts on only for a game that makes its own sounds
     if (newBtn) row('confirm');
     if (hasBacks()) {
       card.appendChild(h('div', { class: 'gs-row' }, [h('label', { text: T('shell.set.cardBack') }), h('button', { class: 'ar-btn', type: 'button', text: T('shell.choose'), onclick: function () { closeMenu(); root.ZimiCards.backsSheet(); } })]));
@@ -1628,7 +1914,7 @@
   // How to play: goal, a turn, the end, a tip; the page's old key hint last.
   // The data for this game, with any part the game itself overrides (Mancala's two rule sets).
   // The words come from the string table (help.<game>.goal and so on); the game's own override wins per part.
-  var HELP_FIELDS = ['goal', 'turn', 'end', 'tip', 'keys'];
+  var HELP_FIELDS = ['goal', 'turn', 'end', 'tip', 'keys', 'keysTouch'];
   function helpFor(id) {
     var base = null;
     HELP_FIELDS.forEach(function (f) {
@@ -1639,6 +1925,8 @@
     var own = game.help ? game.help() : null;
     return own ? Object.assign({}, base, own) : base;
   }
+  // The key line a game gives, in its touch wording on a touch screen when it has one.
+  function helpKeys(hp) { return (coarsePointer() && hp.keysTouch) || hp.keys || keysLine(); }
   function keysLine() {
     var p = d.querySelector('.bg-help'), s = '';
     if (!p) return '';
@@ -1662,13 +1950,76 @@
   function helpPane() {
     head(T('shell.menu.how'), false);
     var hp = helpFor(ID);
-    card.appendChild(helpList(hp, hp.keys || keysLine()));
+    card.appendChild(helpList(hp, helpKeys(hp)));
     (hp.extra || []).forEach(function (n) { card.appendChild(n); });   // a game's own addition, e.g. a piece key
+    var art = game.splashCard ? game.splashCard() : null;   // the article the game is drawing on right now
+    if (art) card.appendChild(art);
   }
-  // Straight to How to play (a game's ? button, and its first visit): the Menu opens on that pane.
-  Shell.showHelp = function () { if (!helpFor(ID)) return false; openMenu(); paneStack = []; show(helpPane); return true; };
+  // The splash, the launch screen of every game: its name and picture, its history, how to play, and the buttons: New game (Resume
+  // first when a game is under way) and Watch to learn. It comes up on every plain open; a game's ? button and Help bring it back.
+  // It is a pane of the Menu, so the game waits behind it and New game or Resume is just closing it.
+  // Not on a deep link into a game (a daily, a shared seed or puzzle id, a hash), where the person is bound for one particular game.
+  function coarsePointer() { return !!(root.matchMedia && root.matchMedia('(pointer: coarse)').matches); }
+  // Something to resume: a kept game the person has played (a save the game says has a move in it, `persist({ started })`), a game
+  // that keeps its own state and says so (`game({ resumable })`), or this page's own game under way. A board that was only dealt
+  // is never one, whether it was kept or is just on the table when the splash opens.
+  function keptStarted() {
+    var data = readSave();
+    return data !== null && (!saver || !saver.started || !!saver.started(data));
+  }
+  function underwaySaved() { return keptStarted() || !!(game.resumable && game.resumable()) || (dirty && underway()); }
+  function introPane() {
+    var stem = pageStem(), name = gameWord(stem, 'title') || titleOf(), hp = helpFor(ID), story = historyFor(ID);
+    head(name, true);
+    if (stem) {
+      var art = h('img', { class: 'gs-sp-art gs-intro-art', src: thumbOf(stem), alt: '' });
+      art.addEventListener('error', function () { art.remove(); });
+      card.appendChild(art);
+    }
+    if (story) card.appendChild(h('p', { class: 'gs-text gs-intro-story', text: story }));
+    // The key line is for a keyboard: on a touch screen only a game's own touch wording shows (a keyboard line would crowd the buttons pinned below it).
+    if (hp) card.appendChild(helpList(hp, coarsePointer() ? (hp.keysTouch || '') : (hp.keys || keysLine())));
+    if (game.splashCard) {   // the article the game draws on, where it knows one at the start (GamesLib.articleCard)
+      var extra = null;
+      try { extra = game.splashCard(); } catch (e) { extra = null; }
+      if (extra) card.appendChild(extra);
+    }
+    // Nothing under way: New game is the one primary. A game under way: Resume is primary, New game and Watch and learn beside it.
+    var going = underwaySaved(), acts = [];
+    if (game.watch && !Shell.daily && !watching) acts.push(h('button', { class: 'ar-btn gs-intro-watch', type: 'button', onclick: function () { closeMenu(); startWatching(); } }, [iconNode('watch'), h('span', { text: T('shell.menu.watch') })]));
+    if (going) {
+      acts.push(h('button', { class: 'ar-btn', type: 'button', text: T('shell.menu.new'), onclick: newGameTapped }));
+      acts.push(h('button', { class: 'ar-btn gs-primary', type: 'button', text: T('shell.resume'), onclick: closeMenu }));
+    } else {
+      // The game on the table is already a fresh one, so New game is just getting on with it (options stay in the Menu).
+      acts.push(h('button', { class: 'ar-btn gs-primary', type: 'button', text: T('shell.menu.new'), onclick: launchPlay }));
+    }
+    card.appendChild(h('div', { class: 'ar-sheet-actions gs-actions gs-intro-actions' }, acts));
+  }
+  // Straight to the splash (a game's ? button, and every launch): the Menu opens on that pane.
+  Shell.showHelp = function () { openMenu(); paneStack = []; show(introPane); return true; };
+  // A browser under automation is not a launch, so it is not stopped by one (?intro=1 asks for it). A page the game itself
+  // reloaded to leave a daily (sessionStorage flag) is not one either.
+  var NOSPLASH_KEY = 'zimi.games.nosplash';
+  // What Zimi and the shelf put in every game's hash (its language, text direction, room) says nothing about this game.
+  // Anything else there is a game's own place (a shared puzzle, a position) and goes straight to it.
+  var SHELL_HASH_KEYS = ['lang', 'dir', 'room'];
+  function hashNamesAPlace() {
+    return String(root.location.hash || '').replace(/^#/, '').split('&').some(function (kv) {
+      return kv && SHELL_HASH_KEYS.indexOf(kv.split('=')[0]) < 0;
+    });
+  }
+  function introWanted() {
+    if (Shell.daily || kiwixServe || hashNamesAPlace() ||/[?&](seed|daily|room|join|id)=/.test(root.location.search || '')) return false;
+    try { if (root.sessionStorage.getItem(NOSPLASH_KEY)) { root.sessionStorage.removeItem(NOSPLASH_KEY); return false; } } catch (e) { /* no session storage */ }
+    if (reloaded() && underwaySaved()) return false;   // a reload mid-game goes straight back to it
+    return !(root.navigator && root.navigator.webdriver) || /[?&]intro=1(&|$)/.test(root.location.search || '');
+  }
+  function reloaded() {
+    try { var nav = root.performance.getEntriesByType('navigation')[0]; return !!nav && nav.type === 'reload'; } catch (e) { return false; }
+  }
   // For a page that is not the game (the shelf): the list for game `id`, or null when it has no help.
-  Shell.helpList = function (id) { var hp = helpFor(id); return hp ? helpList(hp, hp.keys) : null; };
+  Shell.helpList = function (id) { var hp = helpFor(id); return hp ? helpList(hp, (coarsePointer() && hp.keysTouch) || hp.keys) : null; };
 
   // The game's own row in games.json, fetched once for the History and About panes (null when there is none).
   var rowPromise = null;
@@ -1728,6 +2079,8 @@
     var stem = hrefStem(row.path), facts = h('dl', { class: 'gs-help gs-meta' });
     body.appendChild(h('p', { class: 'gs-text', text: gameWord(stem, 'blurb') || row.blurb || gameWord(stem, 'title') || row.title }));
     if (row.why) body.appendChild(h('p', { class: 'gs-text', text: gameWord(stem, 'why') || row.why }));
+    var like = knownNames(stem);
+    if (like.length) { var line = likeLine(like, 'gs-text gs-aka'); body.appendChild(line); linkKnownNames(line); }
     if (source) body.appendChild(typeof source === 'string' ? h('p', { class: 'gs-text gs-source', text: source }) : source);   // a node: a credit with links
     factRows(row, ABOUT_FACTS).forEach(function (f) { facts.appendChild(h('dt', { text: T(f[0]) })); facts.appendChild(h('dd', { text: f[1] })); });
     if (facts.childNodes.length) body.appendChild(facts);
@@ -1793,7 +2146,13 @@
 
   // ── Watch and learn (the driver is in watch.js, fetched when first wanted) ──
   var watching = false, watchApi = null;
+  // Taking over a demo keeps its position but not its credit: what the computer got to is never the player's record until a New game.
+  var assisted = false;
   Shell.isWatching = function () { return watching; };
+  // What a game finished building while a demo had the page: handed back to its stop() once the demo ends (false: nothing is watching, use it now).
+  var deferred = null;
+  Shell.defer = function (v) { if (!watching) return false; deferred = v; return true; };
+  Shell.mayRecord = function () { return !watching && !assisted; };
   Shell.watchHold = function (on) { if (watchApi && watchApi.hold) watchApi.hold(on); };
   function watchPane() {
     head(T('shell.menu.watch'), false);
@@ -1809,27 +2168,66 @@
     var s = d.createElement('script'); s.src = src; s.onload = function () { done(); }; s.onerror = function () { done(new Error(src)); };
     d.head.appendChild(s);
   }
-  function startWatching() {
+  var assistedBefore = false;
+  var keptAtWatch = null;   // the player's game as the demo found it (null: nothing in progress)
+  // Watch another: from one demo's end until the next begins (watch.js is fetched again) the board is still the demo's, so
+  // nothing is saved; a next demo that never comes gives the player's game back.
+  var demoGap = false;
+  function startWatching(again) {   // again: the player's own game is already kept (Watch another)
     var go = function (err) {
-      if (err || !root.ZimiWatch) { return; }
-      watching = true; watchApi = root.ZimiWatch.create({ strip: strip, game: game, id: ID, stop: stopWatching });
+      if (err || !root.ZimiWatch) {
+        if (demoGap) { demoGap = false; giveBack(keptAtWatch); assisted = assistedBefore; keptAtWatch = null; }
+        return;
+      }
+      if (!again) assistedBefore = assisted;
+      assisted = false; deferred = null;
+      if (!again) { writeSave(); keptAtWatch = readSave(); }
+      if (game.watch.tour) { var run = game.watch.tour(); game.watch.start = run.start; game.watch.stop = run.stop; game.watch.handsOver = run.takeover; }   // a tour game's session, made once tour.js is here
+      watching = true; demoGap = false; dropEnds(); showStatusLines(false); watchApi = root.ZimiWatch.create({ strip: strip, game: game, id: ID, stop: stopWatching, another: watchAnother });
       d.documentElement.classList.add('gs-watching');
       watchApi.begin();
     };
     var need = [game.watch.script].filter(Boolean);
-    loadScript('watch.js', function (err) {
+    loadScript(HOME + 'watch.js', function (err) {   // from the folder shell.js is in: a page one folder down (the puzzles) has no watch.js beside it
       if (err) return go(err);
       if (!need.length || root.ZimiExplain && root.ZimiExplain[ID]) return go();
-      loadScript(need[0], go);
+      loadScript(HOME + need[0], go);
     });
   }
   // kind: 'takeover' keeps the position and lets the person play on; 'stop' and 'new' end the demo.
   function stopWatching(kind) {
     if (!watching) return;
-    watching = false; d.documentElement.classList.remove('gs-watching');
+    if (kind === 'takeover' && game.watch && game.watch.handsOver === false) kind = 'stop';   // a tour that gives the player's own round back
+    watching = false; d.documentElement.classList.remove('gs-watching'); showStatusLines(true);
+    if (kind === 'takeover') assisted = true;
     var api = watchApi; watchApi = null;
-    if (api) api.end(kind);
-    if (game.watch && game.watch.stop) game.watch.stop(kind);
+    var wasPending = api ? api.end(kind) : false;
+    var late = deferred; deferred = null;
+    // Stop with a game of the player's kept: the fresh board a game's stop deals on the way is never saved (an empty one would
+    // delete the save); once the player's game is back it is written again.
+    var holding = kind === 'stop' && keptAtWatch !== null && !demoGap;
+    if (holding) demoGap = true;
+    try { if (game.watch && game.watch.stop) game.watch.stop(kind, wasPending, late); } finally { if (holding) demoGap = false; }
+    if (kind === 'stop') giveBack(keptAtWatch);
+    if (holding) writeSave();
+    if (kind === 'stop' && keptAtWatch !== null) assisted = assistedBefore;
+    keptAtWatch = null;
+  }
+  // The player's own game, kept when the demo began, comes back; a game that parks its own has already restored it.
+  function giveBack(kept) {
+    var back = saver && (saver.restore || saver.load);   // restore: for a game that reads its own save at start, so `load` would take it up twice
+    if (kept === null || !back) return;
+    var now = null;
+    try { now = JSON.stringify(saver.save()); } catch (e) { now = null; }
+    if (now !== JSON.stringify(kept)) { try { back(kept); } catch (e) { /* the game's own fresh one stays */ } }
+  }
+  // Watch another: a fresh demo, with the player's own game still the one a later Stop gives back.
+  function watchAnother() {
+    var kept = keptAtWatch, was = assistedBefore;
+    demoGap = true;
+    stopWatching('new');
+    keptAtWatch = kept; assistedBefore = was;
+    startWatching(true);
   }
   Shell.stopWatching = stopWatching;
 
@@ -1841,9 +2239,17 @@
     'html.gs-hosted .ar-bar:not(:has(.ar-stat, #ms-flagmode, .gs-daily-flag)) { display: none; }' +
     // Inside Zimi the game's name is Zimi's; a daily says so at the start of the strip that is left.
     'html.gs-hosted .ar-bar > .gs-daily-flag { display: block; margin-inline-end: auto; }' +
+    // A stat kept under the name (data-stat-under) goes under the daily's flag, the same two lines as outside Zimi.
+    'html.gs-hosted .ar-bar.gs-bar-stack { grid-template-columns: minmax(0, 1fr); }' +
+    'html.gs-hosted .ar-bar.gs-bar-stack > .gs-daily-flag { grid-row: 1; grid-column: 1; }' +
+    'html.gs-hosted .ar-bar.gs-bar-stack > .ar-stat { grid-row: 2; grid-column: 1; justify-self: start; }' +
     'html.gs-hosted .ar-bar { min-height: 0; padding-block: 4px; justify-content: flex-end; }' +
     // A sheet covers the whole page here: the strip of score left of the bar is not a control to keep in reach.
     'html.gs-hosted body .ar-sheet { top: 0; }' +
+    // Over a card table the line that is left (the hand, the clock) lies on the felt: a pale strip between Zimi's header and the table read as unstyled chrome.
+    'html.gs-hosted body:has(.zc-table) .ar-bar { background: var(--felt-deep); border-bottom: 0; }' +
+    'html.gs-hosted body:has(.zc-table) .ar-bar > .ar-stat { color: rgba(var(--on-felt-rgb), 0.82); }' +
+    'html.gs-hosted body:has(.zc-table) .ar-bar:has(> .ar-stat:empty) { display: none; }' +
     'html.gs-hosted .ar-shelf .ar-brand, html.gs-hosted .ar-shelf > header > p { display: none; }';
   // The bar carried the pebble; here it is hidden behind Zimi's header. The pebble lies on the ground of the game instead, 20px in
   // the bottom-right corner, under everything (the felt of a card table, the page's ground elsewhere): a maker's mark on the table,
@@ -1852,7 +2258,7 @@
   function hostMarkCss(url) {
     var at = 'content:"";position:absolute;pointer-events:none;width:' + MARK_PX + 'px;height:' + MARK_PX + 'px;background:url(' + url + ') center/contain no-repeat;';
     // While a sheet is up the mark is not shown: it sits 12px in from the corner, where the sheet's rounded corner lets it peek out.
-    return 'html.gs-hosted body:has(.ar-sheet:not([hidden]))::before, html.gs-hosted body:has(.ar-sheet:not([hidden])) .zc-table::before{opacity:0}' +
+    return 'html.gs-hosted body:has(.ar-sheet:not([hidden]))::before, html.gs-hosted body:has(.ar-sheet:not([hidden])) .zc-table::before, html.gs-mark-off body::before, html.gs-mark-off .zc-table::before{opacity:0}' +
       'html.gs-hosted body:has(> .ar-bar) .zc-table::before{' + at + 'z-index:-1;right:' + MARK_GAP + 'px;bottom:' + MARK_GAP + 'px}' +
       'html.gs-hosted body:has(> .ar-bar):not(:has(.zc-table))::before{' + at.replace('absolute', 'fixed') + 'z-index:-1;right:' + MARK_GAP + 'px;bottom:calc(' + MARK_GAP + 'px + var(--safe-b, 0px))}' +
       ':root[data-theme="dark"].gs-hosted body:has(> .ar-bar):not(:has(.zc-table))::before{filter:drop-shadow(1px 0 0 var(--mark-ring)) drop-shadow(-1px 0 0 var(--mark-ring)) drop-shadow(0 1px 0 var(--mark-ring)) drop-shadow(0 -1px 0 var(--mark-ring))}' +
@@ -1901,6 +2307,43 @@
   if (hosted) {
     d.documentElement.classList.add('gs-hosted');
     var hostStyle = d.createElement('style'); hostStyle.textContent = HOST_CSS + hostMarkCss(HOME + 'mark.svg'); d.head.appendChild(hostStyle);
+    watchMark();
+  }
+  // The mark lies under everything, so a control that reaches its corner (a bottom keyboard's backspace on a tall phone) would
+  // hide half of it: the mark steps aside for as long as anything a finger can use sits on that corner.
+  var MARK_PROBE_SELECTOR = 'button, a, input, select, textarea, canvas, [role="button"], [tabindex], .zc-card';
+  var MARK_RECHECK_MS = 300;
+  function markRect() {
+    var table = d.querySelector('.zc-table');
+    var box = table ? table.getBoundingClientRect() : { right: root.innerWidth, bottom: root.innerHeight };
+    var lift = table ? MARK_GAP : parseFloat(root.getComputedStyle(d.body, '::before').bottom) || MARK_GAP;
+    var right = box.right - MARK_GAP, bottom = box.bottom - lift;
+    return { left: right - MARK_PX, right: right, top: bottom - MARK_PX, bottom: bottom };
+  }
+  // The mark keeps its own width of clear room on the sides that face the page: a hand's last card ending beside it reads as a
+  // badge stuck on the card. Sampled every half mark, so nothing a finger uses fits between two samples.
+  function markSamples(from, to) { var out = [], step = MARK_PX / 2; for (var v = from + 1; v < to; v += step) out.push(v); out.push(to - 1); return out; }
+  function markIsCovered() {
+    var r = markRect(), xs = markSamples(r.left - MARK_PX, r.right), ys = markSamples(r.top - MARK_PX, r.bottom);
+    return xs.some(function (x) {
+      return ys.some(function (y) {
+        return d.elementsFromPoint(x, y).some(function (e) { return e.matches(MARK_PROBE_SELECTOR) || !!e.closest(MARK_PROBE_SELECTOR); });
+      });
+    });
+  }
+  function watchMark() {
+    var timer = 0, on = false;
+    function check() {
+      timer = 0;
+      var covered = false;
+      try { covered = markIsCovered(); } catch (e) { /* no layout yet */ }
+      if (covered !== on) { on = covered; d.documentElement.classList.toggle('gs-mark-off', on); }
+    }
+    function later() { if (!timer) timer = root.setTimeout(check, MARK_RECHECK_MS); }
+    root.addEventListener('resize', later);
+    root.addEventListener('load', later);
+    if (root.MutationObserver) new root.MutationObserver(later).observe(d.documentElement, { childList: true, subtree: true, attributes: true });
+    later();
   }
   // ── where this came from ──
   // The page ends on Zimi's footer, the line Home ends on: "Zimi <version> · Powered by Kiwix" (zimifooter.js, the one
@@ -1947,7 +2390,8 @@
   if (root.visualViewport) root.visualViewport.addEventListener('resize', safeEdges);
   function hostAct() { return d.querySelector('.ar-bar [id$="undo"], .ar-bar [id$="pause"]'); }
   function hostSay() {
-    var a = hostAct(), msg = { zimi: 'game', title: titleOf(), menu: !!menuBtn };
+    var a = hostAct(), msg = { zimi: 'game', title: titleOf(), menu: !!menuBtn, help: !!helpBtn };
+    if (hintOffered()) msg.hint = { disabled: !!hintBtn.disabled };
     if (a) msg.act = { kind: /undo$/.test(a.id) ? 'undo' : 'pause', label: a.textContent.trim(), disabled: !!a.disabled };
     root.parent.postMessage(msg, root.location.origin);
   }
@@ -1955,10 +2399,14 @@
     hostSay();
     var a = hostAct();
     if (a && root.MutationObserver) new root.MutationObserver(hostSay).observe(a, { attributes: true, attributeFilter: ['disabled'], childList: true, characterData: true, subtree: true });
+    if (hintBtn && root.MutationObserver) new root.MutationObserver(hostSay).observe(hintBtn, { attributes: true, attributeFilter: ['disabled', 'hidden'] });
+    if (hintBtn) settings.on(hostSay);   // Hints off takes the button out of Zimi's bar too
     root.addEventListener('message', function (e) {
       if (e.source !== root.parent || e.origin !== root.location.origin || !e.data || e.data.zimi !== 'game-do') return;
       if (e.data.what === 'menu') openMenu();
       else if (e.data.what === 'act') { var b = hostAct(); if (b && !b.disabled) b.click(); }
+      else if (e.data.what === 'hint') { if (hintOffered() && !hintBtn.disabled) hintBtn.click(); }
+      else if (e.data.what === 'help') { if (helpBtn) openHelp(); }
       else if (e.data.what === 'hello') hostSay();
     });
     root.addEventListener('pagehide', function () { root.parent.postMessage({ zimi: 'game-gone' }, root.location.origin); });
@@ -2011,7 +2459,7 @@
   function readSnaps() { try { var v = JSON.parse(root.localStorage.getItem(SNAP_KEY)); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } }
   function keepSnapshot() {
     var path = snapPath();
-    if (!path) return;
+    if (!path || watching) return;   // the demo's table is not the player's: the tile keeps the last real one
     var all = readSnaps(), snap = underway() ? takeSnapshot() : null;
     if (snap) { snap.at = Date.now(); all[path] = snap; } else delete all[path];
     Object.keys(all).sort(function (a, b) { return all[b].at - all[a].at; }).slice(SNAP_CAP).forEach(function (k) { delete all[k]; });
@@ -2037,8 +2485,47 @@
     for (var gi = 0; early && gi < early.length; gi++) if (early[gi] && early[gi].connected) { loadPads(); break; }
   }
 
+  // ── the column holds still ──
+  // The frame centres a page's column in the room under the bar (games.css). Centring alone slides the whole board
+  // whenever a line appears under it mid-round. So the middle is found by the stylesheet until the player first touches
+  // the page, then held as a fixed top: what appears later grows downward into the lower margin. The column is centred
+  // afresh only when it changes size itself (the phone turned, or the content outgrew the room and has to move anyway).
+  var HELD_MAIN = 'main.pl-main, main.bg-main, main.ms-main, main.mj-main';
+  var HOLD_SLACK = 0.5;   // px: a top margin thinner than this is no margin, nothing to hold
+  function firstInFlow(main) {
+    for (var el = main.firstElementChild; el; el = el.nextElementSibling) {
+      var pos = root.getComputedStyle(el).position;
+      if (pos !== 'absolute' && pos !== 'fixed' && el.getClientRects().length) return el;
+    }
+    return null;
+  }
+  function holdColumn(main) {
+    main.style.paddingTop = ''; main.style.justifyContent = '';
+    var first = firstInFlow(main); if (!first) return;
+    var cs = root.getComputedStyle(main), pad = parseFloat(cs.paddingTop) || 0;
+    var margin = first.getBoundingClientRect().top - parseFloat(root.getComputedStyle(first).marginTop || 0) - main.getBoundingClientRect().top - (parseFloat(cs.borderTopWidth) || 0) - pad;
+    if (margin <= HOLD_SLACK) return;
+    var was = first.getBoundingClientRect().top;
+    main.style.paddingTop = (pad + margin) + 'px'; main.style.justifyContent = 'flex-start';
+    // A page that finds its middle another way (spacers of its own, an auto margin) would be pushed down twice: it is left as it was.
+    if (Math.abs(first.getBoundingClientRect().top - was) > HOLD_SLACK) { main.style.paddingTop = ''; main.style.justifyContent = ''; }
+  }
+  function watchColumn() {
+    var main = d.querySelector(HELD_MAIN); if (!main || !root.ResizeObserver) return;
+    var held = false, size = '';
+    function sizeNow() { var r = main.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); }
+    function hold() { holdColumn(main); size = sizeNow(); }
+    d.addEventListener('pointerdown', function () {
+      if (held) return;
+      held = true; hold();
+      // An observer also reports once when it starts, and again after a hold of its own: only a new size is a reason to centre again.
+      new root.ResizeObserver(function () { if (sizeNow() !== size) hold(); }).observe(main);
+    }, true);
+  }
+
   // ── start ──
   function ready() {
+    booted = true;
     var named = localizeName();
     Shell.localizeTiles();
     Shell.setTitle(named || d.title);
@@ -2047,14 +2534,16 @@
     if (hosted) hostReady();
     if (!built) return;
     DIRTY_EVENTS.forEach(function (t) { d.addEventListener(t, markDirty, true); });
-    watchSnapshots(); loadTableSnap(); watchBlur(); watchRecords(); markStatusLines();
+    watchSnapshots(); loadTableSnap(); watchBlur(); watchRecords(); markStatusLines(); watchColumn();
     d.documentElement.classList.add('gs-ready');
+    dropFinished();
     // A daily says so under the game's name, so the player knows this board is the day's, not one of their own.
     var h1 = Shell.daily && d.querySelector('.ar-bar h1');
     if (h1 && !h1.querySelector('small')) h1.appendChild(h('small', { class: 'gs-daily-tag', 'data-t': 'daily.tag', text: T('daily.tag') }));
     if (h1) h1.parentNode.insertBefore(h('span', { class: 'gs-daily-tag gs-daily-flag', 'data-t': 'daily.tag', text: T('daily.tag') }), h1.nextSibling);
     fitTitle(); watchBar(); root.addEventListener('resize', fitTitle);
     if (helpFor(ID)) d.documentElement.classList.add('gs-help');
+    if (introWanted()) { launchUp = true; Shell.showHelp(); } else drawWaitingStart();
     // Settings that a game paints itself (a clock's text) are repainted when they change.
     settings.on(function () { if (game.paint) game.paint(); });
   }

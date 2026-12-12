@@ -25,7 +25,7 @@ function page(opts) {
   const session = {}, listeners = {}, reloads = [], polls = [];
   const sb = {
     Promise, JSON, Array, _buildShownAt: Date.now() - 60000, // a page open a while: not in its first moments
-     _buildFreshHeard: false, _BUILD_FRESH_MS: 10000, Date, _buildTouched: !!opts.touched, setTimeout: () => 0, _BUILD_QUIET_POLL_MS: 3000,
+     _buildFreshHeard: false, _buildBroken: false, _BUILD_FRESH_MS: 10000, Date, _buildTouched: !!opts.touched, setTimeout: () => 0, _BUILD_QUIET_POLL_MS: 3000,
     setInterval: f => { polls.push(f); return polls.length; }, clearInterval: n => { polls[n - 1] = null; },
     _BUILD: 'zimi-v1-old', _buildWaiting: '', _UPDATE_TRIED_KEY: 'zimi_update_tried', _UPDATE_RESUME_KEY: 'zimi_update_resume',
     _BUILD_SW_WAIT_MS: 15000,
@@ -47,7 +47,15 @@ function page(opts) {
 }
 
 (async () => {
-  let p = page({});
+  let p = page({ touched: true, almanac: true, scrolled: 400 });
+  p.sb._buildHeard('zimi-v1-new');
+  await tick(); await tick();
+  check(p.reloads.length === 0, 'the Almanac in use: a new build waits');
+  p.sb._buildBroken = true;   // a file its view asked for was refused: it cannot go on as it is
+  p.poll();
+  check(p.reloads.length === 1, '...but a view broken without the new build reloads at the next look');
+
+  p = page({});
   p.sb._buildHeard('zimi-v1-old');
   await tick();
   check(p.reloads.length === 0, 'the build it was opened with: nothing to do');
@@ -70,6 +78,10 @@ function page(opts) {
   p.sb._buildHeard('zimi-v1-new');
   await tick(); await tick();
   check(p.reloads.length === 0, 'an article open on screen: it waits');
+  p.sb._buildBroken = true;   // a file the page asked for was refused
+  p.poll();
+  check(p.reloads.length === 0, '...even when a file the page asked for was refused: the article is not lost');
+  p.sb._buildBroken = false;
   p.hide();
   check(p.reloads.length === 0, '...and hiding the window with it open does not reload it (a game or article is never lost to an update)');
   p.sb.readerOpen = false; p.sb.document.hidden = false;

@@ -321,7 +321,7 @@
   root.ZimiShelf = { meta: meta, pathOf: pathOf };   // a tile's own row, for its long-press menu (tilemenu.js)
   function sortedNow() { return rows && state.sort !== 'sections' ? state.sort : 'sections'; }
   // Index opens on its first section; a room opens whole (a type chip then narrows it).
-  function defaultSection() { return state.room === 'all' && state.view === 'index' && sortedNow() === 'sections' && sections.length ? sections[0].id : 'all'; }
+  function defaultSection() { return 'all'; }
   state.sec = defaultSection();
   if (state.sort !== 'sections') shelf.classList.add('sh-wait');
 
@@ -364,6 +364,9 @@
     if (!root.ZimiShell || !root.ZimiShell.sheet) return;
     var api, body = [optRow(T('shelf.view'), [['lobby', T(VIEW_LABEL.lobby)], ['index', T(VIEW_LABEL.index)]], state.view, function (v) { api.close(); setView(v); })];
     if (sortReady) body.push(optRow(T('shelf.sortGames'), SORTS.map(function (k) { return [k, SORT_LABEL[k]]; }), state.sort, function (k) { api.close(); setSort(k); }));
+    // The shelf's own tap sounds follow the all-games Sound, so the switch for them sits here too.
+    var sh = root.ZimiShell;
+    if (sh.settings) body.push(optRow(T('shell.set.sound'), [['on', T('shell.on')], ['off', T('shell.off')]], sh.sound() ? 'on' : 'off', function (v) { sh.settings.set('sound', v, 'all'); api.close(); }));
     api = root.ZimiShell.sheet({ title: T('shelf.viewSort'), body: body, actions: [{ label: T('shell.close'), primary: true }] });
   });
   // The room, at the start of the line: one pill showing it, the native list of rooms lying over it (kept like the view).
@@ -431,6 +434,11 @@
     apply();
   }
   root.addEventListener('hashchange', function () { var m = /(?:^|[#&])room=([a-z]+)/.exec(root.location.hash), id = m ? m[1] : 'all'; if (id !== state.room && ROOMS.indexOf(id) >= 0) setRoom(id); });
+  // Where a game stands in a closed room: its place in the room's own list, the rest after it in the page's order.
+  function closedPlace(tile) {
+    var at = ((ROOM_BY[state.room] && ROOM_BY[state.room].favorites) || []).indexOf(pathOf(tile));
+    return at >= 0 ? at : 100;
+  }
   // A game opened from a tile knows its room: the address it opens carries it, and the game's Back returns to it.
   // Only a room hash at the end goes; the viewer's own "#<book>/<path>" is the address and stays.
   var ROOM_TAIL = /#(?:[^#\/]*&)?room=[^#\/]*$/;
@@ -638,7 +646,10 @@
     syncFamilies();
     var q = state.q.trim().toLowerCase();
     var searching = q !== '';
-    shelf.dataset.view = state.view;
+    // A grid room (kids) is one grid of its games: no rows above them, no groups, no chips, one view whatever the player chose.
+    var closed = !!(ROOM_BY[state.room] && ROOM_BY[state.room].policy && ROOM_BY[state.room].policy.layout === 'grid');
+    shelf.dataset.view = closed ? 'lobby' : state.view;
+    if (closed) shelf.dataset.closed = ''; else delete shelf.dataset.closed;
     shelf.dataset.sec = searching ? 'search' : state.sec;
     shelf.classList.add('sh-on');
     // A phone's lobby header has room for one word beside the mark.
@@ -653,8 +664,9 @@
       if (groups.indexOf(s) < 0) { s.node.hidden = true; return; }
       var n = 0, inRoomN = 0;
       s.tiles.forEach(function (t) {
-        var room = roomOf(t), hit = room && (!searching || words.get(t).indexOf(q) >= 0);
+        var room = roomOf(t), hit = room && (!searching || (words.get(t) + ' ' + (t.getAttribute('data-aka') || '').toLowerCase()).indexOf(q) >= 0);
         t.hidden = !hit;
+        t.style.order = closed && hit ? String(closedPlace(t)) : '';
         if (hit) n++;
         if (room) inRoomN++;
       });
@@ -670,17 +682,17 @@
     var c = doc.querySelector('.ar-continue');
     // The feed shows the table and the Daily row on All only; Index keeps them on every tab. In a room each row keeps the games of the room,
     // and a row with none is not there.
-    var feedAll = state.sec === 'all';
-    if (c) c.hidden = searching || (state.view === 'lobby' && !feedAll && state.sec !== 'recent') || !fitTable(c);
+    var feedAll = state.sec === 'all' && !closed;
+    if (c) c.hidden = searching || closed || (state.view === 'lobby' && !feedAll && state.sec !== 'recent') || !fitTable(c);
     var rowsTop = Array.prototype.slice.call(doc.querySelectorAll('.ar-world, .ar-featured'));
-    rowsTop.forEach(function (r) { r.hidden = !fitRow(r, r.classList.contains('ar-world')) || searching || !feedAll; });
+    rowsTop.forEach(function (r) { r.hidden = closed || !fitRow(r, r.classList.contains('ar-world')) || searching || !feedAll; });
     var dl = daily();
     if (dl) {
       var inside = 0, done = 0;
       var kept = fitRow(dl, false);
       Array.prototype.forEach.call(dl.querySelectorAll('a.ar-daily-main'), function (a) { if (a.hidden) return; inside++; if (a.classList.contains('ar-done')) done++; });
       if (dl.dailyLine) dl.dailyLine(done, inside);
-      dl.hidden = searching || !feedAll || !kept;
+      dl.hidden = closed || searching || !feedAll || !kept;
     }
     if (state.sec === 'recent' && !searching) { sections.concat(made).forEach(function (s) { s.node.hidden = true; }); shown = 1; }
     empty.hidden = shown > 0;

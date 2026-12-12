@@ -57,7 +57,8 @@ const noteAt = shareSwitch.indexOf('(noteHtml ||');
 const dimEnd = shareSwitch.indexOf("'</div>' +", dimStart);
 check(dimStart > 0 && noteAt > dimEnd,
       'the note is emitted after the dimmed block closes, not inside it');
-check(/id="ms-bt-why"/.test(render) && render.indexOf('id="ms-bt-why"') > render.indexOf('!btUsable'),
+check(/_btWhyHtml\(bt\)/.test(render) && render.indexOf('_btWhyHtml(bt)') > render.indexOf('!btUsable') &&
+      /id="ms-bt-why"/.test(block(js, 'function _btWhyHtml(', '\n}')),
       'the BitTorrent reason is passed in that note slot');
 
 // ── and the CSS dims the block, never the row ──────────────────────────────

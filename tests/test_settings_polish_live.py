@@ -49,8 +49,8 @@ def served(tmp_path_factory):
     from app_saved_fixture import build_library
     from conftest_zim import _MediaItem
     from libzim.writer import Creator
-    from test_book_reader import FILES, G2Z
-    from test_highlights_live import _wiki
+    from tests.kit_book_reader import FILES, G2Z
+    from tests.kit_highlights_live import _wiki
 
     from zimi import books
     from zimi.http import ZimHandler

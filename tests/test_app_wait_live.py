@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.renderer as renderer  # noqa: E402
 import zimi.server as srv  # noqa: E402
+from tests.phonekit import phone_args, PHONE_VIEW  # noqa: E402
 
 DELAY = {"s": 0.0, "fail": False}
 
@@ -67,7 +68,7 @@ STATE = """() => { const d = document.getElementById('reader-frame').contentDocu
 
 def _open_tube(pw, served):
     br = pw.chromium.launch()
-    pg = br.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True).new_page()
+    pg = br.new_context(**phone_args(PHONE_VIEW)).new_page()
     pg.goto(served + "/")
     pg.wait_for_function("() => typeof mode !== 'undefined' && mode === 'home'", timeout=30000)
     pg.evaluate("openTube()")
@@ -116,7 +117,7 @@ def test_the_dictionary_waits_in_the_same_way(served):
     DELAY.update(s=3.0, fail=False)
     with sync_playwright() as pw:
         br = pw.chromium.launch()
-        pg = br.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True).new_page()
+        pg = br.new_context(**phone_args(PHONE_VIEW)).new_page()
         try:
             pg.goto(served + "/")
             pg.wait_for_function("() => typeof mode !== 'undefined' && mode === 'home'", timeout=30000)

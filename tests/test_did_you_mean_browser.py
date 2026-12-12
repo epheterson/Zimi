@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import zimi.renderer as renderer  # noqa: E402
 import zimi.search as zsearch  # noqa: E402
 import zimi.server as srv  # noqa: E402
+from tests.phonekit import phone_args, PHONE_VIEW  # noqa: E402
 
 
 @pytest.fixture
@@ -63,7 +64,7 @@ def test_a_result_that_answers_the_search_leaves_no_suggestion_above_it(served):
     with sync_playwright() as pw:
         br = pw.chromium.launch()
         try:
-            pg = br.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True).new_page()
+            pg = br.new_context(**phone_args(PHONE_VIEW)).new_page()
             got = _search(pg, served, "wat")
             assert got["results"] >= 1 and not got["dym"], got
         finally:

@@ -40,11 +40,13 @@ const fNearest = extract(/function _nearestStep\(list, v, fallback\)\s*\{[\s\S]*
 const fLevel = extract(/function _readerFontLevel\(\)\s*\{[\s\S]*?\n\}/, '_readerFontLevel');
 const fApply = extract(/function _applyReaderFont\(doc\)\s*\{[\s\S]*?\n\}/, '_applyReaderFont');
 const fBook = extract(/function _isBookDoc\(doc\)\s*\{[\s\S]*?\n\}/, '_isBookDoc');
+const fAppDoc = extract(/function _docIsApp\(doc\)\s*\{[\s\S]*?\n\}/, '_docIsApp');
+const fSelfSized = extract(/function _isSelfSizedDoc\(doc\)\s*\{[\s\S]*?\n\}/, '_isSelfSizedDoc');
 
 // A fake document mirroring the CSSStyleDeclaration surface the code touches:
 // body.style.zoom (set + removeProperty) and documentElement.style.fontSize
 // (set + removeProperty), each recorded.
-function makeDoc(book) {
+function makeDoc(book, app, appWindow) {
   const rec = {
     zoomSet: 0, zoomRemoved: 0, zoomValue: undefined, zoomPresent: false,
     fsSet: 0, fsRemoved: 0, fsPresent: false,
@@ -68,8 +70,8 @@ function makeDoc(book) {
     },
   };
   // A Gutenberg book is known by its Dublin Core link (_isBookDoc).
-  const querySelector = (sel) => (book && /dcterms\.isFormatOf/.test(sel) ? {} : null);
-  return { doc: { documentElement: { style: rootStyle }, body: { style: bodyStyle }, querySelector }, rec };
+  const querySelector = (sel) => (book && /dcterms\.isFormatOf/.test(sel)) || (app && /zimi-app/.test(sel)) ? {} : null;
+  return { doc: { documentElement: { style: rootStyle }, body: { style: bodyStyle }, querySelector, defaultView: appWindow ? { __zimiAppPage: true } : {} }, rec };
 }
 
 const store = {};
@@ -81,7 +83,7 @@ const sandbox = {
   SK: { READER_FONT: 'zimi_reader_font_scale' },
 };
 vm.createContext(sandbox);
-vm.runInContext([cLevels, cDefault, fNearest, fLevel, fApply, fBook].join('\n'), sandbox);
+vm.runInContext([cLevels, cDefault, fNearest, fLevel, fApply, fBook, fAppDoc, fSelfSized].join('\n'), sandbox);
 
 let failures = 0;
 function check(name, cond) {
@@ -154,6 +156,14 @@ function check(name, cond) {
   const { doc, rec } = makeDoc(true);
   vm.runInContext('_applyReaderFont(globalThis.__doc)', Object.assign(sandbox, { __doc: doc }));
   check('a book is never zoomed, and a zoom left on it is taken off', rec.zoomSet === 0 && rec.zoomRemoved === 1);
+}
+
+// A game page (meta zimi-app) and an app page (window.__zimiAppPage) size themselves from the frame's width: no zoom, and one left on is taken off.
+for (const [label, app, win] of [['a game page', true, false], ['an app page', false, true]]) {
+  store['zimi_reader_font_scale'] = '130';
+  const { doc, rec } = makeDoc(false, app, win);
+  vm.runInContext('_applyReaderFont(globalThis.__doc)', Object.assign(sandbox, { __doc: doc }));
+  check(label + ' is never zoomed by the reader size', rec.zoomSet === 0 && rec.zoomRemoved === 1);
 }
 
 // Five named steps (1.12.1): a size saved on another scale lands on the

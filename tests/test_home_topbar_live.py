@@ -12,8 +12,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_home_apps_live import HOME  # noqa: E402
-from test_home_layout_live import served  # noqa: E402,F401
+from tests.kit_home_apps_live import HOME  # noqa: E402
+from tests.kit_home_layout_live import served  # noqa: E402,F401
 
 EDGES = r"""() => {
   const bar = document.querySelector('.topbar');

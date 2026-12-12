@@ -12,6 +12,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import zimi.renderer as renderer  # noqa: E402
+from tests.phonekit import phone_args, PHONE_VIEW  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zimi", "static")
 TARGET = 44
@@ -41,13 +42,13 @@ def phone():
 
     with sync_playwright() as p:
         b = p.chromium.launch()
-        ctx = b.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+        ctx = b.new_context(**phone_args(PHONE_VIEW))
         yield ctx.new_page()
         b.close()
 
 
 def _shell(phone, body):
-    css = _read("tokens.css") + _read("app.css")
+    css = _read("tokens.css") + _read("kit.css") + _read("app.css")
     phone.set_content("<!doctype html><meta name=viewport content='width=device-width'><style>%s</style><body>%s" % (css, body))
 
 
@@ -66,7 +67,7 @@ def test_the_pill_row_does_not_move(phone):
     html = "<div style='padding:40px 16px 0'><div id=r class=pills-row><button class=pill>All</button></div></div><p id=a>after</p>"
     _shell(phone, html)
     after = phone.evaluate("[r.getBoundingClientRect().top, a.getBoundingClientRect().top, r.getBoundingClientRect().height]")
-    phone.set_content("<style>%s</style><body>%s" % (_read("tokens.css") + _read("app.css").replace(
+    phone.set_content("<style>%s</style><body>%s" % (_read("tokens.css") + _read("kit.css") + _read("app.css").replace(
         ".pills-row { padding-block: 8px 10px; margin-block: -8px; }", ""), html))
     before = phone.evaluate("[r.getBoundingClientRect().top, a.getBoundingClientRect().top, r.getBoundingClientRect().height]")
     assert after[1] == before[1], (before, after)
@@ -80,7 +81,7 @@ def test_hide_discover_reaches_44_tall(phone):
 
 
 def _app_page(phone, body):
-    css = _read("tokens.css") + _read("apps.css")
+    css = _read("tokens.css") + _read("kit.css") + _read("apps.css")
     phone.set_content("<!doctype html><meta name=viewport content='width=device-width'><style>%s</style><body>%s" % (css, body))
 
 
