@@ -34,6 +34,18 @@ log = logging.getLogger("zimi")
 _PW_ITERATIONS = 600_000  # OWASP 2023 recommendation for PBKDF2-SHA256
 
 
+def _forget_games_saves(handler, zim):
+    """Removing ZimiGames takes the saves, stats and settings of the person who
+    removed it with it (their account's copy; other accounts keep theirs)."""
+    if zim != "zimi_games":
+        return
+    from zimi import users as _users
+
+    owner = _users.games_data_owner(handler)
+    if owner:
+        _users.GAMES.delete(owner)
+
+
 def _hash_pw(pw, salt=None):
     """Hash password with PBKDF2-SHA256 + random salt. Returns 'salt$hash'."""
     if salt is None:
@@ -889,12 +901,18 @@ def _read_app_update_prefs(data_dir=None):
     return dict(saved)
 
 
+_prefs_write_lock = threading.Lock()  # one read-merge-replace at a time, for every writer
+
+
 def _write_app_update_prefs(**updates):
     """Merge into the prefs file — writing one preference must never drop
-    another."""
-    prefs = _read_app_update_prefs()
-    prefs.update(updates)
-    _srv._atomic_write_json(_app_update_prefs_path(), prefs)
+    another. Serialized: two writers reading the same file would each put
+    back the other's old values (a background expiry could restore a setting
+    an admin had just changed). Returns whether the file was written."""
+    with _prefs_write_lock:
+        prefs = _read_app_update_prefs()
+        prefs.update(updates)
+        return _srv._atomic_write_json(_app_update_prefs_path(), prefs)
 
 
 def normalize_update_delay_days(value):
@@ -1190,9 +1208,8 @@ def _catalog_copies():
     its pieces need it."""
     from zimi import library as _lib
 
-    data_dir = _srv.ZIMI_DATA_DIR
     paths = [_lib._catalog_cache_path(), _lib._validators_path()]
-    tdir = os.path.join(data_dir, "bt", "torrents")
+    tdir = _srv.torrents_dir()
     try:
         names = os.listdir(tdir)
     except OSError:
@@ -5493,7 +5510,9 @@ def handle_manage_get(handler, parsed, params):
                 "manage_enabled": True,
                 "linked_zims": linked_zims,
                 "domain_count": len(_srv._domain_zim_map),
-                "auto_update": _auto_update_view(),
+                # With its reach (a pass over the cached file names), so the Library pane draws the
+                # catalog / local split with the rest and nothing pops in under the ZIM count.
+                "auto_update": dict(_auto_update_view(), coverage=_auto_update_coverage()),
             },
         )
 
@@ -6071,6 +6090,12 @@ def handle_manage_get(handler, parsed, params):
 
         return handler._json(200, _addons.status())
 
+    elif parsed.path == "/manage/ocr":
+        # Scanned PDFs (ocr.py): the setting, the engine, and each collection's PDFs with no text layer.
+        from zimi import ocr as _ocr
+
+        return handler._json(200, _ocr.status())
+
     elif parsed.path == "/manage/offline-ready":
         # The "Ready for offline" list: every piece that needs a download, what is here, the sizes (offline.py).
         from zimi import offline as _offline
@@ -6117,6 +6142,40 @@ def handle_manage_get(handler, parsed, params):
                 "source": source,
                 "as_of": as_of,
                 "refreshing": refreshing,
+            },
+        )
+
+    elif parsed.path == "/manage/catalog-streetzim-world":
+        # What "download the world" in Maps would queue: the selection is
+        # streetzim.world_selection's; this only says what is installed.
+        from zimi import streetzim
+
+        items, _source, _as_of, _refreshing = streetzim.get(allow_refresh=False)
+        installed = {}
+        for z in _srv.list_zims():
+            if z.get("map_source") == "StreetZim":
+                installed[z.get("name") or ""] = z.get("date") or ""
+        sel = streetzim.world_selection(items, installed)
+        # Free space in the download folder, from the disk report the Storage card already reads, so the confirm can say
+        # whether the whole set fits (each download is only checked as it is queued, when the earlier ones have not begun).
+        from zimi import http as _http
+        from zimi.p2p import DISK_FLOOR_BYTES
+
+        free_gb = (_http._get_disk_space() or {}).get("disk_free_gb")
+
+        return handler._json(
+            200,
+            {
+                "free_bytes": int(free_gb * _srv._BYTES_PER_GB) if free_gb is not None else None,
+                "floor_bytes": DISK_FLOOR_BYTES,
+                "items": [
+                    {k: i.get(k) for k in ("name", "title", "download_url", "size_bytes", "overlaps")}
+                    for i in sel["items"]
+                ],
+                "count": sel["count"],
+                "bytes": sel["bytes"],
+                "skipped_installed": sel["skipped_installed"],
+                "installed_titles": sel["installed_titles"],
             },
         )
 
@@ -6470,7 +6529,14 @@ def _debuglog_view():
     """The debug log's state for the Manage switch: on, who decides, where it is kept."""
     from zimi import debuglog
 
-    return {"on": debuglog.enabled(), "env_locked": debuglog.env_locked(), "path": debuglog.log_path()}
+    return {
+        "on": debuglog.enabled(),
+        "env_locked": debuglog.env_locked(),
+        "path": debuglog.log_path(),
+        "choice": debuglog.choice() if not debuglog.env_locked() else (debuglog.CHOICE_ALWAYS if debuglog.enabled() else debuglog.CHOICE_OFF),
+        "ends_at": debuglog.ends_at(),
+        "choices": [debuglog.CHOICE_OFF] + list(debuglog.DURATIONS),
+    }
 
 
 def _handle_access(handler, data):
@@ -6799,6 +6865,56 @@ def _handle_bt_client(handler, data):
     return handler._json(200, {"engine": kind or "libtorrent", "client": _btc_view()})
 
 
+def _handle_voice_pick(handler, data):
+    """POST /manage/voices/choose {lang, voice[, client]}: the requester's
+    voice for ``lang`` (a tag such as en-GB; voice null clears it). A signed-in
+    person's pick is kept with their settings and announced to their windows;
+    a window with no account is told it is fine and keeps the pick itself (it
+    sends ?picks= with its requests)."""
+    from zimi import users as _users
+    from zimi import voices as _voices
+
+    voice = data.get("voice")
+    if voice is not None and not isinstance(voice, str):
+        return handler._json(400, {"error": "bad request"})
+    name = _users.request_data_owner(handler)
+    if not name:
+        tag = _voices.pick_tag(data.get("lang"), voice)
+        if tag is None:
+            return handler._json(
+                409, {"error": "That voice cannot say this language here"}
+            )
+        return handler._json(
+            200, {"status": "ok", "lang": tag, "pick": voice, "picks": None}
+        )
+    tag, picks = _voices.set_pick(name, data.get("lang"), voice, by=data.get("client"))
+    if tag is None:
+        return handler._json(409, {"error": "That voice cannot say this language here"})
+    if picks is None:
+        return handler._json(503, {"error": "Could not save the pick"})
+    return handler._json(
+        200, {"status": "ok", "lang": tag, "pick": voice, "picks": picks}
+    )
+
+
+def _policy_set_refused(handler, err, what, env):
+    """Answer an Ask first / Automatically / Never setting whose save was
+    refused (the error from POLICY.set) and return True; False when it was
+    saved. ``what`` starts the env-lock message ("Add-ons are"), ``env`` is
+    the variable that holds it."""
+    if not err:
+        return False
+    if err == "invalid":
+        handler._json(400, {"error": "mode is ask, auto or never"})
+    elif err == outbound.LOCKED_OFFLINE:
+        handler._json(403, {"error": "Zimi is offline (ZIMI_OFFLINE)"})
+    elif err == outbound.LOCKED_ENV:
+        handler._json(403, {"error": "%s controlled by the %s env var" % (what, env)})
+    else:
+        handler._json(500, {"error": "Could not save the setting"})
+    return True
+
+
 def handle_manage_post(handler, parsed, data):
     """Handle all POST /manage/* requests. Called from ZimHandler.do_POST."""
     if not _srv.ZIMI_MANAGE:
@@ -6893,6 +7009,12 @@ def handle_manage_post(handler, parsed, data):
                 _dl_tickets.pop(t, None)
             _dl_tickets[ticket] = (fname, now + DL_TICKET_TTL_SEC)
         return handler._json(200, {"ticket": ticket})
+
+    # A person's voice pick is their own, kept with their settings: any reader
+    # makes it, with no admin challenge. The server-wide choices (engine,
+    # region) and downloads stay with the admin below.
+    if parsed.path == "/manage/voices/choose" and "voice" in data:
+        return _handle_voice_pick(handler, data)
 
     # ZIM creation — a creator account (can_create) may drive these routes
     # without admin credentials, so they gate themselves ahead of the generic
@@ -7056,7 +7178,9 @@ def handle_manage_post(handler, parsed, data):
         url = data.get("url", "")
         if not url:
             return handler._json(400, {"error": "missing 'url' in request body"})
-        dl_id, err = _srv._start_import(url, actor=activity_actor(handler))
+        size = data.get("size_bytes")  # the listing's, for the queue's order and the space check
+        size = size if isinstance(size, int) and not isinstance(size, bool) and size > 0 else None
+        dl_id, err = _srv._start_import(url, size_bytes=size, actor=activity_actor(handler))
         if err:
             return handler._json(400, {"error": err})
         return handler._json(200, {"status": "started", "id": dl_id})
@@ -7287,6 +7411,8 @@ def handle_manage_post(handler, parsed, data):
             "Removed" if gone else "Added back",
             str(name).replace("\r", "").replace("\n", ""),
         )
+        if gone:
+            _forget_games_saves(handler, str(name))
         from zimi import ownzims
 
         return handler._json(200, {"zims": ownzims.catalog()})
@@ -7320,6 +7446,7 @@ def handle_manage_post(handler, parsed, data):
             own_name = None  # not the package's file: an ordinary ZIM, deleted below
         if own_name:
             _srv.set_own_zim_removed(own_name, True)
+            _forget_games_saves(handler, own_name)
             return handler._json(200, {"status": "removed", "own": own_name})
         # A ZIM in a SUBFOLDER (everything `zimi create` writes lands in
         # created/, and folders are categories now) is listed by its basename,
@@ -7516,8 +7643,12 @@ def handle_manage_post(handler, parsed, data):
     elif parsed.path == "/manage/debuglog":
         from zimi import debuglog
 
-        if not debuglog.set_enabled(data.get("on") is True):
+        key = data.get("choice")
+        ok = debuglog.set_choice(key) if isinstance(key, str) else debuglog.set_enabled(data.get("on") is True)
+        if not ok and debuglog.env_locked():
             return handler._json(403, {"error": "env_controlled", "var": debuglog.ENV})
+        if not ok:
+            return handler._json(400, {"error": "bad_choice"})
         return handler._json(200, _debuglog_view())
 
     elif parsed.path == "/manage/auto-update":
@@ -7634,20 +7765,8 @@ def handle_manage_post(handler, parsed, data):
         from zimi import satellites as _sats
 
         _mode, err = _sats.set_update_mode(data.get("mode"))
-        if err == "invalid":
-            return handler._json(400, {"error": "mode is ask, auto or never"})
-        if err == _sats.LOCKED_OFFLINE:
-            return handler._json(403, {"error": "Zimi is offline (ZIMI_OFFLINE)"})
-        if err == _sats.LOCKED_ENV:
-            return handler._json(
-                403,
-                {
-                    "error": "Satellite data is controlled by the %s env var"
-                    % _sats.UPDATES_ENV
-                },
-            )
-        if err:
-            return handler._json(500, {"error": "Could not save the setting"})
+        if _policy_set_refused(handler, err, "Satellite data is", _sats.UPDATES_ENV):
+            return
         return handler._json(200, _sats.setting())
 
     elif parsed.path == "/manage/almanac-hd":
@@ -7687,16 +7806,8 @@ def handle_manage_post(handler, parsed, data):
                 return handler._json(500, {"error": "Could not start the download"})
             return handler._json(200, dict(_hd.status(), id=dl_id))
         _mode, err = _hd.POLICY.set(data.get("mode"))
-        if err == "invalid":
-            return handler._json(400, {"error": "mode is ask, auto or never"})
-        if err == outbound.LOCKED_OFFLINE:
-            return handler._json(403, {"error": "Zimi is offline (ZIMI_OFFLINE)"})
-        if err == outbound.LOCKED_ENV:
-            return handler._json(
-                403, {"error": "Almanac HD is controlled by the %s env var" % _hd.ENV}
-            )
-        if err:
-            return handler._json(500, {"error": "Could not save the setting"})
+        if _policy_set_refused(handler, err, "Almanac HD is", _hd.ENV):
+            return
         return handler._json(200, _hd.status())
 
     elif parsed.path == "/manage/addons":
@@ -7719,15 +7830,26 @@ def handle_manage_post(handler, parsed, data):
                 return handler._json(409, {"error": "Nothing to remove"})
             return handler._json(200, _addons.status())
         _mode, err = _addons.POLICY.set(data.get("mode"))
-        if err == "invalid":
-            return handler._json(400, {"error": "mode is ask, auto or never"})
-        if err == outbound.LOCKED_OFFLINE:
-            return handler._json(403, {"error": "Zimi is offline (ZIMI_OFFLINE)"})
-        if err == outbound.LOCKED_ENV:
-            return handler._json(403, {"error": "Add-ons are controlled by the %s env var" % _addons.ENV})
-        if err:
-            return handler._json(500, {"error": "Could not save the setting"})
+        if _policy_set_refused(handler, err, "Add-ons are", _addons.ENV):
+            return
         return handler._json(200, _addons.status())
+
+    elif parsed.path == "/manage/ocr":
+        # {"mode": "ask"|"auto"|"never"} saves the setting (ZIMI_OCR or ZIMI_OFFLINE wins); {"run": true} reads every
+        # collection's scans now, {"run": "<zim>"} one; each is the admin's yes under Ask first.
+        from zimi import ocr as _ocr
+
+        if data.get("run"):
+            names = _ocr.collections() if data["run"] is True else [str(data["run"])]
+            if not _ocr.request(names, explicit=True):
+                return handler._json(409, {"error": "Reading scanned PDFs is set to Never"})
+            return handler._json(200, _ocr.status())
+        _mode, err = _ocr.POLICY.set(data.get("mode"))
+        if _policy_set_refused(handler, err, "Scanned PDFs are", _ocr.ENV):
+            return
+        if _ocr.POLICY.mode()[0] == outbound.AUTO:
+            _ocr.request(_ocr.collections())
+        return handler._json(200, _ocr.status())
 
     elif parsed.path == "/manage/satellites/refresh":
         # The Earth view's "Get fresh data": one CelesTrak fetch, waited for,
@@ -7755,20 +7877,12 @@ def handle_manage_post(handler, parsed, data):
         from zimi import voices as _voices
 
         _mode, err = _voices.POLICY.set(data.get("mode"))
-        if err == "invalid":
-            return handler._json(400, {"error": "mode is ask, auto or never"})
-        if err == outbound.LOCKED_OFFLINE:
-            return handler._json(403, {"error": "Zimi is offline (ZIMI_OFFLINE)"})
-        if err == outbound.LOCKED_ENV:
-            return handler._json(
-                403,
-                {
-                    "error": "Voices are controlled by the %s env var"
-                    % _voices.DOWNLOADS_ENV
-                },
-            )
-        if err:
-            return handler._json(500, {"error": "Could not save the setting"})
+        if _policy_set_refused(handler, err, "Voices are", _voices.DOWNLOADS_ENV):
+            return
+        if _mode == outbound.NEVER:
+            # Voices off for the whole server: what was said is not kept either.
+            _voices.clear_cache()
+        _voices.announce()
         return handler._json(200, _voices.manage_payload())
 
     elif parsed.path == "/manage/voices/cache":
@@ -7806,6 +7920,8 @@ def handle_manage_post(handler, parsed, data):
             return handler._json(409, {"error": "Voices cannot be downloaded here"})
         if err == "busy":
             return handler._json(409, {"error": "Another voice is downloading"})
+        if err == "already":
+            return handler._json(200, _voices.manage_payload())
         if err == "blocked":
             return handler._json(
                 409,
@@ -7839,6 +7955,9 @@ def handle_manage_post(handler, parsed, data):
         # {"lang": tag}: the voice and its audio go; the language falls back.
         from zimi import voices as _voices
 
+        busy = _voices.downloading() or {}
+        if data.get("lang") and data.get("lang") in (busy.get("tag"), busy.get("voice")):
+            return handler._json(409, {"error": "That voice is downloading"})
         if not _voices.remove(data.get("lang")):
             return handler._json(404, {"error": "No such voice"})
         return handler._json(200, _voices.manage_payload())
@@ -7864,20 +7983,8 @@ def handle_manage_post(handler, parsed, data):
         # env-lock contract as the satellite setting: ZIMI_UPDATE_CHECK (or
         # ZIMI_OFFLINE, which forces never) wins and the write is refused.
         _mode, err = UPDATE_CHECK.set(data.get("mode"))
-        if err == "invalid":
-            return handler._json(400, {"error": "mode is ask, auto or never"})
-        if err == outbound.LOCKED_OFFLINE:
-            return handler._json(403, {"error": "Zimi is offline (ZIMI_OFFLINE)"})
-        if err == outbound.LOCKED_ENV:
-            return handler._json(
-                403,
-                {
-                    "error": "Update checks are controlled by the %s env var"
-                    % APP_UPDATE_CHECK_ENV
-                },
-            )
-        if err:
-            return handler._json(500, {"error": "Could not save the setting"})
+        if _policy_set_refused(handler, err, "Update checks are", APP_UPDATE_CHECK_ENV):
+            return
         return handler._json(200, _app_update_payload())
 
     elif parsed.path == "/manage/download-schedule":
@@ -7927,7 +8034,12 @@ def handle_manage_post(handler, parsed, data):
                         400, {"error": "upload_trickle_kb must be a number"}
                     )
             if not _lib._save_download_schedule(
-                enabled, start, end, upload_restrict, upload_trickle_kb
+                enabled,
+                start,
+                end,
+                upload_restrict,
+                upload_trickle_kb,
+                data.get("tz"),
             ):
                 return handler._json(
                     500, {"error": "could not save setting (config dir not writable)"}

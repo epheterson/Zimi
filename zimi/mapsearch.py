@@ -30,6 +30,7 @@ import random
 import logging
 import math
 import re
+import threading
 import unicodedata
 from zimi.safety import loggable
 
@@ -303,16 +304,99 @@ def _has_coords(e):
     )
 
 
-def random_place(archive, rng=None):
+#: What a person has heard of, best first: a city, then the kinds of place a map is known for.
+_NOTABLE_TIERS = (
+    lambda e: e.get("t") == "place" and e.get("s") == "city",
+    lambda e: e.get("t") in ("airport", "peak", "park") or (e.get("t") == "place" and e.get("s") == "town"),
+)
+#: How many chunks of the place index are read, once per map, to find the places a person has heard of.
+_NOTABLE_CHUNKS = 24
+_notable_pools = {}
+_notable_building = set()
+_notable_guard = threading.Lock()
+
+
+def _archive_key(archive):
+    return getattr(archive, "filename", None) or id(archive)
+
+
+def _build_notable_pool(archive, manifest, lock=None):
+    """Read the sampled chunks into one list per tier. With a ``lock`` it is
+    taken for each chunk alone, so a build in the background never holds the
+    archive for longer than one read."""
+    rng = random.Random(11)
+    chunks = manifest.get("chunks") or {}
+    # A weighted sample without replacement: each chunk's rank is a random number raised to 1 / its size.
+    sizes = {k: v if isinstance(v, (int, float)) and v > 0 else 1 for k, v in chunks.items()}
+    order = sorted(sizes, key=lambda k: rng.random() ** (1.0 / sizes[k]), reverse=True)[:_NOTABLE_CHUNKS]
+    pool = [[] for _ in _NOTABLE_TIERS]
+    for k in order:
+        if lock is None:
+            entries = _read_json(archive, CHUNK_DIR + k + ".json", _CHUNK_MAX_BYTES)
+        else:
+            with lock:
+                entries = _read_json(archive, CHUNK_DIR + k + ".json", _CHUNK_MAX_BYTES)
+        for e in entries if isinstance(entries, list) else []:
+            if isinstance(e, dict) and e.get("n") and _has_coords(e):
+                for tier, is_notable in enumerate(_NOTABLE_TIERS):
+                    if is_notable(e):
+                        pool[tier].append(e)
+                        break
+    return pool
+
+
+def _notable_pool(archive, manifest):
+    """The map's known places as one list per tier (a city; a town, peak, park or airport), found in a
+    fixed sample of its chunks (the bigger chunks first in line) and kept: a draw is then one pick, not a read."""
+    key = _archive_key(archive)
+    if key not in _notable_pools:
+        _notable_pools[key] = _build_notable_pool(archive, manifest)
+    return _notable_pools[key]
+
+
+def warm_notable(archive, lock):
+    """Start reading the known places of this map in the background, once, a
+    chunk at a time under ``lock``, so the dice never reads them on a request."""
+    manifest = manifest_for(archive)
+    if manifest is None:
+        return
+    key = _archive_key(archive)
+    with _notable_guard:
+        if key in _notable_pools or key in _notable_building:
+            return
+        _notable_building.add(key)
+
+    def run():
+        try:
+            _notable_pools[key] = _build_notable_pool(archive, manifest, lock)
+        except Exception as e:
+            log.debug("notable places of %s: %s", loggable(key), loggable(e))  # the key, not the archive: no lock held here
+        finally:
+            with _notable_guard:
+                _notable_building.discard(key)
+
+    threading.Thread(target=run, name="notable-places", daemon=True).start()
+
+
+def random_place(archive, rng=None, notable=False, build_notable=True):
     """Somewhere on this map, for the dice: one chunk of the place index
     drawn by how many places it holds, then one place in it. A named place
     over an address when the chunk has one, and a settlement over the rest;
-    an address is a fine surprise too when that is all there is. None for a map
-    without a place index or an empty one."""
+    an address is a fine surprise too when that is all there is. With
+    ``notable`` it is a place a person has heard of (a city, else a town,
+    peak, park or airport) when the map has one, never a shop. None for a map
+    without a place index or an empty one. A caller on a request, holding the
+    archive's lock, passes ``build_notable=False`` after ``warm_notable``: a
+    draw before the pool is read is then an ordinary one, never 24 reads."""
     rng = rng or random
     manifest = manifest_for(archive)
     if manifest is None:
         return None
+    if notable:
+        pool = _notable_pool(archive, manifest) if build_notable else _notable_pools.get(_archive_key(archive))
+        for tier in pool or ():
+            if tier:
+                return place_dict(rng.choice(tier))
     chunks = manifest.get("chunks") or {}
     keys = list(chunks)
     if not keys:
@@ -374,4 +458,6 @@ def home_view(archive):
 
 def _reset_for_tests():
     _homes.clear()
+    _notable_pools.clear()
+    _notable_building.clear()
     _manifests.clear()

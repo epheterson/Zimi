@@ -9,8 +9,8 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_daily_browser import browser, site  # noqa: F401,E402
-from test_games_persist_browser import GAMES  # noqa: E402
+from tests.kit_games_daily_browser import browser, site  # noqa: F401,E402
+from tests.kit_games_persist_browser import GAMES  # noqa: E402
 
 ROWS = json.load(open(os.path.join(GAMES, "games.json"), encoding="utf-8"))
 CARD_GAMES = [r["path"] for r in ROWS if r.get("kind") == "cards" and r["path"] != "courtier.html"]   # Courtier opens on its own Start sheet (no cards until Start)
@@ -40,9 +40,10 @@ def test_a_card_game_deals_and_fits_the_phone(site, browser, path):
     page.wait_for_timeout(2500)
     m = page.evaluate(MEASURE)
     if not m.get("table") or not m.get("n"):
-        # a sheet or a bet may be waiting: press the first enabled button that says deal / start / bet / play, a few times
+        # a sheet or a bet may be waiting: press the first enabled button whose label starts with deal / start / bet / play, a few
+        # times (starts with: the bar's "How to play" is help, not the game's own action)
         for _ in range(3):
-            clicked = page.evaluate("""() => { const b = [...document.querySelectorAll('button')].find(x => !x.disabled && x.getBoundingClientRect().width > 0 && /deal|start|bet|play|ok|new game|let/i.test(x.innerText || x.getAttribute('aria-label') || '')); if (b) { b.click(); return (b.innerText || '').trim().slice(0, 20); } return null; }""")
+            clicked = page.evaluate("""() => { const b = [...document.querySelectorAll('button')].find(x => !x.disabled && x.getBoundingClientRect().width > 0 && /^(deal|start|bet|play|ok|new game|let)/i.test((x.innerText || x.getAttribute('aria-label') || '').trim())); if (b) { b.click(); return (b.innerText || '').trim().slice(0, 20); } return null; }""")
             page.wait_for_timeout(1500)
             m = page.evaluate(MEASURE)
             if m.get("n") or not clicked:

@@ -26,6 +26,7 @@ suggest cache to whatever data dir the last test left behind).
 
 import inspect
 import json
+import math
 import os
 import re
 import shutil
@@ -65,6 +66,34 @@ def _register_shard(config):
         if not 1 <= index <= count:
             raise pytest.UsageError(f"--shard {spec}: want I/N with 1 <= I <= N")
         config.pluginmanager.register(_Shard(index, count), "zimi-shard")
+    if os.environ.get("ZIMI_CI_LOG"):
+        config.pluginmanager.register(_CiLog(config), "zimi-ci-log")
+
+
+class _CiLog:
+    """ZIMI_CI_LOG=1 (CI's browser shards): each test's start on a line of its own, and each failure's traceback the
+    moment it fails, reruns too. A shard the step limit kills prints no summary, and -v holds a test's line open
+    until it ends, so without this the log names neither the test a shard died in nor why the ones before it
+    failed."""
+
+    TAIL = 40  # lines of each traceback
+
+    def __init__(self, config):
+        self.config = config
+
+    def _say(self, text):
+        tr = self.config.pluginmanager.get_plugin("terminalreporter")
+        if tr is not None:
+            tr.write_line(text)
+
+    def pytest_runtest_logstart(self, nodeid, location):
+        self._say("START " + nodeid)
+
+    def pytest_runtest_logreport(self, report):
+        if report.outcome in ("failed", "rerun"):
+            lines = (report.longreprtext or "").splitlines()[-self.TAIL:]
+            self._say("%s %s (%s, %.0f s)\n    %s" % (report.outcome.upper(), report.nodeid, report.when,
+                                                   report.duration, "\n    ".join(lines)))
 
 
 def pytest_configure(config):
@@ -82,6 +111,9 @@ def pytest_configure(config):
     import browser_slots
 
     browser_slots.install()  # at most ZIMI_TEST_BROWSERS Chromiums at once on this machine, whatever -n says
+    import browser_env
+
+    browser_env.install()  # the local gate's drawn clock, CPU, frames and screen (ZIMI_AT_ISO...); nothing when unset
     if getattr(config, "workerinput", None) is not None or config.option.basetemp:
         return
     import tempfile
@@ -121,6 +153,15 @@ def _skips_without_a_browser(item):
     """A test that asks to be skipped when no Chromium is here (`needs_browser`, imported into a module that does not itself
     name the browser) is a browser test."""
     return any("hromium" in str(m.kwargs.get("reason", "")) for m in item.iter_markers("skipif"))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    """A `satellites` test's pages get the local gate's drawn time of day near today (tests/browser_env.py). First,
+    so a module fixture that opens the page during this setup already sees it."""
+    import browser_env
+
+    browser_env.near_clock = item.get_closest_marker("satellites") is not None
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -166,8 +207,9 @@ def pytest_addoption(parser):
     parser.addoption(
         "--shard", metavar="I/N", default=None,
         help="run only shard I of N (1-based) of the selected tests: every test "
-             "module lands in exactly one shard, balanced by file size (CI splits "
-             "the browser tests over parallel jobs with this)",
+             "lands in exactly one shard, a module whole unless it outweighs a "
+             "shard's share, balanced by measured time (CI splits the browser "
+             "tests over parallel jobs with this)",
     )
 
 
@@ -180,6 +222,19 @@ def shard_of(modules, count):
         lightest = min(load, key=lambda n: (load[n], n))
         out[name] = lightest
         load[lightest] += weight
+    return out
+
+
+def split_parts(weights, counts, count):
+    """{(module, part): weight}, the units the shards are dealt. A module heavier than one shard's fair share is cut
+    into that many runs of its tests, in their order (its module fixtures then run once per part), each weighing its
+    share; every other module is one part. So no single module fills a shard's hour (the drive tests alone would)."""
+    share = sum(weights.values()) / count if count else 0
+    out = {}
+    for name, w in weights.items():
+        n = max(1, min(counts.get(name, 1), math.ceil(w / share))) if share > 0 else 1
+        for k in range(n):
+            out[(name, k)] = w / n
     return out
 
 
@@ -209,10 +264,21 @@ class _Shard:
             measured = json.loads(SHARD_WEIGHTS.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             measured = {}
-        mine = {n for n, k in shard_of(weigh(sizes, measured), self.count).items() if k == self.index}
-        dropped = [item for item in items if item.path.name not in mine]
+        counts = {}
+        for item in items:
+            counts[item.path.name] = counts.get(item.path.name, 0) + 1
+        parts = split_parts(weigh(sizes, measured), counts, self.count)
+        pieces = {}
+        for name, _k in parts:
+            pieces[name] = pieces.get(name, 0) + 1
+        mine = {unit for unit, k in shard_of(parts, self.count).items() if k == self.index}
+        kept, dropped, seen = [], [], {}
+        for item in items:
+            name = item.path.name
+            at = seen[name] = seen.get(name, -1) + 1
+            (kept if (name, at * pieces[name] // counts[name]) in mine else dropped).append(item)
         config.hook.pytest_deselected(items=dropped)
-        items[:] = [item for item in items if item.path.name in mine]
+        items[:] = kept
 
 
 def pytest_unconfigure(config):
@@ -228,6 +294,40 @@ def free_port():
     from tests.ports import free_port as _free_port
 
     return _free_port
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _kit_beside_the_games_source():
+    """The Games' pages import the kit's stylesheets from beside games.css, where the ZIM's staging puts them
+    (almanacstage.KIT). A test that serves the source folder as it stands finds them there too: copied in once per
+    session (atomically, so a worker reading never sees half a file), untracked (.gitignore)."""
+    try:
+        from zimi import almanacstage
+    except Exception:
+        yield
+        return
+    for name in almanacstage.KIT:
+        dest = os.path.join(almanacstage.GAMES, name)
+        with open(os.path.join(almanacstage.STATIC, name), "rb") as f:
+            want = f.read()
+        try:
+            with open(dest, "rb") as f:
+                if f.read() == want:
+                    continue  # another worker (or an earlier run) already put these bytes there
+        except OSError:
+            pass
+        tmp = "%s.%d.tmp" % (dest, os.getpid())
+        try:
+            with open(tmp, "wb") as f:
+                f.write(want)
+            os.replace(tmp, dest)
+        except OSError:
+            # Another worker holds or has just replaced the file (Windows refuses a replace onto an open file).
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+    yield
 
 
 @pytest.fixture(autouse=True, scope="session")

@@ -1029,22 +1029,20 @@ def _fetch_pinned(url):
 
 def _download_manual(item, dest, fetch):
     """One manual into ``dest``, checked against its size and SHA-256."""
-    import hashlib
-
+    from zimi import pinned
     from zimi.creator import CreateError
 
-    digest, n = hashlib.sha256(), 0
+    wrong = CreateError("%s is not the file this build expects" % item["title"])
     try:
-        with fetch(item["url"]) as resp, open(dest, "wb") as out:
-            while True:
-                chunk = resp.read(_DOWNLOAD_CHUNK)
-                if not chunk:
-                    break
-                n += len(chunk)
-                if n > item["bytes"]:
-                    break
-                digest.update(chunk)
-                out.write(chunk)
+        n, digest = pinned.stream_to(
+            fetch(item["url"]),
+            dest,
+            limit=item["bytes"],
+            chunk_size=_DOWNLOAD_CHUNK,
+            too_big="larger than the pinned manual",
+        )
+    except ValueError:
+        raise wrong
     except urllib.error.HTTPError as e:
         if 300 <= e.code < 400:
             raise CreateError(
@@ -1058,8 +1056,8 @@ def _download_manual(item, dest, fetch):
                 "%s could not be fetched: the network failed" % item["title"]
             )
         raise
-    if n != item["bytes"] or digest.hexdigest() != item["sha256"]:
-        raise CreateError("%s is not the file this build expects" % item["title"])
+    if n != item["bytes"] or digest != item["sha256"]:
+        raise wrong
 
 
 def build_field_manual(out_dir=None, progress=None, fetch=None, manuals=None):

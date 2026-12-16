@@ -55,6 +55,13 @@ def _linking_zim(tmp_path):
     return path
 
 
+def test_checksum_byte_count_stops_at_the_checksum(tmp_path):
+    path = _folder_zim(tmp_path)
+    counted = []
+    assert zimcheck.checksum_problem(path, counted.append) is None
+    assert sum(counted) == os.path.getsize(path) - 16  # the stored md5 is not counted
+
+
 def test_missing_metadata_and_a_dangling_link_are_named(tmp_path):
     findings = zimcheck.check(_linking_zim(tmp_path))
     messages = " | ".join(f["message"] for f in findings)

@@ -102,8 +102,8 @@ def checksum_problem(path, on_bytes=None, stop=None):
                     take = block[:left]
                     md5.update(take)
                     left -= len(take)
-                    if on_bytes:
-                        on_bytes(len(block))
+                    if on_bytes and take:  # the stored checksum's own bytes are not part of what is read to verify
+                        on_bytes(len(take))
                     if not left:
                         stored += block[len(take) :][: _MD5_LEN - len(stored)]
     except OSError as e:
