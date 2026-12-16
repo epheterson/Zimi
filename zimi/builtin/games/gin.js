@@ -318,8 +318,21 @@
       return out;
     }
 
+    // Watch and learn: both seats computers; each move offered with its sentence (explain-rummy.js), then the hand's count.
+    var watch = null;
+    var wordsOf = { name: who, cardName: glyphName, deadwood: deadwood };
+    function watchTurn(st) {
+      if (st.phase === 'show') {
+        var lines = T.sayLines(resultLines(st).map(function (l) { return l.text; }));
+        if (st.final) watch.on.finish(lines + ' ' + TX('explain.tricks.wholeGame')); else watch.step(lines + ' ' + TX('explain.tricks.nextFollows'), startNextHand);
+        return;
+      }
+      var next = aiStep(st);
+      watch.step(root.ZimiExplain.rummy.gin(wordsOf, st, next).text, function () { session.follow(next); drive(); });
+    }
     function drive() {
       var st = session.state;
+      if (watch && watch.on) { watchTurn(st); return; }
       if (st.phase === 'show') { session.later(function () { if (session.state.phase === 'show') showEnd(); }, 0); return; }
       if (seats.person(st.turn)) seats.ensure(st.turn, refresh); else session.later(aiTurn, st.last && seats.person(st.last.seat) ? AI_MS : NOTE_MS / 2);
     }
@@ -384,9 +397,14 @@
       stat: function () { return ''; },
       cascadeOrder: function (st) { return st.hands[seats.view()].map(function (id) { return { id: id }; }); },
       winLines: function (sec, st) { var f = st.final; return [TX('gin.final', { a: TX('cards.you'), pa: f.totals[0], b: root.ZimiText.ZIMI, pb: f.totals[1] }), TX('gin.handsWon', { a: TX('cards.you'), pa: st.boxes[0], b: root.ZimiText.ZIMI, pb: st.boxes[1] }), TX('gin.bonus.you')]; },
-      rules: TX('gin.rules')
+      rules: TX('gin.rules'), saveOff: function () { return !!(watch && watch.on); }, undoOff: function () { return !!(watch && watch.on); }
     });
     board = t.board; session = t.session;
+    watch = T.watcher({
+      seats: seats, script: 'explain-rummy.js', intro: 'explain.gin.intro',
+      begin: function () { view.sel = null; view.flash = ''; session.reset(freshGame(Z.shuffled(Math.random), Math.floor(Math.random() * 2))); refresh(); drive(); },
+      fresh: newGame, resume: function (again) { refresh(); if (again) drive(); }
+    });
     api.session = session; api.board = board;
     newGame();
   }

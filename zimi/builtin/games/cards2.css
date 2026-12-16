@@ -11,6 +11,7 @@
 .br-auction { overflow: hidden; position: absolute; z-index: 24; box-sizing: border-box; padding: 6px 8px; border-radius: 10px; background: rgba(0, 0, 0, 0.34); color: #fff; font: var(--fs-small)/1.3 var(--mono); pointer-events: none; }
 .br-auction[hidden], .br-box[hidden] { display: none; }
 .br-cap { margin: 0 0 4px; font: var(--fs-small)/1.3 var(--font); text-align: center; opacity: 0.9; }
+.br-tight .br-cap { display: none; }
 .br-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px 3px; text-align: center; }
 .br-head { font: 600 var(--fs-caption)/1.4 var(--font); }
 .br-head.br-you { color: var(--accent); }

@@ -72,8 +72,9 @@
   function place(state, m) {
     var P = state.piles, cw = m.cw, ch = m.ch, x = function (col) { return m.left + col * m.step; };
     // Stock and waste are one row right under the bar; the columns start under it and fan as far as the room allows.
-    var rows = Z.solitaireRows(m), y2 = rows.top, y1 = rows.cols;
-    var step = Z.fanStep(DEPTH - 1, rows.room, ch, ch * UP_STEP_SHARE, ch * MIN_STEP_SHARE);
+    var rows = Z.solitaireRows(m), step = Z.fanStep(DEPTH - 1, rows.room, ch, ch * UP_STEP_SHARE, ch * MIN_STEP_SHARE);
+    // The columns are short: the whole block (the stock row and the columns) sits in the middle of the felt.
+    var lift = Z.centerLift(m, rows.top, rows.cols + (DEPTH - 1) * step + ch), y2 = rows.top + lift, y1 = rows.cols + lift;
     var slots = [], cards = [], height = Math.max(m.H, y1 + (DEPTH - 1) * step + ch + m.pad);
 
     COLUMNS.forEach(function (c, n) {
@@ -100,8 +101,9 @@
 
   // ── The page ────────────────────────────────────────────────────────────
   function boot() {
-    var page;
+    var page, watch = Z.solitaireWatch({ script: 'explain-clearing.js', intro: 'golf.watch.intro', won: isWon, plan: function (st) { return root.ZimiExplain.clearing.golf(api, Z, st); } });
     page = Z.solitairePage({
+      saveOff: watch.active, blocked: watch.active,
       why: function (st, pile, idx) { return TX(canPick(st, pile, idx) ? 'sol.why.neighbor' : 'golf.why.buried'); },
       refuse: function () { page.note(TX('sol.why.stockEmpty')); },
       rules: api, id: 'golf', lowScore: true, fact: true, place: place, cols: COLS, heightShare: HEIGHT_SHARE, enterTaps: true, stock: drawStock,
@@ -116,6 +118,7 @@
       winLines: function (sec, st) { return [TX('golf.win', { time: Z.fmtTime(sec), moves: Z.plural(st.moves, 'move'), stock: st.piles.stock.length })]; },
       openMenu: function () { page.menu('Golf', [Z.h('p', { class: 'zc-note', text: TX('golf.rules') })]); }
     });
+    watch.attach(page);
     page.start();
   }
 

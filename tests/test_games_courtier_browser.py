@@ -11,7 +11,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import frames, game_ready, visible  # noqa: E402
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
 
 COMPUTER_MS = 120000  # a ceiling for the computers to play on a loaded machine
 SHOT_DIR = os.environ.get("GAMES_SHOT_DIR")
@@ -91,7 +91,6 @@ def play_until(page, done):
 def test_a_whole_game_by_touch_ends_with_a_sheet_and_never_overflows(served, browser):
     ctx, page, errors = open_game(browser, served)
     shot(page, "courtier-start")
-    tap(page, page.locator("#cr-go"))
     page.wait_for_function(
         "() => !document.getElementById('cr-hand').children.length === false"
     )
@@ -110,7 +109,6 @@ def test_a_whole_game_by_touch_ends_with_a_sheet_and_never_overflows(served, bro
 
 def test_every_touch_target_is_at_least_44_pixels(served, browser):
     ctx, page, errors = open_game(browser, served)
-    tap(page, page.locator("#cr-go"))
     page.wait_for_function(
         "() => document.querySelectorAll('#cr-hand button.cr-card').length > 0 || !document.getElementById('cr-play').hidden"
     )
@@ -125,7 +123,6 @@ def test_every_touch_target_is_at_least_44_pixels(served, browser):
 
 def test_a_card_that_cannot_be_played_says_why(served, browser):
     ctx, page, errors = open_game(browser, served)
-    tap(page, page.locator("#cr-go"))
     page.wait_for_function("() => document.querySelectorAll('#cr-hand button.cr-card').length === 2")
     # Hold the Dowager with the Magister: the Magister must not play, and a tap on it says why.
     page.evaluate("() => { const g = window.__courtier.g; g.turn = 0; g.players[0].hand = [7, 5]; window.__courtier.refresh(); }")
@@ -139,7 +136,6 @@ def test_a_card_that_cannot_be_played_says_why(served, browser):
 
 def test_hot_seat_hides_the_hand_behind_a_cover(served, browser):
     ctx, page, errors = open_game(browser, served, seats=["person", "person", "cpu"])
-    tap(page, page.locator("#cr-go"))
     cover = page.locator(".zs-cover")
     cover.wait_for(state="visible")
     assert (
@@ -163,7 +159,6 @@ def test_hot_seat_hides_the_hand_behind_a_cover(served, browser):
 
 def test_leaving_and_returning_keeps_the_table(served, browser):
     ctx, page, errors = open_game(browser, served)
-    tap(page, page.locator("#cr-go"))
     play_until(
         page,
         "window.__courtier.g.players.some(p => p.played.length > 0) && window.__courtier.g.turn !== 0 || window.__courtier.g.players.some(p => p.played.length > 1)",

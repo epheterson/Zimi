@@ -253,7 +253,7 @@
   root.ZimiBlackjack = api;
 
   // ── The page ────────────────────────────────────────────────────────────
-  var SEAT_COUNT = 3, DEFAULT_BET = MIN_BET;
+  var SEAT_COUNT = 3, DEFAULT_BET = MIN_BET, WATCH_ROUNDS = 4;
   function boot() {
     var t, session, view = { flash: '' }, DECK_KEY = 'blackjack.decks', INS_KEY = 'blackjack.insurance', HINT_KEY = 'blackjack.hint', CHIPS_KEY = 'blackjack.chips', BET_KEY = 'blackjack.bet';
     var showHint = Z.store.get(HINT_KEY, false) === true;
@@ -266,8 +266,33 @@
       var decks = Z.store.get(DECK_KEY, 6);
       return { decks: DECK_CHOICES.indexOf(decks) >= 0 ? decks : 6, insurance: Z.store.get(INS_KEY, false) === true };
     }
-    function save(st) { if (seats.hotseat()) return; Z.store.set(CHIPS_KEY, st.chips); Z.store.set(BET_KEY, st.bet); }
-    function show(st) { save(st); session.follow(st); if (broke(st) && !seats.hotseat()) outOfChips(st); }
+    // Watch and learn: the computer plays basic strategy for a few rounds, each decision offered with its sentence (explain-poker.js).
+    // The chips it wins and loses are its own: nothing is saved, and a game under way is not offered to Continue.
+    var watch = null, watchRounds = 0;
+    var watching = function () { return !!(watch && watch.on); };
+    function save(st) { if (seats.hotseat() || watching()) return; Z.store.set(CHIPS_KEY, st.chips); Z.store.set(BET_KEY, st.bet); }
+    function show(st) {
+      save(st); session.follow(st);
+      if (watching()) { watchTurn(); return; }
+      if (broke(st) && !seats.hotseat()) outOfChips(st);
+    }
+    function watchTurn() {
+      var st = session.state, E = root.ZimiExplain.poker, wordsOf = { handValue: handValue, cardValue: cardValue, rankName: function (id) { return TX('cards.rank.' + Z.rank(id)); } }, act;
+      if (stage || !watching()) return;
+      if (st.phase === 'insurance') { move(takeInsurance(st, false)); return; }
+      if (st.phase === 'bet') {
+        var lines = st.last.length ? T.sayLines(st.last) + ' ' : '';
+        if (broke(st) || (watchRounds >= WATCH_ROUNDS && st.hands.length)) { watch.on.finish(lines + TX('explain.bj.end')); return; }
+        watch.step(lines + TX('explain.bj.bet', { n: st.bet }), function () { watchRounds++; dealIt(); });
+        return;
+      }
+      act = hint(st);
+      if (!act) return;
+      watch.step(E.blackjack(wordsOf, st, act).text, function () {
+        var cur = session.state;
+        move(act === 'hit' ? hit(cur, rng) : act === 'stand' ? stand(cur) : act === 'double' ? double(cur) : split(cur));
+      });
+    }
     function outOfChips(st) {
       session.lose(TX('holdem.outOfChips'), [TX('bj.outYou', { rounds: Z.plural(st.round, 'round'), n: START_CHIPS })], 0);
     }
@@ -410,9 +435,14 @@
           Z.h('p', { class: 'zc-note', text: TX('bj.decksNote') })
         ];
       },
-      rules: TX('bj.rules') + START_CHIPS + '.'
+      saveOff: function () { return watching(); }, rules: TX('bj.rules') + START_CHIPS + '.'
     });
     session = t.session; api.session = session; api.board = t.board;
+    watch = T.watcher({
+      script: 'explain-poker.js', intro: 'explain.bj.intro',
+      begin: function () { watchRounds = 0; stage = null; session.reset(freshGame(rng, Object.assign(opts(), { chips: START_CHIPS, bet: DEFAULT_BET }))); t.paint(); watchTurn(); },
+      fresh: start, resume: function () { stage = null; t.paint(); }
+    });
     if (root.ResizeObserver) new root.ResizeObserver(function () { t.paint(); }).observe(root.document.getElementById('zc-table'));
     root.document.addEventListener('keydown', function (e) {
       if (e.ctrlKey || e.metaKey || e.altKey || seats.covering || root.document.querySelector('.ar-sheet')) return;

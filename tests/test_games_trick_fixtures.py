@@ -25,17 +25,13 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import shell_ready  # noqa: E402
+from tests.kit_games_trick_fixtures import FIXTURES, GAMES, INIT, STEP_MS, VIEW, browser, served  # noqa: E402,F401
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-GAMES = os.environ.get("ZIMI_GAMES_DIR") or os.path.join(os.path.dirname(HERE), "zimi", "builtin", "games")  # (a copy with a deliberate change proves the fixtures notice)
 # Each recorded game is its own test behind a cheap server and browser: --dist loadgroup deals them over workers (tests/conftest.py).
 XDIST_SPLIT = 4
 
-FIXTURES = os.path.join(HERE, "fixtures", "games_tricks")
-VIEW = {"width": 390, "height": 844}
-STEP_MS = 100  # the fake clock moves this far between two looks at the table
 MAX_STEPS = int(os.environ.get("ZIMI_TRICK_STEPS", 12000))  # a game that has not finished after this much fake time is stuck
-TAIL_STEPS = 120  # after the game is over: let the end sheet and the cascade come up
+TAIL_STEPS = 120  # once the game is over and its end sheet is up: let the table settle
 HANDS_BEFORE_END = 2  # whole hands played before the last one is made to end the game
 
 # The game's exported rules, the seed of the deal, the seed of the person, the phase a hand ends in, how the third hand is
@@ -84,16 +80,6 @@ GAMES_UNDER_TEST = {
     ),
 }
 
-INIT = """
-(() => {
-  let rng = null;
-  const seed = %(seed)d;
-  Math.random = function () {
-    if (!rng) { if (!window.ZimiUtil) throw new Error('util.js is not loaded'); rng = window.ZimiUtil.mulberry32(seed); }
-    return rng();
-  };
-})();
-"""
 
 # The scripted person. One look at the table, at most one thing done; returns a word for what it did, or null.
 DRIVER = """
@@ -124,6 +110,10 @@ DRIVER = """
   }
   h.wasEnded = ended;
   if (st.phase === 'over') {
+    // A win's end sheet comes once its cascade has flown every card: wait for the sheet (no longer than a full deck's
+    // cascade takes), then the tail.
+    const cap = w.ZimiCards && w.ZimiCards.cascadeMaxMs ? Math.ceil(w.ZimiCards.cascadeMaxMs(52) / cfg.stepMs) : 0;
+    if (!doc.querySelector('.ar-sheet:not([hidden])') && (h.sheetWait = (h.sheetWait || 0) + 1) <= cap) return null;
     h.over++;
     return h.over > cfg.tail ? 'done' : null;
   }
@@ -138,7 +128,7 @@ DRIVER = """
   const sheet = doc.querySelector('.ar-sheet-actions .gs-primary');
   if (sheet) { sheet.click(); return 'sheet'; }
   const status = doc.querySelector('.ct-status .ar-btn');
-  if (status && !status.hidden && !status.disabled) { status.click(); return 'status'; }
+  if (status && !status.hidden && status.getAttribute('aria-disabled') !== 'true') { status.click(); return 'status'; }
   const choices = [...doc.querySelectorAll('.ct-choice:not([disabled]), .br-bid:not([disabled])')];
   if (choices.length) { pick(choices).click(); return 'choice'; }
   const tap = (id) => {
@@ -172,36 +162,8 @@ DRIVER = """
 """
 
 
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    """The Games as their ZIM is built: the folder plus Zimi's footer files from static/ (the Menu's credit line)."""
-    import shutil
-
-    from zimi import almanacstage
-
-    folder = str(tmp_path_factory.mktemp("games"))
-    shutil.copytree(GAMES, folder, dirs_exist_ok=True)
-    almanacstage.copy_footer(folder)
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)
-    handler.log_message = lambda *a, **k: None
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % srv.server_address[1]
-    srv.shutdown()
 
 
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as p:
-        for kind in (p.chromium, p.webkit):
-            try:
-                b = kind.launch()
-            except Exception:
-                continue
-            yield b
-            b.close()
-            return
-        pytest.skip("no browser installed")
 
 
 def play_out(browser, served, name, spec):
@@ -227,6 +189,7 @@ def play_out(browser, served, name, spec):
         hands=HANDS_BEFORE_END,
         near=spec["near"],
         tail=TAIL_STEPS,
+        stepMs=STEP_MS,
         select=spec.get("select"),
     )
     for step in range(MAX_STEPS):

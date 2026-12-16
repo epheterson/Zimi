@@ -225,7 +225,9 @@
 
   // ── The page ────────────────────────────────────────────────────────────
   // o: { rules, id, title, cols, heightShare, place, deal (-> a state), draw (a turn of the stock), refuse (words), auto (finish by itself),
-  //      almostWon, cascade (state -> [{ id }]), options (menu rows), onDealt }
+  //      almostWon, cascade (state -> [{ id }]), options (menu rows), onDealt, watch (the string id of the Watch and learn intro),
+  //      watchWords ({ kind: string id }: the game's own sentence for foundation, deal, fromWaste... in Watch and learn),
+  //      watchScript, watchPlan (state, ctx -> { text, next } | null: a game that does not build columns brings its own planner) }
   function page(o) {
     var R = o.rules, S = R.S, pg, session;
     function autoFinish() {
@@ -237,7 +239,17 @@
         if (R.isWon(session.state)) session.win(); else autoFinish();
       }, AUTO_STEP_MS);
     }
+    // Watch and learn (explain-tableau.js) plays the deal by the rules the kit already holds: the columns, foundations and cells,
+    // and the game's own `builds` for what counts as a built sequence. A game with a stock says how it turns (S.draw).
+    var watch = o.watch && root.ZimiCards.solitaireWatch({
+      script: o.watchScript || 'explain-tableau.js', intro: o.watch, won: R.isWon,
+      plan: o.watchPlan || function (st, ctx) {
+        return root.ZimiExplain.tableau({ rules: R, tableau: S.tableau, foundation: S.foundation, cells: S.cells || [], waste: S.waste, reserve: S.reserve,
+          joins: S.builds, draw: S.draw, words: o.watchWords, solve: o.watchSolve }, Z, st, ctx);
+      }
+    });
     var cfg = {
+      saveOff: watch && watch.active, blocked: watch && watch.active,
       rules: R, id: o.id, place: o.place, cols: o.cols, heightShare: o.heightShare, why: R.why,
       newGame: function () { session.reset(o.deal()); if (o.onDealt) o.onDealt(session.state); },
       stuck: Z.stuckWhen(R, R.hasMove),
@@ -257,6 +269,7 @@
     }
     pg = Z.solitairePage(cfg);
     session = pg.session;
+    if (watch) watch.attach(pg);
     pg.start(null, o.almostWon);
     return pg;
   }

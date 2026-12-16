@@ -112,7 +112,7 @@
     });
   }
   root.RoundKit.run({
-    id: 'flags', what: 'flags',
+    id: 'flags', what: 'flags', watch: 'explain.rk.fg',
     kinds: { flag: 'flags.kind.flag' },
     text: { choosing: 'flags.choosing', alt: 'flags.pictureAlt' },
     label: function (c) { return Lib.countryName(c); },

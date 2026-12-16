@@ -93,11 +93,13 @@
     var left = mini.filter(function (a) { return g.used.indexOf(a.title) < 0; });
     return Promise.resolve(Lib.sample(left.length ? left : mini, 1, Math.random)[0]);
   }
+  // The secret goes to the round it was asked for: a demo stopped while its request was out never writes into the player's round.
   function newSecret() {
+    var mine = g;
     return pickSecret().then(function (s) {
-      if (!s) { zim = ''; g.zim = ''; return pickSecret(); }   // the library gave nothing fit: the built-in articles
+      if (!s) { zim = ''; mine.zim = ''; return pickSecret(); }   // the library gave nothing fit: the built-in articles
       return s;
-    }).then(function (s) { g.secret = s; g.used.push(s.title); });
+    }).then(function (s) { mine.secret = s; mine.used.push(s.title); });
   }
 
   // ── the phases ──
@@ -194,7 +196,8 @@
     var line = Lib.verdictLine(T, 'round.verdict.', Lib.verdict(score, GUESSES * g.rounds));
     els.card.appendChild(el('p', 'tp-secret', T('tp.together', { n: score, max: GUESSES * g.rounds })));
     els.card.appendChild(el('p', 'tp-blurb', line));
-    ZimiShell.endSheet({ result: 'over', text: line, stats: [[T('tp.togetherLabel'), T('round.of', { n: score, total: GUESSES * g.rounds })], [T('play.best'), Play.num(Math.max(score, mine))]] });
+    var card = zim && g.secret.path && Lib.articleCard(T, zim, g.secret.path, g.secret.title);
+    ZimiShell.endSheet({ result: 'over', text: line, extra: card ? [card] : [], stats: [[T('tp.togetherLabel'), T('round.of', { n: score, total: GUESSES * g.rounds })], [T('play.best'), Play.num(Math.max(score, mine))]] });
   }
 
   function start(rounds) {
@@ -207,7 +210,7 @@
   els.newBtn.addEventListener('click', function () { var r = pendingRounds || (g ? g.rounds : ROUND_CHOICES[0]); pendingRounds = null; start(r); });
   ZimiShell.game({
     about: function () { return Lib.note(T, 'articles', zim); },
-    inProgress: function () { return !!g && !done && (g.round > 0 || g.phase !== 'give' || !!g.clue); },
+    inProgress: function () { return !ZimiShell.isWatching() && !!g && !done && (g.round > 0 || g.phase !== 'give' || !!g.clue); },
     menu: function () {
       return { options: [Play.optionRow(T('tp.rounds'), ROUND_CHOICES.map(function (n) { return [n, Play.num(n)]; }), pendingRounds || (g ? g.rounds : ROUND_CHOICES[0]), function (v) { pendingRounds = v; })] };
     },
@@ -227,6 +230,53 @@
       if (g.phase === 'give') giveCover(); else if (g.phase === 'guess') guessCover(); else reveal();
     } else { if (kept) ZimiShell.forget(); start(ROUND_CHOICES[0]); }
   });
+  // Watch and learn: one round told on the real screens (the secret, a clue, a wrong guess, the right one) without the phone changing hands,
+  // the player's own game set aside. The article is a random one from the library, or one the game ships, so it works with no library.
+  var tourCard = null;
+  function demoClue(secret) {
+    var words = Lib.fold(secret.title).split(/[^\p{L}\p{N}]+/u).filter(function (w) { return w.length >= TITLE_WORD_MIN; });
+    var text = String(secret.blurb || '').split(/(?<=[.!?])\s/)[0].replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim();
+    words.forEach(function (w) { text = text.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '…'); });
+    text = text.length > CLUE_MAX ? text.slice(0, CLUE_MAX).replace(/\s\S*$/, '') : text;
+    return clueProblem(text, secret.title) ? '…' : text;
+  }
+  function tourSteps() {
+    var Tour = root.ZimiTour, clue = demoClue(g.secret), other = mini.filter(function (a) { return a.title !== g.secret.title; })[0], out = [];
+    function add(text, run) { out.push({ text: text, run: run }); }
+    add(T('explain.tp.intro'), function () { Tour.mark(els.card); renderGive(); els.card.querySelector('#tp-clue').blur(); });
+    add(T('explain.tp.clue'), function () { var f = $('tp-clue'); f.value = clue; g.clue = clue; f.dispatchEvent(new Event('input')); Tour.mark(f); });
+    add(T('explain.tp.pass'), function () { g.phase = 'guess'; g.tries = []; renderGuess(); $('tp-search').blur(); Tour.mark(els.card); });
+    add(T('explain.tp.wrong', { title: other.title }), function () { guess({ title: other.title, path: other.path }); Tour.mark(els.card.querySelector('.tp-tries')); });
+    add(T('explain.tp.right', { title: g.secret.title, points: pointsFor(2) }), function () {
+      guess({ title: g.secret.title, path: g.secret.path }); Tour.mark(els.card.querySelector('.tp-answer'));
+      tourCard = zim && g.secret.path && Lib.articleCard(T, zim, g.secret.path, g.secret.title);
+      if (tourCard) els.card.appendChild(tourCard);
+    });
+    return out;
+  }
+  var watchApi = {
+    script: 'tour.js', unit: 'step',
+    tour: function () {
+      return root.ZimiTour.session({
+        main: function () { return els.card.parentNode; }, steps: tourSteps, done: T('explain.tp.done'),
+        park: function () { var was = { g: g, swaps: swaps, done: done }; clearTimeout(timer); Pass.dismiss(); return was; },
+        demo: function () {
+          reset(); status.say('');
+          g = { zim: zim, rounds: 2, round: 0, phase: 'give', secret: null, clue: '', tries: [], points: [], used: [], found: false };
+          done = false; swaps = 0;
+          return newSecret().then(function () { paint(); });
+        },
+        restore: function (back) {
+          if (tourCard) { tourCard.remove(); tourCard = null; }
+          g = back.g; swaps = back.swaps; done = back.done; reset();
+          if (!g || !g.secret || done) { start(ROUND_CHOICES[0]); return; }
+          paint();
+          if (g.phase === 'give') giveCover(); else if (g.phase === 'guess') guessCover(); else reveal();
+        }
+      });
+    }
+  };
+  ZimiShell.game({ watch: watchApi });
   ZimiShell.persist({ save: function () { return g && !done && g.secret ? { g: g, swaps: swaps } : null; } });
   root.__tp = { get g() { return g; }, get zim() { return zim; } };
 })(this);
