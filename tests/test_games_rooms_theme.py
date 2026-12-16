@@ -66,7 +66,7 @@ ROOMS = [r for r in _rooms() if r["tokens"]]
 
 
 def test_the_rooms_are_the_ones_the_shelf_lists():
-    assert [r["id"] for r in _rooms()] == ["all", "kids", "arcade", "night", "solo"]
+    assert [r["id"] for r in _rooms()] == ["all", "night", "solo", "arcade", "kids"]
     assert (
         _rooms()[0]["tokens"] is None and _rooms()[0]["filter"] is None
     ), "All is the neutral lobby: no tokens of its own"

@@ -51,7 +51,7 @@ def page():
 def test_every_section_label_is_drawn_the_same(page, sheet):
     # A page's own styles are in its html; the shared sheet and the tokens are what must agree, and its serif class is
     # the wiki's own (.serif sets a family).
-    css = _read("tokens.css") + _read(sheet) + ".serif { font-family: Georgia, serif; }"
+    css = _read("tokens.css") + _read("kit.css") + _read(sheet) + ".serif { font-family: Georgia, serif; }"
     page.set_content("<style>%s</style><body>%s" % (css, "".join(LABELS)))
     seen = set()
     for sel in (".cat-heading", ".discover-label", ".shelf-h h2", ".section-h", ".sec-h h2", ".lang-h h2", ".fg-h2"):
@@ -83,9 +83,9 @@ def test_the_almanac_and_the_games_use_the_same_label():
     want = {"font-size": "13px", "font-weight": "600", "letter-spacing": "0.06em", "text-transform": "uppercase"}
     for css, selector in ((games, ".ar-section h2"), (alm, ".almanac-section-title"), (alm, ".alm-tiles-h")):
         got = {p: _decl(css, selector, p) for p in want}
-        got["font-size"] = {"var(--fs-small)": "13px"}.get(got["font-size"], got["font-size"])
+        got["font-size"] = {"var(--fs-small)": "13px", "0.8125rem": "13px"}.get(got["font-size"], got["font-size"])
         assert got == want, (selector, got)
-    tokens = _read("tokens.css")
+    tokens = _read("kit.css")
     assert "font-size: var(--fs-small)" in tokens and "letter-spacing: 0.06em" in tokens and "text-transform: uppercase" in tokens
 
 

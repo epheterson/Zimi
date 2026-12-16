@@ -27,6 +27,12 @@ function prefWrite(key, value) {
   try { if (window.parent !== window && typeof window.parent._prefWrite === 'function') { window.parent._prefWrite(key, value); return; } } catch (e) {}
   try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, String(value)); } catch (e) {}
 }
+// A voice request's address with this browser's own picks on it (a window with no account keeps them here and the
+// shell holds the one encoding of them; an account's are the server's, which ignores them).
+function voicesUrl(path) {
+  try { if (window.parent !== window && typeof window.parent._voicesUrl === 'function') return window.parent._voicesUrl(path); } catch (e) {}
+  return path;
+}
 // A setting another window changed (the shell took the account's value, or another tab wrote it): ``handlers`` maps a
 // key to a function given the new raw value, null when it went back to its default. A storage event never reaches the
 // window that wrote, but it does reach this frame when the shell wrote, so a handler must treat the value it already

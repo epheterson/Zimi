@@ -6,10 +6,22 @@ SHOTS = os.path.expanduser(os.environ.get("SHOTS_DIR", "/tmp/zimi-games-bot-shot
 os.makedirs(SHOTS, exist_ok=True)
 
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+# The shared stylesheets games.css imports: staged beside the games in the ZIM (almanacstage.copy_shared),
+# served here from their one source so the source folder renders with them.
+from zimi.almanacstage import KIT as SHARED, STATIC  # noqa: E402
+
+
 def serve():
     class Quiet(http.server.SimpleHTTPRequestHandler):
         def log_message(self, *a, **k):
             pass
+
+        def translate_path(self, path):
+            name = path.split("?", 1)[0].split("#", 1)[0].lstrip("/")
+            if name in SHARED and not os.path.exists(os.path.join(GAMES, name)):
+                return os.path.abspath(os.path.join(STATIC, name))
+            return super().translate_path(path)
 
     h = functools.partial(Quiet, directory=GAMES)
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h)

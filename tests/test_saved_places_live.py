@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_wiki_reader import _boot, _from_zimipedia, _q, served  # noqa: E402,F401
+from tests.kit_wiki_reader import _boot, _from_zimipedia, _q, served  # noqa: E402,F401
 
 COUNT = "() => { window.__places = 0; var f = Saved.setPosition; Saved.setPosition = function () { __places++; return f.apply(Saved, arguments); }; }"
 PLACE_MS = 2300  # a little over Zimipedia's two seconds between writes

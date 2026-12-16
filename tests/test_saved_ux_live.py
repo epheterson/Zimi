@@ -55,7 +55,7 @@ def served(tmp_path_factory):
     from http.server import ThreadingHTTPServer
 
     from app_saved_fixture import build_library
-    from test_highlights_live import _wiki
+    from tests.kit_highlights_live import _wiki
 
     from zimi.http import ZimHandler
 

@@ -23,7 +23,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 LAN_VIA_PROXY = {"X-Forwarded-For": "192.168.1.50"}
 INTERNET = {"X-Forwarded-For": "8.8.8.8"}
 

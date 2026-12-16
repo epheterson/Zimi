@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import fieldguide_fixture as fx  # noqa: E402
+from phonekit import set_app_theme  # noqa: E402
 import zimi.renderer as renderer  # noqa: E402
 import zimi.server as srv  # noqa: E402
 
@@ -134,7 +135,7 @@ def test_the_selector_offers_light_dark_red_and_red_holds_across_a_reload(base, 
         phone.evaluate("document.querySelector('meta[name=theme-color]').content")
         == "#000000"
     )
-    phone.evaluate("_setAppTheme('light')")
+    set_app_theme(phone, "light")
     assert not _is_red(phone)
     assert (
         phone.evaluate("document.documentElement.getAttribute('data-theme')") == "light"
@@ -162,7 +163,7 @@ def test_someone_who_had_the_old_red_switch_on_keeps_red_and_what_it_sat_on(
 
 def test_the_switches_are_shortcuts_to_the_theme(base, phone):
     _open(phone, base)
-    phone.evaluate("_setAppTheme('dark')")
+    set_app_theme(phone, "dark")
     phone.evaluate("_nightSet(true)")
     assert phone.evaluate("localStorage.getItem('%s')" % THEME_KEY) == "red"
     assert phone.evaluate("localStorage.getItem('%s')" % BEFORE_KEY) == "dark"
@@ -188,7 +189,7 @@ def test_red_holds_over_a_zims_own_page_in_the_reader_frame(base, phone):
     assert _nonred_share(phone) < NONRED_SHARE_MAX
     phone.wait_for_timeout(200)
     # Back to Light: the frame is a plain white page again, no filter.
-    phone.evaluate("_setAppTheme('light')")
+    set_app_theme(phone, "light")
     assert "night-filter" not in (
         phone.query_selector("#reader-frame").get_attribute("class") or ""
     )
@@ -226,7 +227,7 @@ def test_red_holds_in_an_app_page_the_reader_frame_shows(base, phone):
         == "rgb(0, 0, 0)"
     )
     # Turned off from outside the frame, the page follows it.
-    phone.evaluate("_setAppTheme('dark')")
+    set_app_theme(phone, "dark")
     phone.wait_for_function(
         "(() => { var d = document.getElementById('reader-frame').contentDocument;"
         " return !!(d && d.documentElement) && !d.documentElement.classList.contains('night-red'); })()",

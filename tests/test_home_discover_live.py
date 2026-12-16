@@ -312,10 +312,14 @@ def test_switching_full_and_compact_tiles_keeps_the_discover_row_itself(served):
             pg.goto(served + "/")
             pg.wait_for_function(READY, timeout=30000)
             pg.wait_for_function("() => { const r = document.getElementById('discover-row'); return r && r.innerHTML.length > 0 && r.dataset.lib; }", timeout=30000)
-            pg.evaluate("() => { window.__row = document.getElementById('discover-row'); window.__img = window.__row.querySelector('img'); }")
+            # The switch is synchronous: the row and its picture are read, the view switched and the row read again in one task, so the row's own
+            # later fill (a cold start's retry draws it again when the rest of the cards arrive) is not taken for the switch.
+            switch = """(m) => { const row = document.getElementById('discover-row'), img = row.querySelector('img');
+                _setLibraryView(m);
+                return { same: document.getElementById('discover-row') === row, kept: !img || row.contains(img) }; }"""
             for mode in ("tiles", "list", "tiles"):
-                pg.evaluate("(m) => _setLibraryView(m)", mode)
-                assert pg.evaluate("() => document.getElementById('discover-row') === window.__row"), mode
-                assert pg.evaluate("() => !window.__img || window.__row.contains(window.__img)"), mode
+                got = pg.evaluate(switch, mode)
+                assert got["same"], mode
+                assert got["kept"], mode
         finally:
             br.close()

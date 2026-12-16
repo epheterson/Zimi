@@ -9,6 +9,7 @@
   // Every visible and spoken string goes through T (text.js). A page's static markup carries data-t="id" (text),
   // data-t-aria="id" (aria-label) or data-t-title="id" (title); the English in the markup is only what shows before
   // this runs. It runs again whenever a translation arrives.
+  var SCORE_STREAK_MS = 150;   // a score that rises again this soon after rising is a running count, not an event
   var T = Play.T = function (key, vars) { return window.ZimiText ? window.ZimiText.T(key, vars) : key; };
   var TRANSLATED = [['data-t', 'textContent'], ['data-t-aria', 'aria-label'], ['data-t-title', 'title']];
   Play.translate = function (scope) {
@@ -32,6 +33,16 @@
   };
   Play.save = function (key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* play on without it */ }
+  };
+  // A best is kept here and nowhere else: `obj[field]` takes `value` and `obj` is saved under `key` when value beats it (higher, or
+  // lower with lowerIsBetter; nothing kept yet always loses). Nothing is kept while a demo plays or after one was taken over.
+  // Returns whether a new best was kept.
+  Play.keepBest = function (key, obj, field, value, lowerIsBetter) {
+    if (window.ZimiShell && !window.ZimiShell.mayRecord()) return false;
+    var mine = obj[field];
+    if (lowerIsBetter ? (mine && value >= mine) : value <= (mine || 0)) return false;
+    obj[field] = value; Play.save(key, obj);
+    return true;
   };
 
   Play.reducedMotion = function () {
@@ -128,8 +139,11 @@
   // Room for a playfield: the width and height left once the page's own chrome (everything but the pad) is taken.
   // With a pad the portrait page loses the pad's least height (the pad itself grows to fill what is left); in landscape the halves take the sides.
   var PAD_SIDE = PAD_KEY * 3 + PAD_GAP * 2;
+  // A caller's chrome figure counts the page's usual foot (FOOT_PX); over a home indicator the foot is taller, and the rest of it comes off the room.
+  var FOOT_PX = 24;
+  function tallerFoot() { var main = document.querySelector('main'); return main ? Math.max(0, (parseFloat(getComputedStyle(main).paddingBottom) || 0) - FOOT_PX) : 0; }
   Play.room = function (chrome) {
-    var vw = document.documentElement.clientWidth - 24, vh = window.innerHeight - chrome, pad = document.querySelector('.pl-pad');
+    var vw = document.documentElement.clientWidth - 24, vh = window.innerHeight - chrome - tallerFoot(), pad = document.querySelector('.pl-pad');
     if (pad) {
       if (landscape()) { vw -= PAD_SIDE * 2 + 24; if (document.querySelector('.pl-hud')) vh += HUD_FLOW_PX; }
       else if (pad.getClientRects().length) { var rows = +pad.getAttribute('data-rows') || 1; vh -= rows * PAD_KEY + (rows - 1) * PAD_GAP + 12; }
@@ -177,7 +191,7 @@
   };
 
   // A note, only when the player has turned Sound on (Settings): the shell makes it.
-  Play.tone = function (freq, ms, gain) { if (window.ZimiShell && window.ZimiShell.tone) window.ZimiShell.tone(freq, ms, gain); };
+  Play.tone = function (freq, ms, gain, delayMs) { if (window.ZimiShell && window.ZimiShell.tone) window.ZimiShell.tone(freq, ms, gain, delayMs); };
   // A buzz for a hit (a number of ms or a pattern); phones that cannot buzz, and reduced motion, stay still.
   Play.haptic = function (pattern) {
     try { if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive) && !Play.reducedMotion()) navigator.vibrate(pattern); } catch (e) { /* no haptics here */ }
@@ -267,9 +281,7 @@
   Play.mulberry32 = root.ZimiUtil.mulberry32;
   Play.randomSeed = function () { return Math.floor(Math.random() * 4294967296); };
   Play.shuffle = function (arr, rng) {
-    var a = arr.slice();
-    for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(rng() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; }
-    return a;
+    return root.ZimiUtil.shuffle(arr.slice(), rng);
   };
 
   // Fill a die element with nine pip cells, lit for the face n (0 = blank).
@@ -281,14 +293,7 @@
   };
 
   // Six shapes that tell colours apart without colour: circle, square, triangle, diamond, star, cross.
-  var SYMBOLS = [
-    '<circle cx="12" cy="12" r="7.5"/>',
-    '<rect x="5" y="5" width="14" height="14" rx="1.5"/>',
-    '<path d="M12 4.5 20 19H4z"/>',
-    '<path d="M12 3.5 20.5 12 12 20.5 3.5 12z"/>',
-    '<path d="m12 3.5 2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 17l-5.4 3 1.2-6-4.5-4.2 6.1-.7z"/>',
-    '<path d="M9.5 4h5v5.5H20v5h-5.5V20h-5v-5.5H4v-5h5.5z"/>'
-  ];
+  var SYMBOLS = root.ZimiUtil.SYMBOLS;   // util.js holds them: the board games that do not load this file draw the same six
   // 1st, 2nd, 3rd: the ordinal form comes from Intl, the words from the table (circuit.ord.*).
   Play.ordinal = function (n) {
     var rule = 'other';
@@ -403,7 +408,14 @@
     var status = Play.status(els.msg);
     var page = { mode: 'ready', runId: 0, status: status, best: o.bestKey ? Play.load(o.bestKey, { score: 0 }) : null, pad: null, loop: null };
     if (KEY) Object.keys(KEY).forEach(function (k) { held[KEY[k]] = keyHeld[KEY[k]] = false; });
-    page.input = function () { var r = {}; Object.keys(held).forEach(function (k) { r[k] = held[k] || keyHeld[k]; }); return r; };
+    // What the autopilot of a Watch and learn demo holds down, read as if a player held it (see Play.autopilot).
+    page.demoHeld = {};
+    page.input = function () {
+      var r = {};
+      Object.keys(held).forEach(function (k) { r[k] = held[k] || keyHeld[k]; });
+      Object.keys(page.demoHeld).forEach(function (k) { r[k] = r[k] || page.demoHeld[k]; });
+      return r;
+    };
     if (o.pad) page.pad = Play.pad(els.cv, Object.assign({ on: function (name, down) { held[name] = down; } }, o.pad));
 
     function release() {
@@ -421,7 +433,18 @@
       if (els.level) els.level.textContent = Play.num(st.level);
     };
     page.refresh = function () { if (o.refresh) o.refresh(); else { page.hud(); o.draw(); } };
-    page.run = function (update) { page.loop = Play.loop(update, function () { o.draw(); page.hud(); }, 60); return page.loop; };
+    // What the run did since the last frame, heard: a score that jumps, a life lost. Scoring that runs on every frame (a distance)
+    // is not a jump, so it stays silent.
+    var heard = { score: 0, lives: 0, rose: 0 };
+    function listen() {
+      var st = o.state(), now = Date.now();
+      if (!window.ZimiShell || !window.ZimiShell.cue) return;
+      if (typeof st.lives === 'number' && st.lives < heard.lives) window.ZimiShell.cue('error');
+      else if (typeof st.score === 'number' && st.score > heard.score && now - heard.rose > SCORE_STREAK_MS) window.ZimiShell.cue('tick');
+      if (st.score !== heard.score) heard.rose = now;
+      heard.score = st.score || 0; heard.lives = typeof st.lives === 'number' ? st.lives : 0;
+    }
+    page.run = function (update) { heard = { score: 0, lives: 0, rose: 0 }; page.loop = Play.loop(update, function () { o.draw(); page.hud(); listen(); }, 60); return page.loop; };
 
     // The ready line; r overrides its words and what a tap starts (the next lander waits for proceed, not begin).
     page.arm = function (r) {
@@ -448,11 +471,21 @@
       page.mode = 'playing'; Play.pauseLabel(els.pause, false); status.say(''); page.loop.start();
     };
     function toggle() { if (page.mode === 'playing') page.pause(); else page.resume(); }
+    // A demo's caption holds the run still (the loop stops, nothing is held) and lets it go on.
+    page.freeze = function (on) {
+      if (page.mode !== 'playing') return;
+      if (on) { page.loop.stop(); release(); } else page.loop.start();
+    };
+    // The demo ends: back to the ready screen, nothing kept.
+    page.abandon = function () {
+      page.loop.stop(); release(); page.demoHeld = {}; page.mode = 'ready'; els.pause.disabled = true; Play.pauseLabel(els.pause, false);
+      if (o.idle) o.idle();
+      page.refresh(); status.say(''); page.arm();
+    };
     // The loop stops, input lets go, and the screen shows where it ended (a landing, before the next lander).
     page.halt = function () { page.loop.stop(); release(); page.refresh(); };
     page.keepBest = function () {
-      var st = o.state();
-      if (page.best && st.score > page.best.score) { page.best.score = st.score; Play.save(o.bestKey, page.best); }
+      if (page.best) Play.keepBest(o.bestKey, page.best, 'score', o.state().score);
     };
     function endStats() {
       var st = o.state();
@@ -464,6 +497,7 @@
     }
     page.finish = function () {
       page.mode = 'over'; page.loop.stop(); els.pause.disabled = true; Play.pauseLabel(els.pause, false); release();
+      if (Play.demo) { page.refresh(); return; }   // a demo ends in its own sentence: no best, no end sheet
       page.keepBest();
       if (o.onFinish) o.onFinish();
       lastEnd = { stats: endStats() };
@@ -476,6 +510,14 @@
     Play.onHidden(page.pause);
     var game = { inProgress: function () { return inProgress.indexOf(page.mode) >= 0; } };
     if (o.sound) game.sound = true;
+    // demo: { think(), over() } is the game's autopilot (see Play.autopilot); the rest of the Watch wiring is the page's own
+    if (o.demo) {
+      game.watch = Play.autopilot({
+        begin: function () { page.begin(); }, freeze: page.freeze, idle: page.abandon,
+        revive: function () { if (page.mode === 'paused') page.resume(); },
+        think: o.demo.think, over: function () { return page.mode === 'over' ? o.demo.over() : ''; }
+      });
+    }
     if (page.best) game.stats = function () { return o.alwaysBest || page.best.score ? [[T('play.best'), Play.num(page.best.score)]] : []; };
     window.ZimiShell.game(game);
 
@@ -524,6 +566,60 @@
       window.ZimiShell.persist({ save: save, load: load });
     };
     return page;
+  };
+
+  // ── Watch and learn for real-time games: an attract mode ──
+  // A small autopilot plays the game's own input while a caption says what it is doing and why. The run is frozen on each caption
+  // (so there is time to read) and goes on at Step, at the reading pace, or at once; between captions the autopilot plays at full
+  // speed and the next caption comes when its situation changes (never every frame: at least MIN_RUN_MS of play, at most MAX_RUN_MS).
+  // A demo is never the player's: Play.demo is true for its whole length and everything that keeps a score, a best or a save looks.
+  // A game hands over (all functions are the page's own; the kit knows nothing of the rules):
+  //   begin()    start a fresh run (what a tap on the ready screen does)
+  //   freeze(on) hold the run still / let it go (the loop alone: nothing else about the page changes)
+  //   think()    play one tick: read the state, press or release the game's input, and return { key, text } for the caption (key
+  //              names the situation: the caption changes only when it does; now: true says it at once (once for a key), not after the minimum
+  //              play) or null
+  //   over()     the end sentence once the run has ended, else a falsy value
+  //   idle()     back to the ready screen with nothing kept (Take over, Stop and New game all end here)
+  //   revive()   optional: let a run the page paused (the tab was hidden) go on
+  // Returns the game's `watch` option for ZimiShell.game.
+  var TICK_MS = 50, MIN_RUN_MS = 1500, MAX_RUN_MS = 7000;
+  Object.defineProperty(Play, 'demo', { get: function () { return !!(window.ZimiShell && window.ZimiShell.isWatching()); } });   // the shell knows: nothing to set by hand
+  Play.autopilot = function (o) {
+    var ctl = null, timer = 0, runMs = 0, lastKey = null, waiting = false, user = false, force = false;
+    function stopTimer() { clearInterval(timer); timer = 0; }
+    function caption(r) {
+      waiting = true; lastKey = r.key; runMs = 0; force = false;
+      o.freeze(true);
+      ctl.offer(r.text, function () { waiting = false; if (!user) o.freeze(false); });
+    }
+    function tick() {
+      if (!ctl || waiting || user || document.hidden) return;
+      var end = o.over();
+      if (end) { stopTimer(); ctl.finish(end); return; }
+      if (o.revive) o.revive();
+      var r = o.think();
+      runMs += TICK_MS;
+      if (r && (force || (r.now && r.key !== lastKey) || runMs >= MAX_RUN_MS || (r.key !== lastKey && runMs >= MIN_RUN_MS))) caption(r);
+    }
+    return {
+      unit: 'step',
+      // Take over ends on the ready screen like Stop (idle), so it is a Stop: the shell gives back the player's own run.
+      handsOver: false,
+      start: function (c) {
+        ctl = c; waiting = user = false; lastKey = null; runMs = MIN_RUN_MS;
+        o.begin();
+        timer = setInterval(tick, TICK_MS);
+      },
+      stop: function () {
+        stopTimer(); ctl = null; waiting = user = false;
+        o.freeze(false); o.idle();
+      },
+      // the demo's Pause and a menu held open: the run stands still (a caption already holds it)
+      freeze: function (on) { user = on; if (!waiting) o.freeze(on); },
+      // Step while the run is going: on to the next caption now
+      advance: function () { user = false; force = true; if (!waiting) o.freeze(false); }
+    };
   };
 
   root.ArcadePlay = Play;

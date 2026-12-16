@@ -217,6 +217,28 @@ const THEME = 'zimi_reader_theme', LANGS = 'zimi_pref_languages', VIEW = 'zimi_l
     ok('...and seeded once it is taken', b._prefState().seeded === true && b.sent.length === 2 && b.sent[1].body.fill === true);
   }
 
+  // the Almanac's place is this device's: the account's copy never lands, and this device's is never sent
+  {
+    const PLACE = 'zimi_almanac_place', CLOCKS = 'zimi_almanac_clocks';
+    const here = '{"lat":1,"lon":2,"name":"here"}';
+    const b = browser();
+    b.store[PLACE] = here;
+    b._accountSet('kid', true);
+    b._prefTake({ rev: 5, settings: { [PLACE]: { v: '{"lat":9,"lon":9,"name":"other device"}', r: 4 }, [CLOCKS]: { v: '["a"]', r: 5 } } });
+    ok('an account that already synced a place does not overwrite this device\'s', b.store[PLACE] === here && !b.applied.includes(PLACE));
+    ok('...while the saved clocks follow the account', b.store[CLOCKS] === '["a"]');
+    b._prefWrite(PLACE, '{"lat":3,"lon":4,"name":"moved"}');
+    ok('a place chosen here is nobody\'s pending change', !b._prefState().pending[PLACE]);
+    const c = browser();
+    c.store[PLACE] = here;
+    c.store[CLOCKS] = '["c"]';
+    c._accountSet('kid', true);
+    c.answer = { rev: 1, settings: {} };
+    c._prefTake({ rev: 0, settings: {} });
+    await settle(); await settle();
+    ok('the first fill carries the clocks and not the place', c.sent.length === 1 && CLOCKS in c.sent[0].body.changes && !(PLACE in c.sent[0].body.changes), c.sent[0] && c.sent[0].body);
+  }
+
   if (failures) { console.log(failures + ' FAILED'); process.exit(1); }
   console.log('all settings-sync client checks passed');
 })();
