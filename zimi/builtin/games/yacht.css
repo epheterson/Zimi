@@ -15,6 +15,10 @@
 .yc-roll { min-width: 96px; min-height: 44px; font-weight: 650; }
 .yc-dice-gap { height: 12px; }
 #yc-dice { min-height: 70px; padding-top: 10px; --die-size: 54px; }
+/* The card is taller than a phone screen: the dice stay pinned above it while it scrolls (Roll is docked below by games.css). */
+#yc-dice { position: sticky; top: 0; z-index: 2; align-self: stretch; background: var(--ground); padding-bottom: var(--sp-2); }
+/* Where Roll is docked (a touch screen) the rules under the card are left to How to play: the paragraph ended half cut behind the docked row. */
+@media (pointer: coarse) and (min-height: 560px) { .pl-main > .pl-help { display: none; } }
 @media (max-width: 380px) { #yc-dice { --die-size: 50px; gap: 6px; } }
 .yc-card td.yc-fresh { animation: yc-pulse 900ms ease-out; }
 .pl-die.yc-tumble { animation: yc-tumble 320ms ease-out; }

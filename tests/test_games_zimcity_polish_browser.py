@@ -12,7 +12,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_games_zimcity_browser import (  # noqa: E402,F401
+from tests.kit_games_zimcity_browser import (  # noqa: E402,F401
     CLEAR,
     OURS,
     browser,
@@ -64,7 +64,7 @@ def test_a_home_tapped_just_under_a_road_lands_flush_against_it(browser, site):
 
 
 def test_unwired_zones_are_asked_to_be_connected_in_four_words(browser, site):
-    from test_games_zimcity_browser import TOWN
+    from tests.kit_games_zimcity_browser import TOWN
 
     pg = phone(browser, site)
     pg.evaluate(TOWN)
@@ -103,7 +103,7 @@ def test_how_to_play_teaches_the_fingers_not_the_keyboard(browser, site):
 def test_bern_opens_over_its_traffic_goal_and_so_does_a_reloaded_one(browser, site):
     """The scenario file has no traffic in it: the strip used to read "Now 6" against "below 80", a goal already met. The
     reading is a measured city's, over the goal, on opening and after a reload."""
-    from test_games_zimcity_goal_browser import GOAL_BOX, _page, _play
+    from tests.kit_games_zimcity_goal_browser import GOAL_BOX, _page, _play
 
     pg = _page(browser, site)
     _play(pg, 3)  # Bern
@@ -279,7 +279,7 @@ def test_the_road_says_before_the_stroke_what_a_bridge_costs(browser, site, lang
 
 def test_a_kept_city_opens_with_its_people_not_zero(browser, site):
     """Opening a kept city from Cities showed "0 people" until the year's evaluation."""
-    from test_games_zimcity_browser import COMMUTERS, OURS
+    from tests.kit_games_zimcity_browser import COMMUTERS, OURS
 
     pg = phone(browser, site)
     pg.evaluate("() => localStorage.removeItem('zimi.zimcity.kept')")

@@ -143,12 +143,18 @@
     for (var i = 0; i < 4; i++) { var up = Math.random() < 0.5; faces.push(up); if (up) n++; }
     return { faces: faces, n: n };
   }
+  var flicker = 0, rollEnd = 0;
   function animateRoll(done) {
     var final = throwFaces();
     if (BK.reducedMotion()) { showDice(final.faces, final.n, false); done(final.n); return; }
     rolling = true; paint();
-    var timer = setInterval(function () { showDice(throwFaces().faces, null, true); }, ROLL_FLICKER_MS);
-    setTimeout(function () { clearInterval(timer); rolling = false; showDice(final.faces, final.n, false); done(final.n); }, ROLL_MS);
+    flicker = setInterval(function () { showDice(throwFaces().faces, null, true); }, ROLL_FLICKER_MS);
+    rollEnd = setTimeout(function () { clearInterval(flicker); rolling = false; showDice(final.faces, final.n, false); done(final.n); }, ROLL_MS);
+  }
+  // A throw still tumbling is dropped (a demo taken over mid-roll): the dice go blank and Roll is the person's again.
+  function dropRoll() {
+    clearInterval(flicker); clearTimeout(rollEnd); flicker = rollEnd = 0;
+    if (rolling) { rolling = false; showDice([false, false, false, false], null, false); }
   }
 
   // ── turns ──
@@ -177,7 +183,11 @@
       paint();
       if (!G.human(p)) {
         G.say(say('ur.rolled', p, { n: n }), true);
-        var t3 = G.begin(); setTimeout(function () { if (!G.done(t3)) return; var c = E.choose(st, n, G.settings.level); play(moves[c.index >= 0 ? c.index : 0]); }, COMPUTER_MOVE_DELAY_MS);
+        var t3 = G.begin(); setTimeout(function () {
+          if (!G.done(t3)) return;
+          var c = E.choose(st, n, G.settings.level), m = moves[c.index >= 0 ? c.index : 0];
+          G.computerMove(function () { return root.ZimiExplain.ur(m, n, sideName(st.turn)).text; }, function () { play(m); });
+        }, COMPUTER_MOVE_DELAY_MS);
         return;
       }
       if (G.settings.auto && moves.length === 1) {
@@ -190,7 +200,7 @@
   }
   function play(m) {
     var p = st.turn, parts = [m.off ? say('ur.movedHome', p) : say(m.from === 0 ? 'ur.movedNew' : 'ur.moved', p)];
-    if (m.capture) parts.push(say('ur.captured', p));
+    if (m.capture) { parts.push(say('ur.captured', p)); G.cue('capture'); }
     if (m.rosette) parts.push(say('ur.again', p));
     var note = parts.join(' ');
     st = E.apply(st, m); last = { p: p, to: m.to }; tip = null;
@@ -238,6 +248,12 @@
   });
 
   if (root.ZimiShell) root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && (st.pos[0].some(function (k) { return k > 0; }) || st.pos[1].some(function (k) { return k > 0; })); } });
+  G.registerWatch({
+    script: 'explain-ur.js', unit: 'move', level: 'medium', intro: 'ur.watch.intro',
+    whoseTurn: function () { return st.turn; },
+    // Taking over may change sides: the rows flip, so the squares and their tap targets are laid out again.
+    resume: function () { dropRoll(); buildBoard(); startTurn(); }
+  });
   G.newGame();
   G.persist({
     save: function () { return started ? { st: st, last: last, roll: phase === 'move' ? roll : null, phase: phase === 'move' ? 'move' : 'roll' } : null; },
@@ -259,6 +275,6 @@
   });
 
   if (new URLSearchParams(location.search).has('debug')) {
-    root.__ur = { engine: E, state: function () { return st; }, moves: function () { return moves; }, phase: function () { return phase; }, play: play };
+    root.__ur = { engine: E, state: function () { return st; }, moves: function () { return moves; }, phase: function () { return phase; }, rolling: function () { return rolling; }, play: play };
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

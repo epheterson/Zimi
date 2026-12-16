@@ -96,7 +96,7 @@
   var TICK_MS = 1000, WARN_SECONDS = 5, SNAP_W = 320, SNAP_H = 180;
   Play.applyTheme();
 
-  var els = { msg: $('oo-msg'), main: $('oo-main'), nu: $('oo-new'), sheet: $('oo-sheet'), go: $('oo-go'), body: $('oo-setup') };
+  var els = { msg: $('oo-msg'), main: $('oo-main'), nu: $('oo-new') };
   var settings = Play.load(SETTINGS_KEY, { players: 4, cat: ALL, rounds: 3, timer: 0 });
   var S = { phase: 'setup', names: [], n: 4, round: 1, rounds: 3, cat: ALL, timer: 0, scores: [], r: null, k: 0, spoke: 0, laps: 1, history: [], lastOdd: -1 };
   var peeking = false, ticker = null, left = 0;
@@ -123,44 +123,50 @@
   function readNames(count) { return root.ZimiSeats.loadNames(count); }
   function writeNames(list) { try { root.localStorage.setItem(root.ZimiSeats.NAMES_KEY, JSON.stringify(list)); } catch (e) { /* play on */ } }
 
-  // ── the setup sheet ──
-  var nameInputs = [];
-  function paintSetup() {
-    els.body.textContent = '';
-    var names = readNames(MAX_PLAYERS);
-    els.body.appendChild(Play.optionRow(T('seats.players'), range(MIN_PLAYERS, MAX_PLAYERS).map(function (n) { return [n, Play.num(n)]; }), settings.players, function (v) { settings.players = v; Play.save(SETTINGS_KEY, settings); paintNames(); }));
-    var box = el('div', 'oo-names'); box.id = 'oo-names'; els.body.appendChild(box);
-    var cats = [[ALL, catName(ALL)]].concat(categories().map(function (k) { return [k, catName(k)]; }));
-    els.body.appendChild(Play.optionRow(T('oddone.pictures'), cats, settings.cat, function (v) { settings.cat = v; Play.save(SETTINGS_KEY, settings); }, 'pl-grid'));
-    els.body.appendChild(Play.optionRow(T('oddone.rounds'), ROUND_CHOICES.map(function (n) { return [n, Play.num(n)]; }), settings.rounds, function (v) { settings.rounds = v; Play.save(SETTINGS_KEY, settings); }));
-    els.body.appendChild(Play.optionRow(T('oddone.timer'), TIMER_CHOICES.map(function (n) { return [n, n ? T('oddone.seconds', { n: n }) : T('shell.off')]; }), settings.timer, function (v) { settings.timer = v; Play.save(SETTINGS_KEY, settings); }));
-    paintNames(names);
-  }
+  // ── Menu > New game: the players and their names, the pictures, the rounds, the time to speak. Nothing applies until New game is pressed. ──
+  var draft = null, nameInputs = [], namesBox = null;
   function range(a, b) { var out = []; for (var i = a; i <= b; i++) out.push(i); return out; }
-  function paintNames(names) {
-    names = names || nameInputs.map(function (i) { return i.value; }).concat(readNames(MAX_PLAYERS)).slice(0, MAX_PLAYERS);
-    var box = $('oo-names');
-    box.textContent = '';
+  function paintNames() {
+    var names = nameInputs.map(function (i) { return i.value; }).concat(readNames(MAX_PLAYERS)).slice(0, MAX_PLAYERS);
+    namesBox.textContent = '';
     nameInputs = [];
-    for (var i = 0; i < settings.players; i++) {
+    for (var i = 0; i < draft.players; i++) {
       var input = el('input', 'gs-seat-name');
-      input.type = 'text'; input.maxLength = 14; input.value = root.ZimiSeats.cleanName(names[i], i);
+      root.ZimiUtil.plainName(input, 'seat-' + (i + 1)); input.maxLength = 14; input.value = root.ZimiSeats.cleanName(names[i], i);
       input.setAttribute('aria-label', T('oddone.nameFor', { n: i + 1 }));
-      input.addEventListener('change', saveNames);
-      box.appendChild(input); nameInputs.push(input);
+      namesBox.appendChild(input); nameInputs.push(input);
     }
   }
-  function saveNames() {
-    var list = readNames(MAX_PLAYERS);
-    nameInputs.forEach(function (input, i) { list[i] = root.ZimiSeats.cleanName(input.value, i); input.value = list[i]; });
-    writeNames(list);
+  function menuOptions() {
+    draft = { players: settings.players, cat: settings.cat, rounds: settings.rounds, timer: settings.timer };
+    nameInputs = []; namesBox = el('div', 'oo-names');
+    var cats = [[ALL, catName(ALL)]].concat(categories().map(function (k) { return [k, catName(k)]; }));
+    var wrap = el('div', 'oo-setup gs-setup');
+    [
+      Play.optionRow(T('seats.players'), range(MIN_PLAYERS, MAX_PLAYERS).map(function (n) { return [n, Play.num(n)]; }), draft.players, function (v) { draft.players = v; paintNames(); }),
+      namesBox,
+      Play.optionRow(T('oddone.pictures'), cats, draft.cat, function (v) { draft.cat = v; }, 'pl-grid'),
+      Play.optionRow(T('oddone.rounds'), ROUND_CHOICES.map(function (n) { return [n, Play.num(n)]; }), draft.rounds, function (v) { draft.rounds = v; }),
+      Play.optionRow(T('oddone.timer'), TIMER_CHOICES.map(function (n) { return [n, n ? T('oddone.seconds', { n: n }) : T('shell.off')]; }), draft.timer, function (v) { draft.timer = v; })
+    ].forEach(function (row) { wrap.appendChild(row); });
+    paintNames();
+    return [wrap];
   }
-  function showSetup() { stopTicker(); S.phase = 'setup'; paintSetup(); Play.openSheet(els.sheet, '#oo-go'); }
+  // The choices made in the Menu become the saved ones, names included.
+  function applyDraft() {
+    if (!draft) return;
+    settings.players = draft.players; settings.cat = draft.cat; settings.rounds = draft.rounds; settings.timer = draft.timer;
+    Play.save(SETTINGS_KEY, settings);
+    var list = readNames(MAX_PLAYERS);
+    nameInputs.forEach(function (input, i) { list[i] = root.ZimiSeats.cleanName(input.value, i); });
+    writeNames(list);
+    draft = null; nameInputs = [];
+  }
 
+  // A new game from the saved choices: the page opens on the first player's cover, with no setup in the way.
   function start() {
-    saveNames();
-    var list = nameInputs.map(function (i) { return i.value; });
-    Play.closeSheet(els.sheet);
+    applyDraft(); stopTicker();
+    var list = readNames(settings.players);
     S = { phase: 'reveal', names: list, n: settings.players, round: 1, rounds: settings.rounds, cat: settings.cat, timer: settings.timer, scores: list.map(function () { return 0; }), r: null, k: 0, spoke: 0, laps: 1, history: [], lastOdd: -1 };
     dealRound();
   }
@@ -346,7 +352,7 @@
     ZimiShell.endSheet({
       result: lead.length === 1 ? 'win' : 'draw', name: lead.length === 1 ? names : undefined, title: lead.length === 1 ? undefined : T('oddone.final.tie', { names: names }),
       stats: [[T('oddone.score'), Play.num(S.scores[lead[0]])], [T('oddone.rounds'), Play.num(S.rounds)]],
-      onNew: showSetup
+      onNew: start
     });
   }
 
@@ -357,23 +363,68 @@
     return out + '<text x="160" y="84" font-size="64" font-weight="800" text-anchor="middle" fill="#e8c26a" font-family="sans-serif">?</text></svg>';
   }
 
-  els.go.addEventListener('click', start);
-  els.nu.addEventListener('click', showSetup);
+  // Watch and learn: one round told start to finish with the phone nobody has to pass: who sees what, the words, the votes, the guess.
+  // Each step is worded before it is shown; the board is inert so a tap cannot change the demo.
+  var DEMO_PLAYERS = 4;
+  function demoSteps() {
+    var r = S.r, n = S.n, odd = r.odd, pic = picName(r.pic), out = [], guess = r.options[Math.floor(Math.random() * r.options.length)], right = same(guess, r.pic);
+    function add(text, run) { out.push({ text: text, run: run }); }
+    for (var k = 0; k < n; k++) (function (k) {
+      add(T(k === odd ? 'explain.oo.revealOdd' : 'explain.oo.reveal', { name: nm(k), pic: pic }), function () { S.phase = 'reveal'; S.k = k; peeking = true; render(); });
+    })(k);
+    r.order.forEach(function (p, i) {
+      add(T(p === odd ? 'explain.oo.sayOdd' : 'explain.oo.say', { name: nm(p), n: i + 1 }), function () { S.phase = 'talk'; S.spoke = i; render(); });
+    });
+    add(T('explain.oo.vote', { name: nm(odd), votes: n - 1 }), function () {
+      S.phase = 'vote'; S.r.votes = [];
+      for (var i = 0; i < n; i++) vote(S.r, i, i === odd ? (odd + 1) % n : odd);
+      S.k = odd === 0 ? 1 : 0; peeking = true; render();
+    });
+    add(T('explain.oo.caught', { name: nm(odd), votes: n - 1 }), function () { S.r.accused = accused(S.r); S.phase = 'guess'; peeking = true; render(); });
+    add(T(right ? 'explain.oo.guessRight' : 'explain.oo.guessWrong', { name: nm(odd), guess: picName(guess), pic: pic }), function () { finishRound(guess); });
+    return out;
+  }
+
+  els.nu.addEventListener('click', start);
+  // Nothing dealt has been looked at yet: a fresh table is not a game under way.
+  function untouched() { return S.phase === 'reveal' && S.round === 1 && S.k === 0 && !peeking; }
   ZimiShell.game({
+    menu: function () { return { options: menuOptions() }; },
     snapshot: neutralPicture,
-    inProgress: function () { return S.phase !== 'setup' && S.phase !== 'final'; },
+    watch: {
+      script: 'tour.js', unit: 'step',
+      tour: function () {
+        return root.ZimiTour.session({
+          main: function () { return els.main; }, steps: demoSteps, done: T('explain.oo.end'),
+          park: function () { stopTicker(); Pass.dismiss(); return { S: S, peeking: peeking }; },
+          demo: function (ctl) {
+            var names = []; for (var i = 0; i < DEMO_PLAYERS; i++) names.push(T('pig.player', { n: i + 1 }));
+            S = { phase: 'reveal', names: names, n: DEMO_PLAYERS, round: 1, rounds: 3, cat: ALL, timer: 0, scores: names.map(function () { return 0; }), r: newRound(DEMO_PLAYERS, ALL), k: 0, spoke: 0, laps: 1, history: [], lastOdd: -1 };
+            peeking = false; clear(); say(roundLine());
+            ctl.say(T('explain.oo.intro'));
+          },
+          // The demo's table is pass-the-phone secrets the player never held, so there is nothing to hand over: Take over is a
+          // Stop, and your own game comes back (a fresh one when there was none under way); new: the New game pane follows
+          restore: function (back) {
+            stopTicker(); S = back.S; peeking = back.peeking;
+            if (S.phase === 'setup' || S.phase === 'final' || !S.r) { start(); return; }
+            render();
+          }
+        });
+      }
+    },
+    inProgress: function () { return S.phase !== 'setup' && S.phase !== 'final' && !untouched(); },
     stats: function () { return stats.games ? [[T('oddone.stat.games'), Play.num(stats.games)]] : []; }
   });
-  showSetup();
+  start();
   // Never lose a game: the round (picture, who is odd, votes), the scores and where in the round it was. A phone put down
   // between players comes back to the cover, not to a secret.
   ZimiShell.persist({
-    save: function () { return S.phase === 'setup' || S.phase === 'final' || !S.r ? null : { S: S }; },
+    save: function () { return S.phase === 'setup' || S.phase === 'final' || !S.r || untouched() ? null : { S: S }; },
     load: function (d) {
       var s = d && d.S;
       if (!s || !s.r || !Array.isArray(s.names) || s.names.length < MIN_PLAYERS || ['reveal', 'talk', 'vote', 'guess', 'result'].indexOf(s.phase) < 0) return false;
       S = s; peeking = false;
-      Play.closeSheet(els.sheet);
       render();
       return true;
     }

@@ -154,6 +154,7 @@
     note = G.vsComputer() && !G.watching && !G.human(turnIdx()) ? computerNote(m, san) : '';
     sans.push(san); played.push(m);
     glide = dragged ? null : [E.from(m), E.to(m)]; dragged = false; cue = null;
+    if (pos.sq[E.to(m)] || (E.flag(m) & 1)) G.cue('capture');
     E.make(pos, m); keys.push(E.key(pos)); lastMove = m;
     afterMove();
   }
@@ -168,11 +169,8 @@
   function answer(token, move, score) {
     if (!G.done(token)) return;
     if (!move) { afterMove(); return; }
-    var watching = G.watching;
-    if (!watching) { play(move); return; }
-    // Watch and learn: say why, then play it when the driver says so.
-    var why = root.ZimiExplain.chess(E, pos, move, { score: score, ply: played.length });
-    watching.offer(why.text, function () { if (G.watching === watching && !G.over) play(move); });
+    // Watch and learn says why first, then plays it when the driver says so.
+    G.computerMove(function () { return root.ZimiExplain.chess(E, pos, move, { score: score, ply: played.length }).text; }, function () { play(move); });
   }
   function askLocal(token) {
     var level = engineLevel();

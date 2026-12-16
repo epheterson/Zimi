@@ -13,7 +13,7 @@
 
   var G = WK.create({
     id: 'xiangqi',
-    options: WK.standardOptions({ base: WK.CLASSIC_LEVELS, levelDef: 'club', first: 'xiangqi.side.red', second: 'board.black' }).concat([{ key: 'labels', legend: 'xiangqi.pieces', def: root.ZimiText && root.ZimiText.lang === 'zh' ? 'han' : 'icons', choices: [['han', 'xiangqi.pieces.han'], ['icons', 'xiangqi.pieces.icons']] }]),
+    options: WK.standardOptions({ base: WK.CLASSIC_LEVELS, levelDef: 'club', first: 'xiangqi.side.red', second: 'board.black' }).concat([{ key: 'labels', legend: 'xiangqi.pieces', def: 'han', choices: [['han', 'xiangqi.pieces.han'], ['icons', 'xiangqi.pieces.icons']] }]),
     onNew: newGame, onUndo: undo, onHint: hint
   });
   var els = { grid: $('xq-grid'), moves: $('xq-moves'), flip: $('xq-flip') };
@@ -125,6 +125,7 @@
 
   function play(m) {
     sans.push(E.san(pos, m)); played.push(m);
+    if (pos.sq[E.to(m)]) G.cue('capture');
     var was = root.ZimiPieceIcons.snap(cells, sqAt, pos.sq);
     E.make(pos, m); keys.push(E.key(pos)); lastMove = m;
     afterMove();
@@ -138,12 +139,15 @@
   }
 
   // ── the computer: a worker if there is one, the main thread if there is not ──
+  // The computer's move; in Watch and learn it says why first and waits to be played.
+  function answer(token, move) {
+    if (!G.done(token)) return;
+    if (!move) { afterMove(); return; }
+    G.computerMove(function () { return root.ZimiExplain.captures(E, pos, move, { game: 'xiangqi', side: colorName(pos.turn) }).text; }, function () { play(move); });
+  }
   function askLocal(token) {
     var level = engineLevel();
-    brain.ask({ fen: E.toFen(pos), level: level, seen: seenCounts() }, function (r) {
-      if (!G.done(token)) return;
-      if (r && r.move) play(r.move); else afterMove();
-    }, E.LEVELS[level].ms);
+    brain.ask({ fen: E.toFen(pos), level: level, seen: seenCounts() }, function (r) { answer(token, r && r.move); }, E.LEVELS[level].ms);
   }
 
   // Strong and Master: Fairy-Stockfish in its own Worker, started by the first move that needs it. If it cannot start,
@@ -156,7 +160,7 @@
       if (!F.wants(G.settings.level)) { askLocal(token); return; }
       F.ask('xiangqi', E, pos, played, G.settings.level, function (move, why) {
         if (!G.current(token)) return;
-        if (move) { G.done(token); play(move); return; }
+        if (move) { answer(token, move); return; }
         if (why === 'unavailable') G.say(T('board.fairyNote', { thinking: T('shell.thinking') }), true);
         askLocal(token);
       });
@@ -222,6 +226,11 @@
       help: function () { return { extra: [root.ZimiPieceIcons.key(T('shell.help.pieces'), [7, 6, 5, 4, 3, 2, 1].map(function (t) { return { html: pieceHtml(t), name: T('xiangqi.piece.' + t) }; }))] }; } });
   }
 
+  G.registerWatch({
+    script: 'explain-captures.js', unit: 'move', level: 'club', intro: 'xiangqi.watch.intro',
+    whoseTurn: turnIdx,
+    resume: function () { manualFlip = false; afterMove(); }   // takeover: play on from here as the side to move
+  });
   drawLines(); buildBoard();
   G.newGame();
   // Leaving and coming back: the settings in force and the end are kept by WorldKit; the moves are played again from the start.

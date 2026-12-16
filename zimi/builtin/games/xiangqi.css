@@ -3,7 +3,7 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --xq-wood: #a98f5c; --xq-rule: #2a1d10; --xq-disc: #e9dcba; --xq-river: rgba(42, 29, 16, 0.65); } }
 :root[data-theme="dark"] { --xq-wood: #a98f5c; --xq-rule: #2a1d10; --xq-disc: #e9dcba; --xq-river: rgba(42, 29, 16, 0.65); }
 /* Red (games.css): this file's colours as red-on-black, by luminance. */
-:root.gs.night-red { --xq-wood: #911209; --xq-rule: #1f0402; --xq-disc: #dc1c0e; --xq-disc-edge: #6f0e07; --xq-red: #4f0a05; --xq-black: #1c0402; --xq-river: rgba(31, 4, 2, 0.65); }
+:root.gs.night-red { --xq-wood: #911209; --xq-rule: #1f0402; --xq-disc: #dc1c0e; --xq-disc-edge: #6f0e07; --xq-red: #6e0f06; --xq-black: #1c0402; --xq-river: rgba(31, 4, 2, 0.65); }
 
 .xq-board { --xw: min(100vw - 24px, (100svh - 230px) * 0.9, 540px); position: relative; width: var(--xw); height: calc(var(--xw) * 10 / 9); background: var(--xq-wood); border: 3px solid var(--sq-edge); border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22); user-select: none; -webkit-user-select: none; touch-action: manipulation; }
 .xq-lines { position: absolute; inset: 0; width: 100%; height: 100%; }

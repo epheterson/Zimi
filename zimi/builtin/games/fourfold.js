@@ -154,8 +154,8 @@
     paint();
     brain.ask(request({ level: G.settings.level }), function (r) {
       if (!G.done(token)) return;
-      var all = E.moves(pos, true);
-      play(r && all.indexOf(r.move) >= 0 ? r.move : all[0]);
+      var all = E.moves(pos, true), m = r && all.indexOf(r.move) >= 0 ? r.move : all[0];
+      G.computerMove(function () { return root.ZimiExplain.fourfold(E, pos, m, { side: playerName(pos.turn), piece: pieceName, trait: traitWord }).text; }, function () { play(m); });
     });
   }
   function hint() {
@@ -214,6 +214,11 @@
     root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && played.length > 0; } });
   }
   buildBoard();
+  G.registerWatch({
+    script: 'explain-fourfold.js', unit: 'move', level: 'medium', intro: 'fourfold.watch.intro',
+    whoseTurn: function () { return pos.turn; },
+    resume: function () { afterMove(); }
+  });
   G.newGame();
   G.persist({
     save: function () { return played.length ? { played: played.slice() } : null; },

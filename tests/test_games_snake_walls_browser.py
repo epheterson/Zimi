@@ -8,7 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import GAMES, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import GAMES, browser, served  # noqa: E402,F401
 
 PRESSED = "() => Array.from(document.querySelectorAll('.gs-card .gs-row')).filter(r => r.querySelector('label').textContent === %s).map(r => Array.from(r.querySelectorAll('button')).map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')))"
 

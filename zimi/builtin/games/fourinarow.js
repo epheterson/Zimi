@@ -193,7 +193,11 @@
 
   function computerMove() {
     var c = chooseCol(state.board, state.turn + 1, G.settings.level);
-    if (c >= 0) place(c);
+    if (c < 0) return;
+    // In Watch and learn the sentence comes first, then the disc drops.
+    G.computerMove(function () {
+      return root.ZimiExplain.lines({ w: COLS, h: ROWS, win: 4 }, state.board, state.turn + 1, dropRow(state.board, c) * COLS + c, T('explain.lines.column', { c: c + 1 }), sideName(state.turn)).text;
+    }, function () { place(c); });
   }
 
   function hint() {
@@ -219,6 +223,11 @@
   }
 
   if (root.ZimiShell) root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && history.size() > 0; } });
+  G.registerWatch({
+    script: 'explain-lines.js', unit: 'move', level: 'medium', intro: 'fourinarow.watch.intro',
+    whoseTurn: function () { return state.turn; },
+    resume: function () { paint(); G.say(turnText()); }
+  });
   buildBoard();
   G.newGame();
   G.persist({

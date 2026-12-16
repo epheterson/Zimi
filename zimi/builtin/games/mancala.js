@@ -245,6 +245,7 @@
     function finishMove() {
       animating = false; state = res.state; shown = state.pits.slice(0); lastPit = res.path.length ? res.path[res.path.length - 1] : p;
       flashed = res.captured.map(function (c) { return c.pit; });
+      if (flashed.length) G.cue('capture');
       if (res.swept.length) info = (info + ' ' + T('mancala.swept')).trim();
       paint();
       if (state.done) { endGame(info); return; }
@@ -265,10 +266,7 @@
   // The computer's move; in Watch and learn it is explained first and made when the driver says.
   function computerMove() {
     var p = chooseMove(G.settings.rules, state, G.settings.level);
-    var ctl = G.watching;
-    if (!ctl) { move(p); return; }
-    var why = root.ZimiExplain.mancala(R, state, p);
-    ctl.offer(why.text, function () { if (G.watching === ctl && !G.over) move(p); });
+    G.computerMove(function () { return root.ZimiExplain.mancala(R, state, p).text; }, function () { move(p); });
   }
 
   // The move timer ran out: a quick computer choice is played for the person.

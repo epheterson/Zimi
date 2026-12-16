@@ -34,5 +34,8 @@
 .oo-scores .oo-oddrow { border-color: var(--accent); background: var(--accent-glow); }
 .oo-scores .oo-pts { color: var(--ink2); direction: ltr; unicode-bidi: isolate; }
 .oo-scores .oo-total { text-align: end; font: 700 var(--fs-body) var(--mono); }
-.oo-names { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: var(--sp-2) 0; }
+/* The New game pane: the picture choices in three columns and the rows close together, so the whole pane fits a phone's height with its Start. */
+.oo-setup { display: grid; gap: var(--sp-2); }
+.oo-setup .gs-seg.pl-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.oo-names { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
 .oo-names input { min-width: 0; }

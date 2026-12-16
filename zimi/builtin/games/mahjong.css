@@ -5,7 +5,7 @@
 /* Red (games.css): this file's colours as red-on-black, by luminance. */
 :root.gs.night-red { --mj-face: #e61d0e; --mj-edge: #530a05; --mj-edge-dark: #300603; }
 
-.mj-main { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px 12px 24px; }
+.mj-main { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 10px 12px var(--page-foot); }
 .mj-table { width: 100%; max-width: 1140px; padding: 10px 8px 14px; border-radius: var(--r-sheet); background: var(--mj-cloth); background-image: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.1), rgba(0, 0, 0, 0.18)); display: flex; justify-content: center; overflow-x: auto; box-shadow: inset 0 0 0 3px var(--felt-deep); }
 .mj-table.zoomed { justify-content: flex-start; }
 .mj-stage { position: relative; flex: none; isolation: isolate; }
@@ -23,7 +23,7 @@
 
 .ar-btn.pulse { border-color: var(--select-ring); font-weight: 650; }
 
-@media (max-width: 420px) { .mj-main { padding: 8px 6px 20px; } .mj-table { padding: 8px 2px 12px; } .mj-t { padding: 2px 1px; } }
+@media (max-width: 420px) { .mj-main { padding: 8px 6px var(--page-foot); } .mj-table { padding: 8px 2px 12px; } .mj-t { padding: 2px 1px; } }
 @media (prefers-reduced-motion: reduce) { html:not([data-anim="normal"]):not([data-anim="fast"]) :is(.mj-t, .mj-t.hint) { animation: none; transition: none; } }
 html[data-anim="off"] :is(.mj-t, .mj-t.hint) { animation: none; transition: none; }
 

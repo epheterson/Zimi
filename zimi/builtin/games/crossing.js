@@ -163,6 +163,7 @@
     layout: function () { ctx = Kit.fit(els.cv, W_PX, H_PX, CHROME_PX, MAX_SCALE).ctx; draw(); },
     pad: { dirs: ['left', 'right', 'up', 'down'], on: function (name, down) { if (down && page.mode === 'playing') hop(st, name); }, swipe: false },
     idle: function () { st = createState(1); },
+    demo: { think: demoThink, over: function () { return Tx('crossing.watch.over', { score: Play.num(st.score) }); } },
     newRun: function () { st = createState(1); },
     snapshot: function () { return st; },
     restore: function (saved) {
@@ -171,6 +172,56 @@
     }
   });
   var status = page.status;
+
+  // ── Watch and learn: the autopilot ──
+  // Every lane is a pure function of the time, so the autopilot looks ahead: it hops only to a tile that is safe for the next
+  // moments (no vehicle reaching it, a log or turtle still under it), and waits or sidesteps when it is not.
+  var LOOK_AHEAD_S = [0.05, 0.2, 0.35], CAR_PAD = 0.2, RIDE_MARGIN = 0.2, EDGE_TILES = 1.2;
+  function safeAt(row, x, t) {   // a chick standing at tile column x on this row from time t on
+    var lane = LANES[row];
+    if (!lane) return true;
+    return LOOK_AHEAD_S.every(function (dt) {
+      var objs = objectsOf(st, row, t + dt), cx = lane.type === 'river' ? x + lane.dir * lane.speed * speedUp(st.level) * dt : x;
+      return objs.every(function (o) {
+        var over = cx - CAR_PAD < o.x + o.len && cx + 1 + CAR_PAD > o.x;
+        if (lane.type === 'road') return !over;
+        return true;
+      }) && (lane.type === 'road' || objs.some(function (o) { return !o.under && cx + 0.5 > o.x + RIDE_MARGIN && cx + 0.5 < o.x + o.len - RIDE_MARGIN; }));
+    });
+  }
+  function nearestNest(x) {
+    var best = -1;
+    NESTS.forEach(function (c, i) { if (!st.nests[i] && (best < 0 || Math.abs(c - x) < Math.abs(NESTS[best] - x))) best = i; });
+    return best;
+  }
+  function demoThink() {
+    if (st.status !== 'playing') return null;
+    var row = st.row, lane = LANES[row], key, goal = 'up';
+    if (row === 1) {   // the last river lane: line up with an empty nest, then jump
+      var n = nearestNest(st.x), c = NESTS[n];
+      goal = Math.abs(st.x - c) <= 0.5 ? 'up' : st.x < c ? 'right' : 'left';
+      key = 'nest';
+    } else if (row >= MEDIAN_ROW + 1 || row === START_ROW) key = 'road';
+    else if (row === MEDIAN_ROW) key = 'median';
+    else key = lane && lane.kind === 'turtle' ? 'turtle' : 'log';
+    var drifting = lane && lane.type === 'river' && (st.x < EDGE_TILES && lane.dir < 0 || st.x > COLS - 1 - EDGE_TILES && lane.dir > 0);
+    var tries = drifting ? ['inward', goal] : [goal];
+    if (!safeAt(row, st.x, st.time)) tries = tries.concat(['left', 'right', 'down']);   // the spot it stands on is about to be hit: any safe way off
+    for (var i = 0; i < tries.length; i++) {
+      var dir = tries[i] === 'inward' ? (st.x < COLS / 2 ? 'right' : 'left') : tries[i], ddx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0, ddy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0;
+      if (st.cool > 0) break;
+      var landing = isRiver(row + ddy) ? st.x + ddx : Math.round(st.x + ddx);
+      if (safeAt(row + ddy, landing, st.time + HOP_COOLDOWN)) { hop(st, dir); return { key: key + (dir === 'up' ? 'Hop' : 'Side'), text: Tx(WATCH_TEXT[key + (dir === 'up' ? 'Hop' : 'Side')]) }; }
+    }
+    return { key: key + 'Wait', text: Tx(WATCH_TEXT[key + 'Wait']) };
+  }
+  var WATCH_TEXT = {
+    roadHop: 'crossing.watch.roadHop', roadWait: 'crossing.watch.roadWait', roadSide: 'crossing.watch.roadWait',
+    medianHop: 'crossing.watch.medianHop', medianWait: 'crossing.watch.medianHop', medianSide: 'crossing.watch.medianHop',
+    logHop: 'crossing.watch.logHop', logWait: 'crossing.watch.logWait', logSide: 'crossing.watch.logSide',
+    turtleHop: 'crossing.watch.turtleHop', turtleWait: 'crossing.watch.turtleWait', turtleSide: 'crossing.watch.logSide',
+    nestHop: 'crossing.watch.nestHop', nestWait: 'crossing.watch.nestWait', nestSide: 'crossing.watch.nestSide'
+  };
 
   // ── art ──
   var PAL = { k: '#3a2a10', y: '#ffd84a', Y: '#fff0a0', o: '#f08a24', w: '#ffffff', e: '#1b1b1d' };

@@ -253,6 +253,7 @@
     var dt = Math.min(MAX_DT, (t - last) / 1000); last = t;
     var dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
     if (dir) movePaddle(g, g.paddle.x + dir * KEY_SPEED * dt);
+    if (Play.demo) demoMove(dt);
     var lives = g.lives, st = step(g, dt);
     noticeBricks();
     if (g.lives < lives && !Play.reducedMotion()) { lostAt = performance.now(); fx.push({ kind: 'lost', t: lostAt, ms: LOST_MS }); ZimiShell.shake(els.cv); }
@@ -289,7 +290,8 @@
   function proceed() { launch(g); mode = 'playing'; told = ''; status.say(''); hud(); draw(); startLoop(); }
   function finish() {
     mode = 'over'; els.pause.disabled = true; Play.pauseLabel(els.pause, false);
-    if (g.score > best.score) { best.score = g.score; Play.save(BEST_KEY, best); }
+    if (Play.demo) { hud(); return; }   // a demo ends in its own sentence: no best, no end sheet
+    Play.keepBest(BEST_KEY, best, 'score', g.score);
     hud(); showEnd();
   }
   function showEnd() {
@@ -300,7 +302,48 @@
   els.pause.addEventListener('click', toggle);
   els.cv.addEventListener('pointerdown', function () { if (mode === 'paused') resume(); });
   Play.onHidden(pause);
+  // ── Watch and learn: the autopilot ──
+  // The paddle goes to where the ball will come down (walls included), a little to one side so the ball leaves toward the lowest
+  // brick: the bounce angle follows where on the paddle it lands.
+  var DEMO_SPEED = 520, AIM_SPAN = 150, AIM_MAX = 0.7, DEMO_LAND = BALL_R + PADDLE_H / 2;
+  var demoX = null, demoHeld = false;
+  function foldX(x) {   // a straight line across the field, folded back at the two walls
+    var span = W - 2 * BALL_R, m = (((x - BALL_R) % (2 * span)) + 2 * span) % (2 * span);
+    return BALL_R + (m > span ? 2 * span - m : m);
+  }
+  function landingX(b) {
+    var down = b.vy > 0, run = down ? (PADDLE_Y - DEMO_LAND - b.y) / b.vy : (b.y + PADDLE_Y - DEMO_LAND) / -b.vy;
+    return foldX(b.x + b.vx * run);
+  }
+  function lowestBrick(nearX) {
+    var best = null;
+    g.bricks.forEach(function (k) { if (!k.fixed && (!best || k.y > best.y || (k.y === best.y && Math.abs(k.x - nearX) < Math.abs(best.x - nearX)))) best = k; });
+    return best;
+  }
+  function demoMove(dt) {   // each frame the paddle closes on demoX at a human-ish top speed
+    if (demoX === null || !g.paddle) return;
+    var d = demoX - g.paddle.x, stepPx = DEMO_SPEED * dt;
+    movePaddle(g, g.paddle.x + Math.max(-stepPx, Math.min(stepPx, d)));
+  }
+  function demoThink() {
+    if (mode === 'between') { proceed(); return { key: 'level' + g.level, text: T('bricks.watch.level', { n: g.level + 1 }), now: true }; }
+    if (mode !== 'playing') return null;
+    if (g.ball.stuck) { launch(g); return { key: 'serve' + g.lives, text: T('bricks.watch.serve', { n: Math.max(0, g.lives) }), now: true }; }
+    var b = g.ball, land = landingX(b), brick = lowestBrick(land), f = brick ? Math.max(-AIM_MAX, Math.min(AIM_MAX, (brick.x + brick.w / 2 - land) / AIM_SPAN)) : 0;
+    demoX = land - f * g.paddle.w / 2;
+    return b.vy > 0 ? { key: 'track', text: T('bricks.watch.track') } : { key: 'aim', text: T('bricks.watch.aim', { n: g.bricks.filter(function (k) { return !k.fixed; }).length }) };
+  }
+  function freezeRun(on) {
+    if (on) { if (mode === 'playing' && !demoHeld) { demoHeld = true; mode = 'frozen'; } } else if (demoHeld) { demoHeld = false; if (mode === 'frozen') { mode = 'playing'; startLoop(); } }
+  }
+  function leaveDemo() {
+    demoX = null; demoHeld = false; mode = 'ready'; g = createGame(0); els.pause.disabled = true; Play.pauseLabel(els.pause, false); status.say(''); fx = []; hud(); draw(); arm();
+  }
   ZimiShell.game({
+    watch: Play.autopilot({
+      begin: begin, freeze: freezeRun, think: demoThink, idle: leaveDemo, revive: function () { if (mode === 'paused') resume(); },
+      over: function () { return mode === 'over' ? T('bricks.watch.over', { score: Play.num(g.score) }) : ''; }
+    }),
     inProgress: function () { return mode === 'playing' || mode === 'paused' || mode === 'between'; },
     stats: function () { return best.score ? [[T('play.best'), Play.num(best.score)]] : []; }
   });

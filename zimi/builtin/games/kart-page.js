@@ -39,9 +39,10 @@
   // The race that is running keeps the mode and the cup it started with: the Menu can change prefs.mode and prefs.cup mid-race, and those are for the next one.
   function trackFor() { return g.raceMode === 'gp' ? TRACKS[E.CUPS[g.gp.cup].tracks[g.gp.race]] : E.track(prefs.track); }
   function startRace() {
+    if (armed) { armed.cancel(); armed = null; }   // any start (the Play card, New, a demo) drops the tap-to-start, so a later key cannot start a second race
     if (!g.raceMode) g.raceMode = prefs.mode;
     var def = trackFor(), a = assetsFor(def.id), humans = g.raceMode === 'trial' ? 1 : prefs.players;
-    var opts = { humans: humans, driver: prefs.driver, driver2: prefs.driver2, diff: prefs.diff, laps: 3, seed: Math.floor(Math.random() * 1e9), trial: g.raceMode === 'trial' };
+    var opts = { humans: humans, driver: prefs.driver, driver2: prefs.driver2, diff: prefs.diff, laps: Play.demo ? DEMO_LAPS : 3, seed: Math.floor(Math.random() * 1e9), trial: g.raceMode === 'trial' };
     if (g.raceMode === 'gp' && g.gp.race > 0) opts.grid = E.cupOrder(g.gp.totals);
     els.cv.style.visibility = '';
     g.opts = opts; g.T = a.T; g.assets = a; g.race = E.createRace(a.T, opts);
@@ -72,7 +73,7 @@
   [ONE, P1, P2].forEach(function (m) { Object.keys(m).forEach(function (k) { m[k].forEach(function (c) { USED[c] = true; }); }); });
 
   function update(dt) {
-    var r = g.race, inputs = g.humans.map(function (k, p) { return inputFor(p); });
+    var r = g.race, inputs = g.humans.map(function (k, p) { return Play.demo ? demoInput(k) : inputFor(p); });
     var ev = E.step(r, inputs, dt), clock = E.clockOf(r);
     if (g.rec && r.go && g.humans[0].finished == null) E.ghostPush(g.rec, clock, g.humans[0]);
     ev.forEach(handle);
@@ -86,6 +87,7 @@
   function handle(e) {
     var k = e.kart, one = g.humans.length === 1;
     if (!isMine(k)) return;
+    if (Play.demo) { demoNote(e); return; }
     function who(text) { return one ? text : Tx('kart.playerSays', { n: k.human + 1, text: text }); }
     if (e.type === 'lap' && k.finished == null) { var t = e.lap + 1 === g.race.laps ? Tx('kart.finalLap') : Tx('kart.lap', { n: e.lap + 1 }); if (one) toast(t); say(who(t)); }
     else if (e.type === 'finish') { var f = g.race.trial ? Tx('kart.finishedTrial') : Tx('kart.finished', { place: Play.ordinal(k.place) }); say(who(f)); toast(f); }
@@ -114,6 +116,7 @@
   // Results are a table, so they sit in a ZimiShell sheet: the title is the result, Close and one next step in amber.
   function finishRace() {
     g.mode = 'result'; loop.stop(); releaseAll(); els.pause.disabled = true; Play.pauseLabel(els.pause, false);
+    if (Play.demo) return;   // a demo ends in its own sentence: no results sheet, no record, no cup points
     var r = g.race, order = r.order || E.rankKarts(r), me = g.humans[0], clock = me.finished;
     if (g.raceMode === 'trial') return trialResult(me, clock);
     var drvOrder = order.map(function (k) { return k.drvIndex; });
@@ -240,18 +243,16 @@
     top.appendChild(detail); fill();
     return top;
   }
-  // Leaving 'setup' first: closing the start sheet in that mode arms a tap-to-start that would restart the race on the first pad press.
+  // The page opens armed, not on a setup sheet: the shell's launch screen (or its one Play card) starts the race with the saved
+  // choices, and the choices live in the Menu's New game pane.
+  var armed = null;
   function begin() { if (prefs.tilt) askTilt(); g.mode = 'starting'; closeSheet(); g.raceMode = prefs.mode; if (g.raceMode === 'gp') startCup(); else startRace(); }
-  // The board is not drawn until Start: the setup comes first.
   function goSetup() {
     g.mode = 'setup'; loop.stop(); releaseAll(); els.pause.disabled = true; Play.pauseLabel(els.pause, false); g.gp = null; g.raceMode = null; say('');
     closeSheet();
     els.cv.style.visibility = 'hidden';
-    // Closed without Start: the page is not left blank, a tap starts with the choices made so far.
-    openSheet = ZimiShell.sheet({ title: 'ZimiKart', body: [setupNodes()], actions: [{ label: Tx('shell.start'), primary: true, keep: true, onclick: begin }], onClose: function () {
-      openSheet = null;
-      if (g.mode === 'setup') Play.ready({ say: say, target: els.stage, start: begin });
-    } });
+    if (armed) armed.cancel();
+    armed = Play.ready({ say: say, target: els.stage, start: begin });
   }
 
   // ── input ────────────────────────────────────────────────────────────────
@@ -283,7 +284,53 @@
   els.newBtn.addEventListener('click', begin);
   els.cv.addEventListener('pointerdown', function () { if (g.mode === 'paused') resume(); });
   Play.onHidden(pause);
+  // ── Watch and learn: the autopilot ──
+  // The person's kart is driven by the computer drivers' own brain, one frame at a time; the caption names what it is doing and
+  // why: a drift charging a boost, braking for a corner, an item box, what an item does, or what hit it.
+  var DEMO_LAPS = 2, DEMO_TRACK = 'tidewalk', DEMO_DRIVER = 0;
+  var demoPrefs = null, demoHeld = false, demoLast = null, demoNotes = [], demoSeq = 0;
+  function demoInput(k) {
+    var inp = E.aiInput(g.race, k);
+    inp.item = E.aiUsesItem(g.race, k, k.place);
+    demoLast = inp;
+    return inp;
+  }
+  function demoNote(e) {
+    if (e.type === 'lap') { if (e.lap < g.race.laps) demoNotes.push({ key: 'lap', args: { n: e.lap + 1, laps: g.race.laps } }); }
+    else if (e.type === 'use') demoNotes.push({ key: 'use.' + e.item, args: {} });
+    else if (e.type === 'miniboost') demoNotes.push({ key: 'miniboost', args: {} });
+    else if (e.type === 'drift' || e.type === 'box' || e.type === 'hit' || e.type === 'blocked' || e.type === 'pad') demoNotes.push({ key: e.type, args: {} });
+  }
+  function demoThink() {
+    if (g.mode !== 'playing' || !g.race) return null;
+    var r = g.race, k = g.humans[0], inp = demoLast || {}, note = demoNotes.shift(), key;
+    if (!r.go) return { key: 'grid', text: Tx('kart.watch.grid') };
+    if (note) return { key: note.key + (demoSeq++), text: Tx('kart.watch.' + note.key, note.args), now: true };
+    key = k.drift ? 'drifting' : inp.brake ? 'brake' : Math.abs(inp.steer) > 0.5 ? 'corner' : 'straight';
+    return { key: key, text: Tx('kart.watch.' + key) };
+  }
+  function freezeRun(on) {
+    if (on) { if (g.mode === 'playing' && !demoHeld) { demoHeld = true; loop.stop(); } } else if (demoHeld) { demoHeld = false; if (g.mode === 'playing') loop.start(); }
+  }
+  function beginDemo() {
+    demoPrefs = { mode: prefs.mode, players: prefs.players, track: prefs.track, driver: prefs.driver, diff: prefs.diff };
+    prefs.mode = 'race'; prefs.players = 1; prefs.track = DEMO_TRACK; prefs.driver = DEMO_DRIVER; prefs.diff = 'normal';
+    demoNotes = []; demoLast = null; demoSeq = 0; g.mode = 'starting'; closeSheet(); g.raceMode = 'race';
+    startRace();
+  }
+  function leaveDemo() {
+    demoHeld = false; loop.stop();
+    if (demoPrefs) { Object.assign(prefs, demoPrefs); demoPrefs = null; }
+    goSetup();
+  }
+  function demoEnd() {
+    if (g.mode !== 'result' || !g.race) return '';
+    var order = g.race.order || E.rankKarts(g.race);
+    return Tx('kart.watch.over', { place: Play.ordinal(order.indexOf(g.humans[0]) + 1), total: g.race.karts.length });
+  }
+
   ZimiShell.game({
+    watch: Play.autopilot({ begin: beginDemo, freeze: freezeRun, think: demoThink, idle: leaveDemo, revive: function () { if (g.mode === 'paused') resume(); }, over: demoEnd }),
     inProgress: function () { return g.mode === 'playing' || g.mode === 'paused'; },
     stats: function () {
       var rows = TRACKS.filter(function (t) { return prefs.best[t.id]; }).map(function (t) { return [trackName(t), E.fmtTime(prefs.best[t.id].ms)]; });

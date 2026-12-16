@@ -3,7 +3,7 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --fr-frame: color-mix(in srgb, #245568 70%, #54504a); --fr-foot: color-mix(in srgb, #163845 70%, #34312d); --fr-rim: rgba(0, 0, 0, 0.3); --fr-amber: #c59638; --fr-crimson: #b15148; } }
 :root[data-theme="dark"] { --fr-frame: color-mix(in srgb, #245568 70%, #54504a); --fr-foot: color-mix(in srgb, #163845 70%, #34312d); --fr-rim: rgba(0, 0, 0, 0.3); --fr-amber: #c59638; --fr-crimson: #b15148; }
 /* Red (games.css): this file's colours as red-on-black, by luminance. */
-:root.gs.night-red { --fr-frame: color-mix(in srgb, #490905 70%, #510a05); --fr-foot: color-mix(in srgb, #2f0603 70%, #310603); --fr-rim: rgba(0, 0, 0, 0.3); --fr-amber: #99130a; --fr-crimson: #6d0e07; }
+:root.gs.night-red { --red-board: none; --fr-frame: color-mix(in srgb, #490905 70%, #510a05); --fr-foot: color-mix(in srgb, #2f0603 70%, #310603); --fr-rim: rgba(0, 0, 0, 0.3); --fr-amber: #c8190c; --fr-crimson: #6d0e07; }
 
 .fr-board { --bs: min(100vw - 24px, (100svh - 260px) * 1.1, 520px); }
 .fr-frame { fill: var(--fr-frame); filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.25)); }
