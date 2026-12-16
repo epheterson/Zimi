@@ -183,7 +183,7 @@ def test_walking_keys_on_the_moon_and_on_earths_ground(page, where):
     """On foot: W S forward and back, A D turn, Q E step aside, the arrows the same (Left and Right turn), Space jumps an average person's jump in the body's
     own gravity, Shift runs; the eye stays on the ground there."""
     body, lat, lon = where
-    page.evaluate("() => _aeTerrainLoad('earth')") if body == "earth" else None
+    page.evaluate("() => _aeStandReady().then(() => _aeTerrainLoad('earth'))") if body == "earth" else None
     _stand_anywhere(page, body, lat, lon)
     page.evaluate("() => { document.activeElement && document.activeElement.blur(); }")
     yaw0 = page.evaluate("() => _ae.stand.yaw + _ae.stand.userYaw")

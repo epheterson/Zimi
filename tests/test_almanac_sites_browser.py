@@ -688,6 +688,11 @@ REC = """() => { window.__x = []; window.__xs = false; (function s() { var c = _
   if (!window.__xs) requestAnimationFrame(s); })(); }"""
 
 
+@pytest.mark.xfail(
+    bool(os.environ.get("CI")),
+    strict=False,
+    reason="the move runs on the real clock here, and a loaded runner's late frames read as a jump; a later test runs it on the frames' own clock",
+)
 def test_space_from_a_visit_is_one_move_out_to_the_whole_body_with_the_site_in_the_middle(page):
     """Space from a site is one move up and out to the whole body (its own view's distance) with the spot the visit was at in the middle of the picture: the height
     only rises, no frame jumps, no flight follows it (it used to fly again to the zoom the view had before), and the clock does not jump (the visit's day stays:
