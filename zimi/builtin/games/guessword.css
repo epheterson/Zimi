@@ -1,0 +1,39 @@
+/* Guess the Word: the rocket that is built, the clue beside it, the word's slots and the keys.
+   A tried key says its fate in shape as well as colour: a right one is ringed and ticked, a wrong one struck through and dashed. */
+.gw-scene { display: flex; align-items: flex-end; justify-content: center; gap: var(--sp-5, 24px); width: min(100%, 440px); min-height: 150px; padding-top: 28px; }
+.gw-rocket { width: 106px; height: 150px; flex: none; overflow: visible; }
+.gw-part { opacity: 0.16; transition: opacity 0.2s ease-out; }
+.gw-part[data-on="true"] { opacity: 1; }
+.gw-part[data-p="7"] { opacity: 0; }
+.gw-part[data-p="7"][data-on="true"] { opacity: 1; }
+.gw-rocket[data-won="true"] .gw-part:not([data-p="1"]) { animation: gw-lift var(--gw-flight, 1.25s) cubic-bezier(0.5, 0, 0.9, 0.4) 0.15s both; }
+.gw-rocket[data-won="true"] .gw-flame { animation: gw-flicker 0.16s linear infinite alternate; transform-origin: 60px 138px; }
+/* The launch: a small crouch, then up and clean off the top of the screen (--gw-rise is set from where the rocket stands). */
+@keyframes gw-lift { 12% { translate: 0 3px; } 100% { translate: 0 calc(-1 * var(--gw-rise, 400px)); } }
+@keyframes gw-flicker { to { scale: 1 1.6; } }
+.gw-clue { width: 120px; height: 120px; display: grid; place-items: center; }
+.gw-clue-pic { width: 100%; height: 100%; display: block; }
+
+.gw-fuel { display: flex !important; justify-content: center; gap: 3px; height: 37px; align-items: center; }
+.gw-fuel i { width: 8px; height: 22px; border-radius: 3px; border: 2px solid var(--ink2); box-sizing: border-box; }
+.gw-fuel i.on { background: var(--accent); border-color: var(--accent); }
+
+.gw-word { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; direction: inherit; }
+.gw-slot { min-width: 34px; height: 46px; padding: 0 4px; display: grid; place-items: center; border-bottom: 4px solid var(--ink); font: 800 28px/1 var(--font); color: var(--ink); }
+.gw-slot[data-open="true"] { border-bottom-color: var(--accent); }
+.gw-slot[data-late="true"] { color: var(--ink2); border-bottom-style: dashed; border-bottom-color: var(--ink2); }
+
+.gw-keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; width: min(100%, 440px); }
+/* The shared rule keeps boards left to right; an alphabet starts where its script starts. */
+html[dir="rtl"] .pl-main .gw-keys.gw-keys { direction: rtl; }
+.gw-keys[data-kind="tray"] { grid-template-columns: repeat(4, minmax(0, 1fr)); width: min(100%, 320px); }
+.gw-key { position: relative; min-height: 46px; padding: 0; border: 2px solid var(--line-strong, var(--line)); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: 700 20px/1 var(--font); cursor: pointer; touch-action: manipulation; }
+.gw-keys[data-kind="tray"] .gw-key { min-height: 60px; font-size: 26px; }
+.gw-key[aria-disabled="true"] { cursor: default; }
+.gw-key[data-s="hit"] { border-color: var(--ok); background: var(--accent-glow); }
+.gw-key[data-s="hit"]::after { content: "\2713"; position: absolute; top: 1px; inset-inline-end: 3px; font-size: 14px; font-weight: 800; }
+.gw-key[data-s="miss"] { border-style: dashed; color: var(--ink2); text-decoration: line-through; text-decoration-thickness: 2px; }
+@media (hover: hover) { .gw-key[data-s="open"]:not([aria-disabled="true"]):hover { border-color: var(--accent); } }
+
+@media (prefers-reduced-motion: reduce) { html:not([data-anim="normal"]):not([data-anim="fast"]) :is(.gw-part, .gw-flame) { animation: none !important; transition: none; } }
+:root[data-anim="off"] :is(.gw-part, .gw-flame) { animation: none !important; transition: none; }

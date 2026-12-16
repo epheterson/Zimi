@@ -20,6 +20,8 @@
     medium: { flip: 1300, from: 520, to: 880, miss: 0.12 },
     hard: { flip: 1000, from: 360, to: 600, miss: 0.04 }
   };
+  // The ranks Watch and learn turns, in turn from you: the 2s match on the fifth turn (you snap) and the 6s on the eighth (Zimi snaps).
+  var WATCH_RANKS = [9, 4, 12, 2, 2, 11, 6, 6, 10, 1];
   var rankOf = function (id) { return Z.rank(id); };
   var top = function (pile) { return pile[pile.length - 1]; };
 
@@ -96,12 +98,13 @@
   // ── The page ────────────────────────────────────────────────────────────
   var BUTTON_GAP = 22, BUTTON_MAX = 76, BUTTON_MIN = 52, SIDE_GAP = 24, SIDE_BUTTON_FROM = 1.4, NOTE_MS = 1200, OVER_MS = 900, RESUME_MS = 2200;
   function boot() {
-    var d = root.document, t, board, session, view = { flash: '' }, level = DEFAULT_LEVEL, timer = 0, held = false, resumed = false;
+    var d = root.document, t, board, session, view = { flash: '' }, level = DEFAULT_LEVEL, timer = 0, held = false, resumed = false, watch = null;
     var button = Z.h('button', { class: 'sn-snap', type: 'button', text: TX('snap.button') });
     var badges = [Z.h('div', { class: 'sn-count' }), Z.h('div', { class: 'sn-count' })];
     Z.pageEls().table.appendChild(button); badges.forEach(function (b) { Z.pageEls().table.appendChild(b); });
     var clear = function () { if (timer) { root.clearTimeout(timer); timer = 0; } };
     var later = function (fn, ms) { clear(); timer = root.setTimeout(function () { timer = 0; fn(); }, ms); };
+    if (root.ZimiShell) root.ZimiShell.presetOnce('level', function (v) { if (LEVELS[v]) Z.store.set(LEVEL_KEY, v); });   // the kids room starts on Easy
     function readLevel() { var v = Z.store.get(LEVEL_KEY, DEFAULT_LEVEL); return LEVELS[v] ? v : DEFAULT_LEVEL; }
 
     function paintEdges(st) {
@@ -141,7 +144,7 @@
     function arm() {
       var st = session.state;
       clear();
-      if (held || d.hidden || st.phase === 'over') return;
+      if (held || (watch && watch.on) || d.hidden || st.phase === 'over') return;
       later(flipNow, st.flips === 0 && st.moves === 0 ? OVER_MS : resumed ? RESUME_MS : LEVELS[level].flip);
       resumed = false;
     }
@@ -179,7 +182,7 @@
     }
     function pressed() {
       var st = session.state;
-      if (st.phase !== 'play' || (held)) return;
+      if (st.phase !== 'play' || held || (watch && watch.on)) return;
       take(0);
       if (!isMatch(st)) t.flash(TX('snap.noMatch'));
     }
@@ -206,9 +209,31 @@
       menuExtra: function () {
         return [T.choiceRow(TX('board.level'), LEVEL_KEY, [{ value: 'easy', label: TX('board.level.easy') }, { value: 'medium', label: TX('board.level.medium') }, { value: 'hard', label: TX('board.level.hard') }], DEFAULT_LEVEL, function (v) { level = v; arm(); })];
       },
-      rules: TX('snap.rules')
+      rules: TX('snap.rules'), saveOff: function () { return !!(watch && watch.on); }
     });
     board = t.board; session = t.session;
+    // Watch and learn: a short scripted deal, ten cards turned in turn, two matches (one for each side) and the sentence for each turn.
+    function scriptedDeal() {
+      var ranks = WATCH_RANKS, stacks = [[], []];
+      ranks.forEach(function (r, k) { stacks[k % 2].unshift(Z.make(r, k % 4)); });
+      return { stacks: stacks, piles: [[], []], won: [0, 0], turn: 0, phase: 'play', note: null, moves: 0, flips: 0 };
+    }
+    function watchTurn(st) {
+      var seat, a, b, n = st.piles[0].length + st.piles[1].length;
+      if (st.phase === 'over') { watch.on.finish(TX('explain.snap.end', { you: st.won[0], zimi: st.won[1] })); return; }
+      if (isMatch(st)) {
+        seat = st.won[0] + st.won[1] === 0 ? 0 : 1; a = Z.cardName(top(st.piles[0])); b = Z.cardName(top(st.piles[1]));
+        watch.step(TX(seat ? 'explain.snap.snapZimi' : 'explain.snap.snapYou', { who: who(1), a: a, b: b, n: n }), function () { session.follow(snap(session.state, seat)); watchTurn(session.state); });
+        return;
+      }
+      seat = st.stacks[st.turn].length ? st.turn : 1 - st.turn;
+      watch.step(TX(seat ? 'explain.snap.flipZimi' : 'explain.snap.flipYou', { who: who(1), card: Z.cardName(top(st.stacks[seat])) }), function () { session.follow(flip(session.state)); watchTurn(session.state); });
+    }
+    watch = T.watcher({
+      script: null, intro: 'explain.snap.intro',
+      begin: function () { clear(); view.flash = ''; session.reset(scriptedDeal()); watchTurn(session.state); },
+      fresh: newGame, resume: function () { newGame(); }
+    });
     api.session = session; api.board = board;
     newGame();
   }

@@ -36,6 +36,7 @@
 
   // ── the page ─────────────────────────────────────────────────────────────
   var Play = root.ArcadePlay, $ = Play.$, T = Play.T;
+  var SHARE_SQUARES = ['\uD83D\uDFE5', '\uD83D\uDFE6', '\uD83D\uDFE9', '\uD83D\uDFE8'], SHARE_ROW = 10;   // red, blue, green, gold: the pads' own order
   var SETTINGS_KEY = 'zimi.games.echo.settings', BEST_KEY = 'zimi.games.echo.best';
   var CLEAR_FLASH_MS = 260, MISS_BUZZ_HZ = 110, MISS_BUZZ_MS = 320, HAPTIC_TAP_MS = 12, HAPTIC_MISS = [40, 50, 40], START_DELAY_MS = 700, REPLAY_DELAY_MS = 900, TAP_LIGHT_MS = 240, READY_ARM_MS = 650, MISS_MS = 520;
   Play.applyTheme();
@@ -43,7 +44,9 @@
   var els = { board: $('ec-board'), len: $('ec-len'), best: $('ec-best'), msg: $('ec-msg'), pause: $('ec-pause'), nu: $('ec-new') };
   var line = Play.status(els.msg);
   var settings = Play.load(SETTINGS_KEY, { strict: true }), best = Play.load(BEST_KEY, { length: 0 });
-  var g = createGame(), status = 'idle', timer = null, missTimer = null, pads = [], armed = null;
+  // The kids room starts on Easy, which for Echo is a slip that shows the pattern again instead of ending the round.
+  if (root.ZimiShell) root.ZimiShell.presetOnce('level', function () { settings.strict = false; Play.save(SETTINGS_KEY, settings); });
+  var g = createGame(), status = 'idle', timer = null, missTimer = null, pads = [], armed = null, watch = null, parked = null;   // Watch and learn: the demo's control, the player's own game set aside
 
   // Sound is off unless asked for in Settings (Play.tone makes a note only then, and only after a tap).
   function tone(pad, ms) { Play.tone(FREQ[pad], ms); }
@@ -54,7 +57,7 @@
     for (var i = 0; i < PADS; i++) {
       var b = document.createElement('button'); b.type = 'button'; b.className = 'ec-pad'; b.dataset.c = i; b.innerHTML = Play.symbolSVG(i, 40);
       b.setAttribute('aria-label', T('echo.pad.' + i));
-      (function (n) { b.addEventListener('pointerdown', function (e) { if (e.button) return; e.preventDefault(); tap(n); b.focus({ preventScroll: true }); }); b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tap(n); } }); })(i);
+      (function (n) { b.addEventListener('pointerdown', function (e) { if (e.button) return; e.preventDefault(); tap(n); }); b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tap(n); } }); })(i);
       els.board.appendChild(b); pads.push(b);
     }
   }
@@ -78,6 +81,7 @@
   }
 
   function tap(pad) {
+    if (watch) return;
     if (status !== 'input') { if (status === 'show' || status === 'wait') ZimiShell.shake(els.board); return; }
     var want = g.seq[g.pos];
     light(pad, TAP_LIGHT_MS);
@@ -85,7 +89,7 @@
     if (r === 'ok') { Play.haptic(HAPTIC_TAP_MS); line.say(T('echo.progress', { n: g.pos, total: g.seq.length })); return; }
     if (r === 'done') {
       Play.haptic(HAPTIC_TAP_MS); pads.forEach(function (b) { b.classList.add('on'); }); Play.later(function () { pads.forEach(function (b) { b.classList.remove('on'); }); }, CLEAR_FLASH_MS);
-      if (g.done > best.length) { best.length = g.done; Play.save(BEST_KEY, best); }
+      Play.keepBest(BEST_KEY, best, 'length', g.done);
       line.say(T('echo.good', { n: g.done })); status = 'wait'; enable(false);
       extend(g); hud();
       timer = Play.later(show, REPLAY_DELAY_MS);
@@ -103,6 +107,8 @@
 
   function finish() {
     status = 'over'; els.pause.disabled = true; Play.pauseLabel(els.pause, false);
+    // No pad is left lit, ringed or focused behind the end sheet.
+    pads.forEach(function (b) { b.classList.remove('on', 'miss'); if (b === document.activeElement) b.blur(); });
     var n = Math.max(0, g.seq.length - 1);
     hud(); line.say('');
     ZimiShell.endSheet({ result: 'over', stats: [[T('echo.length'), Play.num(n)], [T('play.best'), Play.num(best.length)]] });
@@ -120,12 +126,73 @@
     g = createGame(); Play.pauseLabel(els.pause, false); els.pause.disabled = false; hud(); show();
   }
   function pause() {
-    if (status === 'idle' || status === 'over' || status === 'paused') return;
+    if (watch || status === 'idle' || status === 'over' || status === 'paused') return;
     if (timer) timer.cancel();
     pads.forEach(function (b) { b.classList.remove('on'); });
     status = 'paused'; enable(false); Play.pauseLabel(els.pause, true); line.say(T('play.paused'));
   }
   function resume() { if (status !== 'paused') return; g.pos = 0; Play.pauseLabel(els.pause, false); show(); }
+  // Watch and learn: a player who remembers: each round the pads light in order (worded first, explain-kids.js), the demo repeats
+  // them pad by pad, and the sequence grows; on the fifth round a pad is missed, which is how a game ends.
+  var DEMO_RIGHT = 4;
+  function padName(i) { return T('echo.pad.' + i); }
+  function watchRound(ctl) {
+    if (watch !== ctl) return;
+    var seq = g.seq, slip = null;
+    if (seq.length > DEMO_RIGHT) {
+      var want = seq[seq.length - 1];
+      slip = { pad: (want + 1) % PADS, want: want };
+    }
+    ctl.offer(root.ZimiExplain.kids.echo(seq, padName, slip), function () {
+      if (watch !== ctl) return;
+      status = 'show'; line.say(T('echo.watch')); hud();
+      var t = timing(seq.length), i = 0;
+      (function showNext() {
+        if (watch !== ctl) return;
+        if (i >= seq.length) { status = 'input'; line.say(T('echo.yourTurn')); timer = Play.later(repeat, t.gap * 2); return; }
+        light(seq[i], t.on); i++;
+        timer = Play.later(showNext, t.gap);
+      })();
+      function repeat() {
+        if (watch !== ctl) return;
+        var j = 0;
+        (function tapNext() {
+          if (watch !== ctl) return;
+          if (j >= seq.length) { done(); return; }
+          if (slip && j === seq.length - 1) { pads[slip.pad].classList.add('miss'); light(slip.pad, TAP_LIGHT_MS); Play.later(function () { pads[slip.pad].classList.remove('miss'); light(slip.want, MISS_MS); }, TAP_LIGHT_MS); timer = Play.later(done, MISS_MS + TAP_LIGHT_MS); return; }
+          light(seq[j], TAP_LIGHT_MS); j++; line.say(T('echo.progress', { n: j, total: seq.length }));
+          timer = Play.later(tapNext, t.gap);
+        })();
+      }
+      function done() {
+        if (watch !== ctl) return;
+        if (slip) { status = 'over'; hud(); ctl.finish(T('explain.ec.end', { n: seq.length - 1 })); return; }
+        g.done = seq.length; status = 'wait'; extend(g); hud();
+        timer = Play.later(function () { watchRound(ctl); }, REPLAY_DELAY_MS);
+      }
+    });
+  }
+  function leaveWatch() { watch = null; if (timer) timer.cancel(); timer = null; pads.forEach(function (b) { b.classList.remove('on', 'miss'); }); }
+  ZimiShell.game({
+    watch: {
+      script: 'explain-kids.js', unit: 'step',
+      start: function (ctl) {
+        if (armed) armed.cancel();
+        if (timer) timer.cancel();
+        if (missTimer) missTimer.cancel();
+        parked = { g: g, status: status }; watch = ctl; g = createGame(); enable(false); els.pause.disabled = true; hud();
+        ctl.say(T('explain.ec.intro')); watchRound(ctl);
+      },
+      // takeover: a game of your own starts from the first pad; stop: your own game comes back; new: the New game pane follows
+      stop: function (kind) {
+        var back = parked; parked = null; leaveWatch(); els.pause.disabled = false;
+        if (kind === 'takeover') { begin(); return; }
+        g = back.g; status = back.status; hud();
+        if (status === 'idle' || status === 'over') { enable(false); els.pause.disabled = status === 'over'; arm(); return; }
+        status = 'wait'; pause();
+      }
+    }
+  });
   els.nu.addEventListener('click', begin);
   els.pause.addEventListener('click', function () { if (status === 'paused') resume(); else pause(); });
   Play.onHidden(pause);
@@ -133,6 +200,12 @@
     sound: true,
     inProgress: function () { return status === 'show' || status === 'input' || status === 'wait' || status === 'paused'; },
     stats: function () { return [[T('echo.longest'), Play.num(best.length)]]; },
+    // The daily's line: one square per step reached, in the pads' four colours (not the sequence, so it gives nothing away), then the length.
+    share: function () {
+      var n = Math.max(0, g.seq.length - 1), rows = [], row = '';
+      for (var i = 0; i < n; i++) { row += SHARE_SQUARES[i % PADS]; if ((i + 1) % SHARE_ROW === 0 || i === n - 1) { rows.push(row); row = ''; } }
+      return rows.concat(T('echo.length') + ' ' + Play.num(n)).join('\n');
+    },
     // What happens on a slip is a choice about the game, so it sits in the New game pane.
     menu: function () {
       return { options: [Play.optionRow(T('echo.onSlip'), [[false, T('echo.showAgain')], [true, T('shell.end.over')]], !!settings.strict, function (v) { settings.strict = v; Play.save(SETTINGS_KEY, settings); })] };
