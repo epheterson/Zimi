@@ -84,21 +84,19 @@ def test_the_torrent_fixture_really_is_the_metalinks_torrent():
 # ── the trap ───────────────────────────────────────────────────────────────
 
 
-def test_md5_is_hex_text_and_the_others_are_raw_bytes():
-    """The detail that makes a first attempt fail.
+def test_the_whole_file_hashes_are_md5_and_sha1_as_hex_text():
+    """The detail that decides the hash.
 
-    Kiwix's info dict stores md5sum as an ASCII hex string and sha1/sha256 as
-    raw bytes. Reading all three the same way yields a plausible, wrong hash,
-    and nothing about the result says so.
+    Kiwix's info dict stores md5sum and sha1 as ASCII hex strings and carries
+    no sha256. An older format stored sha1 and sha256 as raw bytes; reading
+    either way the wrong way yields a plausible, wrong hash, and nothing about
+    the result says so.
     """
     info = _bdecode(TORRENT)[0][b"info"]
-    md5 = info[b"md5sum"]
-    assert len(md5) == 32, "md5sum should be 32 hex CHARACTERS, not 16 bytes"
-    assert set(md5) <= set(b"0123456789abcdefABCDEF"), "md5sum should be hex text"
-    assert len(info[b"sha1"]) == 20, "sha1 should be 20 raw bytes"
-    assert len(info[b"sha256"]) == 32, "sha256 should be 32 raw bytes"
-    # And 32 raw bytes is not 64 hex characters, which is the confusion.
-    assert info[b"sha256"] != info[b"sha256"].hex().encode()
+    hexdigits = set(b"0123456789abcdefABCDEF")
+    assert len(info[b"md5sum"]) == 32 and set(info[b"md5sum"]) <= hexdigits
+    assert len(info[b"sha1"]) == 40 and set(info[b"sha1"]) <= hexdigits
+    assert b"sha256" not in info
 
 
 def test_whole_file_hashes_are_not_confused_with_piece_hashes():
@@ -107,7 +105,7 @@ def test_whole_file_hashes_are_not_confused_with_piece_hashes():
     in document order picks a piece hash, and the result is wrong."""
     info = _bdecode(TORRENT)[0][b"info"]
     first_piece = info[b"pieces"][:20]
-    assert info[b"sha1"] != first_piece
+    assert bytes.fromhex(info[b"sha1"].decode()) != first_piece
 
 
 # ── bencode ────────────────────────────────────────────────────────────────

@@ -3,7 +3,7 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --go-wood: #a07f48; --go-line: #2a1e0c; } }
 :root[data-theme="dark"] { --go-wood: #a07f48; --go-line: #2a1e0c; }
 /* Red (games.css): this file's colours as red-on-black, by luminance. */
-:root.gs.night-red { --go-wood: #831008; --go-line: #200402; }
+:root.gs.night-red { --red-board: none; --go-wood: #831008; --go-line: #200402; }
 
 .go-board { --bs: min(100vw - 16px, 100svh - 250px, 580px); }
 .go-wood { fill: var(--go-wood); }

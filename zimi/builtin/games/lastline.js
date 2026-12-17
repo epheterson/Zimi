@@ -221,9 +221,52 @@
     pad: { dirs: ['left', 'right'], actions: [{ name: 'fire', label: T('play.fire') }] },
     newRun: function () { st = createState(); burst.clear(); },
     snapshot: function () { return Play.plain(st); },
-    restore: function (saved) { st = Play.overlay(createState(), saved); st.events = []; burst.clear(); }
+    restore: function (saved) { st = Play.overlay(createState(), saved); st.events = []; burst.clear(); },
+    demo: { think: demoThink, over: function () { return T('lastline.watch.over', { score: Play.num(st.score) }); } }
   });
   var status = page.status;
+
+  // ── Watch and learn: the autopilot ──
+  var DODGE_AHEAD = 150, DODGE_WIDTH = 24, ALIGN_PX = 5;
+  function bulletThreat() {   // the enemy shot nearest to landing on the cannon, if it will
+    var best = null;
+    st.enemyBullets.forEach(function (b) {
+      if (b.y < PLAYER_Y - DODGE_AHEAD || b.y > PLAYER_Y + 4 || Math.abs(b.x - st.px) > DODGE_WIDTH) return;
+      if (!best || b.y > best.y) best = b;
+    });
+    return best;
+  }
+  function lowestDrone() {   // the drone that reaches the ground first, the one nearest the cannon's column among the lowest row
+    var best = null, by = -1, bd = 1e9, n = 0;
+    st.inv.forEach(function (v) {
+      if (!v.alive) return;
+      n++;
+      var p = invPos(st, v), d = Math.abs(p.x - st.px);
+      if (p.y > by + 1 || (Math.abs(p.y - by) <= 1 && d < bd)) { best = p; by = p.y; bd = d; }
+    });
+    return best && { p: best, n: n };
+  }
+  function demoThink() {
+    var held = { left: false, right: false, fire: false };
+    page.demoHeld = held;
+    var threat = bulletThreat();
+    if (threat) {   // out of the shot's way, to the side with more room
+      var goLeft = threat.x >= st.px ? st.px > W / 2 : st.px >= W - PLAYER_W * 1.5;
+      held.left = goLeft; held.right = !goLeft;
+      return { key: 'dodge', text: T('lastline.watch.dodge') };
+    }
+    var aimX, key, text, bonus = st.bonus && st.bonus.x > 0 && st.bonus.x < W, low = lowestDrone();
+    if (!low && !bonus) return { key: 'wait', text: T('lastline.watch.wait') };
+    if (bonus) { aimX = st.bonus.x; key = 'bonus'; text = T('lastline.watch.bonus'); }
+    else { aimX = low.p.x; key = 'low'; text = T('lastline.watch.low', { n: low.n - 1 }); }
+    var dx = aimX - st.px;
+    held.left = dx < -ALIGN_PX; held.right = dx > ALIGN_PX;
+    if (Math.abs(dx) <= ALIGN_PX * 2) {
+      held.fire = true;
+      return st.bullets.length >= 2 ? { key: key + 'Wait', text: T('lastline.watch.reload') } : { key: key + 'Fire', text: T('lastline.watch.fire', { n: low ? low.n : 0 }) };
+    }
+    return { key: key, text: text };
+  }
 
   // A drone, the bonus ship or the cannon coming apart shows as spokes flying out for a moment.
   var burst = root.ArcadeBurst(Play.reducedMotion);

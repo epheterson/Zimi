@@ -200,7 +200,7 @@ export function citiesSheet(s) {
   if (!list.length) body.push(el('p', 'gs-text', s.T('city.k.none')));
   list.forEach(function (k) {
     var row = el('div', 'gs-row cy-kept'), what = el('span', 'cy-kept-what'), name = el('input', 'cy-kept-name');
-    name.type = 'text'; name.maxLength = 24; name.value = k.name || ''; name.setAttribute('aria-label', s.T('city.k.name'));
+    window.ZimiUtil.plainName(name, 'city-name'); name.maxLength = 24; name.value = k.name || ''; name.setAttribute('aria-label', s.T('city.k.name'));
     name.addEventListener('change', function () {
       var r = c.rename(k.id, name.value);
       if (r === false) { name.value = k.name || ''; keep.textContent = s.T('city.k.failed'); } else name.value = r || name.value;

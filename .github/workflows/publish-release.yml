@@ -11,7 +11,23 @@ permissions:
   contents: read
 
 jobs:
+  # Only a Zimi version publishes: a v<semver> tag that is not a pre-release. Other releases (the Almanac's tile
+  # source, a data pack) are published first so a later PR can pin them, and must not ship PyPI, snap or the feeds.
+  version:
+    if: startsWith(github.event.release.tag_name, 'v') && contains(github.event.release.tag_name, '.') && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$TAG is not a Zimi version (v<major>.<minor>.<patch>)"
+            exit 1
+          fi
+          echo "publishing $TAG"
+
   publish-pypi:
+    needs: version
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -42,6 +58,7 @@ jobs:
   # (pypi.org, Account settings, Publishing): project zimi-mcp, owner
   # epheterson, repository Zimi, workflow publish-release.yml, no environment.
   publish-pypi-mcp:
+    needs: version
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -73,6 +90,7 @@ jobs:
   # duplicate pushes and branch protection failures.
 
   publish-snap:
+    needs: version
     runs-on: ubuntu-latest
     permissions:
       contents: read # download the snap from the published release
@@ -115,6 +133,7 @@ jobs:
   # change only now, when the release is public: written at build time they
   # offered an update whose download was still a draft's (404).
   publish-update-feeds:
+    needs: version
     runs-on: macos-latest  # Sparkle's sign_update is a macOS tool
     permissions:
       contents: read # the release's files; the commits go through RELEASE_TOKEN

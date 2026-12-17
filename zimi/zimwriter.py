@@ -1653,7 +1653,7 @@ def zim_static_item_class():
     global _static_item_cls
     if _static_item_cls is not None:
         return _static_item_cls
-    from libzim.writer import Blob, ContentProvider, Hint, Item
+    from libzim.writer import Blob, ContentProvider, Hint, IndexData, Item
 
     class _Provider(ContentProvider):
         def __init__(self, content):
@@ -1697,6 +1697,38 @@ def zim_static_item_class():
             # An HTML item with no hint is a front article to libzim, so "not front" has to be said (0): a README or a
             # part of a saved page left unsaid turned up in suggestions and in a random pick.
             return {Hint.FRONT_ARTICLE: 1 if self._front else 0}
+
+        def __new__(cls, *args, front=True, **kwargs):
+            # libzim puts every HTML entry in the full-text index, front or not,
+            # so a licence or a README rendered as a page came back in search
+            # ("berlin" found the Almanac's SOURCES). An entry that is not an
+            # article says so to the index too.
+            if not front and cls is _StaticItem:
+                cls = _UnindexedItem
+            return super().__new__(cls)
+
+    class _NoIndexData(IndexData):
+        def has_indexdata(self):
+            return False
+
+        def get_title(self):
+            return ""
+
+        def get_content(self):
+            return ""
+
+        def get_keywords(self):
+            return ""
+
+        def get_wordcount(self):
+            return 0
+
+        def get_geoposition(self):
+            return None
+
+    class _UnindexedItem(_StaticItem):
+        def get_indexdata(self):
+            return _NoIndexData()
 
     _static_item_cls = _StaticItem
     return _StaticItem

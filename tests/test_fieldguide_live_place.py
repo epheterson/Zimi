@@ -16,7 +16,7 @@ pytestmark = pytest.mark.fieldguide_on
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_fieldguide_live import (
+from tests.kit_fieldguide_live import (
     _frame,
     _open,
     _search,

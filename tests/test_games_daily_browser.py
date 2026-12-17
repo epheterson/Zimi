@@ -15,64 +15,20 @@ import os
 import threading
 
 import pytest
+from tests.kit_games_daily_browser import GAMES, SERVER_DAY, _Handler, browser, site  # noqa: E402,F401
 
-GAMES = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "zimi",
-    "builtin",
-    "games",
-)
-SERVER_DAY = "2026-11-04"
 ZONES = (
     "Pacific/Honolulu",
     "Pacific/Auckland",
 )  # 23 hours apart: on most of the day, two different calendar days
-PHONE = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as PHONE  # noqa: E402
 SETTLE_MS = 2500  # a deal's cards fly in; Spider's 104 take the longest
 
 
-class _Handler(http.server.SimpleHTTPRequestHandler):
-    """The games folder, as Zimi serves it, with the server's day at /games-day when the test asks for one."""
-
-    day = SERVER_DAY
-
-    def do_GET(self):
-        if self.path.split("?")[0] == "/games-day":
-            if not self.day:
-                self.send_error(404)
-                return
-            body = json.dumps({"day": self.day}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        super().do_GET()
-
-    def log_message(self, *a, **k):
-        pass
 
 
-@pytest.fixture(scope="module")
-def site():
-    handler = functools.partial(_Handler, directory=GAMES)
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d/" % srv.server_address[1]
-    srv.shutdown()
 
 
-@pytest.fixture(scope="module")
-def browser():
-    sync_api = pytest.importorskip("playwright.sync_api")
-    with sync_api.sync_playwright() as p:
-        try:
-            b = p.chromium.launch()
-        except Exception as e:
-            pytest.skip("Chromium is not installed: %s" % e)
-        yield b
-        b.close()
 
 
 def _phone(browser, zone):

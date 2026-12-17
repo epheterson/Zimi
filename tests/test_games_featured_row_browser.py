@@ -15,7 +15,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import frames  # noqa: E402
-from test_games_persist_browser import GAMES, VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import GAMES, VIEW, browser, served  # noqa: E402,F401
+from tests.phonekit import phone_args  # noqa: E402
 
 
 def rows():
@@ -26,13 +27,13 @@ def rows():
 def test_added_is_a_release_and_names_a_real_page():
     for r in rows():
         if "added" in r:
-            assert re.fullmatch(r"\d+\.\d+", r["added"]), r
+            assert re.fullmatch(r"\d+\.\d+(?:\.\d+)?", r["added"]), r
             assert os.path.exists(os.path.join(GAMES, r["path"])), r["path"]
 
 
 def _shelf_on(browser, served, day=None):
     """The shelf on a phone, the device clock fixed to `day` (off Zimi the device's own day is the server day)."""
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, reduced_motion="reduce")
+    ctx = browser.new_context(**phone_args(VIEW), reduced_motion="reduce")
     page = ctx.new_page()
     if day:
         page.clock.set_fixed_time(day + "T12:00:00")
@@ -119,7 +120,7 @@ def test_kiwix_viewer_links_keep_the_opening_rows(browser, served):
     """kiwix-serve 3.8's viewer rewrites every link of the framed page to "/viewer#<book>/<path>" once it has loaded, before
     games.json comes back: the table, World favorites and the Daily row still find their tiles (the shelf opened on the
     Library group in Kiwix without this)."""
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, reduced_motion="reduce")
+    ctx = browser.new_context(**phone_args(VIEW), reduced_motion="reduce")
     page = ctx.new_page()
     body = json.dumps(rows())
 
@@ -179,7 +180,7 @@ SHELF_JS_AFTER_S = 0.6
 def test_rows_survive_shelf_js_arriving_after_games_json(browser, slow_shelf_js):
     """games.json can answer before shelf.js has arrived: the rows must wait for the page's scripts, or shelf.js reads them as
     sections of games, throws, and the shelf is left half built until a reload."""
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, reduced_motion="reduce")
+    ctx = browser.new_context(**phone_args(VIEW), reduced_motion="reduce")
     page = ctx.new_page()
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -197,7 +198,7 @@ def test_rows_survive_shelf_js_arriving_after_games_json(browser, slow_shelf_js)
 def test_featured_row_comes_when_games_json_fails_once(browser, served):
     """A cold cache or a service worker still starting can fail the first games.json: the shelf asks again, so the Featured row
     is there without a reload, and World favorites (which need no data) were never waiting for it."""
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, reduced_motion="reduce")
+    ctx = browser.new_context(**phone_args(VIEW), reduced_motion="reduce")
     page = ctx.new_page()
     asked = []
     body = json.dumps(rows())
@@ -220,7 +221,7 @@ def test_featured_row_comes_when_games_json_fails_once(browser, served):
 def test_kiwix_viewer_tile_keeps_its_book_path_through_a_tap(browser, served):
     """In kiwix-serve's viewer a tile's link is "/viewer#<book>/<path>": a tap adds the room, never drops the book's path, and a
     link written that way still resolves to its game path."""
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, reduced_motion="reduce")
+    ctx = browser.new_context(**phone_args(VIEW), reduced_motion="reduce")
     page = ctx.new_page()
     page.add_init_script(
         "document.addEventListener('DOMContentLoaded', function () {"

@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Light Trails - ZimiGames</title>
+<link rel="stylesheet" href="games.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="lighttrails.css">
+<!-- zimi-shell --><script src="shell.js"></script><!-- /zimi-shell -->
+</head>
+<body>
+<header class="ar-bar">
+  <a class="ar-back" href="index.html" aria-label="Back to ZimiGames">&lsaquo;</a>
+  <h1>Light Trails</h1>
+  <button class="ar-btn" id="lt-new" type="button" hidden data-t="shell.menu.new">New game</button>
+  <button class="ar-btn" id="lt-pause" type="button" disabled data-t="play.pause">Pause</button>
+</header>
+
+<main class="pl-main lt-main" id="lt-main">
+  <div class="lt-zones lt-top" id="lt-top"></div>
+  <div class="pl-hud lt-hud" id="lt-hud" role="group" aria-label="Riders" data-t-aria="lighttrails.riders"></div>
+  <canvas class="pl-arena lt-board" id="lt-board" data-red role="img" aria-label="The arena seen from above: each rider and the trail it leaves" data-t-aria="lighttrails.board"></canvas>
+  <p class="pl-msg" id="lt-msg"></p>
+  <div class="lt-zones lt-bottom" id="lt-bottom"></div>
+</main>
+
+<script src="util.js"></script>
+<script src="playkit.js"></script>
+<script src="lighttrails.js"></script>
+<!-- zimi-recent --><script defer src="recent.js"></script><!-- /zimi-recent -->
+<!-- zimi-about --><footer class="gm-about"><a href="about.html#game=lighttrails.html">About Light Trails</a></footer><!-- /zimi-about -->
+</body>
+</html>

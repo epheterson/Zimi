@@ -5,7 +5,7 @@
 @import url("../games.css");
 
 html body { display: flex; flex-direction: column; height: auto; min-height: 100%; background: var(--ground); color: var(--ink); font: var(--fs-body)/1.45 var(--font); }
-html body #puzzle { flex: 1 0 auto; width: 100%; max-width: var(--column); margin: 0 auto; padding: var(--sp-3) var(--gutter) max(var(--sp-5), env(safe-area-inset-bottom)); text-align: center; }
+html body #puzzle { flex: 1 0 auto; width: 100%; max-width: var(--column); margin: 0 auto; padding: var(--sp-3) var(--gutter) var(--page-foot); text-align: center; align-content: safe center; }
 /* Shown from the start so the fit box has a real size when the puzzle first measures it. */
 html body #puzzle { display: block !important; }
 html body #gamemenu, html body #resizehandle, html body #statusbar, html body #permalink-desc, html body #permalink-seed { display: none; }
@@ -92,3 +92,4 @@ html body #dlgform .pz-dlg-actions input:not([aria-pressed="true"]) { background
 .gs-about a { color: var(--accent); }
 /* About: the facts and the credit are separate paragraphs. */
 .gs-about .gs-meta + .gs-text, .gs-about .gs-text + .gs-text { margin-top: var(--sp-3); }
+html.gs-watching .pz-frame { pointer-events: none; }

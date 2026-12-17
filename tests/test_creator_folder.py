@@ -515,6 +515,26 @@ def test_a_pdf_notice_is_not_a_front_article():
     assert creator._is_notice_file("NOTICE.pdf") and not creator._is_notice_file("doc/a.pdf")
 
 
+def test_a_licence_or_readme_stays_out_of_full_text_search(tmp_path):
+    """A notice rendered as a page is served but is no article, for search
+    either: libzim indexes every HTML entry unless the entry opts out."""
+    from libzim.search import Query, Searcher
+
+    src = tmp_path / "src"
+    (src / "data").mkdir(parents=True)
+    (src / "index.html").write_text(
+        "<html><head><title>Rivers</title></head><body>Berlin sits on the Spree.</body></html>", encoding="utf-8"
+    )
+    (src / "LICENSE.txt").write_text("Berlin licence terms for the tiles.", encoding="utf-8")
+    (src / "data" / "README.txt").write_text("Berlin data notes.", encoding="utf-8")
+    info = creator.create_folder_zim(str(src), out_dir=str(tmp_path / "out"))
+    arc = Archive(info["path"])
+    hits = [r for r in Searcher(arc).search(Query().set_query("berlin")).get_results(0, 10)]
+    assert hits == ["index.html"]
+    # Still served, for a page to link to.
+    assert arc.has_entry_by_path("LICENSE.txt")
+
+
 def test_an_explicit_category_beats_the_folders_own():
     from zimi import creator, zimwriter
 

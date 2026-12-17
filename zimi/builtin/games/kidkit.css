@@ -1,0 +1,47 @@
+/* The learning games' shared pieces: big answer buttons, the picture mode row, round dots, picture groups.
+   Every state has a sign as well as a colour: a tick or a cross on an answer, a ring or a tick in a dot. */
+/* A drawn picture paints colours of its own: in Red it takes the same picture filter as the shelf's art (games.css --red-picture). */
+:root.night-red .kid-pic { filter: var(--red-picture); }
+.kid-stage { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); width: min(100%, 520px); }
+.kid-card { width: 100%; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-sheet); background: var(--surface2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-3); min-height: 236px; }
+.kid-stage [hidden] { display: none; }
+
+.kid-modes { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); }
+.kid-mode { width: 56px; height: 56px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); cursor: pointer; touch-action: manipulation; }
+.kid-mode[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-glow); box-shadow: inset 0 -4px 0 var(--accent); }
+.kid-mode-art { width: 100%; height: 100%; display: block; }
+
+.kid-choices { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: var(--sp-2); width: 100%; }
+.kid-choices[data-wrap="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.kid-choice { position: relative; min-height: 72px; padding: var(--sp-2); border: 2px solid var(--line-strong, var(--line)); border-radius: var(--r-sheet); background: var(--surface); color: var(--ink); font: 700 var(--fs-display)/1.1 var(--font); font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; display: grid; place-items: center; }
+.kid-choice svg { width: min(100%, 96px); height: auto; display: block; }
+.kid-choice[aria-disabled="true"] { cursor: default; }
+.kid-choice[data-fate="right"] { border-color: var(--ok); background: var(--accent-glow); }
+.kid-choice[data-fate="wrong"] { border-color: var(--bad); border-style: dashed; }
+.kid-sign { position: absolute; top: 4px; inset-inline-end: 8px; font: 800 var(--fs-title, 17px)/1 var(--font); font-style: normal; color: var(--ink); }
+@media (hover: hover) { .kid-choice:not([aria-disabled="true"]):hover, .kid-mode:hover { border-color: var(--accent); } }
+.kid-choice[data-fate="right"] { animation: kid-pop 0.3s ease-out; }
+@keyframes kid-pop { 40% { scale: 1.08; } }
+
+.kid-dots { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+.kid-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-strong, var(--line)); box-sizing: border-box; display: grid; place-items: center; font: 800 9px/1 var(--font); font-style: normal; color: var(--on-ok); }
+.kid-dot[data-s="now"] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+.kid-dot[data-s="right"] { background: var(--ok); border-color: var(--ok); }
+.kid-dot[data-s="right"]::after { content: "\2713"; }
+.kid-dot[data-s="wrong"] { border-color: var(--ink2); border-style: dashed; }
+
+.kid-group { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; width: min(100%, 300px); }
+.kid-item { position: relative; aspect-ratio: 1; width: calc(20% - 4px); }
+.kid-group[data-n="few"] .kid-item { width: min(52px, calc(20% - 4px)); }
+.kid-choice .kid-group .kid-item { width: calc(20% - 4px); }   /* two groups side by side are compared by count, so their pictures are one size */
+.kid-group[data-n="many"] { width: 100%; }
+.kid-group[data-n="many"] .kid-item { width: calc(10% - 4px); }
+.kid-item svg { width: 100%; height: 100%; display: block; }
+.kid-item[data-gone="true"] svg { opacity: 0.35; }
+.kid-item[data-gone="true"]::after { content: ""; position: absolute; inset: 10% 45%; background: var(--bad); rotate: 45deg; border-radius: 2px; }
+
+.kid-ask { margin: 0; font: 700 var(--fs-display)/1.2 var(--font); font-variant-numeric: tabular-nums; text-align: center; }
+.kid-say { min-width: var(--target); min-height: var(--target); }
+
+@media (prefers-reduced-motion: reduce) { html:not([data-anim="normal"]):not([data-anim="fast"]) .kid-choice { animation: none; } }
+:root[data-anim="off"] .kid-choice { animation: none; }

@@ -109,6 +109,31 @@ def test_stop_never_raises_over_a_broken_child():
     assert subproc.stop(None) is None
 
 
+def test_once_stopping_nothing_starts_and_a_child_that_raced_the_stop_is_stopped(monkeypatch):
+    """stop_all takes its list of children once. A child a background thread started while that list was being taken
+    would outlive the server, so popen stops it itself, and starts nothing at all after the stop began."""
+    real, started = subprocess.Popen, []
+
+    def start_then_stop(*a, **k):   # the stop lands between the start and the child joining the list
+        if CHATTY_AND_LONG[-1] not in (a[0] if a else k.get("args", ())):
+            return real(*a, **k)   # Windows' taskkill and the test's tasklist are tools, not the child under test
+        p = real(*a, **k)
+        started.append(p)
+        subproc.stopping.set()
+        return p
+
+    monkeypatch.setattr(subproc.subprocess, "Popen", start_then_stop)
+    try:
+        with pytest.raises(OSError):
+            subproc.popen(CHATTY_AND_LONG)
+        assert started[0].poll() is not None and _wait_gone(started[0].pid), "the raced child is still running"
+        with pytest.raises(OSError):
+            subproc.popen(CHATTY_AND_LONG)
+        assert len(started) == 1, "a child was started after the stop began"
+    finally:
+        subproc.stopping.clear()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="posix process groups")
 def test_the_child_gets_a_group_of_its_own():
     """Which is what makes it possible to reach Chrome's renderers rather than

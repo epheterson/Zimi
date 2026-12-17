@@ -33,11 +33,22 @@ GAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin", "gam
 #: Zimi's footer, taken from static/ by name into each own ZIM (the Games' staging in ownzims too): the one definition Home
 #: also inlines (http.py), so the address and the wordmark are written only there.
 FOOTER = ("zimifooter.js", "zimifooter.css")
+#: The kit's two stylesheets, taken from static/ the same way into the Games ZIM (games.css imports them), so a token or a
+#: shared rule is written once for the site and for it. The Almanac takes only the kit's scroller rule (hscroll_rules);
+#: the rest of kit.css is for pages built on it.
+TOKENS = ("tokens.css",)
+KIT = TOKENS + ("kit.css",)
+SHARED = FOOTER + KIT
 
 
-def copy_footer(dest):
-    for fn in FOOTER:
+def _copy_static(names, dest):
+    for fn in names:
         shutil.copyfile(os.path.join(STATIC, fn), os.path.join(dest, fn))
+
+
+def copy_shared(dest):
+    """Everything an own ZIM takes from static/ by name: the footer and the kit."""
+    _copy_static(SHARED, dest)
 
 
 #: The Golden Record's pictures and their table (file, caption, credit, public domain or not).
@@ -206,18 +217,18 @@ _MORE_DECL = re.compile(r",\s*([A-Za-z_$][\w$]*)\s*=(?!=)")
 _WIRING = re.compile(r"^([A-Za-z_$][\w$]*)\s*(?:\.|\[|=[^=])")
 _IDENT = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]*")
 _ABS_STATIC = re.compile(r"""(['"(=])/static/""")
-#: tokens.css's one rule for every sideways scroller's bar, between these marks.
+#: kit.css's one rule for every sideways scroller's bar, between these marks.
 HSCROLL_MARKS = ("/* hscroll:start", "/* hscroll:end */")
 
 
 def hscroll_rules():
-    """The scrollers' bar rule from tokens.css (hidden to a finger, shown on hover
+    """The scrollers' bar rule from kit.css (hidden to a finger, shown on hover
     to a mouse), which the Almanac's rows and pills read as they do in Zimi."""
-    with open(os.path.join(STATIC, "tokens.css"), encoding="utf-8") as f:
+    with open(os.path.join(STATIC, "kit.css"), encoding="utf-8") as f:
         css = f.read().replace("\r\n", "\n")
     start, end = (css.find(m) for m in HSCROLL_MARKS)
     if start < 0 or end < start:
-        raise StageError("tokens.css has no hscroll block")
+        raise StageError("kit.css has no hscroll block")
     return "\n" + css[start : end + len(HSCROLL_MARKS[1])] + "\n"
 
 
@@ -512,7 +523,7 @@ def stage(dest, community=False):
         f.write(shell_css)
     for fn in os.listdir(HOST):
         shutil.copyfile(os.path.join(HOST, fn), os.path.join(dest, fn))
-    copy_footer(dest)
+    _copy_static(FOOTER, dest)
     _snapshots(dest)
     if community:
         _community_golden_record(dest)

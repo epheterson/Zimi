@@ -216,11 +216,57 @@
     var words = generate(builtInPool(root.MINICW_CLUES), rng);
     if (!words) { building = false; status.say(''); return; }
     cluesFor(words).then(function (got) {
-      building = false; sol = solution(words);
-      g = { mode: mode, date: mode === 'daily' ? today : '', words: words, clues: got.clues, lib: got.lib, cells: sol.map(function () { return ''; }), hinted: [], hints: 0, ms: 0, sel: 0, dir: 'a', dict: dict };
-      build(); paint(); status.say('');
+      building = false; status.say('');
+      var board = freshBoard(mode, words, got.clues, got.lib);
+      if (ZimiShell.defer(board)) return;   // the demo has the page: this game waits for it to end
+      take(board); build(); paint();
     });
   }
+  function freshBoard(mode, words, clues, lib) {
+    var s = solution(words);
+    return { sol: s, g: { mode: mode, date: mode === 'daily' ? today : '', words: words, clues: clues, lib: lib, cells: s.map(function () { return ''; }), hinted: [], hints: 0, ms: 0, sel: 0, dir: 'a', dict: dict } };
+  }
+  function take(board) { sol = board.sol; g = board.g; }
+
+  // Watch and learn: one grid on the real page, the player's own game set aside. The grid is the one on screen, or a built-in one when
+  // there is none, so it works with no library. A clue read, its word typed, the word that crosses it, a wrong letter checked, a hint.
+  function typeWord(n, from) {
+    var cells = cellsOf(ENTRIES[n]);
+    for (var k = from || 0; k < cells.length; k++) { g.sel = cells[k]; g.dir = ENTRIES[n].dir; put(sol[cells[k]]); }
+  }
+  function tourSteps() {
+    var Tour = root.ZimiTour, out = [], across = ENTRIES[0], down = ENTRIES[3], mid = cellsOf(ENTRIES[1])[1], wrong = sol[mid] === 'x' ? 'z' : 'x';
+    function add(text, run) { out.push({ text: text, run: run }); }
+    function pick(n) { g.dir = ENTRIES[n].dir; g.sel = cellsOf(ENTRIES[n])[0]; paint(); }
+    function clue(n) { return g.clues[n].replace(/[.\s]+$/, ''); }
+    add(T('explain.cw.intro'), function () { Tour.mark(els.grid); });
+    add(T('explain.cw.clue', { num: across.num, clue: clue(0), word: g.words[0].toUpperCase() }), function () { pick(0); Tour.mark(els.clue); });
+    add(T('explain.cw.type'), function () { typeWord(0); Tour.mark(els.keys); });
+    add(T('explain.cw.cross', { num: down.num, letter: g.words[0].charAt(0).toUpperCase(), clue: clue(3) }), function () { pick(3); g.sel = cellsOf(down)[1]; typeWord(3, 1); Tour.mark(els.clue); });
+    add(T('explain.cw.check', { letter: wrong.toUpperCase() }), function () { g.sel = mid; g.dir = 'a'; put(wrong); Tour.mark(els.check); check(); });
+    add(T('explain.cw.hint'), function () { g.sel = mid; hint(); wrongs = []; paint(); Tour.mark(els.hint); });
+    return out;
+  }
+  var watchApi = {
+    script: 'tour.js', unit: 'step',
+    tour: function () {
+      return root.ZimiTour.session({
+        main: '.cw-main', steps: tourSteps, done: T('explain.cw.done'),
+        park: function () { return { g: g, sol: sol, done: done, wrongs: wrongs }; },
+        demo: function () {
+          var words = g && g.words ? g.words : generate(builtInPool(root.MINICW_CLUES), Math.random), clues = g && g.clues ? g.clues : words.map(function (w) { return root.MINICW_CLUES[w]; });
+          take(freshBoard('practice', words, clues, [])); done = false; wrongs = [];
+          build(); paint(); status.say('');
+        },
+        restore: function (back, got) {
+          g = back.g; sol = back.sol; done = back.done; wrongs = back.wrongs; status.say('');
+          if (!g && got) take(got);
+          if (!g) { if (!building) start('daily'); return; }
+          build(); paint();
+        }
+      });
+    }
+  };
 
   els.grid.addEventListener('click', function (e) { var b = e.target.closest('.cw-cell'); if (b) select(+b.dataset.i, true); });
   els.keys.addEventListener('click', function (e) { var b = e.target.closest('.cw-key'); if (!b) return; if (b.dataset.k === '<') erase(); else put(b.dataset.k); });
@@ -254,9 +300,10 @@
     }
   });
   ZimiShell.game({
-    daily: function () { return !!g && g.mode === 'daily'; },
+    watch: watchApi,
+    daily: function () { return !ZimiShell.isWatching() && !!g && g.mode === 'daily'; },
     about: function () { return Lib.note(T, 'words', g && g.dict ? g.dict : ''); },
-    inProgress: function () { return !!g && !done && g.cells.some(Boolean); },
+    inProgress: function () { return !ZimiShell.isWatching() && !!g && !done && g.cells.some(Boolean); },
     menu: function () {
       return { options: [Play.optionRow(T('minicw.puzzle'), [['daily', T('play.daily')], ['practice', T('play.practice')]], pendingMode || (g ? g.mode : 'daily'), function (v) { pendingMode = v; })] };
     },

@@ -10,12 +10,13 @@
   'use strict';
   var Z = root.ZimiCards;
   var T = Z.T;
+  function hear(name) { if (root.ZimiShell && root.ZimiShell.cue) root.ZimiShell.cue(name); }   // a card played to the trick
 
   // Your hand at 390 px: one fanned row (no strip of a card narrower than 22 px; only a hand that cannot fit wraps into two
   // rows), a tapped card lifts 14 px
   // (a card you can play stands 6 px proud when others cannot be played). An opponent's face-down hand of more than
   // five cards is one back and a count chip.
-  var WIDE_CHOICES = 10, SHORT_TABLE_H = 420, MANY_CHIPS = 5, NORTH_GAP_PX = 6, COUNT_AT = 0.86, STATUS_MAX = 44, MIN_STRIP_PX = 22, LIFT_PX = 14, PLAYABLE_LIFT_PX = 6, COLLAPSE_FROM = 6;
+  var WIDE_CHOICES = 10, SHORT_TABLE_H = 420, MANY_CHIPS = 5, NORTH_GAP_PX = 6, COUNT_GAP_PX = 4, COUNT_HALF_PX = 16, STATUS_MAX = 44, MIN_STRIP_PX = 22, LIFT_PX = 14, PLAYABLE_LIFT_PX = 6, COLLAPSE_FROM = 6;
   // Games that play a card on its second tap: the first tap lifts it (amber outline), the second plays it.
   var LIFT_THEN_PLAY = { spades: 1, euchre: 1, belote: 1, crazyeights: 1, durak: 1 };
   // SCORE_BAR_H: the chips' row (28 px, cardtable.css .ct-chip) and air under it for the ring round whoever is to play.
@@ -48,6 +49,8 @@
   // The count chips of the face-down hands collapsed in the layout just made (fan() adds, create() reads).
   var counts = [];
   function takeCounts() { var out = counts; counts = []; return out; }
+  // A count chip of a game's own (a face-down stack that is not a hand), drawn with the hands' chips.
+  function count(x, y, n) { counts.push({ x: x, y: y, n: n }); }
 
   // ── Pure helpers ────────────────────────────────────────────────────────
   var next = function (seat, n) { return (seat + 1) % n; };
@@ -75,7 +78,7 @@
     g.raise = LIFT_PX;
     g.rowStep = Math.round(ch * ROW_STEP_SHARE);
     g.northY = m.pad + SCORE_BAR_H;
-    g.southY = m.H - ch - Math.max(m.pad, HAND_BOTTOM_PX);        // your bottom row sits on the bottom (the page already stops above the home-indicator inset)
+    g.southY = m.H - ch - Math.max(m.pad, HAND_BOTTOM_PX);        // your bottom row sits on the bottom (m.H already stops above the home indicator)
     g.yTop = g.northY + ch + 8;
     // A short table (a phone on its side): the west and east hands start level with the north row and are one back and a count each,
     // so a tray of choices above the status line never covers them.
@@ -151,7 +154,10 @@
       // One back and a count: every card sits in the same place (so a played card still flies from the hand).
       var north = pos === 2 || pos >= 4, ax = north ? Math.round(northCx(g, pos) - g.cw / 2) : pos === 1 ? g.westX : g.eastX, ay = north ? g.northY : g.sideTop;
       ids.forEach(function (id, k) { cards.push({ id: id, pile: p, idx: k, x: ax, y: ay, up: false }); });
-      counts.push({ x: ax + g.cw / 2, y: ay + g.ch * COUNT_AT, n: n });   // low on the back: the Z stays clear
+      // The chip sits beside the back, level with its middle, on the side that faces the table's middle (a north hand: to its right),
+      // so it never covers a card; the gap to the plays in the middle is wider than the chip.
+      var cxChip = pos === 3 ? ax - COUNT_GAP_PX - COUNT_HALF_PX : ax + g.cw + COUNT_GAP_PX + COUNT_HALF_PX;
+      counts.push({ x: cxChip, y: ay + g.ch / 2, n: n });
       return cards;
     }
     if (pos === 2 || pos >= 4) {
@@ -186,6 +192,23 @@
   //   tap(pile, idx), slotTap(pile), hud(st, view) -> {chips, text, label, action, choices, sub},
   //   stat(sec, st), cascadeOrder(st), winLines(sec, st), newGame(), menuExtra() -> nodes,
   //   cols, heightShare, face }
+  // The status line's one button is never disabled: a tap before it is ready shakes the instruction beside it and says it
+  // again, so every tap gets an answer. aria-disabled keeps it greyed (games.css) and reachable by keyboard.
+  function statusButton(btn, line, say, actionNow) {
+    btn.addEventListener('click', function () {
+      var go = actionNow();
+      if (go) { go(); return; }
+      if (root.ZimiShell && root.ZimiShell.shake) root.ZimiShell.shake(line);
+      if (say && line.textContent) say(line.textContent);
+    });
+  }
+  // Its label and whether it is ready: the next thing to do is the filled amber button, anything else a quiet ghost.
+  function readyButton(btn, label, action) {
+    btn.textContent = label || ''; btn.hidden = !label;
+    if (action) btn.removeAttribute('aria-disabled'); else btn.setAttribute('aria-disabled', 'true');
+    btn.classList.toggle('gs-primary', !!action);
+  }
+
   // chips: [{ name, text, turn }]; choices: [{ label, onclick, disabled, primary, pressed }].
   function create(cfg) {
     var d = root.document, el = Z.pageEls(), board, session, view = cfg.view || {};
@@ -200,7 +223,7 @@
     var liftedPile = null, liftPlay = cfg.liftPlay !== undefined ? cfg.liftPlay : !!LIFT_THEN_PLAY[cfg.id];
     var lifts = function (st) { return typeof liftPlay === 'function' ? !!liftPlay(st) : !!liftPlay; };
     var statusAction = null, last = '', choicesNow = [], chipMemo = {};
-    statusBtn.addEventListener('click', function () { if (statusAction) statusAction(); });
+    statusButton(statusBtn, statusText, function (text) { board.say(text); }, function () { return statusAction; });
 
     function paint() {
       var st = session && session.state, m = board && board.metrics();
@@ -224,12 +247,12 @@
       // A game that asks for it (cfg.sidePanel) keeps the tray out of the middle of a short table: a small column at the right, level with the status line.
       var side = !!(cfg.sidePanel && g.short);
       panel.classList.toggle('ct-side', side);
-      panel.style.bottom = Math.round(side ? m.H - (statusY + STATUS_H) : m.H - statusY + PANEL_GAP) + 'px';
+      panel.style.bottom = Math.round(m.foot + (side ? m.H - (statusY + STATUS_H) : m.H - statusY + PANEL_GAP)) + 'px';
       // The status line: one sentence. The game's one fact ("Hand 2", "To 121") leads it when both fit.
       // A flash (a reason, a call) is a sentence of its own: nothing leads it. A lifted card says what the next tap does.
       var line = view.flash || (liftedPile && hd.text && !hd.choices ? T('cards.tapAgain') : hd.text) || '';
       statusText.textContent = !view.flash && hd.fact && line && (hd.fact + ' \u00b7 ' + line).length <= STATUS_MAX ? hd.fact + ' \u00b7 ' + line : (line || hd.fact || '');
-      statusBtn.textContent = hd.label || ''; statusBtn.hidden = !hd.label; statusBtn.disabled = !hd.action; statusBtn.classList.toggle('gs-primary', !!hd.action);   // the next thing to do is the filled amber button
+      readyButton(statusBtn, hd.label, hd.action);
       panel.textContent = ''; panel.hidden = !(hd.choices && hd.choices.length);
       panel.classList.toggle('ct-wide', (hd.choices || []).length >= WIDE_CHOICES);   // a long row of bids takes the table's width
       (hd.choices || []).forEach(function (c, i) {
@@ -281,7 +304,7 @@
     });
     session = Z.createSession({
       id: cfg.id, lowScore: cfg.lowScore, board: board, newGame: cfg.newGame, els: el,
-      undoOff: cfg.seats ? function () { return cfg.seats.hotseat(); } : null,
+      saveOff: cfg.saveOff, undoOff: cfg.seats || cfg.undoOff ? function () { return (cfg.seats && cfg.seats.hotseat()) || (cfg.undoOff && cfg.undoOff()); } : null,
       statText: function (sec, st) { paint(); return cfg.stat(sec, st); },
       cascadeOrder: cfg.cascadeOrder || function () { return []; },
       winLines: cfg.winLines, listWin: cfg.listWin, finished: cfg.finished, finishNow: cfg.finishNow,
@@ -394,6 +417,7 @@
     // The play phase of the turn order: the full trick waits, then sweeps; else a person is asked, or the computer answers on a beat.
     tg.turn = function (st) {
       if (st.phase !== 'play') return;
+      if (tg.watching) { watchTurn(st); return; }
       if (st.trick.length === size(st)) { session.later(sweep, ms.hold); return; }
       var ctl = control(st);
       if (seats.person(ctl)) { seats.ensure(ctl, repaint); if (o.yours) o.yours(st); } else session.later(aiTurn, ms.ai);
@@ -403,7 +427,7 @@
       if (st.phase !== 'play' || seats.person(control(st)) || st.trick.length === size(st)) return;
       var id = o.aiPlay(st, seat);
       if (o.before) o.before(st, seat, id, false);
-      session.follow(o.play(st, seat, id));
+      hear('place'); session.follow(o.play(st, seat, id));
       o.drive();
     }
     // The full trick flies to its winner, then is taken; a hand or game that ends with it says so.
@@ -416,17 +440,44 @@
         view.sweep = null;
         session.follow(o.resolve(session.state));
         var st = session.state;
-        if (st.phase === o.handEnd && o.handOver) o.handOver(); else if (st.phase === 'over' && o.gameOver) o.gameOver(); else o.drive();
+        if (st.phase === o.handEnd && o.handOver) { if (tg.watching) watchHand(st, false); else o.handOver(); }
+        else if (st.phase === 'over' && o.gameOver) { if (tg.watching) watchHand(st, true); else o.gameOver(); }
+        else o.drive();
       }, ms.sweep);
     }
     tg.sweepTrick = sweep;
+
+    // Watch and learn (o.watch = { intro, R, lines(st) }): every seat plays itself, each card and trick offered with its sentence
+    // (explain-tricks.js, the same words for every trick game); a game's own bids go through tg.watchStep.
+    var tw = null;   // the watch state of this table (watchOf), made with the table
+    Object.defineProperty(tg, 'watching', { get: function () { return tw && tw.on; } });
+    var words = function () { return root.ZimiExplain.tricks; };
+    tg.watchStep = function (text, fn) { tw.step(text, fn); };
+    function watchTurn(st) {
+      var R = o.watch.R;
+      if (st.trick.length === size(st)) { tg.watchStep(words().trick(R, Z, st, st.trick).text, sweep); return; }
+      var seat = st.turn, id = o.aiPlay(st, seat);
+      tg.watchStep(words().play(R, Z, st, seat, id).text, function () { hear('place'); session.follow(o.play(st, seat, id)); o.drive(); });
+    }
+    function watchHand(st, over) {
+      var text = o.watch.lines(st).join(' ');
+      if (over) tg.watching.finish(text + ' ' + T('explain.tricks.wholeGame'));
+      else tg.watchStep(text + ' ' + T('explain.tricks.nextFollows'), tg.startNextHand);
+    }
+    tg.watchHand = watchHand;   // a game whose hand can end outside a trick (Bridge passed out) says it the same way
+    // takeover: you play South from here, and the move that was waiting is made next.
+    var watchSpec = function (newGame) {
+      tw = watchOf({ script: 'explain-tricks.js', unit: 'step', intro: o.watch.intro, seats: seats, begin: newGame, fresh: newGame,
+        resume: function (pending) { repaint(); if (pending) o.drive(); } });
+      return tw.spec;
+    };
     // The person looking plays a card (from `seat`'s hand: Bridge plays dummy's too).
     tg.play = function (id, seat) {
       var st = session.state, from = seat === undefined ? seats.view() : seat;
       if (!o.legal(st, from, id)) return false;
       if (unflash) unflash();
       if (o.before) o.before(st, from, id, true);
-      session.commit(o.play(st, from, id));
+      hear('place'); session.commit(o.play(st, from, id));
       if (o.after) o.after(true);
       o.drive();
       return true;
@@ -488,19 +539,50 @@
         canPick: function (st, pile) { return st.phase === 'play' && pile.charAt(0) === 'h' && o.legal(st, seats.view(), idOf(pile)); },
         move: function (pile, idx, to) { return (to === 'trick' || to === 'deck') && pile.charAt(0) === 'h' ? tg.play(idOf(pile)) : false; },
         stat: function (sec, st) { return tg.teamStat(sec, st.scores); },
+        saveOff: function () { return !!tg.watching; }, undoOff: function () { return !!tg.watching; },
         listWin: true, finished: function (st) { return st.phase === 'over' && !!o.gameOver; }, finishNow: function () { o.gameOver(); }
       }, cfg, { place: function (st, m, v) { tg.syncView(st); return place(st, m, v); } }));
       tg.attach(t);
+      if (o.watch && root.ZimiShell) root.ZimiShell.game({ watch: watchSpec(cfg.newGame) });
       return t;
     };
     return tg;
   }
 
+  // Watch and learn for a card game that is not a trick game: every seat a computer, each step offered with its sentence.
+  // o = { seats, script, intro (string id), unit, setup() before the seats go to demo (a game that rebuilds its seats), begin() deal and drive, fresh() a new game, resume(pending) you play South from here, pending when a step was waiting }.
+  // w.on is the driver's control while watching (else null); w.step(text, fn) offers a step and runs fn when it is time. watchOf builds it; watcher also registers it with the shell.
+  function watchOf(o) {
+    var w = { on: null };
+    // The driver runs a step only while the demo lasts and tells stop() when one was still waiting: no flag here.
+    w.step = function (text, fn) { w.on.offer(text, fn); };
+    w.spec = {
+      script: o.script, unit: o.unit || 'step',
+      start: function (ctl) { w.on = ctl; if (o.setup) o.setup(); if (o.seats) o.seats.demo(true); ctl.say(T(o.intro)); o.begin(); },   // the intro first: a deal that offers its first step at once keeps that step's sentence
+      // takeover: you play South from here; stop: a fresh game; new: the game's own New game follows.
+      stop: function (kind, pending) {
+        w.on = null; if (o.seats) o.seats.demo(false);
+        if (kind === 'stop') o.fresh(); else if (kind === 'takeover') o.resume(pending);
+      }
+    };
+    return w;
+  }
+  function watcher(o) {
+    var w = watchOf(o);
+    if (root.ZimiShell) root.ZimiShell.game({ watch: w.spec });
+    return w;
+  }
+
+  // A hand's result lines as one spoken passage: each line closed by a full stop, whatever it ended with.
+  function sayLines(lines) {
+    return lines.map(function (l) { return String(l).replace(/[\s.。]+$/, '') + '.'; }).join(' ');
+  }
+
   root.ZimiTable = {
-    paintChips: paintChips, SHORT_TABLE_H: SHORT_TABLE_H, SEAT_POS: SEAT_POS, HAND13_COLS: HAND13_COLS, handCols: handCols, stateCols: stateCols, SUIT_GLYPH: SUIT_GLYPH, STATUS_H: STATUS_H, STATUS_MAX: STATUS_MAX, SCORE_BAR_H: SCORE_BAR_H,
+    sayLines: sayLines, watcher: watcher, paintChips: paintChips, statusButton: statusButton, readyButton: readyButton, SHORT_TABLE_H: SHORT_TABLE_H, SEAT_POS: SEAT_POS, HAND13_COLS: HAND13_COLS, handCols: handCols, stateCols: stateCols, SUIT_GLYPH: SUIT_GLYPH, STATUS_H: STATUS_H, STATUS_MAX: STATUS_MAX, SCORE_BAR_H: SCORE_BAR_H,
     next: next, sortHand: sortHand, rankHigh: rankHigh, short: short, shortList: shortList, shuffleOf: shuffleOf,
     countBy: countBy, maxBy: maxBy, minBy: minBy,
-    geometry: geometry, rowsFor: rowsFor, sideStep: sideStep, trickSpot: trickSpot, seatSpot: seatSpot, posOf: posOf, posFor: posFor, handCards: handCards, fan: fan, takeCounts: takeCounts, handRows: handRows,
+    geometry: geometry, rowsFor: rowsFor, sideStep: sideStep, trickSpot: trickSpot, seatSpot: seatSpot, posOf: posOf, posFor: posFor, handCards: handCards, fan: fan, takeCounts: takeCounts, count: count, handRows: handRows,
     feltSlots: feltSlots, trickCards: trickCards, looking: looking, trickGame: trickGame,
     create: create, lineSheet: lineSheet, summarySheet: summarySheet, choiceRow: choiceRow, chipStack: chipStack
   };

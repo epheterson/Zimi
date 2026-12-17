@@ -13,8 +13,9 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
 from games_wait import game_ready, quiet  # noqa: E402
+from tests.phonekit import phone_args  # noqa: E402
 
 
 
@@ -23,7 +24,7 @@ DOWN_MIN, DOWN_MAX = 0.05, 0.14
 
 @pytest.mark.parametrize("game,api,col", [("spider", "ZimiSpider", "c0"), ("solitaire", "ZimiSolitaire", "t6")])
 def test_face_down_cards_stay_a_sliver_with_room(served, browser, game, api, col):
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(VIEW))
     page = ctx.new_page()
     page.goto("%s/%s.html" % (served, game))
     page.wait_for_function("() => window.%s && %s.session && %s.session.state" % (api, api, api))

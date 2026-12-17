@@ -133,7 +133,7 @@
   // ── the page ─────────────────────────────────────────────────────────────
   var zimName = '';
   root.RoundKit.run({
-    id: 'firstlines', what: 'lines',
+    id: 'firstlines', what: 'lines', watch: 'explain.rk.fl',
     kinds: { line: 'firstlines.kind.line' },
     english: 'lang.enLines',
     text: { choosing: 'firstlines.choosing', alt: 'round.pictureAlt' },

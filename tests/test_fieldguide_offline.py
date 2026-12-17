@@ -80,7 +80,7 @@ def _phrases():
 
 
 def _existing_test_queries():
-    import test_fieldguide as t
+    import tests.kit_fieldguide as t
 
     for sid, by_lang in t.TYPED.items():
         for lang, texts in by_lang.items():

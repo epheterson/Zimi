@@ -120,6 +120,7 @@
   var source = null;            // {zim, title, lang} for a library Wiktionary, null for the built-in words
   var pool = [], mini = parseMini(root.LETTERS_MINI || []);
   var game = null, mode = 'daily', busy = false, keyEls = {};
+  var watch = null, parked = null;   // Watch and learn: the demo's control, the player's own round set aside
   var stored = Play.load(STATE_KEY, {});
   var stats = Play.load(STATS_KEY, { played: 0, won: 0, streak: 0, max: 0, last: '' });
 
@@ -216,18 +217,18 @@
     els.clue.textContent = game.clue ? game.clue : '';
     els.clue.hidden = !game.clue;
     paintWord(); paintKeys(); paintFigure(); paintAir();
-    els.hint.disabled = over || airLeft(game) < 2;
+    els.hint.disabled = over || airLeft(game) < 2 || !!watch;
     els.entry.hidden = !(over && source);
     if (over && source) Lib.wordLearn(els.entry, T, { word: game.word, zim: source.zim, path: game.word, readKey: 'letters.entry' });
   }
-  function persist() { stored[mode] = { word: game.word, clue: game.clue, guessed: game.guessed, misses: game.misses, hints: game.hints, date: mode === 'daily' ? today : '', zim: source ? source.zim : '', counted: game.counted || false }; Play.save(STATE_KEY, stored); }
+  function persist() { if (watch) return; stored[mode] = { word: game.word, clue: game.clue, guessed: game.guessed, misses: game.misses, hints: game.hints, date: mode === 'daily' ? today : '', zim: source ? source.zim : '', counted: game.counted || false }; Play.save(STATE_KEY, stored); }
 
   // ── a round ──
   function afterMove() {
     persist(); paint();
     var st = status(game);
     if (st === 'playing') return;
-    if (mode === 'daily' && !game.counted) {
+    if (mode === 'daily' && !game.counted && ZimiShell.mayRecord()) {
       game.counted = true; persist();
       stats.played++;
       if (st === 'won') { stats.won++; stats.streak = stats.last === yesterday() ? stats.streak + 1 : 1; stats.max = Math.max(stats.max, stats.streak); } else stats.streak = 0;
@@ -240,7 +241,7 @@
   function yesterday() { var d = new Date(); d.setDate(d.getDate() - 1); return Lib.dayKey(d); }
 
   function press(key) {
-    if (busy || !game) return;
+    if (watch || busy || !game) return;
     var r = guess(game, key);
     if (r === 'repeat') return;
     line.say(r === 'hit' ? rest() : T('letters.miss'));
@@ -248,7 +249,7 @@
     if (r !== 'hit') Lib.bump(els.fig, 'lb-wobble'); else if (status(game) === 'won') Lib.bump(els.fig, 'lb-rise');
   }
   function useHint() {
-    if (busy || !game) return;
+    if (watch || busy || !game) return;
     var k = hint(game);
     if (k) { line.say(T('letters.hinted')); afterMove(); }
   }
@@ -310,7 +311,9 @@
     var same = s && s.word && (s.zim || '') === (source ? source.zim : '') && (m === 'practice' || s.date === today);
     var ready = !fresh && same ? Promise.resolve(Object.assign(newGame(s.word, s.clue), { guessed: s.guessed, misses: s.misses, hints: s.hints || 0, counted: !!s.counted })) : next(m === 'daily');
     return ready.then(function (g) {
-      game = g; busy = false; buildKeys(); persist(); paint(); line.say(rest());
+      busy = false;
+      if (ZimiShell.defer && ZimiShell.defer(g)) return;   // a demo has the page: the round waits for its stop
+      game = g; buildKeys(); persist(); paint(); line.say(rest());
     });
   }
 
@@ -339,6 +342,39 @@
     }
   });
 
+  // Watch and learn: a solver plays a word from the shipped list, always the letter most of the still-possible words share; each
+  // guess is offered with why, and what the last one turned out to be is read out first (explain-words.js).
+  function watchStep(ctl, lead) {
+    if (watch !== ctl) return;
+    var X = root.ZimiExplain.words, pick = X.letterPick(Engine, mini.map(function (m) { return m.word; }), game);
+    if (!pick) { ctl.finish(lead || ''); return; }
+    ctl.offer((lead ? lead + ' ' : '') + T(pick.of === 1 ? 'explain.letters.only' : 'explain.letters.pick', { letter: pick.key.toUpperCase(), n: pick.n, of: pick.of }), function () {
+      if (watch !== ctl) return;
+      var r = guess(game, pick.key), result = X.letterResult(Engine, game, pick.key, r === 'hit');
+      paint(); if (r === 'hit') { if (status(game) === 'won') Lib.bump(els.fig, 'lb-rise'); } else Lib.bump(els.fig, 'lb-wobble');
+      var st = status(game);
+      if (st === 'playing') watchStep(ctl, result);
+      else ctl.finish(result + ' ' + T(st === 'won' ? 'explain.letters.won' : 'explain.letters.lost', { word: game.word }));
+    });
+  }
+  ZimiShell.game({
+    watch: {
+      script: 'explain-words.js', unit: 'step',
+      start: function (ctl) {
+        var w = root.ZimiExplain.words.letterAnswer(Engine, mini.filter(function (m) { return usable(m.word); }));
+        parked = { game: game }; watch = ctl;
+        game = newGame(w.word, cleanClue(w.clue, w.word)); lastShown = [];
+        buildKeys(); paint(); ctl.say(T('explain.letters.intro', { n: game.word.length })); watchStep(ctl);
+      },
+      // takeover: the demo's round goes on as yours; stop: your own round comes back; new: the New game pane follows
+      stop: function (kind, wasPending, late) {
+        watch = null;
+        if (kind === 'takeover') { persist(); paint(); return; }
+        game = late || parked.game; parked = null; lastShown = [];   // late: the first round, made while the demo ran
+        if (game) { buildKeys(); if (late) persist(); paint(); line.say(rest()); }
+      }
+    }
+  });
   buildFigure();
   paintFigureEmpty();
   function paintFigureEmpty() { game = newGame('....', ''); paintFigure(); paintAir(); game = null; }
@@ -355,7 +391,7 @@
   });
   ZimiShell.persist({
     save: function () {
-      if (!game || !game.guessed.length) return null;
+      if (watch || !game || !game.guessed.length) return null;
       return { mode: mode, word: game.word, clue: game.clue, guessed: game.guessed, misses: game.misses, hints: game.hints, date: mode === 'daily' ? today : '', zim: source ? source.zim : '', source: source, counted: game.counted || false };
     }
   });

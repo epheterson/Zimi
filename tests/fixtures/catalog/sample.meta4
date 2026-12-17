@@ -2,7 +2,7 @@
 <metalink xmlns="urn:ietf:params:xml:ns:metalink">
   <generator>MirrorBrain/2.19.0</generator>
   <origin dynamic="true">https://lb.download.kiwix.org/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim.meta4</origin>
-  <published>2026-09-15T06:02:00Z</published>
+  <published>2026-12-16T14:46:18Z</published>
   <publisher>
     <name>Kiwix project</name>
     <url>https://kiwix.org</url>
@@ -78,24 +78,23 @@
     </pieces>
 
 
-    <!-- Found 11 mirrors: 0 in the same network prefix, 0 in the same autonomous system,
-         3 handling this country, 0 in the same region, 4 elsewhere -->
+    <!-- Found 9 mirrors: 0 in the same network prefix, 0 in the same autonomous system,
+         2 handling this country, 0 in the same region, 4 elsewhere -->
 
     <!-- Mirrors in the same network (unknown): -->
 
     <!-- Mirrors in the same AS (unknown): -->
 
     <!-- Mirrors which handle this country (US): -->
-    <url location="us" priority="1">https://mirror.triplebit.org/download.kiwix.org/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
-    <url location="us" priority="2">https://wi.mirror.driftle.ss/kiwix/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
-    <url location="us" priority="3">https://ny.mirror.driftle.ss/kiwix/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
+    <url location="us" priority="1">https://wi.mirror.driftle.ss/kiwix/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
+    <url location="us" priority="2">https://ny.mirror.driftle.ss/kiwix/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
 
     <!-- Mirrors in the same continent (NA): -->
 
     <!-- Mirrors in the rest of the world: -->
-    <url location="nl" priority="4">https://ftp.nluug.nl/pub/kiwix/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
-    <url location="fr" priority="5">https://mirror.download.kiwix.org/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
-    <url location="dk" priority="6">https://mirrors.dotsrc.org/kiwix/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
-    <url location="aq" priority="7">https://mirror-sites-in.mblibrary.info/mirror-sites/download.kiwix.org/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
+    <url location="nl" priority="3">https://ftp.nluug.nl/pub/kiwix/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
+    <url location="fr" priority="4">https://mirror.download.kiwix.org/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
+    <url location="dk" priority="5">https://mirrors.dotsrc.org/kiwix/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
+    <url location="aq" priority="6">https://mirror-sites-in.mblibrary.info/mirror-sites/download.kiwix.org/zim/stack_exchange/ja.stackoverflow.com_mul_all_2026-02.zim</url>
   </file>
 </metalink>

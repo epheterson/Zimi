@@ -30,7 +30,7 @@ GAMES = os.environ.get("ZIMI_GAMES_DIR") or os.path.join(
     os.path.dirname(HERE), "zimi", "builtin", "games"
 )
 FIXTURES = os.path.join(HERE, "fixtures", "games_arcade")
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
 STEP_MS = 500  # fake time between two looks while waiting for the end
 MAX_WAIT_MS = 400_000  # a game that has not ended after this much fake time is stuck
 START_KEY = (

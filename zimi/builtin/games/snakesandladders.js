@@ -72,8 +72,10 @@
   var host = $('sl-board'), dieHost = $('sl-die'), rollBtn = $('sl-roll'), roster = $('wk-score'), svg, tokens = [], pos = [], count = 2, turn = 0, busy = false, lastNote = '';
 
   function playerCount() { return +G.settings.players; }
-  function isHuman(p) { return seats.person(p); }
-  function nameOf(p) { return seats.name(p); }
+  var watch = null, parked = null;   // Watch and learn: the demo's control, the player's own race set aside
+  var DEMO_PLAYERS = 3;
+  function isHuman(p) { return !watch && seats.person(p); }
+  function nameOf(p) { return watch ? T('pig.player', { n: p + 1 }) : seats.name(p); }
   G.vsComputer = function () { return !seats.hotseat(); };
   function mk(tag, attrs, text) { var e = document.createElementNS(NS, tag); Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); }); if (text != null) e.textContent = text; return e; }
   function centre(n) { var c = E.cellOf(n); return { x: c.col * CELL + CELL / 2, y: (SIZE - 1 - c.row) * CELL + CELL / 2 }; }
@@ -165,8 +167,8 @@
     return '<svg class="sl-die' + (rolling ? ' tumble' : '') + '" viewBox="0 0 64 64" aria-hidden="true"><rect x="4" y="4" width="56" height="56" rx="12"/>' + pips + '</svg>';
   }
   function showDie(face, rolling) { dieHost.innerHTML = face ? dieMarkup(face, rolling) : dieMarkup(0, false); }
-  function rollDie(done) {
-    var face = 1 + Math.floor(Math.random() * 6);
+  function rollDie(done, forced) {
+    var face = forced || 1 + Math.floor(Math.random() * 6);
     if (BK.reducedMotion()) { showDie(face, false); done(face); return; }
     var timer = setInterval(function () { showDie(1 + Math.floor(Math.random() * 6), true); }, ROLL_FLICKER_MS);
     setTimeout(function () { clearInterval(timer); showDie(face, false); done(face); }, ROLL_MS);
@@ -199,46 +201,52 @@
     rollBtn.disabled = !isHuman(turn) || G.over;
     rollBtn.setAttribute('aria-label', seats.hotseat() && isHuman(turn) ? T('sl.rollFor', { name: nameOf(turn) }) : T('sl.rollDie'));
     if (G.over) return;
+    if (watch) { watchRoll(watch); return; }
     if (isHuman(turn)) say(T(seats.isYou(turn) ? 'sl.youRoll' : 'sl.toRoll', { name: nameOf(turn) }));
     else { busy = true; say(T('sl.rolling', { name: nameOf(turn) }), true); var token = G.begin(); setTimeout(function () { if (G.done(token)) doRoll(); }, COMPUTER_DELAY_MS); }
   }
-  function doRoll() {
+  function doRoll(forced) {
     var p = turn;
     busy = true; rollBtn.disabled = true;
-    var token = G.begin();
+    var token = G.begin(), at = race;
     rollDie(function (face) {
-      if (!G.done(token)) return;
+      if (!G.done(token) || at !== race) return;
       var r = E.step(pos[p], face, { again: G.settings.again });
       var who = nameOf(p), text = T('sl.rolled', { name: who, n: face });
-      if (!r.moved) { say(text + ' ' + T('sl.tooMany', { n: pos[p] })); setTimeout(function () { finishTurn(r); }, NEXT_DELAY_MS * 2); return; }
-      hop(p, r.from, r.landed, function () {
+      if (!r.moved) { say(text + ' ' + T('sl.tooMany', { n: pos[p] })); setTimeout(function () { if (at === race) finishTurn(r, '', at); }, NEXT_DELAY_MS * 2); return; }
+      hop(p, r.from, r.landed, at, function () {
         if (r.jump) {
           text += ' ' + T(r.jump === 'ladder' ? 'sl.ladder' : 'sl.snake', { from: r.landed, to: r.to });
           say(text);
-          slide(p, r.landed, r.to, function () { pos[p] = r.to; setToken(p, r.to); drawTokens(); finishTurn(r, text); });
-        } else { pos[p] = r.to; drawTokens(); finishTurn(r, text + ' ' + T('sl.on', { n: r.to })); }
+          slide(p, r.landed, r.to, at, function () { pos[p] = r.to; setToken(p, r.to); drawTokens(); finishTurn(r, text, at); });
+        } else { pos[p] = r.to; drawTokens(); finishTurn(r, text + ' ' + T('sl.on', { n: r.to }), at); }
       });
-    });
+    }, forced);
   }
-  function finishTurn(r, text) {
+  function finishTurn(r, text, at) {
     paintRoster();
     if (r.won) { win(turn); return; }
     if (text) say(text + (r.again ? ' ' + T('sl.again.roll') : ''));
-    setTimeout(function () { if (r.again) startTurn(); else nextTurn(); }, NEXT_DELAY_MS);
+    setTimeout(function () { if (at !== race) return; if (r.again) startTurn(); else nextTurn(); }, NEXT_DELAY_MS);
   }
+  // The race a roll belongs to: a new race, a kept one taken up or a demo starts another, and a roll still walking, sliding or
+  // waiting to pass the turn on stops where it is instead of moving the new race's tokens.
+  var race = 0;
   // Walk a token a square at a time, or jump straight there under reduced motion.
-  function hop(p, from, to, done) {
+  function hop(p, from, to, at, done) {
     if (BK.reducedMotion() || from === to) { pos[p] = to; setToken(p, to); done(); return; }
     var n = from;
     (function stepOn() {
+      if (at !== race) return;
       n++; pos[p] = n; setToken(p, n);
       if (n >= to) done(); else setTimeout(stepOn, HOP_MS);
     })();
   }
-  function slide(p, from, to, done) {
+  function slide(p, from, to, at, done) {
     if (BK.reducedMotion()) { done(); return; }
     var a = centre(from), b = centre(to), t0 = performance.now(), el = tokens[p];
     (function frame(now) {
+      if (at !== race) return;
       var t = Math.min(1, (now - t0) / SLIDE_MS), e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
       el.setAttribute('transform', 'translate(' + (a.x + (b.x - a.x) * e) + ' ' + (a.y + (b.y - a.y) * e) + ')');
       if (t < 1) requestAnimationFrame(frame); else done();
@@ -246,6 +254,7 @@
   }
   function win(p) {
     mark();
+    if (watch) { var ctl = watch; rollBtn.disabled = true; paintRoster(); ctl.finish(T('explain.sl.won', { name: nameOf(p) })); return; }
     var who = nameOf(p), msg = T(seats.isYou(p) ? 'sl.youWin' : 'sl.reaches', { name: who });
     var outcome = seats.hotseat() ? null : seats.person(p) ? 'w' : 'l';
     G.finish(msg, outcome, who);
@@ -253,7 +262,7 @@
   }
 
   function newGame() {
-    count = playerCount(); seats = seatsFor(count); turn = 0; pos = []; busy = false;
+    count = playerCount(); seats = seatsFor(count); turn = 0; pos = []; busy = false; race++;
     for (var i = 0; i < count; i++) pos.push(0);
     buildBoard(); buildRoster(); drawTokens(); showDie(0, false);
     startTurn();
@@ -277,6 +286,35 @@
       }
     });
   })();
+  // Watch and learn: three computers race; each roll is chosen, worded (explain-kids.js) and then rolled to that face.
+  function watchRoll(ctl) {
+    if (watch !== ctl) return;
+    var face = 1 + Math.floor(Math.random() * 6), p = turn;
+    ctl.offer(root.ZimiExplain.kids.snakes(E, pos[p], face, G.settings.again, nameOf(p)), function () {
+      if (watch !== ctl) return;
+      busy = true; doRoll(face);
+    });
+  }
+  root.ZimiShell.game({
+    watch: {
+      script: 'explain-kids.js', unit: 'step',
+      start: function (ctl) {
+        parked = { d: kept(), players: G.settings.players };
+        G.cancel(); G.over = false; G.watching = ctl; watch = ctl; race++;
+        G.settings.players = String(DEMO_PLAYERS); count = DEMO_PLAYERS; seats = seatsFor(count); pos = [0, 0, 0]; turn = 0; busy = false;
+        buildBoard(); buildRoster(); drawTokens(); showDie(0, false);
+        ctl.say(T('explain.sl.intro')); startTurn();
+      },
+      // takeover: the demo's race goes on as yours; stop: your own race comes back; new: the New game pane follows
+      stop: function (kind) {
+        var done = G.over; watch = null; G.watching = null;
+        if (kind === 'takeover') { seats = seatsFor(count); if (!done) { if (!busy) startTurn(); } return; }
+        G.cancel(); G.settings.players = parked.players;
+        if (parked.d) takeUp(parked.d); else G.newGame();
+        parked = null;
+      }
+    }
+  });
   rollBtn.addEventListener('click', function () { if (!busy && isHuman(turn) && !G.over) doRoll(); else if (!G.over) { root.ZimiShell.shake(rollBtn); } });
   document.addEventListener('keydown', function (e) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('.ar-sheet,input') || document.querySelector('.ar-sheet:not([hidden])')) return;
@@ -297,7 +335,7 @@
   }
   function takeUp(d) {
     if (!d || !Array.isArray(d.pos) || d.count < 2 || d.count > 4 || d.pos.length !== d.count || d.pos.some(function (n) { return !(n >= 0 && n <= E.LAST); }) || !(d.turn >= 0 && d.turn < d.count)) return false;
-    G.cancel(); G.over = false; busy = false;
+    G.cancel(); G.over = false; busy = false; race++;
     G.settings.players = String(d.count); count = d.count; seats = seatsFor(count); pos = d.pos.slice(); turn = d.turn;
     buildBoard(); buildRoster(); drawTokens(); showDie(0, false);
     if (!d.over) { startTurn(); return true; }

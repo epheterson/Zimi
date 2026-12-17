@@ -21,14 +21,13 @@ from games_wait import becomes, frames, game_ready, savable, truthy, visible  # 
 
 pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
+from tests.kit_games_persist_browser import COMPUTER_TURN_MS, EUCHRE_MY_CARD, GAMES, VIEW, browser, leave, served, tap  # noqa: E402,F401
+from tests.phonekit import phone_args  # noqa: E402
 
 XDIST_SPLIT = 2   # independent cases, cheap module fixtures: dealt over workers (tests/conftest.py)
 XDIST_SPLIT_ALL = True
 
-GAMES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zimi", "builtin", "games")
-VIEW = {"width": 390, "height": 844}
 SETTLE_MS = 1000   # kept for the files that import it; nothing here sleeps on it any more
-COMPUTER_TURN_MS = 120000   # a ceiling for the computer to answer on a loaded machine
 
 
 def _paused(expr):
@@ -60,12 +59,15 @@ ROWS = [
     ("whereintheworld", ["#wm-svg", "#wm-guess"], "JSON.stringify(__world.round) + JSON.stringify(__world.pending) + document.getElementById('wm-score').textContent + document.getElementById('wm-msg').textContent + document.getElementById('wm-n').textContent"),
     ("snake", "#sn-board", _paused("__snake.pos")),
     ("bricks", "#br-board", "__bricks.pos"),
+    ("bubbles", "#bb-board", _paused("[__bubbles.g.cells, __bubbles.g.cur, __bubbles.g.next, __bubbles.g.stage, __bubbles.g.score]")),
+    ("wordshake", "#ws-wrap", _paused("[__wordshake.g.grid, __wordshake.g.found, __wordshake.g.size, __wordshake.g.status]")),
+    ("lighttrails", "#lt-board", _paused("__lighttrails.pos")),
     ("pinball", "#pb-board", "__pinball.pos"),
     ("rocks", "#rk-board", "__rocks.pos"),
     ("lastline", "#ll-board", "__lastline.pos"),
     ("lander", "#ld2-board", "__lander.pos"),
     ("paddles", "#pd-board", _paused("__paddles.pos")),
-    ("circuit", ".ar-sheet .gs-primary", "__circuit.pos"),
+    ("circuit", ".gs-splash .gs-sp-play", "__circuit.pos"),
     ("roadrush", "#rr-board", "__roadrush.pos"),
     ("hopper", "#hp-screen", _paused("[__hopper.st.index, __hopper.st.x, __hopper.st.y, __hopper.st.camX, __hopper.st.time, __hopper.st.hearts, __hopper.st.coins, __hopper.st.enemies.map(e => [e.x, e.y, e.alive])]")),
     ("muncher", "#mn-screen", _paused("[__muncher.st.level, __muncher.st.player, __muncher.st.chasers.map(c => [c.x, c.y]), __muncher.st.dots, __muncher.st.score, __muncher.st.lives, __muncher.st.time]")),
@@ -73,8 +75,9 @@ ROWS = [
     ("blast", "#bl-screen", _paused("[__blast.st.round, __blast.st.wins, __blast.st.grid, __blast.st.players.map(p => [p.x, p.y, p.alive]), __blast.st.bombs, __blast.st.time]")),
     ("quest", "#qs-screen", _paused("[__quest.st.screen, __quest.st.x, __quest.st.y, __quest.st.hp, __quest.st.keys, __quest.st.enemies.map(e => [e.x, e.y])]")),
     ("stacker", "#st-board", _paused("[__stacker.g.board, __stacker.g.cur, __stacker.g.queue, __stacker.g.hold, __stacker.g.score, __stacker.g.lines]")),
-    ("kart", ".ar-sheet-actions .gs-primary", _paused("[__kart.g.T.def.id, __kart.g.race.t, __kart.g.race.karts.map(k => [k.x, k.y, k.a, k.total])]")),
+    ("kart", ".gs-splash .gs-sp-play", _paused("[__kart.g.T.def.id, __kart.g.race.t, __kart.g.race.karts.map(k => [k.x, k.y, k.a, k.total])]")),
     ("memory", ".mm-card", "JSON.stringify(__memory.g.cards) + __memory.g.first + ':' + __memory.g.moves + ':' + __memory.g.found"),
+    ("maze", ["key:ArrowRight", "key:ArrowDown", "key:ArrowRight", "key:ArrowDown"], "JSON.stringify([__maze.g.seed, __maze.g.at, __maze.g.steps, __maze.g.trail])"),
     ("echo", ".ec-board", "JSON.stringify(__echo.g.seq)"),
     ("noughts", ".nc-cell", "JSON.stringify(__noughts.board) + __noughts.turn"),
     ("snakesandladders", "#sl-roll", "__slState()"),
@@ -86,10 +89,6 @@ ROWS = [
 ]
 
 
-# The card the person may play now (a card to play, or to put down after picking up the turned card), or null when it is not their turn.
-EUCHRE_MY_CARD = ("(() => { const s = ZimiEuchre.session.state; "
-                  "if (s.phase === 'discard' && s.dealer === 0) return s.hands[0][0]; "
-                  "return s.phase === 'play' && s.turn === 0 && s.trick.length < 4 ? (ZimiEuchre.legalPlays(s, 0)[0] ?? null) : null; })()")
 
 # A game whose move plays out over time says when it is done (an expression that is true once nothing is still moving).
 IDLE = {
@@ -97,48 +96,10 @@ IDLE = {
 }
 
 
-@pytest.fixture(scope="module")
-def served(tmp_path_factory):
-    """The Games as their ZIM is built: the folder plus Zimi's footer files and the build year (what ownzims adds)."""
-    import shutil
-
-    from zimi import almanacstage
-
-    folder = str(tmp_path_factory.mktemp("games"))
-    shutil.copytree(GAMES, folder, dirs_exist_ok=True)
-    almanacstage.copy_footer(folder)
-    with open(os.path.join(folder, "zimibuild.js"), "w") as f:
-        f.write("window.ZIMI_BUILT_YEAR = 2031;\n")
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=folder)
-    handler.log_message = lambda *a, **k: None
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    yield "http://127.0.0.1:%d" % srv.server_address[1]
-    srv.shutdown()
 
 
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as p:
-        for kind in (p.chromium, p.webkit):
-            try:
-                b = kind.launch()
-            except Exception:
-                continue
-            yield b
-            b.close()
-            return
-        pytest.skip("no browser installed")
 
 
-def tap(page, locator):
-    """A tap at the middle of the element, as a finger would (the cards and slots are not buttons to the DOM).
-
-    Waits for the element to be on screen first, and lets the page turn two frames after, so what the tap painted has landed."""
-    locator.wait_for(state="visible")
-    box = locator.bounding_box()
-    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
-    frames(page)
 
 
 def first_position(position):
@@ -146,9 +107,6 @@ def first_position(position):
     return ("setInterval(() => { try { if (!window.__first) { const v = (" + position + "); if (v) window.__first = v; } } catch (e) {} }, 0);")
 
 
-def leave(page, position):
-    """Hide the page and read the position in the same breath: the save and the read see one table, and a running game is paused."""
-    return page.evaluate("(() => { window.dispatchEvent(new Event('pagehide')); return " + position + "; })()")
 
 
 @pytest.mark.parametrize("page_name,move,position", ROWS, ids=[r[0] for r in ROWS])
@@ -252,8 +210,8 @@ def test_a_grand_prix_between_races_comes_back_to_the_standings(served, browser)
     url = served + "/kart.html"
     page.goto(url)
     game_ready(page, "__kart.g")
-    visible(page, ".ar-sheet-actions .gs-primary")
-    page.evaluate("document.querySelector('.ar-sheet-actions .gs-primary').click()")
+    visible(page, ".gs-splash .gs-sp-play")
+    page.evaluate("document.querySelector('.gs-splash .gs-sp-play').click()")
     page.wait_for_function(truthy("__kart.g.race"))
     page.evaluate("__kart.g.race.over = true")
     page.wait_for_function(truthy("__kart.g.mode === 'result'"))
@@ -272,14 +230,14 @@ PLAYER_ONE = "(document.querySelector('.ar-sheet h2') || {textContent: ''}).text
 
 def test_circuit_phone_heats_survive_leaving(served, browser):
     """Two players share a phone, each racing in turn: leaving after the first heat keeps whose turn it is and the first result."""
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(VIEW))
     page = ctx.new_page()
     url = served + "/circuit.html"
     page.goto(url)
     page.evaluate("localStorage.setItem('zimi.games.circuit', JSON.stringify({players: 2, laps: 2, ai: 3}))")
     page.goto(url)
     game_ready(page, "__circuit.g")
-    page.click(".ar-sheet .gs-primary")
+    page.click(".gs-splash .gs-sp-play")
     page.wait_for_function(truthy("__circuit.g.race && __circuit.g.race.cars"))
     page.evaluate("(() => { const r = __circuit.g.race; r.cars.forEach((c, i) => { c.finished = true; c.finishTime = 60 + i; }); r.events.push({type: 'done'}); })()")
     page.wait_for_function(truthy(PLAYER_ONE))

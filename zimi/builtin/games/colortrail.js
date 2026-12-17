@@ -67,8 +67,9 @@
   function playerCount() { return +G.settings.players; }
   seats = seatsFor(playerCount());
   var host = $('ct-board'), drawBtn = $('ct-draw'), cardHost = $('ct-card'), roster = $('wk-score'), svg, tokens = [], pos = [], count = 2, turn = 0, busy = false, lastCard = null;
-  function isHuman(p) { return seats.person(p); }
-  function nameOf(p) { return seats.name(p); }
+  var watch = null, parked = null, DEMO_PLAYERS = 3;   // Watch and learn: the demo's control, the player's own race set aside
+  function isHuman(p) { return !watch && seats.person(p); }
+  function nameOf(p) { return watch ? T('pig.player', { n: p + 1 }) : seats.name(p); }
   function pname(p) { return T('sl.color.' + PLAYERS[p].id); }
   G.vsComputer = function () { return !seats.hotseat(); };
   function mk(tag, attrs, text) { var e = document.createElementNS(NS, tag); Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); }); if (text != null) e.textContent = text; return e; }
@@ -193,14 +194,15 @@
     drawBtn.disabled = !isHuman(turn) || G.over;
     drawBtn.setAttribute('aria-label', seats.hotseat() && isHuman(turn) ? T('ct.drawFor', { name: nameOf(turn) }) : T('ct.drawCard'));
     if (G.over) return;
+    if (watch) { watchDraw(watch); return; }
     if (isHuman(turn)) say(T(seats.isYou(turn) ? 'ct.youDraw' : 'ct.toDraw', { name: nameOf(turn) }));
     else { busy = true; say(T('ct.drawing', { name: nameOf(turn) }), true); var token = G.begin(); setTimeout(function () { if (G.done(token)) doDraw(); }, COMPUTER_DELAY_MS); }
   }
-  function doDraw() {
+  function doDraw(forced) {
     var p = turn, token;
     busy = true; drawBtn.disabled = true;
     token = G.begin();
-    var card = E.drawCard(Math.random);
+    var card = forced || E.drawCard(Math.random);
     showCard(card, !BK.reducedMotion());
     setTimeout(function () {
       if (!G.current(token)) return;
@@ -243,11 +245,42 @@
   }
   function win(p) {
     mark();
+    if (watch) { var ctl = watch; drawBtn.disabled = true; paintRoster(); ctl.finish(T('explain.ct.won', { name: nameOf(p) })); return; }
     var who = nameOf(p), msg = T(seats.isYou(p) ? 'ct.youWin' : 'ct.reaches', { name: who });
     var outcome = seats.hotseat() ? null : seats.person(p) ? 'w' : 'l';
     G.finish(msg, outcome, who);
     drawBtn.disabled = true; paintRoster();
   }
+
+  // Watch and learn: three computers race; each card is chosen, worded (explain-kids.js) and then drawn.
+  function watchDraw(ctl) {
+    if (watch !== ctl) return;
+    var card = E.drawCard(Math.random), p = turn;
+    ctl.offer(root.ZimiExplain.kids.trail(E, pos[p], card, nameOf(p), T('ct.color.' + COLOR_NAMES[card.color])), function () {
+      if (watch !== ctl) return;
+      busy = true; doDraw(card);
+    });
+  }
+  root.ZimiShell.game({
+    watch: {
+      script: 'explain-kids.js', unit: 'step',
+      start: function (ctl) {
+        parked = { d: kept(), players: G.settings.players };
+        G.cancel(); G.over = false; G.watching = ctl; watch = ctl;
+        G.settings.players = String(DEMO_PLAYERS); count = DEMO_PLAYERS; seats = seatsFor(count); pos = [0, 0, 0]; turn = 0; busy = false;
+        buildBoard(); buildRoster(); drawTokens(); showCard(null, false);
+        ctl.say(T('explain.ct.intro')); startTurn();
+      },
+      // takeover: the demo's race goes on as yours; stop: your own race comes back; new: the New game pane follows
+      stop: function (kind) {
+        var done = G.over; watch = null; G.watching = null;
+        if (kind === 'takeover') { seats = seatsFor(count); if (!done) { if (!busy) startTurn(); } return; }
+        G.cancel(); G.settings.players = parked.players;
+        if (parked.d) takeUp(parked.d); else G.newGame();
+        parked = null;
+      }
+    }
+  });
 
   function newGame() {
     count = playerCount(); seats = seatsFor(count); turn = 0; pos = []; busy = false; lastCard = null;

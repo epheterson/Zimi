@@ -12,7 +12,8 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_reader_view_address import served  # noqa: E402,F401  (the one-article library)
+from tests.kit_reader_view_address import served  # noqa: E402,F401  (the one-article library)
+from tests.phonekit import phone_args, PHONE_VIEW  # noqa: E402
 
 BOX = "() => document.getElementById('q').getBoundingClientRect().width"
 MIN_BOX = 120  # px: the box in an article, with Back, History, Save, Saved and the menu beside it (it was 85)
@@ -24,7 +25,7 @@ def test_the_box_keeps_its_room_in_an_article_and_the_pills_get_the_screen(serve
     with sync_playwright() as pw:
         br = pw.chromium.launch()
         try:
-            ctx = br.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+            ctx = br.new_context(**phone_args(PHONE_VIEW))
             pg = ctx.new_page()
             pg.goto(served + "/")
             pg.wait_for_function("() => typeof zimsCache !== 'undefined' && (zimsCache || []).length > 0", timeout=30000)

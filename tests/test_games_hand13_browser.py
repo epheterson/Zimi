@@ -10,8 +10,9 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
 from games_wait import game_ready, quiet  # noqa: E402
+from tests.phonekit import phone_args  # noqa: E402
 
 WIDTH = "() => Math.round(document.querySelector('.zc-card:not(.zc-off)').getBoundingClientRect().width)"
 
@@ -22,7 +23,7 @@ HANDS = ("hearts", "spades", "crazyeights", "gin", "euchre", "durak", "cribbage"
 def test_every_card_game_deals_the_same_size_hand(served, browser):
     widths = {}
     for game in HANDS:
-        ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+        ctx = browser.new_context(**phone_args(VIEW))
         page = ctx.new_page()
         page.goto("%s/%s.html" % (served, game))
         page.wait_for_function("() => document.querySelectorAll('.zc-card:not(.zc-off)').length >= 5")

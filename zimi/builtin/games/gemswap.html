@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gem Swap - ZimiGames</title>
+<link rel="stylesheet" href="games.css">
+<link rel="stylesheet" href="play.css">
+<link rel="stylesheet" href="gemswap.css">
+<!-- zimi-shell --><script src="shell.js"></script><!-- /zimi-shell -->
+</head>
+<body>
+<header class="ar-bar">
+  <a class="ar-back" href="index.html" aria-label="Back to ZimiGames">&lsaquo;</a>
+  <h1>Gem Swap</h1>
+  <button class="ar-btn" id="gw-new" type="button" hidden data-t="shell.menu.new">New game</button>
+</header>
+
+<main class="pl-main gw-main" id="gw-main">
+  <div class="pl-hud gw-hud" id="gw-hud">
+    <div class="pl-stat" id="gw-lv-cell"><small data-t="play.level">Level</small><b id="gw-level">1</b></div>
+    <div class="pl-stat"><small data-t="gemswap.movesLeft">Moves</small><b id="gw-moves">20</b></div>
+    <div class="pl-stat"><small data-t="play.score">Score</small><b id="gw-score">0</b></div>
+    <div class="pl-stat" id="gw-goal-cell"><small id="gw-goal-label" data-t="gemswap.goal">Goal</small><b id="gw-goal"></b></div>
+  </div>
+  <div class="gw-bar" id="gw-bar" aria-hidden="true"><i id="gw-bar-fill"></i></div>
+  <p class="pl-msg" id="gw-msg"></p>
+  <div class="gw-board" id="gw-board" aria-label="The board" data-t-aria="gemswap.board">
+    <div class="gw-gems" id="gw-gems" aria-hidden="true"></div>
+    <div class="gw-fx" id="gw-fx" aria-hidden="true"></div>
+  </div>
+  <div class="pl-row gw-actions">
+    <button class="ar-btn" id="gw-hint" type="button" data-t="board.hint">Hint</button>
+  </div>
+</main>
+
+<svg class="gw-defs" aria-hidden="true" focusable="false" width="0" height="0">
+  <defs>
+    <path id="gw-s0" d="M50 8a42 42 0 1 0 0.01 0z"/>
+    <path id="gw-s1" d="M22 10h56q12 0 12 12v56q0 12-12 12H22q-12 0-12-12V22q0-12 12-12z"/>
+    <path id="gw-s2" d="M50 6 94 88H6z"/>
+    <path id="gw-s3" d="M50 4 94 50 50 96 6 50z"/>
+    <path id="gw-s4" d="M28 8h44l22 42-22 42H28L6 50z"/>
+    <path id="gw-s5" d="M50 92 12 54C-2 40 6 12 28 12c11 0 18 7 22 14 4-7 11-14 22-14 22 0 30 28 16 42z"/>
+    <path id="gw-f0" d="M50 30a20 20 0 1 0 0.01 0z"/>
+    <path id="gw-f1" d="M32 32h36v36H32z"/>
+    <path id="gw-f2" d="M50 40 66 70H34z"/>
+    <path id="gw-f3" d="M50 30 70 50 50 70 30 50z"/>
+    <path id="gw-f4" d="M40 32h20l10 18-10 18H40L30 50z"/>
+    <path id="gw-f5" d="M50 70 36 56c-6-6-3-16 5-16 4 0 7 3 9 6 2-3 5-6 9-6 8 0 11 10 5 16z"/>
+  </defs>
+</svg>
+
+<script src="util.js"></script>
+<script src="playkit.js"></script>
+<script src="gemswap-engine.js"></script>
+<script src="gemswap.js"></script>
+<!-- zimi-recent --><script defer src="recent.js"></script><!-- /zimi-recent -->
+<!-- zimi-about --><footer class="gm-about"><a href="about.html#game=gemswap.html">About Gem Swap</a></footer><!-- /zimi-about -->
+</body>
+</html>

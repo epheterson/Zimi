@@ -3,7 +3,7 @@
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --hx-cell: #2d2a26; --hx-line: #11100e; --hx-red: #c9695f; --hx-blue: #6d8ec3; } }
 :root[data-theme="dark"] { --hx-cell: #2d2a26; --hx-line: #11100e; --hx-red: #c9695f; --hx-blue: #6d8ec3; }
 /* Red (games.css): this file's colours as red-on-black, by luminance. */
-:root.gs.night-red { --hx-cell: #2a0503; --hx-line: #100201; --hx-red: #851108; --hx-blue: #8a1109; }
+:root.gs.night-red { --red-board: none; --hx-cell: #2a0503; --hx-line: #100201; --hx-red: #851108; --hx-blue: #d81c0e; }
 
 .hx-board { --bs: min(100vw - 12px, (100svh - 292px) * var(--ratio, 0.6), 640px); }
 .hx-cell { fill: var(--hx-cell); stroke: var(--hx-line); stroke-width: 1.4; stroke-linejoin: round; }

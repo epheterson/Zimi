@@ -142,7 +142,8 @@
     paint();
     brain.ask(request({ level: G.settings.level }), function (r) {
       if (!G.done(token)) return;
-      play(r && legalMoves.indexOf(r.move) >= 0 ? r.move : legalMoves[0]);
+      var m = r && legalMoves.indexOf(r.move) >= 0 ? r.move : legalMoves[0];
+      G.computerMove(function () { return root.ZimiExplain.polyominoes(E, pos, m, sideName(turnIdx())).text; }, function () { play(m); });
     });
   }
   function hint() {
@@ -304,6 +305,11 @@
     root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && played.length > 0; } });
   }
   buildBoard();
+  G.registerWatch({
+    script: 'explain-polyominoes.js', unit: 'move', level: 'medium', intro: 'poly.watch.intro',
+    whoseTurn: function () { return turnIdx(); },
+    resume: function () { afterMove(); }
+  });
   G.newGame();
   G.persist({
     save: function () { return played.length ? { played: played.slice() } : null; },

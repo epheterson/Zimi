@@ -8,7 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
 
 # The fewest links from where the race stands to its target, over the race's own provider.
 ROUTE = """async () => { const R = __race.race, P = __race.provider, to = R.pair.end.path;

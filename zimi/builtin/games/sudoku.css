@@ -20,7 +20,7 @@
 .su-c.peer { background: var(--su-peer); }
 .su-c.same { background: var(--su-same); }
 .su-c.sel { background: var(--su-sel); }
-.su-c.bad { background: var(--su-bad-bg); color: var(--bad); }
+.su-c.bad { background: var(--su-bad-bg); color: var(--bad); text-decoration: underline wavy; text-decoration-thickness: 2px; text-underline-offset: 0.1em; }
 .su-c:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; z-index: 1; }
 .su-notes { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); padding: 1px; }
 .su-notes i { display: grid; place-items: center; font: 600 max(var(--fs-caption), calc(var(--side, 360px) / 9 * 0.27))/1 var(--font); font-style: normal; color: var(--ink2); }

@@ -154,9 +154,9 @@
   });
 
   // Who plays colour c (0 red, 1 blue) now: the sides swap when the swap rule is used.
-  function isHuman(c) { return !G.vsComputer() || ((G.settings.side === 'second' ? 1 : 0) ^ (swapped ? 1 : 0)) === c; }
+  function isHuman(c) { return !G.watching && (!G.vsComputer() || ((G.settings.side === 'second' ? 1 : 0) ^ (swapped ? 1 : 0)) === c); }
   function nameOf(c) {
-    if (!G.vsComputer()) return sideName(c);
+    if (!G.vsComputer() || G.watching) return sideName(c);
     return isHuman(c) ? T('board.you') : T('board.zimi');
   }
 
@@ -257,7 +257,7 @@
     if (isHuman(state.turn)) return;
     G.later(function () {
       if (swapAsk() && G.vsComputer() && worthSwapping(n, last)) { doSwap(); return; }
-      place(chooseMove(state.board, n, state.turn + 1, G.settings.level));
+      computerPlace(chooseMove(state.board, n, state.turn + 1, G.settings.level));
     });
   }
 
@@ -266,7 +266,7 @@
     history.push(snapshot());
     swapped = !swapped; swapDone = true; paint();
     G.say(G.vsComputer() ? T(isHuman(0) ? 'hex.swapped.red' : 'hex.swapped.blue') : T('hex.swapped', { line: turnText() }));
-    if (!isHuman(state.turn)) G.later(function () { place(chooseMove(state.board, n, state.turn + 1, G.settings.level)); });
+    if (!isHuman(state.turn)) afterMoveAgain();
   }
   swapBtn.addEventListener('click', function () { if (swapAsk() && isHuman(state.turn) && !G.thinking) doSwap(); });
 
@@ -286,17 +286,26 @@
     paint(); G.say(turnText());
     if (!isHuman(state.turn)) afterMoveAgain();
   }
-  function afterMoveAgain() { G.later(function () { place(chooseMove(state.board, n, state.turn + 1, G.settings.level)); }); }
+  function afterMoveAgain() { G.later(function () { computerPlace(chooseMove(state.board, n, state.turn + 1, G.settings.level)); }); }
+  // The computer's stone; in Watch and learn it says why first and waits to be played.
+  function computerPlace(i) {
+    G.computerMove(function () { return root.ZimiExplain.hex(HexEngine, state.board, n, state.turn + 1, i, coord(i), sideName(state.turn)).text; }, function () { place(i); });
+  }
 
   function newGame() {
     if (+G.settings.size !== n || !cellsG) buildBoard();
     history.clear(); chain = null; hintIdx = -1; last = -1; swapped = false; swapDone = false; moves = 0;
     state = { board: empty(n), turn: 0 };
     paint(); G.say(turnText(), !isHuman(0));
-    if (!isHuman(0)) G.later(function () { place(G.settings.swap ? fairOpening(n) : chooseMove(state.board, n, 1, G.settings.level)); });
+    if (!isHuman(0)) G.later(function () { computerPlace(G.settings.swap ? fairOpening(n) : chooseMove(state.board, n, 1, G.settings.level)); });
   }
 
   if (root.ZimiShell) root.ZimiShell.game({ hints: true, inProgress: function () { return !G.over && history.size() > 0; } });
+  G.registerWatch({
+    script: 'explain-hex.js', unit: 'move', level: 'medium', intro: 'hex.watch.intro', override: { swap: false },
+    whoseTurn: function () { return state.turn; },
+    resume: function () { paint(); G.say(turnText()); }
+  });
   G.newGame();
   G.persist({
     save: function () { return history.size() ? { state: state, history: history.all(), last: last, chain: chain, swapped: swapped, swapDone: swapDone, moves: moves } : null; },

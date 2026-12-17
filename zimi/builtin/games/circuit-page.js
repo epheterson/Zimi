@@ -19,7 +19,7 @@
   function savePrefs() { Play.save(STORE, prefs); }
 
   var els = { cv: $('cr-board'), lap: $('cr-lap'), pos: $('cr-pos'), time: $('cr-time'), hud: $('cr-hud'), msg: $('cr-msg'), pause: $('cr-pause'), reset: $('cr-reset'), newBtn: $('cr-new') };
-  var status = Play.status(els.msg), armed = null, setupSheet = null;
+  var status = Play.status(els.msg), armed = null;
   var coarse = false;
   try { coarse = matchMedia('(pointer: coarse)').matches; } catch (e) { /* desktop */ }
 
@@ -267,6 +267,11 @@
     Play.later(function () { if (g.note === text) { g.note = ''; status.say(''); } }, ms || 2600);
   }
   function onEvent(e) {
+    if (Play.demo) {   // a demo sets no best lap and keeps no ghost: its laps are only said
+      if (e.type === 'lap' && e.car.human) demoLap = e.n;
+      else if (e.type === 'done' && g.mode === 'playing') finishRace();
+      return;
+    }
     if (e.type === 'lap' && e.car.human) {
       var sv = prefs.best[g.T.id];
       if (e.car === g.humans[0] && g.rec && g.rec.ok && (!sv || e.time < sv.ms)) {
@@ -314,10 +319,7 @@
     return Play.optionRow(label, choices, prefs[key], function (v) { prefs[key] = v; savePrefs(); if (after) after(); });
   }
   function twoText() { return L(prefs.players === 2 ? (coarse ? 'circuit.twoPhone' : 'circuit.twoSplit') : 'circuit.oneNote'); }
-  function goSetup() {
-    g.mode = 'setup'; loop.stop(); g.heat = 0; g.heats = []; els.pause.disabled = true; els.reset.disabled = true; Play.pauseLabel(els.pause, false);
-    if (armed) { armed.cancel(); armed = null; }
-    if (setupSheet) return;
+  function setupNodes() {
     var body = document.createElement('div'), pick = document.createElement('div');
     body.className = 'cr-setup gs-setup';
     pick.className = 'pl-pick cr-tracks'; pick.setAttribute('role', 'radiogroup'); pick.setAttribute('aria-label', L('circuit.track'));
@@ -338,17 +340,16 @@
     body.appendChild(note);
     if (coarse && 'DeviceOrientationEvent' in root) body.appendChild(Play.optionRow(L('circuit.tilt'), [[false, L('shell.off')], [true, L('shell.on')]], prefs.tilt, function (v) { prefs.tilt = v; savePrefs(); if (v) askTilt(); }));
     if (coarse) body.appendChild(Play.optionRow(L('circuit.auto'), [[false, L('shell.off')], [true, L('shell.on')]], prefs.auto, function (v) { prefs.auto = v; savePrefs(); }));
-    els.cv.style.visibility = 'hidden';
-    setupSheet = ZimiShell.sheet({
-      title: L('circuit.title'), text: L('circuit.startLine'), body: [body],
-      actions: [{ label: L('shell.start'), primary: true, onclick: function () { if (prefs.tilt) askTilt(); g.heat = 0; g.heats = []; startRace(); } }],
-      onClose: function () {
-        setupSheet = null;
-        if (g.mode !== 'setup') return;
-        els.cv.style.visibility = ''; render();   // dismissed without Start: the page waits, ready
-        armed = Play.ready({ say: status.say, target: padUI.stage, start: function () { g.heat = 0; g.heats = []; startRace(); }, touch: L('circuit.readyTouch'), keys: L('circuit.readyKeys') });
-      }
-    });
+    return body;
+  }
+  // A new race with the saved choices; the Menu's New game pane is where they are changed.
+  function startNew() { if (prefs.tilt) askTilt(); g.heat = 0; g.heats = []; startRace(); }
+  // The page opens armed, not on a setup sheet: the shell's launch screen (or its one Play card) starts the race.
+  function goSetup() {
+    g.mode = 'setup'; loop.stop(); g.heat = 0; g.heats = []; els.pause.disabled = true; els.reset.disabled = true; Play.pauseLabel(els.pause, false);
+    if (armed) { armed.cancel(); armed = null; }
+    els.cv.style.visibility = ''; render();
+    armed = Play.ready({ say: status.say, target: padUI.stage, start: startNew, touch: L('circuit.readyTouch'), keys: L('circuit.readyKeys') });
   }
 
   // The phone's two-player heats: the pass-the-phone sheet after the first, the result after the second. Also what a saved heat comes back to.
@@ -366,6 +367,7 @@
   function placeText(pos, total) { return L('circuit.placeOf', { place: ordinal(pos), total: total }); }
   function finishRace() {
     g.mode = 'over'; loop.stop(); els.pause.disabled = true; els.reset.disabled = true; Play.pauseLabel(els.pause, false); releaseAll(); render();
+    if (Play.demo) return;   // a demo ends in its own sentence: no results sheet, nothing kept
     var r = g.race, st = Engine.standings(r), heats = prefs.players === 2 && coarse;
     var results = g.humans.map(function (c) { return { name: c.name, pos: st.indexOf(c) + 1, time: c.finishTime, best: c.best }; });
     var again = function () { g.heat = 0; g.heats = []; startRace(); };
@@ -399,7 +401,7 @@
   function resetCar() { var c = g.humans[0]; if (c && !c.finished) Engine.respawn(g.T, c); }
   els.reset.addEventListener('click', resetCar);
   els.pause.addEventListener('click', toggle);
-  els.newBtn.addEventListener('click', goSetup);
+  els.newBtn.addEventListener('click', startNew);
   els.cv.addEventListener('pointerdown', function () { if (g.mode === 'paused') resume(); });
   Play.onHidden(pause);
 
@@ -430,11 +432,46 @@
   }
   window.addEventListener('resize', layout);
   layout();
+  // ── Watch and learn: the autopilot ──
+  // The first car is driven by the computer drivers' own brain on the oval; the caption names what it is doing and why, read off
+  // the inputs it is giving: braking for a corner, steering round it, flat out on a straight, passing, or back from the grass.
+  var DEMO_PREFS = { track: 'oval', laps: 2, ai: 3, diff: 'normal', players: 1, tilt: false, auto: false }, DEMO_SKILL = 0.95;
+  var BRAKING = 0.3, STEERING = 0.4;
+  var demoPrefs = null, demoHeld = false, demoLap = 0;
+  function beginDemo() {
+    demoPrefs = Object.assign({}, prefs); Object.assign(prefs, DEMO_PREFS); demoLap = 0;
+    startRace();
+    var c = g.humans[0]; c.auto = true; c.ai = { skill: DEMO_SKILL, band: 1, bias: 0, pass: null };
+  }
+  function demoThink() {
+    if (g.mode !== 'playing') return null;
+    var r = g.race, c = g.humans[0], inp = c.lastInp || { steer: 0, gas: 0, brake: 0 }, lap = demoLap, key;
+    if (r.phase === 'countdown') return { key: 'grid', text: L('circuit.watch.grid') };
+    if (lap) { demoLap = 0; return { key: 'lap' + lap, text: L('circuit.watch.lap', { n: lap, laps: r.laps }), now: true }; }
+    key = c.off ? 'off' : c.ai && c.ai.pass ? 'pass' : inp.brake > BRAKING ? 'brake' : Math.abs(inp.steer) > STEERING ? 'corner' : 'straight';
+    return { key: key, text: L('circuit.watch.' + key), now: key === 'off' || key === 'pass' };
+  }
+  function freezeRun(on) {
+    if (on) { if (g.mode === 'playing' && !demoHeld) { demoHeld = true; loop.stop(); } } else if (demoHeld) { demoHeld = false; if (g.mode === 'playing') loop.start(); }
+  }
+  function leaveDemo() {
+    demoHeld = false; loop.stop();
+    if (demoPrefs) { Object.keys(prefs).forEach(function (k) { delete prefs[k]; }); Object.assign(prefs, demoPrefs); demoPrefs = null; }
+    goSetup();
+  }
+  function demoEnd() {
+    if (g.mode !== 'over') return '';
+    var st = Engine.standings(g.race), me = g.humans[0];
+    return L('circuit.watch.over', { place: ordinal(st.indexOf(me) + 1), total: g.race.cars.length });
+  }
+
   ZimiShell.game({
+    watch: Play.autopilot({ begin: beginDemo, freeze: freezeRun, think: demoThink, idle: leaveDemo, revive: function () { if (g.mode === 'paused') resume(); }, over: demoEnd }),
     inProgress: function () { return g.mode === 'playing' || g.mode === 'paused'; },
     stats: function () {
       return TRACKS.filter(function (d) { return prefs.best[d.id]; }).map(function (d) { return [L('circuit.trackBest', { track: trackName(d) }), fmt(prefs.best[d.id].ms)]; });
-    }
+    },
+    menu: function () { return { options: [setupNodes()] }; }
   });
   // A race in progress or finished is kept (the track is rebuilt from its id, the cars and the clock laid back over);
   // it comes back paused, or on its results. Best laps and ghosts already live in prefs; a phone's two-player heats keep the heat and each result so far.
@@ -451,7 +488,6 @@
     g.race.events = [];
     g.humans = g.race.cars.filter(function (c) { return c.human; });
     els.hud.hidden = g.split; els.cv.style.visibility = ''; followCams(0, true);
-    if (setupSheet) setupSheet.close();
     if (armed) { armed.cancel(); armed = null; }
     layout(); render();
     if (d.over) { g.mode = 'over'; els.pause.disabled = true; els.reset.disabled = true; setTimeout(g.heats.length ? showHeat : finishRace, 0); return true; }

@@ -11,7 +11,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_games_daily_browser import browser, site  # noqa: E402,F401
+from tests.kit_games_daily_browser import browser, site  # noqa: E402,F401
+from tests.phonekit import phone_args, PHONE_VIEW  # noqa: E402
 
 PAINTS = """() => {
   const t = document.querySelector('.mj-t svg, .m4-t svg');
@@ -22,7 +23,7 @@ PAINTS = """() => {
 
 @pytest.mark.parametrize("game, tile", [("mahjong.html", ".mj-t svg"), ("mahjong4.html", ".m4-t svg")])
 def test_every_ink_of_a_tile_is_near_black_in_red(browser, site, game, tile):  # noqa: F811
-    ctx = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(PHONE_VIEW))
     page = ctx.new_page()
     page.goto(site + game)
     page.wait_for_selector(tile, state="attached", timeout=30000)

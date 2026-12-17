@@ -9,7 +9,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-from test_almanac_corners_browser import base  # noqa: E402,F401
+from tests.kit_almanac_corners_browser import base  # noqa: E402,F401
 
 SHOT = os.environ.get("CORNER_SHOTS", "")
 
@@ -23,7 +23,9 @@ _DRAW = """(src) => {
   const card = host.querySelector('.catalog-item'), mark = card.querySelector('.community-corner');
   const sub = card.querySelector('.ci-meta').textContent;
   const c = card.getBoundingClientRect(), m = mark && mark.getBoundingClientRect();
-  return { has: !!mark, sub: sub, label: mark && mark.getAttribute('aria-label'),
+  const at = m && document.elementFromPoint(m.left + m.width / 2, m.top + m.height / 2);
+  return { covered_by: at ? at.tagName + '.' + at.className + ' in ' + (at.closest('[id]') || {}).id : null,
+           has: !!mark, sub: sub, label: mark && mark.getAttribute('aria-label'),
            right: m && c.right - m.right, top: m && m.top - c.top, inside: m && m.left >= c.left && m.bottom <= c.bottom,
            in_actions: !!mark && !!mark.closest('.ci-actions'), clear: !!m && document.elementFromPoint(m.left + m.width / 2, m.top + m.height / 2) !== null && mark.contains(document.elementFromPoint(m.left + m.width / 2, m.top + m.height / 2)) };
 }"""
@@ -31,11 +33,14 @@ _DRAW = """(src) => {
 
 def _page(pw, base, width, theme):
     br = pw.chromium.launch()
-    pg = br.new_context(viewport={"width": width, "height": 700}, service_workers="block").new_page()
+    ctx = br.new_context(viewport={"width": width, "height": 700}, service_workers="block")
+    ctx.add_init_script("window.EventSource = undefined;")   # the live stream redraws the page under the card this test draws
+    pg = ctx.new_page()
     pg.goto(base + "/")
     pg.wait_for_function("() => typeof communityIcon === 'function'", timeout=60000)
     pg.add_script_tag(url=base + "/static/manage.js")
     pg.wait_for_function("() => typeof renderCatalogItem === 'function'", timeout=60000)
+    pg.wait_for_function("() => zimsCache !== null", timeout=60000)   # the page's own list landed: its home draw is done
     pg.evaluate("t => document.documentElement.setAttribute('data-theme', t)", theme)
     return br, pg
 

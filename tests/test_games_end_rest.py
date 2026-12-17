@@ -30,7 +30,8 @@ GAMES = os.path.join(
     "builtin",
     "games",
 )
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+from tests.phonekit import phone_args  # noqa: E402
 BEAT_WAIT_MS = 6000
 
 
@@ -59,7 +60,7 @@ def browser():
 
 
 def open_game(browser, base, page_name, **ctx):
-    c = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, **ctx)
+    c = browser.new_context(**phone_args(VIEW), **ctx)
     page = c.new_page()
     page.goto(base + "/" + page_name)
     game_ready(page)
@@ -118,7 +119,7 @@ def test_reduced_motion_has_the_sheet_at_once_and_no_confetti(browser, base):
 
 
 def test_table_box_menu_title_is_the_name_alone(browser, base):
-    c = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    c = browser.new_context(**phone_args(VIEW))
     page = c.new_page()
     page.goto(base + "/index.html")
     now = int(time.time() * 1000)

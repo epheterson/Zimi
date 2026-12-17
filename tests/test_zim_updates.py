@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.server as server  # noqa: E402
-from test_new_zim import _own_rebuild, _setup  # noqa: E402
+from tests.kit_new_zim import _own_rebuild, _setup  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

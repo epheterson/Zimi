@@ -145,3 +145,87 @@ def test_on_a_tap_and_an_error_reach_the_file_and_off_stops_it(served, monkeypat
             assert len(_lines(tmp)) == before
         finally:
             br.close()
+
+
+def test_every_event_says_what_was_on_screen(served, monkeypatch):
+    """A slow frame or an error is tied to its view: the mode, the page in the reader (an app, a game), the Almanac and
+    where its 3D view is. Before, only a line of its own said the view when it changed, and a slow frame said nothing."""
+    from playwright.sync_api import sync_playwright
+
+    url, tmp = served
+    monkeypatch.setenv(debuglog.ENV, "1")
+    with sync_playwright() as pw:
+        br, pg = _open(pw, url, [])
+        try:
+            pg.wait_for_function("() => typeof _dbl !== 'undefined' && _dbl.on", timeout=30000)
+
+            def view_of(mark):
+                pg.evaluate("(m) => { _dbl.rec('slow', { ms: 123, probe: m }); _dbl.flush(false); }", mark)
+                assert _wait(lambda: any(g.get("probe") == mark for g in _lines(tmp))), _lines(tmp)[-3:]
+                return next(g for g in _lines(tmp) if g.get("probe") == mark)["v"]
+
+            home = view_of("home")
+            assert home.startswith("mode=") and "almanac" not in home and "3d=" not in home, home
+            # An app's page in the reader frame, then a game's: read from the frame's own address.
+            pg.evaluate(
+                """() => new Promise(function (done) { var f = document.getElementById('reader-frame');
+                  readerOpen = true; f.onload = done; f.src = '/static/tube.html?v=1#x'; })"""
+            )
+            assert "app=tube" in view_of("app").split(" ")
+            pg.evaluate(
+                """() => new Promise(function (done) { var f = document.getElementById('reader-frame');
+                  f.onload = done; f.src = '/w/zimi_games/chess.html'; })"""
+            )
+            assert "game=chess" in view_of("game").split(" ")
+            pg.evaluate("() => { readerOpen = false; }")
+            assert "game=" not in view_of("closed")
+            # The Almanac, and its 3D view by where it is.
+            pg.evaluate("() => { window._almanacOpen = true; window._aeIsOpen = true; window._ae = { target: 'saturn' }; }")
+            assert view_of("orbit").split(" ")[-2:] == ["almanac", "3d=saturn"]
+            pg.evaluate("() => { _ae.stand = { key: 'moon' }; }")
+            assert view_of("ground").split(" ")[-1] == "3d=stand:moon"
+            # The line that marks a change of view carries the same words.
+            pg.wait_for_timeout(1200)
+            pg.evaluate("() => _dbl.flush(false)")
+            assert _wait(lambda: any(g["k"] == "view" and g.get("v", "").endswith("3d=stand:moon") for g in _lines(tmp)))
+            assert all("v" in g for g in _lines(tmp)), [g for g in _lines(tmp) if "v" not in g][:3]
+        finally:
+            br.close()
+
+
+def test_an_open_window_hears_the_log_turn_off_when_its_time_is_up(served):
+    from playwright.sync_api import sync_playwright
+
+    url, tmp = served
+    seen = []
+    with sync_playwright() as pw:
+        br, pg = _open(pw, url, seen)
+        try:
+            pg.wait_for_timeout(2000)
+            debuglog.set_choice("10m")
+            pg.wait_for_function(
+                "() => typeof _dbl !== 'undefined' && _dbl.on", timeout=30000
+            )
+            # the end passes: the server turns it off by itself, and the window stops recording
+            assert debuglog._expire_if_due(now=time.time() + 601) is True
+            pg.wait_for_function("() => !_dbl.on", timeout=30000)
+        finally:
+            br.close()
+
+
+def test_the_manage_row_can_be_used_on_the_first_visit(served):
+    """The Server tab's first draw: the row asks the server once it is on the page, so its choice can be changed."""
+    from playwright.sync_api import sync_playwright
+
+    url, tmp = served
+    seen = []
+    with sync_playwright() as pw:
+        br, pg = _open(pw, url, seen)
+        try:
+            pg.wait_for_selector("#q")
+            pg.evaluate("() => { var o = document.getElementById('setup-overlay'); if (o) o.remove(); }")
+            pg.evaluate("() => enterManage(null, 'server')")
+            pg.wait_for_selector("#ms-debuglog-switch")
+            pg.wait_for_function("() => !document.getElementById('ms-debuglog-switch').disabled", timeout=15000)
+        finally:
+            br.close()

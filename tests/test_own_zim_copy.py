@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import zimi.server as srv  # noqa: E402
 from zimi import manage, ownzims  # noqa: E402
-from test_own_zim_remove import _call, served  # noqa: E402,F401  (the fixture)
+from tests.kit_own_zim_remove import _call, served  # noqa: E402,F401  (the fixture)
 
 pytestmark = pytest.mark.skipif(
     not all(ownzims.zim_path(o) for o in ownzims.OWN), reason="the own ZIMs are not built"

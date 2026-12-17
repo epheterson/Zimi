@@ -15,8 +15,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import settled  # noqa: E402
-from test_games_court_fill_browser import LAYOUT, NOT_DEALING, served  # noqa: E402,F401
-from test_games_persist_browser import browser  # noqa: E402,F401
+from tests.kit_games_court_fill_browser import LAYOUT, NOT_DEALING, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import browser  # noqa: E402,F401
 
 pytest.importorskip("playwright")
 

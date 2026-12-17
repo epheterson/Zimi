@@ -11,7 +11,7 @@
 .fl-c:disabled { cursor: default; }
 .fl-c.fl-ship { background: #5e5953; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.25); }
 .fl-c.fl-ghost { background: #8a857d; }
-.fl-c.fl-bad { background: #e0b4b0; }
+.fl-c.fl-bad { background: repeating-linear-gradient(45deg, #e0b4b0 0 4px, #b9726b 4px 6px); }
 .fl-c.fl-miss::before { content: ""; position: absolute; left: 50%; top: 50%; width: 38%; height: 38%; margin: -19% 0 0 -19%; border-radius: 50%; background: var(--disc-w); box-shadow: 0 0 0 1.5px #7a766e; }
 .fl-c.fl-hit::before, .fl-c.fl-hit::after { content: ""; position: absolute; left: 15%; right: 15%; top: calc(50% - 1.5px); height: 3px; background: #c62828; border-radius: 2px; transform: rotate(45deg); }
 .fl-c.fl-hit::after { transform: rotate(-45deg); }
@@ -33,7 +33,7 @@
 :root.gs.night-red .fl-c { background: #340603; }
 :root.gs.night-red .fl-c.fl-ship { background: #5a0b06; box-shadow: inset 0 0 0 2px rgba(255, 32, 16, 0.25); }
 :root.gs.night-red .fl-c.fl-ghost { background: #861108; }
-:root.gs.night-red .fl-c.fl-bad { background: #c1180c; }
+:root.gs.night-red .fl-c.fl-bad { background: repeating-linear-gradient(45deg, #c1180c 0 4px, #861108 4px 6px); }
 :root.gs.night-red .fl-c.fl-miss::before { box-shadow: 0 0 0 1.5px #760f07; }
 :root.gs.night-red .fl-c.fl-hit::before, :root.gs.night-red .fl-c.fl-hit::after { background: #570b05; }
 :root.gs.night-red .fl-c.fl-sunk { background: #320603; }

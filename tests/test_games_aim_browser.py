@@ -11,7 +11,8 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.phonekit import phone_args  # noqa: E402
 
 STONES = "() => Array.from(__gm.state().board).filter(Boolean).length"
 
@@ -50,7 +51,7 @@ def test_a_mouse_click_plays_at_once(served, browser):
 
 
 def test_a_point_big_enough_plays_at_once(served, browser):
-    ctx = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True)
+    ctx = browser.new_context(**phone_args(VIEW))
     page = ctx.new_page()
     page.goto("%s/go.html" % served)
     page.wait_for_selector(".wk-pt")

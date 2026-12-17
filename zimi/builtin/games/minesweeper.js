@@ -290,7 +290,12 @@
   }
 
   function updateCounter() { setCount(els.mines, game.mines - game.flags); }
-  function elapsedMs() { return startedAt ? (finalMs || Date.now() - startedAt) : 0; }
+  function elapsedMs() { return startedAt ? (finalMs || (heldAt || Date.now()) - startedAt) : 0; }
+  // The clock stands still while the Menu or any sheet is up: the held time is added to the start on the way out.
+  var heldAt = 0;
+  ZimiShell.onHold(function (on) {
+    if (on) { if (tickTimer && !finalMs) heldAt = Date.now(); } else if (heldAt) { if (startedAt && tickTimer) startedAt += Date.now() - heldAt; heldAt = 0; }
+  });
   function tick() { setCount(els.time, Math.floor(elapsedMs() / 1000)); }
   function stopClock() { clearInterval(tickTimer); tickTimer = 0; }
   function finishClock() { finalMs = Date.now() - startedAt; stopClock(); tick(); }
@@ -325,10 +330,12 @@
     updateCounter();
   }
   function recordWin(last) {
-    var lv = daily ? 'intermediate' : settings.level, flags = [];
+    if (demo) { ripple(game.mine.reduce(function (a, m, i) { if (m) a.push(i); return a; }, []), last, 'planted'); return; }   // a demo's win is nobody's record
+    var lv = game.level, flags = [];
     cells.forEach(function (c, i) { if (game.mine[i]) flags.push(i); });
     ripple(flags, last, 'planted');
-    if (lv !== 'custom' && LEVEL_IDS.indexOf(lv) >= 0 && (!best[lv] || finalMs < best[lv])) { best[lv] = finalMs; save(BEST_KEY, best); }
+    // A board taken over from a demo is won but not a record (the shell keeps it assisted).
+    if (ZimiShell.mayRecord() && lv !== 'custom' && LEVEL_IDS.indexOf(lv) >= 0 && (!best[lv] || finalMs < best[lv])) { best[lv] = finalMs; save(BEST_KEY, best); }
     line.say(T('mines.cleared'));
     var stats = [[T('play.time'), fmtTime(finalMs)]];
     if (best[lv]) stats.push([T('play.best'), fmtTime(best[lv])]);
@@ -366,6 +373,7 @@
     var resize = !game || game.rows !== lv.rows || game.cols !== lv.cols;
     stopClock(); startedAt = 0; finalMs = 0; cursor = -1; press = null;
     game = createGame(lv.rows, lv.cols, lv.mines, fixedSeed);
+    game.level = level;   // the board's own level: a demo's beginner board taken over stays beginner whatever the menu says
     if (resize) buildBoard();
     layout(); paintAll(); setPressed(-1);
     setFace('smile'); updateCounter(); tick();
@@ -495,7 +503,51 @@
     fill();
     return [host];
   }
+  // ── Watch to learn: a beginner board played by deduction singles only. A number that already touches its count of flags
+  // makes every other neighbour safe; a number whose hidden neighbours are exactly the mines it still lacks makes them all mines.
+  var demo = null;
+  function cellWords(i) { return { row: Play.num(Math.floor(i / game.cols) + 1), col: Play.num(i % game.cols + 1) }; }
+  function nextSingle() {
+    for (var i = 0; i < game.size; i++) {
+      if (game.state[i] !== OPEN || !game.count[i]) continue;
+      var hidden = game.nb[i].filter(function (n) { return game.state[n] === HIDDEN; });
+      if (!hidden.length) continue;
+      var lacking = game.count[i] - flagsAround(game, i);
+      if (lacking === 0) return { key: 'safe', num: i, cells: hidden };
+      if (lacking === hidden.length) return { key: 'mines', num: i, cells: hidden };
+    }
+    return null;
+  }
+  function watchStep(ctl) {
+    if (demo !== ctl) return;
+    if (game.status === 'won') { ctl.finish(T('mines.watch.done')); return; }
+    var s = nextSingle();
+    if (!s) { ctl.finish(T('mines.watch.stuck')); return; }
+    var vars = cellWords(s.num); vars.n = Play.num(game.count[s.num]);
+    ctl.offer(T('mines.watch.' + s.key, vars), function () {
+      if (demo !== ctl) return;
+      s.cells.forEach(function (c) { if (s.key === 'safe') doReveal(c); else if (game.state[c] === HIDDEN) doMark(c); });
+      watchStep(ctl);
+    });
+  }
+  var parked = null;
   ZimiShell.game({
+    watch: {
+      script: null, unit: 'step',
+      start: function (ctl) {
+        parked = { saved: kept(), level: settings.level };
+        settings.level = 'beginner'; newGame(); settings.level = parked.level;
+        demo = ctl;
+        var mid = Math.floor(game.rows / 2) * game.cols + Math.floor(game.cols / 2);
+        ctl.offer(T('mines.watch.first'), function () { if (demo === ctl) { doReveal(mid); watchStep(ctl); } });
+      },
+      // takeover: the demo's board goes on as yours; stop: your own game comes back; new: the New game pane follows
+      stop: function (kind) {
+        demo = null;
+        if (kind === 'takeover' || kind === 'new') return;
+        if (!parked || !parked.saved || !takeUp(parked.saved)) newGame();
+      }
+    },
     inProgress: function () { return !!game && game.status === 'playing'; },
     menu: function () { return { options: menuOptions() }; },
     stats: function () { return ['beginner', 'intermediate', 'expert'].filter(function (lv) { return best[lv]; }).map(function (lv) { return [T('mines.bestRow', { level: levelName(lv) }), fmtTime(best[lv])]; }); }
@@ -508,7 +560,7 @@
   // comes back to its end sheet. Nothing is kept before the first move (the mines are not laid yet).
   function kept() {
     if (!game || !game.placed) return null;
-    return { level: settings.level, rows: game.rows, cols: game.cols, mines: game.mines, mine: Array.from(game.mine), count: Array.from(game.count), state: Array.from(game.state),
+    return { level: game.level, rows: game.rows, cols: game.cols, mines: game.mines, mine: Array.from(game.mine), count: Array.from(game.count), state: Array.from(game.state),
       status: game.status, opened: game.opened, flags: game.flags, exploded: game.exploded, ms: elapsedMs() };
   }
   function takeUp(d) {
@@ -516,6 +568,7 @@
     if (LEVEL_IDS.indexOf(d.level) >= 0) settings.level = d.level;
     stopClock();
     game = createGame(d.rows, d.cols, d.mines, fixedSeed);
+    game.level = settings.level;
     game.mine.set(d.mine); game.count.set(d.count); game.state.set(d.state);
     game.status = d.status; game.opened = d.opened; game.flags = d.flags; game.exploded = d.exploded || []; game.placed = true;
     cells = []; buildBoard(); layout(); paintAll(); setPressed(-1); cursor = -1; press = null;
@@ -529,7 +582,7 @@
     tick();
     return true;
   }
-  ZimiShell.persist({ save: kept, load: takeUp });
+  ZimiShell.persist({ save: function () { return demo ? parked.saved : kept(); }, load: takeUp });
 
   // Test hooks, only with ?debug: win or lose on demand, peek at the game.
   root.__ms = { game: function () { return game; }, engine: Engine, cells: function () { return cells; } };

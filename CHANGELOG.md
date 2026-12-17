@@ -7,6 +7,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.16.2]
+
+### Highlights
+
+**Zimi**
+
+- Going offline is one checklist, with Get everything on top.
+- Download every StreetZim map, up to the whole world, in one tap (#190).
+- Improved download and language settings.
+
+**Games**
+
+- Fifteen new games, with a unified informative game start page.
+- Watch any game played to learn how it goes.
+- Colours every player can tell apart (#156).
+
+Thanks to @tripplehelix for the world download, the capture fix and the torrent report (#190, #196, #194), to @nickfinberg for the download window's time zone (#197), and to @eroyee for read aloud and colour-blind play (#195, #156).
+
+### Changed
+
+- **Games for colour-blind players:** Five Letters clues are orange and blue with a mark each; right and wrong answers carry a check and a cross; Ludo and Chinese Checkers seats have shapes; Who Is It hair has texture; the shared game colours stay apart under every colour vision (#156).
+- **Download the world:** one button in Maps queues every continent-size StreetZim region, after a confirm that shows the total beside free space (#190).
+- **Download rows:** each names its source, says why BitTorrent gave way to HTTP, and keeps the way once done (#194).
+- **Nearby catalog:** `/catalog/search` serves the shared library in Kiwix's OPDS shape, and `/torrent/<file>` its held torrents, behind the same switch as `/dl/`.
+- **Offline readiness:** one checklist grouped by need, one row shape, Get everything on top. Get answers the tap at once, satellite data can keep itself up to date, a row that fails says why and offers Retry, and Get everything's total is the sum of its rows.
+- **Home:** one compact tile size, and Offline gates the actions that need the server.
+- **Home:** a wide window keeps a side column. Discover holds still while the page scrolls.
+- **Settings > Home:** the side column's lists sit under Customize categories, where they can be reordered.
+- **Settings:** each tab paints its final layout up front, and Debug log sits beside Environment.
+- **Manage > Library:** community ZIMs and Zimi's own carry a community mark, with a Community filter.
+- **Tile menus:** one order for apps and ZIMs, with Delete in its own section and About last.
+- **Voice picker:** Settings > Voices lists each language with the voice that reads it; open one to hear every voice first, grouped by engine, and pick. Your picks follow your account.
+- **Voices:** an install shows its progress where it was tapped and says when it is ready. A browser's Speaking switch no longer clears the server's shared voice cache. British English reads with Alba, which keeps the consonants the old voice dropped.
+- **Updates:** the replaced file is removed once its new copy checks out, a re-issued month counts as newer, and a ZIM whose flavour is no longer published follows the newest one.
+- **Manage > Storage:** older copies of a ZIM get their own row with Remove all, and Also have lists a second flavour of the same ZIM.
+- **Games start once:** New game is the one start; Yacht, Liar's Dice and Courtier open ready to play, and ZimiKart, Circuit and Odd One Out start on the first tap.
+- **Games bar:** Hint and Help sit beside Menu in every game, and a game's main action sits right under its board.
+- **Games inside Zimi:** they follow Zimi's theme.
+- **Games layout:** a page is centred on the screen, controls stop just above the iPhone's home indicator, and a line appearing mid-round no longer moves the board.
+- **Watch and learn:** a finished demo offers Watch another and Play, and no earlier result shows during it.
+- **Drop Pin:** the places to find are ones people know, not any shop on the map.
+- **Xiangqi and Janggi:** pieces are written in their characters by default.
+- **Debug log:** runs for 10 minutes, 1 hour, 1 day or Always.
+
+### Fixed
+
+- Capture: the warc2zim and Reddit tools keep working after a Docker update, and a set that lost its Python is rebuilt (#196).
+- Downloads: the nightly download window says which time zone it uses, and a time zone set on the server wins over the browser's (#197).
+- Search: licence, readme and credits files inside Zimi's own ZIMs no longer come up as results.
+- Search: Back from an article returns to the results page even when that page was opened from a link.
+- Games: with Sound on, an iPhone plays it even with the silent switch on.
+- Opening space no longer waits behind the games and the Almanac being kept for offline.
+- SingleFile installs in Docker, where npm had no home folder for its cache.
+- Name fields in games and Settings no longer look like passwords to the browser.
+- Settings > Voices uses Settings' own type sizes, and a sample's spinner sits in its play button.
+- Read aloud is offered on a Wiktionary entry, and skips its pronunciation lines (#195).
+- Read aloud no longer splits a long sentence between a number and its word.
+- Timeline's Watch, started mid-game, plays the set on screen.
+- Five Letters' shelf card shows a game in progress, and games keep one border on hover.
+- Reader text size no longer zooms game pages.
+- Words typed while the library loads stay in the search box.
+- Jigsaw's picture credit and its note stand on two lines.
+- A device keeps its own Almanac place; saved clocks still follow your account.
+- A first visit waits for your account's theme instead of flashing the other one.
+- A ZIM downloaded over HTTP seeds from the catalog's torrent after a restart too.
+- Deleting ZimiGames also clears its saves in your account.
+- Games: a finished saved game opens on a new game, not its old result.
+- Games: the computer's reply is saved as it lands, so reopening keeps it.
+- Drop Pin: the map's place names draw without style errors.
+- Durak: the stock leaves the trump card showing.
+- Twiddle: the preset label names the block size instead of NaN.
+- Maze: Hint keeps its name for screen readers, as every icon button in the games bar does.
+
 ## [1.16.1]
 
 ### Highlights

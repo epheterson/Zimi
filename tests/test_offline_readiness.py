@@ -32,17 +32,26 @@ def _stub(monkeypatch, **extra):
         monkeypatch.setattr(offline, name, fn)
 
 
-def test_zimis_own_pieces_then_the_create_extras(monkeypatch):
+def test_pieces_come_grouped_by_need_with_create_last(monkeypatch):
     _stub(monkeypatch)
-    ids = [r["id"] for r in offline.readiness("en")["items"]]
-    assert ids == [
-        "almanac_hd",
-        "maps",
+    items = offline.readiness("en")["items"]
+    assert [r["id"] for r in items] == [
         "voices",
+        "maps",
+        "almanac_hd",
         "satellites",
         "addon:browser",
         "addon:video",
     ]
+    assert [r["need"] for r in items] == [
+        "listen",
+        "maps",
+        "sky",
+        "sky",
+        "create",
+        "create",
+    ]
+    assert all(r["need"] in offline.NEEDS for r in items)
 
 
 def test_the_list_holds_no_library_content(monkeypatch):

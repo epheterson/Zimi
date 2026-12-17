@@ -224,6 +224,10 @@ def own_sidecar_dir():
     return os.path.join(_srv.ZIMI_DATA_DIR, "tools", "warc2zim")
 
 
+#: Where uv keeps the Pythons it fetches for sidecars, beside them in the data folder.
+UV_PYTHON_DIRNAME = "python"
+
+
 def sidecar_dir():
     own = own_sidecar_dir()
     bundled = os.path.join(BUNDLED_SIDECARS_DIR, "warc2zim")
@@ -254,21 +258,36 @@ def build_venv(venv, python, requirements, ready, say, run=None, uv=None):
         shutil.rmtree(venv)
     os.makedirs(os.path.dirname(venv), exist_ok=True)
     own = _venv_bin(venv, "python")
+    extra = {}
+    cache = None
     if uv:
         create = [uv, "venv", "--python", python, venv]
         install = [uv, "pip", "install", "--python", own, *requirements]
+        # The venv links to the Python uv fetches, and uv keeps both it and its cache under the user's home by
+        # default. A container's home may be unwritable (Docker's is /) and is not kept when an update replaces the
+        # container, so the Python goes beside the venv in the data folder, and the cache is this build's alone.
+        cache = tempfile.mkdtemp(prefix="zimi-uv-")
+        extra["env"] = {
+            **os.environ,
+            "UV_PYTHON_INSTALL_DIR": os.path.join(os.path.dirname(venv), UV_PYTHON_DIRNAME),
+            "UV_CACHE_DIR": cache,
+            "UV_LINK_MODE": "copy",  # the cache is removed when the build ends
+        }
     else:
         create = [python, "-m", "venv", venv]
         install = [own, "-m", "pip", "install", "--upgrade", *requirements]
     try:
-        rc = run(create, say)
+        rc = run(create, say, **extra)
         if rc == 0:
-            rc = run(install, say)
+            rc = run(install, say, **extra)
     except BaseException:
         # ``say`` may raise to stop the install (a cancel); the runner has
         # already stopped the command, and a half-built venv must not stay.
         shutil.rmtree(venv, ignore_errors=True)
         raise
+    finally:
+        if cache:
+            shutil.rmtree(cache, ignore_errors=True)
     if rc == 0 and os.path.exists(ready):
         return True
     shutil.rmtree(venv, ignore_errors=True)
@@ -289,11 +308,15 @@ def _write_marker(venv, **fields):
 
 
 def _installed(venv):
-    """Installed = console script present AND the post-install marker exists.
-    A dir missing either is a broken half-install and gets rebuilt."""
-    return os.path.exists(_venv_bin(venv, "warc2zim")) and os.path.exists(
-        _marker_path(venv)
-    )
+    """Installed = console script present, the post-install marker exists, and the venv's Python is still there.
+    A dir missing any of them is broken and gets rebuilt."""
+    return venv_runs(venv) and os.path.exists(_venv_bin(venv, "warc2zim")) and os.path.exists(_marker_path(venv))
+
+
+def venv_runs(venv):
+    """Whether the venv's interpreter exists. A venv links to the Python that made it; when that Python is gone (one
+    uv fetched into a container's home, lost on update), every script in it fails with "No such file or directory"."""
+    return os.path.exists(_venv_bin(venv, "python"))
 
 
 def _python_candidates():

@@ -2734,8 +2734,274 @@
   "region": "Worldwide/Modern",
   "players": "3 to 8",
   "length": "10 min",
+  "kind": "board",
+  "computer": false,
+  "added": "1.16"
+ },
+ {
+  "qid": "Q207786",
+  "wiki": "Tamagotchi",
+  "path": "pet.html",
+  "title": "Zimi Pet",
+  "blurb": "Hatch an egg and raise a pet over real days",
+  "why": "Pocket pets in the late 1990s only needed you to come back and feed them.",
+  "origin": {
+   "year": 1996,
+   "era": "1990s"
+  },
+  "region": "East Asia",
+  "players": "1",
+  "length": "5 min",
   "kind": "kids",
   "computer": false,
   "added": "1.16"
+ },
+ {
+  "qid": "Q640673",
+  "wiki": "War (card game)",
+  "path": "war.html",
+  "title": "War",
+  "blurb": "Turn a card each, the higher one wins",
+  "why": "The first card game many children learn: no choices to make, only the thrill of the turn.",
+  "origin": {
+   "year": null,
+   "era": null
+  },
+  "region": "Worldwide/Modern",
+  "players": "2",
+  "length": "5 min",
+  "kind": "cards",
+  "computer": true,
+  "added": "1.16.2"
+ },
+ {
+  "qid": "Q606777",
+  "wiki": "Maze",
+  "path": "maze.html",
+  "title": "Maze",
+  "blurb": "Lead the animal home through the maze",
+  "why": "Mazes are thousands of years old. Finding the way through one is a puzzle that needs no words.",
+  "origin": {
+   "year": null,
+   "era": null
+  },
+  "region": "Worldwide/Modern",
+  "players": "1",
+  "length": "5 min",
+  "kind": "kids",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "qid": "Q165666",
+  "wiki": "Xylophone",
+  "path": "musicpad.html",
+  "title": "Music pad",
+  "blurb": "Play tunes on coloured bars and hear the animals",
+  "why": "A xylophone is often a child's first instrument: each bar is one note, and a tune is the bars in the right order.",
+  "origin": {
+   "year": null,
+   "era": null
+  },
+  "region": "Worldwide/Modern",
+  "players": "1",
+  "length": "5 min",
+  "kind": "kids",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "path": "wordsearch.html",
+  "title": "Word Search",
+  "blurb": "Find the hidden words, with pictures or by theme",
+  "why": "A grid of letters hides a list of words. Play with picture words, or pick a theme and a bigger grid.",
+  "origin": {
+   "year": null,
+   "era": null
+  },
+  "region": "Worldwide/Modern",
+  "players": "1",
+  "length": "10 min",
+  "kind": "word",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "path": "guessword.html",
+  "title": "Guess the Word",
+  "blurb": "Guess the letters and build the rocket",
+  "why": "Find a hidden word one letter at a time. Right letters build a rocket, and a picture gives the clue.",
+  "origin": {
+   "year": null,
+   "era": null
+  },
+  "region": "Worldwide/Modern",
+  "players": "1",
+  "length": "5 min",
+  "kind": "word",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "path": "numbers.html",
+  "title": "Number Games",
+  "blurb": "Count, make ten, add, compare and times tables",
+  "why": "Five small games of early arithmetic with pictures. The questions get harder as the answers get better.",
+  "origin": {
+   "year": null,
+   "era": null
+  },
+  "region": "Worldwide/Modern",
+  "players": "1",
+  "length": "5 min",
+  "kind": "kids",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "path": "letters.html",
+  "title": "Letters",
+  "blurb": "First letters with pictures, and tracing with a finger",
+  "why": "Match a picture to the letter its name starts with, find the picture for a letter, and trace letters with a finger.",
+  "origin": {
+   "year": null,
+   "era": null
+  },
+  "region": "Worldwide/Modern",
+  "players": "1",
+  "length": "5 min",
+  "kind": "kids",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "path": "dots.html",
+  "title": "Dot to Dot",
+  "blurb": "Join the dots in order and a picture appears",
+  "why": "Join numbered dots in order to draw a picture. Count in ones, in twos, or follow the alphabet.",
+  "origin": {
+   "year": null,
+   "era": null
+  },
+  "region": "Worldwide/Modern",
+  "players": "1",
+  "length": "5 min",
+  "kind": "kids",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "qid": "Q497976",
+  "wiki": "Coloring book",
+  "path": "coloring.html",
+  "title": "Coloring book",
+  "blurb": "Tap to fill line pictures, or draw your own",
+  "why": "Coloring books for children were first printed in the 1880s, when color printing became cheap.",
+  "origin": {
+   "year": 1880,
+   "era": "1880s"
+  },
+  "region": "Worldwide/Modern",
+  "players": "1",
+  "length": "10 min",
+  "kind": "kids",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "path": "pictureslide.html",
+  "title": "Picture slide",
+  "blurb": "Slide the tiles until the picture is whole",
+  "why": "The 15 puzzle was a craze in 1880, and sliding puzzles have carried pictures ever since.",
+  "origin": {
+   "year": 1880,
+   "era": "1880s"
+  },
+  "region": "Worldwide/Modern",
+  "players": "1",
+  "length": "5 min",
+  "kind": "puzzle",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "path": "bubbles.html",
+  "title": "Bubble Pop",
+  "blurb": "Aim, bank off the walls and pop three of a kind",
+  "why": "Bubble shooters began in Japanese arcades in 1994. Pop a group, and everything hanging from it falls.",
+  "origin": {
+   "year": 1994,
+   "era": "1990s"
+  },
+  "region": "East Asia",
+  "players": "1",
+  "length": "10 min",
+  "kind": "arcade",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "path": "gemswap.html",
+  "title": "Gem Swap",
+  "blurb": "Swap gems to line up three or more",
+  "why": "Swap two neighbors to line up three of a kind. Falling gems chain into combos, and long lines leave powers behind.",
+  "origin": {
+   "year": null,
+   "era": "1990s"
+  },
+  "region": "Worldwide/Modern",
+  "players": "1",
+  "length": "5 min",
+  "kind": "puzzle",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "path": "wordshake.html",
+  "title": "Word Shake",
+  "blurb": "Shake the letters, find words against the clock",
+  "why": "Letter-grid word hunts have been a party game since the 1970s. Join touching letters into words before three minutes run out.",
+  "origin": {
+   "year": 1972,
+   "era": "1970s"
+  },
+  "region": "Americas",
+  "players": "1",
+  "length": "5 min",
+  "kind": "word",
+  "computer": false,
+  "added": "1.16.2"
+ },
+ {
+  "path": "lighttrails.html",
+  "title": "Light Trails",
+  "blurb": "Ride, turn and box the others in with your trail",
+  "why": "Trail duels began with Blockade, a 1976 arcade game. Every rider leaves a wall, and the last one moving wins.",
+  "origin": {
+   "year": 1976,
+   "era": "1970s"
+  },
+  "region": "Americas",
+  "players": "1 to 4",
+  "length": "5 min",
+  "kind": "arcade",
+  "computer": true,
+  "added": "1.16.2"
+ },
+ {
+  "path": "kakuro.html",
+  "title": "Kakuro",
+  "blurb": "Fill the grid so every run adds up",
+  "why": "A crossword of sums: every run of squares adds up to its clue. Every puzzle here has exactly one solution.",
+  "origin": {
+   "year": null,
+   "era": "1950s"
+  },
+  "region": "Americas",
+  "players": "1",
+  "length": "15 min",
+  "kind": "puzzle",
+  "computer": false,
+  "added": "1.16.2"
  }
 ]

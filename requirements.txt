@@ -7,6 +7,8 @@ PyMuPDF>=1.23.0,<2
 mcp>=1.30.0,<2.0
 certifi>=2026.10.19
 zeroconf>=0.149.16
+# Windows has no system zone database; zoneinfo reads this package there.
+tzdata>=2024.1; sys_platform == "win32"
 # Rescales a captured site's icon into the 48x48 ZIM illustration. Without it
 # has_image_support() is False and every created ZIM ships iconless — which is
 # exactly what happened on the Docker image, where Pillow was absent (Eric: CNN

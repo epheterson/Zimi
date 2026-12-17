@@ -8,7 +8,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
+from tests.kit_games_persist_browser import VIEW, browser, served  # noqa: E402,F401
 
 DAILY = "() => { const E = FiveLettersEngine; return E.dailyAnswer(E.makeWords(FIVE_ALLOWED, FIVE_ANSWERS), new Date()); }"
 # Stands in for the Dictionary link a Zimi with the app on would show: a link that counts its clicks.

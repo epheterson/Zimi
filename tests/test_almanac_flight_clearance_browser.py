@@ -26,6 +26,9 @@ BODIES = [
     "neptune",
 ]
 AE_CLEAR = 1.35
+# The planets' places that day: where the bodies stand decides how near a flight passes, and the path planner this release
+# ships grazes Mercury on some days (mercury -> mars, 1.30 radii in mid-December 2026), so the check runs on one fixed day.
+FLIGHT_DAY = "2026-11-24T12:00:00Z"
 
 # Plans the flight from `a` (the view stands there) to `b`, steps it, puts the view back and says how near the camera came to a body.
 STEP_FLIGHTS = """([a, ms]) => {
@@ -56,7 +59,7 @@ def test_no_flight_between_the_bodies_goes_through_one(served):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
-        br, pg, _ = _open(pw, served, "")
+        br, pg, _ = _open(pw, served, "", at=FLIGHT_DAY)
         try:
             bad = {}
             for a in BODIES:

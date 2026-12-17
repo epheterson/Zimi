@@ -784,15 +784,17 @@
       if (typeof score !== 'number') return;
       if (typeof v.bestScore !== 'number' || (lowScore ? score < v.bestScore : score > v.bestScore)) v.bestScore = score;
     };
+    // What a demo played, or a game taken over from one, is not the player's record.
+    var mayRecord = function () { return !(root.ZimiShell && root.ZimiShell.mayRecord) || root.ZimiShell.mayRecord(); };
     return {
       get: read,
-      began: function () { var v = read(); v.played++; store.set(key, v); },
+      began: function () { var v = read(); if (!mayRecord()) return v; v.played++; store.set(key, v); },
       won: function (seconds, score) {
-        var v = read(); v.won++; seconds = Math.max(1, seconds);
+        var v = read(); if (!mayRecord()) return v; v.won++; seconds = Math.max(1, seconds);
         if (!v.best || seconds < v.best) v.best = seconds;
         keepScore(v, score); store.set(key, v); return v;
       },
-      scored: function (score) { var v = read(); keepScore(v, score); store.set(key, v); return v; },
+      scored: function (score) { var v = read(); if (!mayRecord()) return v; keepScore(v, score); store.set(key, v); return v; },
       // The record as labelled figures (the Menu's Stats list), and as one line for a sheet.
       rows: function () {
         var v = read();
@@ -952,9 +954,12 @@
     // o.cols: how many card widths the table is wide, or a function (state, W, pad, gap) -> that, for a table whose cards
     // shrink only when what it holds no longer fits (a hand that grows past one row).
     function colsFor(state, W, pad, gap) { return typeof o.cols === 'function' ? o.cols(state, W, pad, gap) : o.cols; }
+    // The table's bottom padding is the home indicator's strip: the felt fills it and nothing is laid out in it. A layout
+    // works in the height above it (m.H); what it pins to the table's bottom edge adds m.foot.
+    function tableFoot() { return parseFloat(root.getComputedStyle(table).paddingBottom) || 0; }
     function measure() {
       d.documentElement.style.setProperty('--zc-px', 1 / dpr() + 'px');
-      var W = table.clientWidth, H = table.clientHeight;
+      var foot = tableFoot(), W = table.clientWidth, H = table.clientHeight - foot;
       var pad = Math.max(6, Math.min(16, Math.round(W * 0.02))), gap = Math.max(4, Math.round(W * 0.014));
       // A wide table (landscape, desktop) may lay its piles out to the sides of the columns instead of a row over them (o.wide:
       // { cols, heightShare }): the columns get the whole height and the cards grow with it.
@@ -972,7 +977,7 @@
       cw = crispWidth(cw);
       // `left` centres the columns when the cards stop growing before the width does.
       var left = Math.floor((W - (cols * cw + (cols - 1) * gap)) / 2);
-      metrics = { cw: cw, ch: Math.round(cw * CARD_ASPECT), gap: gap, pad: pad, left: left, step: cw + gap, W: W, H: H, cols: cols, wide: wide };
+      metrics = { cw: cw, ch: Math.round(cw * CARD_ASPECT), gap: gap, pad: pad, left: left, step: cw + gap, W: W, H: H, foot: foot, cols: cols, wide: wide };
       stage.style.setProperty('--cw', cw + 'px');
       return metrics;
     }
@@ -993,7 +998,7 @@
         var flipping = e._up === false && up && !hidden;
         e._up = up;
         e.classList.toggle('zc-down', !up);
-        if (flipping) { e.classList.remove('zc-flip'); void e.offsetWidth; e.classList.add('zc-flip'); }
+        if (flipping) { e.classList.remove('zc-flip'); void e.offsetWidth; e.classList.add('zc-flip'); hear('flip'); }
       }
       if (up && !e._face) { e.firstChild.innerHTML = (o.face || faceMarkup)(id, false); e._face = true; }
       if (!up && !hidden && e._back !== currentBack) { e.lastChild.innerHTML = backMarkup(currentBack); e._back = currentBack; }
@@ -1109,7 +1114,7 @@
           put(e, c.x, c.y);
         });
         // The cards in flight are not tappable: a tap on the pile they left reaches the pile, not a card passing over it.
-        stage.classList.add('zc-dealing');
+        stage.classList.add('zc-dealing'); hear('deal');
         setTimeout(function () { stage.classList.remove('zc-dealing'); p.cards.forEach(function (c) { els[c.id].style.transitionDelay = ''; }); }, shown * stagger + 250);
       }
       // A pile with cards shows its focus on its top card; only an empty one rings its outline.
@@ -1159,6 +1164,7 @@
       ringed.forEach(function (n) { n.classList.add('zc-target'); });
     }
     // A card placed is heard and felt, only with Sound on in Settings (the shell's choice; no vibrate on iOS at all).
+    function hear(name) { if (root.ZimiShell && root.ZimiShell.cue) root.ZimiShell.cue(name); }
     function feel(kind) {
       var S = root.ZimiShell;
       if (!S || !S.sound || !S.sound()) return;
@@ -1303,8 +1309,8 @@
     // order: [{id}], first launched first. Calls done() when the cards have
     // all gone or the player taps. Speeds are per frame at 60 fps for a card
     // BASE_CARD_W wide, scaled to the card size on screen.
-    var GRAVITY = 0.55, BOUNCE = 0.82, LAUNCH_FRAMES = 8, CASCADE_MAX_MS = 6500, FRAME_MS = 1000 / 60, MAX_DT = 3;
-    var VX_MIN = 2, VX_SPAN = 5, VY_MIN = 2, VY_SPAN = 7, BASE_CARD_W = 71, END_PAUSE_MS = 600, MAX_DPR = 2;
+    var GRAVITY = CASCADE.GRAVITY, BOUNCE = CASCADE.BOUNCE, LAUNCH_FRAMES = CASCADE.LAUNCH_FRAMES, FRAME_MS = CASCADE.FRAME_MS, MAX_DT = 3;
+    var VX_MIN = CASCADE.VX_MIN, VX_SPAN = CASCADE.VX_SPAN, VY_MIN = CASCADE.VY_MIN, VY_SPAN = CASCADE.VY_SPAN, BASE_CARD_W = 71, END_PAUSE_MS = 600, MAX_DPR = 2;
     function faceOf(id, standalone) { return (o.face || faceMarkup)(id, standalone); }
     function bitmap(id, w, hh, dpr) {
       return new Promise(function (resolve) {
@@ -1329,7 +1335,10 @@
       canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
       d.body.appendChild(canvas);
       var ctx = canvas.getContext('2d'), scale = m.cw / BASE_CARD_W;
-      var queue = order.slice(), flyers = [], bitmaps = {}, wait = 0, raf = 0, last = 0, began = 0, stopped = false, hidden = [];
+      var queue = order.slice(), flyers = [], bitmaps = {}, wait = 0, raf = 0, last = 0, began = 0, stopped = false, hidden = [], unfaded = 0;
+      var maxMs = cascadeMaxMs(order.length);
+      // The flights draw from their own sequence, never the game's Math.random: a celebration must not change the next deal.
+      var fly = root.ZimiUtil ? root.ZimiUtil.mulberry32(CASCADE_SEED + order.length) : Math.random;
       function finish() {
         if (stopped) return;
         stopped = true; cancelAnimationFrame(raf);
@@ -1344,25 +1353,35 @@
         if (!stopped) raf = requestAnimationFrame(frame);
       });
       function launch(c) {
-        var e = els[c.id], r, dir = Math.random() < 0.5 ? -1 : 1;
+        var e = els[c.id], r, dir = fly() < 0.5 ? -1 : 1;
         if (!e) return;   // a card the table is not showing (a partner's hand at the end of a Bridge deal) has nothing to fly from
         r = e.getBoundingClientRect();
         e.style.visibility = 'hidden'; hidden.push(e);
-        flyers.push({ id: c.id, x: r.left, y: r.top, vx: dir * (VX_MIN + Math.random() * VX_SPAN) * scale, vy: -(VY_MIN + Math.random() * VY_SPAN) * scale });
+        flyers.push({ id: c.id, x: r.left, y: r.top, vx: dir * (VX_MIN + fly() * VX_SPAN) * scale, vy: -(VY_MIN + fly() * VY_SPAN) * scale });
       }
       function frame(t) {
         if (stopped) return;
         var dt = last ? Math.min(MAX_DT, (t - last) / FRAME_MS) : 1;
         if (!began) began = t;
-        // The sheet should not be a long wait: after a few seconds the cards that are still flying are let go.
-        if (t - began > CASCADE_MAX_MS) { finish(); return; }
+        // Every card gets its flight; only a card still bouncing long after the last one left is let go.
+        if (t - began > maxMs) { finish(); return; }
+        if (last && t - last > CASCADE.STALL_MS) { finish(); return; }
         last = t; wait -= dt;
         if (wait <= 0 && queue.length) { launch(queue.shift()); wait = LAUNCH_FRAMES; }
+        // The trail fades: every few frames the canvas loses a share of what is on it, so a card's trail lasts about a second
+        // and a half and the table stays readable while all 52 fly. (One step every few frames, not a sliver every frame:
+        // a tiny erase rounds to nothing on faint pixels and leaves a haze.)
+        unfaded += dt;
+        if (unfaded >= CASCADE.FADE_EVERY) {
+          ctx.save(); ctx.globalCompositeOperation = 'destination-out';
+          ctx.fillStyle = 'rgba(0,0,0,' + (1 - trailKeep(unfaded)) + ')'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.restore(); unfaded = 0;
+        }
         flyers = flyers.filter(function (f) {
           f.vy += GRAVITY * scale * dt; f.x += f.vx * dt; f.y += f.vy * dt;
           if (f.y + m.ch > H) { f.y = H - m.ch; f.vy = -Math.abs(f.vy) * BOUNCE; }
           var b = bitmaps[f.id];
-          // No clearing: every frame's card stays on the canvas, which is the trail.
+          // No clearing: every frame's card stays on the canvas, which is the trail (faded above).
           if (b) ctx.drawImage(b, f.x * dpr, f.y * dpr, m.cw * dpr, m.ch * dpr);
           else { ctx.fillStyle = CARD_CREAM; ctx.fillRect(f.x * dpr, f.y * dpr, m.cw * dpr, m.ch * dpr); }
           return f.x + m.cw > 0 && f.x < W;
@@ -1378,7 +1397,7 @@
       new root.ResizeObserver(function () {
         cancelAnimationFrame(pending);
         pending = requestAnimationFrame(function () {
-          if (metrics && table.clientWidth === metrics.W && table.clientHeight === metrics.H) return;
+          if (metrics && table.clientWidth === metrics.W && table.clientHeight - tableFoot() === metrics.H) return;
           measure(); refresh('instant');
         });
       }).observe(table);
@@ -1470,7 +1489,10 @@
     s.began = function () { if (!begun) { begun = true; s.stats.began(); run(); } };
     // A state that follows from the player's move without being one (an
     // auto-move): shown, and undone together with that move.
-    s.follow = function (next) { s.state = next; board.render(next); paint(); };
+    s.follow = function (next) {
+      s.state = next; board.render(next); paint();
+      if (root.ZimiShell && root.ZimiShell.saveSoon) root.ZimiShell.saveSoon();   // the computer's play is kept, not only the person's tap
+    };
     s.undo = function () {
       if (!s.history.length || s.won || (cfg.undoOff && cfg.undoOff())) return;
       clearLater(); board.clearSelection(); toast();
@@ -1540,7 +1562,11 @@
       });
     };
 
-    if (root.ZimiShell && root.ZimiShell.persist) root.ZimiShell.persist({ save: savedGame });
+    if (root.ZimiShell && root.ZimiShell.persist) root.ZimiShell.persist({
+      save: savedGame,
+      // The player's game back after a demo: the next new game takes the kept one up again, as it does on opening the page.
+      restore: function () { restoreTried = false; cfg.newGame(); }
+    });
     cfg.els.undo.addEventListener('click', s.undo);
     cfg.els.newBtn.addEventListener('click', cfg.newGame);
     cfg.els.menu.addEventListener('click', cfg.openMenu);
@@ -1621,6 +1647,10 @@
     var top = m.pad + Math.round(m.ch * TOP_ROW_LIFT_SHARE), cols = top + m.ch + Math.round(m.ch * TOP_ROW_GAP_SHARE);
     return { top: top, cols: cols, room: m.H - m.pad - cols };
   }
+  // How far down a block of piles (its top and bottom edge, as the layout puts them) must move to sit in the middle of the felt: the
+  // spare height over it and under it come out even. A layout that fills the height (the long fans) has nothing to move. The block
+  // is the whole footprint the game can take, not the cards on the table now, so the piles do not shift as they empty.
+  function centerLift(m, top, bottom) { return Math.max(0, Math.floor((m.H - bottom - top) / 2)); }
   // A face-down card shows `base` of a face-up step when the columns are long; with height to spare (the deal, a short fan) it
   // opens up in `inc` steps to `max`, so the table spends the screen instead of huddling at the top. `heaviest(down)` is the
   // step count of the tallest column at that ratio.
@@ -1741,15 +1771,68 @@
     return page;
   }
 
+  // Watch and learn for a solitaire page: the computer plays the deal one step at a time, a sentence before each, by the plan the
+  // game gives (an explain-*.js function). Made before the page (its `active` stops the player and the saves), attached after it:
+  //   var W = Z.solitaireWatch({ script, intro (string id), won (state -> bool), plan (state, ctx -> { text, next } | null),
+  //                              wonText, stuckText (string ids, the tableau games' own by default), enter (ctl), leave (kind) });
+  //   page = Z.solitairePage({ ..., saveOff: W.active, blocked: W.active });  W.attach(page);
+  var REDEAL_TRIES = 8;
+  function solitaireWatch(o) {
+    var ctl = null, ctx = null, W = {};
+    W.active = function () { return !!ctl; };
+    function drive() {
+      var st = W.page.session.state, step;
+      if (!ctl) return;
+      if (o.won(st)) { ctl.finish(T(o.wonText || 'explain.tableau.won')); return; }
+      step = o.plan(st, ctx);
+      if (!step) { ctl.finish(T(o.stuckText || 'explain.tableau.stuck')); return; }
+      ctl.offer(step.text, function () { W.page.session.follow(step.next); drive(); });
+    }
+    W.attach = function (page) {
+      W.page = page;
+      if (!root.ZimiShell) return;
+      root.ZimiShell.game({ watch: {
+        script: o.script, unit: 'step',
+        // A deal with no move at all teaches nothing: deal again, a few times at most.
+        start: function (c) {
+          var tries = 0;
+          ctl = c; ctx = {}; if (o.enter) o.enter(c);
+          do page.newGame(); while (++tries < REDEAL_TRIES && !o.won(page.session.state) && !o.plan(page.session.state, {}));
+          c.say(T(o.intro)); drive();
+        },
+        stop: function (kind) {   // takeover: the table stays as it is; stop: a fresh deal; new: the New game sheet follows
+          ctl = null;
+          if (o.leave) o.leave(kind);
+          if (kind === 'stop') page.newGame();
+        }
+      } });
+    };
+    return W;
+  }
+
   loadBack();
+  // The win cascade's pace: one card at a time, slow enough to follow each bounce. Speeds are per frame at
+  // 60 fps for a card 71 px wide. The cascade runs until every card has launched and left, with room after the
+  // last launch for a slow card to cross the screen (a tap ends it sooner). A device that draws frames more than STALL_MS apart
+  // cannot show it: the cascade ends at once, so the result is not held back for the minute its slow frames would take.
+  // The trail: a stamp is down to TRAIL_LEFT of its strength after TRAIL_FRAMES (90 frames, 1.5 s), faded in a step every FADE_EVERY frames.
+  var CASCADE = { GRAVITY: 0.32, BOUNCE: 0.85, LAUNCH_FRAMES: 20, FRAME_MS: 1000 / 60, VX_MIN: 1.6, VX_SPAN: 2.8, VY_MIN: 1.5, VY_SPAN: 4.5, EXIT_MS: 15000, STALL_MS: 250,
+    TRAIL_FRAMES: 90, TRAIL_LEFT: 0.05, FADE_EVERY: 6 };
+  var CASCADE_SEED = 0x5eed;
+  function cascadeMaxMs(cards) { return cards * CASCADE.LAUNCH_FRAMES * CASCADE.FRAME_MS + CASCADE.EXIT_MS; }
+  // How much of a trail stamp is left after `frames` frames.
+  function trailKeep(frames) { return Math.pow(CASCADE.TRAIL_LEFT, frames / CASCADE.TRAIL_FRAMES); }
+
   root.ZimiCards = {
+    CASCADE: CASCADE, cascadeMaxMs: cascadeMaxMs, trailKeep: trailKeep,
+    solitaireWatch: solitaireWatch,
     SUITS: SUITS, RANK_LABELS: RANK_LABELS, KING: KING, DECK: DECK, BACKS: BACKS,
     rank: rank, suit: suit, isRed: isRed, make: make, cardName: cardName, clone: clone,
     foundationAccepts: foundationAccepts, stacksOn: stacksOn, isRun: isRun, shuffled: shuffled, random: random, daily: daily, msDeal: msDeal,
     FACT_H: FACT_H, factLine: factLine, moonPhase: moonPhase, moonLitPath: moonLitPath, faceMarkup: faceMarkup, backMarkup: backMarkup,
     italianFaceMarkup: italianFaceMarkup, italianName: italianName,
     spanishFaceMarkup: spanishFaceMarkup, spanishName: spanishName, hanafudaFaceMarkup: hanafudaFaceMarkup, hanafudaCard: hanafudaCard, hanafudaName: hanafudaName, HANA_MONTHS: HANA_MONTHS, jokerMarkup: jokerMarkup, markSvg: markSvg,
-    fmtTime: fmtTime, plural: plural, winTime: winTime, solitairePage: solitairePage, stuckWhen: stuckWhen, describePile: describePile, fanStep: fanStep, growStep: growStep, indexStep: indexStep, FAN_UP_SHARE: FAN_UP_SHARE, openDown: openDown, solitaireRows: solitaireRows, statusTop: statusTop, pageEls: pageEls, idsOf: idsOf, restShare: restShare,
+    fmtTime: fmtTime, plural: plural, winTime: winTime, solitairePage: solitairePage, stuckWhen: stuckWhen, describePile: describePile, fanStep: fanStep, growStep: growStep, indexStep: indexStep, FAN_UP_SHARE: FAN_UP_SHARE, openDown: openDown, solitaireRows: solitaireRows, centerLift: centerLift, statusTop: statusTop, pageEls: pageEls, idsOf: idsOf, restShare: restShare,
     toast: toast, store: store, createStats: createStats, h: h, sheet: sheet, segmented: segmented, backsSheet: backsSheet, backsRow: backsRow,
     T: T, createBoard: createBoard, createSession: createSession, ensureSprite: ensureSprite,
     currentBack: function () { return currentBack; }

@@ -245,10 +245,15 @@ function makeGoEngine() {
     return best;
   }
 
-  // The computer's move by flat Monte Carlo with a bandit over the candidates, for `ms`.
+  // Playouts each level looks at before it answers. `ms` is only the ceiling, so a slow or busy device
+  // plays the same strength a little later (up to `ms`) and a fast one answers sooner; without a budget
+  // the levels would differ by wall-clock time alone, which a loaded machine erodes.
+  var LEVEL_PLAYOUTS = { easy: 3000, medium: 8000, hard: 40000 };
+  var MEDIUM_SLIP = 0.35, MEDIUM_SLIP_NEAR = 0.5;   // chance medium takes the runner-up when it has at least this share of the best's visits
+  // The computer's move by flat Monte Carlo with a bandit over the candidates, for at most `ms`.
   // Returns {move, rate, playouts}; move -1 is a pass.
   function genMove(st, ms, level) {
-    var n = st.n, size = n * n, color = st.turn, deadline = Date.now() + ms, b0 = st.board, cands = [], i;
+    var n = st.n, size = n * n, color = st.turn, deadline = Date.now() + ms, b0 = st.board, cands = [], i, budget = LEVEL_PLAYOUTS[level] || Infinity;
     scratch(size);
     var tac = tactical(st), mine = st.moves > 14 ? walledIn(b0, n, color) : null;
     if (tac >= 0 && (level !== 'easy' ? true : fastRand() < 0.6)) return { move: tac, rate: 0.6, playouts: 0, tactical: true };
@@ -269,7 +274,7 @@ function makeGoEngine() {
     // a taken or saved group starts out looking good; the playouts then confirm or refute it
     cands.forEach(function (c) { if (c.prior >= 3) { c.visits = 6 + 3 * c.prior; c.wins = c.visits * 0.8; } else c.visits = 0; });
     var total = 0, komi = AREA_KOMI;
-    while (Date.now() < deadline || total < cands.length * 2) {
+    while ((Date.now() < deadline && total < budget) || total < cands.length * 2) {
       for (var batch = 0; batch < 8; batch++) {
         var best = null, bestV = -1, lnT = Math.log(total + 2);
         for (i = 0; i < cands.length; i++) {
@@ -291,6 +296,9 @@ function makeGoEngine() {
       var pool = cands.slice(0, 5).filter(function (c) { return c.visits > 1; });
       if (pool.length && fastRand() < 0.5) pick = pool[(fastRand() * pool.length) | 0];
     }
+    // medium sometimes settles for a close second, hard always plays its best: more playouts alone
+    // barely separate two levels of a flat search, so the gap is built in
+    if (level === 'medium' && cands.length > 1 && cands[1].visits >= cands[0].visits * MEDIUM_SLIP_NEAR && fastRand() < MEDIUM_SLIP) pick = cands[1];
     if (pick.idx === -1 && cands.length > 1 && pick.visits < cands[1].visits * 1.2 && !st.passes) pick = cands[1];
     return { move: pick.idx, rate: pick.visits ? pick.wins / pick.visits : 0.5, playouts: total };
   }

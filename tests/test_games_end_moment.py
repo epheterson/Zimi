@@ -19,7 +19,8 @@ pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 GAMES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "zimi", "builtin", "games")
-VIEW = {"width": 390, "height": 844}
+from tests.phonekit import PHONE_VIEW as VIEW  # noqa: E402
+from tests.phonekit import phone_args  # noqa: E402
 SHOT_DIR = os.environ.get("GAMES_SHOT_DIR")
 
 
@@ -48,7 +49,7 @@ def browser():
 
 
 def lose(browser, base, **ctx):
-    c = browser.new_context(viewport=VIEW, has_touch=True, is_mobile=True, **ctx)
+    c = browser.new_context(**phone_args(VIEW), **ctx)
     page = c.new_page()
     page.goto(base + "/mancala.html")
     game_ready(page)

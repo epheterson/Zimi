@@ -55,6 +55,16 @@ class SearchIndexTests(unittest.TestCase):
         assert "puzzles" in by["puzzles/net.html"]["h"].lower()
         assert "cards" in by["solitaire.html"]["h"].lower()
 
+    def test_an_archive_that_would_not_open_is_not_kept_as_a_language_without_words(self):
+        # Another caller in the same process that asked while the ZIM would not open must not leave English empty for good.
+        with mock.patch.object(_srv, "get_archive", lambda name: None), \
+                mock.patch.object(gamelinks, "_shelf", None), mock.patch.object(gamelinks, "_shelf_text", {}):
+            assert gamelinks._shelf_words("en") == {}
+            assert "en" not in gamelinks._shelf_text
+            with mock.patch.object(_srv, "get_archive", lambda name: Archive(GAMES_ZIM)):
+                by = {g["p"]: g for g in gamelinks.search_index("en")}
+        assert "logic puzzles" in by["puzzles/net.html"]["h"].lower()
+
     def test_the_library_drawer_is_not_a_word(self):
         assert not any("library" in g["h"].lower() for g in gamelinks.search_index("en"))
 
