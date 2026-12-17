@@ -8,7 +8,7 @@
 //
 // A finished game is a mate (or, in Shogi and Xiangqi, no legal move); a game that reaches the ply cap is adjudicated by one
 // fixed referee search (depth 3, no noise) from the side to move: more than JUDGE_EDGE either way wins, else a draw. Go is
-// played on 9x9 to the move cap and counted with the engine's own dead-stone estimate and territory score. The noise the
+// played on 7x7 to the move cap and counted with the engine's own dead-stone estimate and territory score. The noise the
 // weak levels add comes from Math.random, which is replaced by a seeded generator, so a run repeats.
 // The Strong and Master levels of the wasm engine (Fairy-Stockfish) are a different program and are not measured here.
 'use strict';
@@ -18,7 +18,7 @@ const vm = require('vm');
 
 const dir = path.join(__dirname, '..', 'zimi', 'builtin', 'games');
 const GAMES_PER = +process.env.GAMES || 6, MS = +process.env.MS || 120, MAX_PLIES = +process.env.PLIES || 90, JUDGE_EDGE = 60;
-const GO_SIZE = 9, GO_MOVES = 70;
+const GO_SIZE = 7, GO_MOVES = 40;
 // Go's moves and its count are bound by playouts, not the clock, so the match is the same on a slow or loaded machine: the
 // engine's random stream runs on from move to move, and one playout more or less anywhere (a move or a count cut short by
 // time) changes every game after it. The ceiling is far past where each level's playout budget ends the move; the count
