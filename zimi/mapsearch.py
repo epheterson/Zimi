@@ -29,6 +29,7 @@ import json
 import random
 import logging
 import math
+import os
 import re
 import threading
 import unicodedata
@@ -368,7 +369,9 @@ def warm_notable(archive, lock):
 
     def run():
         try:
-            _notable_pools[key] = _build_notable_pool(archive, manifest, lock)
+            pool = _build_notable_pool(archive, manifest, lock)
+            with _notable_guard:
+                _notable_pools[key] = pool
         except Exception as e:
             log.debug("notable places of %s: %s", loggable(key), loggable(e))  # the key, not the archive: no lock held here
         finally:
@@ -454,6 +457,15 @@ def home_view(archive):
         view = {"lat": round(lat, 4), "lng": round(lng, 4), "zoom": zoom}
     _homes[key] = view
     return view
+
+
+def forget(names):
+    """Drop the known places kept for these ZIMs (by name), so a map that is
+    removed or replaced does not keep its pool for the life of the server."""
+    names = set(names)
+    with _notable_guard:
+        for key in [k for k in _notable_pools if os.path.splitext(os.path.basename(str(k)))[0] in names]:
+            del _notable_pools[key]
 
 
 def _reset_for_tests():

@@ -192,7 +192,8 @@ _SEARCH_PEER_POLL_S = 0.5  # how often a streamed search looks for its client ha
 
 def _peer_gone(sock):
     """True when the client has closed its end: the socket reads as ready with
-    nothing to read. A client sends nothing on an open stream."""
+    nothing to read. A client sends nothing on an open stream. Plain sockets
+    only: ``recv`` with flags raises on a TLS socket, which would read as gone."""
     try:
         ready, _, _ = select.select([sock], [], [], 0)
         return bool(ready) and sock.recv(1, socket.MSG_PEEK) == b""

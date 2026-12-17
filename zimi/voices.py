@@ -58,7 +58,7 @@ import urllib.parse
 import urllib.request
 
 from zimi import outbound, pinned, subproc
-from zimi.safety import loggable
+from zimi.safety import join_inside, loggable
 
 log = logging.getLogger("zimi")
 
@@ -3094,8 +3094,8 @@ def sample_file(vid):
     the file system otherwise."""
     if not isinstance(vid, str) or vid not in _CLIP_VOICE_IDS:
         return None
-    path = os.path.join(SAMPLES_DIR, sample_name(vid))
-    return path if os.path.isfile(path) else None
+    path = join_inside(SAMPLES_DIR, sample_name(vid))
+    return path if path and os.path.isfile(path) else None
 
 
 def picker_tags():

@@ -22,6 +22,8 @@ File-name and stat work, plus open_book, which the archive pools
 import os
 import string
 
+from zimi.safety import join_inside
+
 #: What zimsplit appends to the first chunk; libzim opens a split book here.
 FIRST_SUFFIX = "aa"
 ZIM_EXT = ".zim"
@@ -176,7 +178,9 @@ def path_of(folder, filename):
     """The library path of the book called ``filename`` (``name.zim``) in
     ``folder``: the whole file when there is one, else a split book's first
     chunk, else None. The extension's case on disk does not matter."""
-    whole = os.path.join(folder, filename)
+    whole = join_inside(folder, filename)
+    if whole is None:
+        return None  # a name that leads out of the folder is no book
     if os.path.isfile(whole):
         return whole
     if not is_whole(filename):

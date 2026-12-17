@@ -18,6 +18,7 @@ from urllib.parse import quote
 from xml.sax.saxutils import escape, quoteattr
 
 from zimi import server as _srv
+from zimi.safety import join_inside
 
 OPDS_ACQUISITION = "http://opds-spec.org/acquisition/open-access"
 TORRENT_MIME = "application/x-bittorrent"
@@ -50,7 +51,7 @@ def validate_zim_filename(filename):
 
 def torrent_file_path(filename):
     """Where the .torrent of ``filename`` is held (whether or not it is)."""
-    return os.path.join(_srv.torrents_dir(), filename + ".torrent")
+    return join_inside(_srv.torrents_dir(), os.path.basename(filename) + ".torrent")
 
 
 def torrent_path(filename):
@@ -85,6 +86,7 @@ def _day(date):
     """``2024-01`` or ``2024-01-05`` as a full day; epoch when there is none."""
     if not date:
         return "1970-01-01"
+    date = date.rstrip("abcdefghijklmnopqrstuvwxyz")  # a reissue letter is no part of the day
     return date + "-01" if len(date) == 7 else date[:10]
 
 
@@ -120,6 +122,13 @@ def _link(href, mime, length=None):
     if length is not None:
         attrs += " length=%s" % quoteattr(str(length))
     return "<link %s/>" % attrs
+
+
+# What an entry shows: a change to any of it rebuilds the cached feed.
+_FEED_FIELDS = (
+    "file", "size_bytes", "title", "description", "language", "category",
+    "article_count", "zimi_export",
+)
 
 
 def _entry(z, base, held):
@@ -162,7 +171,7 @@ def _entries(host_header):
     key = (
         base,
         tstamp,
-        tuple((z.get("file"), z.get("size_bytes"), z.get("title")) for z in listing),
+        tuple(tuple(z.get(k) for k in _FEED_FIELDS) for z in listing),
     )
     with _lock:
         if _built["key"] == key:

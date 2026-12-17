@@ -5054,6 +5054,9 @@ def release_zim_handles(names):
     from zimi import epub
 
     epub.forget(names)
+    from zimi import mapsearch
+
+    mapsearch.forget(names)
 
 
 def _drop_registered(gone, dead_files):

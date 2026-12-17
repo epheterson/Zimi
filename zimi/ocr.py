@@ -247,7 +247,10 @@ def _model_file(script):
 
     if script not in addons.OCR_MODELS:
         return None
-    path = os.path.join(os.environ.get("ZIMI_OCR_MODELS", ""), addons.OCR_MODELS[script][0])
+    folder = os.environ.get("ZIMI_OCR_MODELS", "")
+    if not folder:
+        return None  # not activated: a bare file name would be looked up in the working directory
+    path = os.path.join(folder, addons.OCR_MODELS[script][0])
     return path if os.path.isfile(path) else None
 
 

@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import time
+import urllib.request
 
 import pytest
 
@@ -191,7 +192,7 @@ def test_a_page_that_cannot_be_read_costs_the_groups_only(monkeypatch):
     def boom(*a, **k):
         raise OSError("down")
 
-    monkeypatch.setattr(streetzim.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
     assert streetzim.fetch_site_groups() == {}
 
 
@@ -213,7 +214,7 @@ def test_both_fetches_pass_the_bundled_ca_context(monkeypatch):
         seen.append(context)
         return _Resp()
 
-    monkeypatch.setattr(streetzim.urllib.request, "urlopen", fake)
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
     streetzim._get_json("https://example.invalid/x")
     streetzim.fetch_site_groups()
     assert seen == [streetzim._srv.SSL_CTX, streetzim._srv.SSL_CTX]
@@ -231,7 +232,7 @@ def test_an_archive_answer_past_the_cap_is_refused(monkeypatch):
             body = b'{"x": "' + b"a" * 100 + b'"}'
             return body if n is None or n < 0 else body[:n]
 
-    monkeypatch.setattr(streetzim.urllib.request, "urlopen", lambda *a, **k: _Resp())
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Resp())
     monkeypatch.setattr(streetzim, "JSON_MAX_BYTES", 32)
     with pytest.raises(ValueError):
         streetzim._get_json("https://example.invalid/x")

@@ -21,7 +21,6 @@ import re
 import threading
 import time
 import urllib.parse
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 from zimi import server as _srv
@@ -79,9 +78,6 @@ def _cache_path():
     return os.path.join(_srv.ZIMI_DATA_DIR, CACHE_FILENAME)
 
 
-def _user_agent():
-    return f"Zimi/{_srv.ZIMI_VERSION} (+https://github.com/epheterson/Zimi)"
-
 
 def _get_json(url, timeout=FETCH_TIMEOUT_S):
     return json.loads(snapcache.fetch_bytes(url, JSON_MAX_BYTES, timeout).decode("utf-8", "replace"))
@@ -121,9 +117,8 @@ def fetch_site_groups(timeout=FETCH_TIMEOUT_S):
     """The groups, or ``{}`` when the page cannot be read: a listing without
     groups is still a listing."""
     try:
-        req = urllib.request.Request(SITE_URL, headers={"User-Agent": _user_agent()})
-        with urllib.request.urlopen(req, timeout=timeout, context=_srv.SSL_CTX) as resp:
-            return parse_site_groups(resp.read(SITE_MAX_BYTES).decode("utf-8", "replace"))
+        body = snapcache.fetch_bytes(SITE_URL, SITE_MAX_BYTES, timeout)
+        return parse_site_groups(body.decode("utf-8", "replace"))
     except Exception as e:
         log.debug("streetzim: site groups unavailable: %s", e)
         return {}
@@ -363,7 +358,7 @@ def _installed_current(item, installed):
     if key not in installed:
         return False
     have = installed[key] or ""
-    return not have or have[:10] >= (item.get("date") or "")[:10]
+    return not have or have >= (item.get("date") or "")
 
 
 def _inside(box, lng, lat):

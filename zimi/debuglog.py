@@ -76,9 +76,10 @@ def _expire_if_due(now=None, prefs=None):
     global _expired
     first = until != _expired
     _expired = until
-    if not _save(False, 0, CHOICE_OFF):
-        log.warning("debug log: could not save that it ended; off until the file can be written")
-    if first:  # once per end: a save that failed must not announce again on every read
+    saved = _save(False, 0, CHOICE_OFF)
+    if first:  # once per end: a save that failed must not warn or announce again on every read
+        if not saved:
+            log.warning("debug log: could not save that it ended; off until the file can be written")
         changes.announce("debuglog", None)
     return True
 

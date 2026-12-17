@@ -67,13 +67,20 @@ WHOLE_DEPTH = 2
 CACHE_BOOKS = 4
 CACHE_BYTES = 64 * 1024 * 1024
 
-_HREF_RE = re.compile(r"""<a\b[^>]*?\shref\s*=\s*("[^"]*"|'[^']*')""", re.I)
-_H1_RE = re.compile(r"<h1\b[^>]*>.*?</h1\s*>", re.I | re.S)
+# Every pattern below that runs across a tag's attributes is bounded to this many
+# characters: a run of unclosed tags in a hostile page then costs a bounded scan
+# each, not a scan to the end each. A tag longer than this is left as it is.
+ATTR_MAX_CHARS = 2048
+_HREF_RE = re.compile(
+    r"""<a\b[^>]{0,%d}?\shref\s*=\s*("[^"]{0,%d}"|'[^']{0,%d}')""" % ((ATTR_MAX_CHARS,) * 3), re.I
+)
+_H1_RE = re.compile(r"<h1\b[^>]{0,%d}>.{0,%d}?</h1\s*>" % (ATTR_MAX_CHARS, ATTR_MAX_CHARS), re.I | re.S)
 _HEADING_RE = re.compile(r"<(/?)h([1-6])\b", re.I)
 # What an export of a Wikisource work leaves out: its header's navigation
 # and the hidden record (#ws-data), which Reader View would show.
 _NOEXPORT_RE = re.compile(
-    r"""<([a-z][a-z0-9]*)\b[^>]*?\s(?:class\s*=\s*["'][^"']*\bws-noexport\b|id\s*=\s*["']ws-data["'])[^>]*>""",
+    r"""<([a-z][a-z0-9]*)\b[^>]{0,%d}?\s(?:class\s*=\s*["'][^"']{0,%d}\bws-noexport\b|id\s*=\s*["']ws-data["'])[^>]{0,%d}>"""
+    % ((ATTR_MAX_CHARS,) * 3),
     re.I,
 )
 # LibreTexts' links between pages are routes of its own app: #/<path>?anchor=x
@@ -84,10 +91,10 @@ _LT_MATTER_RE = re.compile(r"/(?:00|zz):_(?:Front|Back)_Matter(?:/|$)", re.I)
 # The macros a LibreTexts page defines for its formulas: a block at its head
 # (a paragraph of \newcommand each) that its own site hides. Kept for the
 # formulas, out of sight.
-_LT_PREAMBLE_RE = re.compile(
-    r"""(<div\b[^>]*?\sclass\s*=\s*["'][^"']*\bHeadertext\b[^"']*["'][^>]*?)(/?>)""",
-    re.I,
-)
+# Two steps, a div's tag and then its class: one pattern for both backtracked across
+# every unclosed div of a hostile page.
+_LT_DIV_RE = re.compile(r"(<div\b[^>]{0,%d}?)(/?>)" % ATTR_MAX_CHARS, re.I)
+_LT_HEADERTEXT_RE = re.compile(r"""\sclass\s*=\s*["'][^"']*\bHeadertext\b""", re.I)
 # "Example \(\PageIndex{2}\)": the page's number before the example's
 # (mindtouch2zim's zimui defines the macro per page, from its title).
 _LT_PAGEINDEX_RE = re.compile(r"\\PageIndex\s*\{([^{}]*)\}")
@@ -202,7 +209,10 @@ def _lt_front(title):
 def _lt_math(body, title):
     """A LibreTexts page's TeX as its site shows it: its block of macros
     out of sight, \\PageIndex the page's number."""
-    body = _LT_PREAMBLE_RE.sub(lambda m: m.group(1) + " hidden" + m.group(2), body)
+    body = _LT_DIV_RE.sub(
+        lambda m: m.group(1) + " hidden" + m.group(2) if _LT_HEADERTEXT_RE.search(m.group(1)) else m.group(0),
+        body,
+    )
     front = _lt_front(title)
     return _LT_PAGEINDEX_RE.sub(lambda m: front + m.group(1).strip(), body)
 
