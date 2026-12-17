@@ -21452,8 +21452,15 @@ function _prefApplied(keys) {
     var fl = document.getElementById('ms-flavor-seg');
     if (fl) fl.innerHTML = _flavorSegInner();
   }
-  var home = [SK.PREF_LANGUAGES, SK.HIDE_LANG_CHOOSER, SK.HIDE_DISCOVER, SK.HOME_RAIL, SK.HOME_RAIL_PICKS, SK.HOME_RAIL_HIDDEN, SK.HOME_ROW_ANCHORS, SK.LIBRARY_VIEW, SK.LIBRARY_SORT, SK.OPEN_IN_APPS, SK.WELCOME_DISMISSED];
-  if (mode === 'home' && !readerOpen && home.some(has)) { try { renderHome(); } catch (e) {} }
+  if (mode === 'home' && !readerOpen) { try { _homePrefsApplied(has); } catch (e) {} }
+}
+// What changes which cards exist is drawn again; the layout and the order only move the cards that are there, so the
+// account's choice arriving after first paint changes them where they stand (no second draw).
+var HOME_REDRAW_PREFS = [SK.PREF_LANGUAGES, SK.HIDE_LANG_CHOOSER, SK.HIDE_DISCOVER, SK.HOME_RAIL, SK.HOME_RAIL_PICKS, SK.HOME_RAIL_HIDDEN, SK.HOME_ROW_ANCHORS, SK.OPEN_IN_APPS, SK.WELCOME_DISMISSED];
+function _homePrefsApplied(has) {
+  var inPlace = (!has(SK.LIBRARY_VIEW) || _applyLibraryViewInPlace(_getLibraryView())) &&
+    (!has(SK.LIBRARY_SORT) || _reorderLibraryInPlace());
+  if (!inPlace || HOME_REDRAW_PREFS.some(has)) renderHome();
 }
 // ── Games: what a person plays, theirs on every browser they sign in on ──
 // ZimiGames keeps everything in this browser's storage under zimi.games. and
