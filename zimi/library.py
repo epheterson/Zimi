@@ -1079,14 +1079,12 @@ def _ensure_magnets_locked(spacing, network_ok, _p2p):
                 data = None
         elif network_ok and filename in catalog_urls:
             try:
-                req = urllib.request.Request(
-                    catalog_urls[filename], headers={"User-Agent": USER_AGENT}
+                from zimi import snapcache
+
+                data = snapcache.fetch_bytes(
+                    catalog_urls[filename], _srv.TORRENT_MAX_BYTES, TORRENT_FETCH_TIMEOUT_S
                 )
-                with urllib.request.urlopen(
-                    req, timeout=TORRENT_FETCH_TIMEOUT_S, context=_srv.SSL_CTX
-                ) as resp:
-                    data = resp.read(_srv.TORRENT_MAX_BYTES)
-            except Exception:
+            except Exception:  # includes a torrent past the cap: refused, not truncated
                 data = None
             time.sleep(spacing)
         if not data:
@@ -5187,19 +5185,30 @@ def _bdecode(data, i=0, depth=0):
     raise ValueError("bad bencode")
 
 
-def _torrent_describes(data, filename, size):
-    """Whether the .torrent names ``filename`` with exactly ``size`` bytes
-    (a single file, or one entry of a multi-file torrent)."""
+def _torrent_describes(data, filename, zim_path):
+    """Whether the .torrent is the one for the file at ``zim_path``: a single
+    file named ``filename`` whose bytes hash to every piece the torrent lists.
+    A peer's torrent is otherwise only its word; the pieces are what make it
+    safe to seed and to hand on. A multi-file torrent cannot be proven from
+    one of its files, so it is not kept."""
     try:
         top, _ = _bdecode(data)
         info = top[b"info"]
-        if b"files" not in info:
-            return info.get(b"name") == filename.encode() and info.get(b"length") == size
-        return any(
-            f.get(b"length") == size and f.get(b"path", [None])[-1] == filename.encode()
-            for f in info[b"files"]
-        )
-    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+        length, piece_len, pieces = info[b"length"], info[b"piece length"], info[b"pieces"]
+        if info.get(b"name") != filename.encode() or b"files" in info:
+            return False
+        if length != os.path.getsize(zim_path) or piece_len <= 0 or len(pieces) % 20:
+            return False
+        if len(pieces) // 20 != -(-length // piece_len):
+            return False
+        import hashlib
+
+        with open(zim_path, "rb") as f:
+            for i in range(0, len(pieces), 20):
+                if hashlib.sha1(f.read(piece_len)).digest() != pieces[i : i + 20]:
+                    return False
+        return True
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError, OSError):
         return False
 
 
@@ -5211,7 +5220,7 @@ def _adopt_peer_torrent(filename, zim_path):
     if not data and not os.path.exists(pending):
         return False
     try:
-        ok = _torrent_describes(data, filename, os.path.getsize(zim_path))
+        ok = _torrent_describes(data, filename, zim_path)
         if ok:
             os.replace(pending, _local_torrent_path(filename))
             return True
