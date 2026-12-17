@@ -117,7 +117,10 @@ jobs:
       # Tests needing a browser or a sidecar are `pytest.mark.skipif` and skip
       # cleanly on a runner that lacks them.
       - name: Run the test suite
-        run: python -m pytest tests/ -q
+        # The engine-strength matches are timed games between computer levels:
+        # on the Intel runner Go outlasts its 15-minute budget. CI runs them
+        # on every PR; the release build only needs the rest.
+        run: python -m pytest tests/ -q --ignore=tests/test_games_engine_strength.py
 
       # The Dictionary's voices: Piper and Kokoro, which zimi_desktop.spec
       # builds into zimi-voice, an executable of their own beside Zimi and
