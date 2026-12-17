@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Downloads: a file that already began over HTTP finishes over HTTP, and the row says why, instead of starting again on BitTorrent (#194).
+
 ## [1.16.2]
 
 ### Highlights

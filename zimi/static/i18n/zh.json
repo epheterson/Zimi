@@ -2773,6 +2773,8 @@
   "dl_fb_engine_error_tip": "BitTorrent 引擎在此文件上失败，所以改走 HTTP。详情见服务器日志。",
   "dl_fb_restarts": "引擎不断重启",
   "dl_fb_restarts_tip": "下载期间 BitTorrent 引擎被替换了太多次，所以改走 HTTP。",
+  "dl_fb_partial": "继续通过 HTTP",
+  "dl_fb_partial_tip": "文件的一部分已通过 HTTP 下载，因此在那里继续完成，而不是在 BitTorrent 上重新开始。",
   "offline_keep_fresh": "保持最新",
   "offline_fail_browser": "它需要的浏览器在这里无法启动",
   "offline_fail_verify": "下载内容与校验和不符",

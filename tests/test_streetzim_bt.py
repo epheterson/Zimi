@@ -381,3 +381,20 @@ def test_archive_catalog_torrents_includes_streetzim_when_the_catalog_is_empty(e
     lib._catalog_torrents_archived = False
     assert lib.archive_catalog_torrents(spacing=0) == 1
     lib._catalog_torrents_archived = False
+
+
+def test_an_http_partial_is_finished_over_http_not_restarted_on_bittorrent(
+    env, tmp_path, monkeypatch
+):
+    # A map that began over HTTP (an older Zimi, or no engine at the time) keeps
+    # its bytes: the swarm cannot use them, so starting it there would throw
+    # the partial away and fetch every byte again.
+    http = _thread_env(monkeypatch, _Engine(select=True))
+    monkeypatch.setattr(
+        lib, "_try_bt_download", lambda *a, **k: pytest.fail("a partial exists, finish it")
+    )
+    dl = _dl(tmp_path)
+    (tmp_path / (FILE + ".tmp")).write_bytes(b"x" * 1024)
+    lib._download_thread(dl)
+    assert http == [URL]
+    assert dl["fallback"] == "partial"

@@ -2773,6 +2773,8 @@
   "dl_fb_engine_error_tip": "The BitTorrent engine failed on this file, so it fell back to HTTP. The server log has the details.",
   "dl_fb_restarts": "Engine kept restarting",
   "dl_fb_restarts_tip": "The BitTorrent engine was replaced too many times during this download, so it fell back to HTTP.",
+  "dl_fb_partial": "Continuing over HTTP",
+  "dl_fb_partial_tip": "Part of this file was already fetched over HTTP, so it finishes there instead of starting again on BitTorrent.",
   "offline_keep_fresh": "Keep up to date",
   "offline_fail_browser": "The browser it needs wouldn't start here",
   "offline_fail_verify": "The download didn't match its checksum",

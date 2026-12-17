@@ -2773,6 +2773,8 @@
   "dl_fb_engine_error_tip": "فشل محرك BitTorrent مع هذا الملف، فانتقل إلى HTTP. التفاصيل في سجل الخادم.",
   "dl_fb_restarts": "المحرك يعيد التشغيل باستمرار",
   "dl_fb_restarts_tip": "استُبدل محرك BitTorrent مرات كثيرة أثناء هذا التنزيل، فانتقل إلى HTTP.",
+  "dl_fb_partial": "المتابعة عبر HTTP",
+  "dl_fb_partial_tip": "وصل جزء من هذا الملف عبر HTTP، لذلك يكتمل هناك بدلاً من البدء من جديد على BitTorrent.",
   "offline_keep_fresh": "إبقاؤه محدّثًا",
   "offline_fail_browser": "تعذّر تشغيل المتصفح الذي يحتاجه هنا",
   "offline_fail_verify": "لم يطابق التنزيل مجموعه الاختباري",

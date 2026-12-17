@@ -2773,6 +2773,8 @@
   "dl_fb_engine_error_tip": "מנוע BitTorrent נכשל בקובץ הזה, ולכן עברנו ל-HTTP. הפרטים ביומן השרת.",
   "dl_fb_restarts": "המנוע המשיך להיפתח מחדש",
   "dl_fb_restarts_tip": "מנוע BitTorrent הוחלף יותר מדי פעמים במהלך ההורדה, ולכן עברנו ל-HTTP.",
+  "dl_fb_partial": "ממשיך דרך HTTP",
+  "dl_fb_partial_tip": "חלק מהקובץ כבר ירד דרך HTTP, ולכן ההורדה מסתיימת שם ולא מתחילה מחדש ב-BitTorrent.",
   "offline_keep_fresh": "שמירה על עדכניות",
   "offline_fail_browser": "הדפדפן שהוא צריך לא עלה כאן",
   "offline_fail_verify": "ההורדה לא תאמה את סכום הביקורת",

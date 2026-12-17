@@ -2773,6 +2773,8 @@
   "dl_fb_engine_error_tip": "O motor BitTorrent falhou neste arquivo, então passou para HTTP. O registro do servidor tem os detalhes.",
   "dl_fb_restarts": "O motor reiniciava sem parar",
   "dl_fb_restarts_tip": "O motor BitTorrent foi trocado vezes demais durante este download, então passou para HTTP.",
+  "dl_fb_partial": "Continuando por HTTP",
+  "dl_fb_partial_tip": "Parte do arquivo já veio por HTTP, então termina lá em vez de recomeçar pelo BitTorrent.",
   "offline_keep_fresh": "Manter atualizado",
   "offline_fail_browser": "O navegador de que precisa não iniciou aqui",
   "offline_fail_verify": "O download não bateu com a soma de verificação",

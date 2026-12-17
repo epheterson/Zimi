@@ -2773,6 +2773,8 @@
   "dl_fb_engine_error_tip": "Die BitTorrent-Engine ist bei dieser Datei fehlgeschlagen, deshalb wurde auf HTTP gewechselt. Details stehen im Server-Log.",
   "dl_fb_restarts": "Engine startete ständig neu",
   "dl_fb_restarts_tip": "Die BitTorrent-Engine wurde während dieses Downloads zu oft ersetzt, deshalb wurde auf HTTP gewechselt.",
+  "dl_fb_partial": "Wird per HTTP fortgesetzt",
+  "dl_fb_partial_tip": "Ein Teil der Datei kam schon per HTTP, deshalb wird dort weitergemacht statt bei BitTorrent neu zu beginnen.",
   "offline_keep_fresh": "Aktuell halten",
   "offline_fail_browser": "Der benötigte Browser ließ sich hier nicht starten",
   "offline_fail_verify": "Der Download passte nicht zu seiner Prüfsumme",

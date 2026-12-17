@@ -2773,6 +2773,8 @@
   "dl_fb_engine_error_tip": "इस फ़ाइल पर BitTorrent इंजन विफल रहा, इसलिए HTTP पर चले गए। विवरण सर्वर लॉग में है।",
   "dl_fb_restarts": "इंजन बार-बार रीस्टार्ट होता रहा",
   "dl_fb_restarts_tip": "इस डाउनलोड के दौरान BitTorrent इंजन बहुत बार बदला गया, इसलिए HTTP पर चले गए।",
+  "dl_fb_partial": "HTTP पर जारी",
+  "dl_fb_partial_tip": "फ़ाइल का कुछ हिस्सा पहले ही HTTP से आ चुका है, इसलिए वह वहीं पूरी होती है, BitTorrent पर दोबारा शुरू नहीं होती।",
   "offline_keep_fresh": "अद्यतन रखें",
   "offline_fail_browser": "इसके लिए ज़रूरी ब्राउज़र यहाँ शुरू नहीं हुआ",
   "offline_fail_verify": "डाउनलोड चेकसम से मेल नहीं खाया",

@@ -3227,6 +3227,7 @@ BT_FALLBACK_CODES = (
     "stalled",
     "engine_error",
     "restarts",
+    "partial",
     "switched",
 )
 
@@ -3244,13 +3245,23 @@ def fallback_row_key(dl):
     return "dl_fb_" + code
 
 
-def _why_not_bt(backend, torrent_url, torrent_enabled):
+def _why_not_bt(backend, torrent_url, torrent_enabled, partial=False):
     """The fallback code for a download that cannot start on BitTorrent."""
+    if partial:
+        return "partial"
     if not backend:
         return "no_engine" if torrent_enabled else "off"
     if not torrent_url:
         return "no_torrent"
     return "cant_carry"
+
+
+def _http_partial_bytes(tmp_dest):
+    """Bytes an earlier HTTP attempt left in the download's .tmp (0 when none)."""
+    try:
+        return os.path.getsize(tmp_dest)
+    except OSError:
+        return 0
 
 
 def _bt_fallback(dl, code):
@@ -4613,7 +4624,10 @@ def _download_thread(dl):
                 _backend = None
             if _backend and _torrent_url is None:
                 _torrent_url = _resolve_torrent_url(dl["url"]) or ""
-            if not (
+            # Bytes already fetched over HTTP stay with HTTP: the swarm cannot
+            # use them, so starting there would fetch all of them again.
+            _partial = _http_partial_bytes(tmp_dest) > 0
+            if _partial or not (
                 _backend
                 and _torrent_url
                 and _engine_can_carry(_backend, dl["filename"])
@@ -4621,7 +4635,9 @@ def _download_thread(dl):
                 _bt_outcome = None if _bt_outcome is None else "fallback"
                 _bt_fallback(
                     dl,
-                    _why_not_bt(_backend, _torrent_url, _p2p.is_torrent_enabled()),
+                    _why_not_bt(
+                        _backend, _torrent_url, _p2p.is_torrent_enabled(), _partial
+                    ),
                 )
                 break
             try:
