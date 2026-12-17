@@ -1,5 +1,11 @@
 
 // ── Library Manager ──
+// A ZIM's name without its date. The date is YYYY-MM, plus a letter when the
+// publisher reissued the month (2026-07b), the same shape the server reads.
+function _stripZimDate(name) {
+  return name.replace(/_\d{4}-\d{2}[a-z]?$/, '');
+}
+
 function toggleManage(e) {
   if (e) e.preventDefault();
   if (mode === 'manage') {
@@ -616,7 +622,7 @@ async function _loadPeerData() {
         // Strip date and (optionally) flavor so the stem matches the
         // catalog item's `name` field (e.g. wikipedia_ce_all_nopic_2026-01
         // → wikipedia_ce_all).
-        const dated = fb.replace(/_\d{4}-\d{2}$/, '');
+        const dated = _stripZimDate(fb);
         const stem = dated.replace(/_(maxi|nopic|mini)$/, '');
         if (!stem) continue;
         // Index BOTH the flavor-stripped stem and the dated form so
@@ -661,7 +667,7 @@ function _enrichCatalogPeers(items) {
     if (it.download_url) {
       const fname = it.download_url.split('/').pop()
         .replace(/\.meta4$/, '').replace(/\.zim$/, '');
-      const urlStem = fname.replace(/_\d{4}-\d{2}$/, '');
+      const urlStem = _stripZimDate(fname);
       if (urlStem && urlStem !== it.name) candidates.push(urlStem);
     }
     let names = [];
@@ -846,7 +852,7 @@ function _hierarchyHint(item) {
 // Runs over the merged full catalog so relationships can cross pagination.
 // Keep these constants in lockstep with catalog_hierarchy.py — drift = bugs.
 const _DATE_RE = /(\d{4})-(\d{2})/;
-const _DATE_TOKEN_RE = /^\d{4}-\d{2}$/;
+const _DATE_TOKEN_RE = /^\d{4}-\d{2}[a-z]?$/;
 const _BUNDLE_RE = /(?:^|_)all(_.*)?$/;
 // Quality/display suffixes that can follow `_all` and still be a universal bundle.
 // Topic-specific names like `angular.js` or `cheatography` are NOT display variants.
@@ -961,7 +967,7 @@ function _enrichCatalogInstalled(items) {
       // project's stable prefix as Kiwix actually filenames it.
       const fname = item.download_url.split('/').pop()
         .replace(/\.meta4$/, '').replace(/\.zim$/, '');
-      const urlPrefix = fname.replace(/_\d{4}-\d{2}$/, '');
+      const urlPrefix = _stripZimDate(fname);
       if (urlPrefix && urlPrefix !== item.name) prefixes.push(urlPrefix);
     }
     const itemTok = _flavorToken(item.download_url || item.name);
@@ -987,7 +993,7 @@ function _enrichCatalogInstalled(items) {
       if (!prefixes.some(p => fb === p || fb.startsWith(p + '_'))) continue;
       if (strict ? _flavorToken(fb) !== itemTok : claimed.has(z.file)) continue;
       item.installed = true;
-      const m = fb.match(/(\d{4}-\d{2})$/);
+      const m = fb.match(/(\d{4}-\d{2}[a-z]?)$/);
       item._installedDate = m ? m[1] : null;
       item._installedFile = z.file;
       item._installedExternal = z.external || null;
@@ -4284,7 +4290,7 @@ function _catalogItemForZim(name) {
     if (it.name === name) return true;
     var u = it.download_url || (it.variants && it.variants[0] && it.variants[0].download_url);
     if (!u) return false;
-    var sn = u.split('/').pop().replace(/\.zim$/, '').replace(/_maxi.*$/, '').replace(/_\d{4}-\d{2}$/, '');
+    var sn = _stripZimDate(u.split('/').pop().replace(/\.zim$/, '').replace(/_maxi.*$/, ''));
     return sn === name;
   }) || null;
 }
@@ -8712,10 +8718,10 @@ function dlTitle(dl) {
     }
   }
   // 3. Base-name match in installed cache (for updates: same ZIM, different date)
-  const base = fn.replace(/\.zim$/, '').replace(/_\d{4}-\d{2}$/, '');
+  const base = _stripZimDate(fn.replace(/\.zim$/, ''));
   if (zimsCache && base) {
     const match = zimsCache.find(z => {
-      const zbase = (z.file || '').replace(/\.zim$/, '').replace(/_\d{4}-\d{2}$/, '');
+      const zbase = _stripZimDate((z.file || '').replace(/\.zim$/, ''));
       return zbase === base;
     });
     if (match) return match.title || match.name;
@@ -9082,9 +9088,9 @@ async function _refreshDownloadsInner(useCache) {
       for (const sd of seedingTorrents) {
         // Prefer the installed ZIM's real title; the card opens it
         const base = (sd.filename || '').replace(/\.zim$/, '');
-        const zim = (zimsCache || []).find(z => z.name === base.replace(/_\d{4}-\d{2}$/, '') || (z.file || '') === sd.filename);
-        const sName = zim ? (zim.title || zim.name) : base.replace(/_\d{4}-\d{2}$/, '').replace(/_/g, ' ');
-        const zimName = zim ? zim.name : base.replace(/_\d{4}-\d{2}$/, '');
+        const zim = (zimsCache || []).find(z => z.name === _stripZimDate(base) || (z.file || '') === sd.filename);
+        const sName = zim ? (zim.title || zim.name) : _stripZimDate(base).replace(/_/g, ' ');
+        const zimName = zim ? zim.name : _stripZimDate(base);
         const paused = sd.state === 'paused';
         const connected = sd.peers || 0;
         // "Sharing" reads as a state a person understands. Idle = nobody's
