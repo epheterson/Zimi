@@ -6,16 +6,16 @@
     <description>Offline knowledge server for ZIM files</description>
     <language>en</language>
     <item>
-      <title>Version 1.16.1</title>
-      <sparkle:version>1.16.1</sparkle:version>
-      <sparkle:shortVersionString>1.16.1</sparkle:shortVersionString>
+      <title>Version 1.16.2</title>
+      <sparkle:version>1.16.2</sparkle:version>
+      <sparkle:shortVersionString>1.16.2</sparkle:shortVersionString>
   <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
-      <pubDate>Wed, 25 Nov 2026 18:38:34 +0000</pubDate>
+      <pubDate>Thu, 17 Dec 2026 17:57:26 +0000</pubDate>
       <enclosure
-        url="https://github.com/epheterson/Zimi/releases/download/v1.16.1/Zimi-1.16.1-mac-x64.dmg"
-        length="220304411"
+        url="https://github.com/epheterson/Zimi/releases/download/v1.16.2/Zimi-1.16.2-mac-x64.dmg"
+        length="187875643"
         type="application/octet-stream"
-        sparkle:edSignature="r+L4eehMkP2RrtszQsaW/wjNXIUSG+f5pnPncPS0KIW4JncK0tLusLvZ7IbyhecdJ+C7HSppyjJnPUyXW3rCAg=="
+        sparkle:edSignature="L+UTFo+nnqvRKWmSiGe+SmNmQjc0BLwoEWrQVRjUh54MfapK43lXoBFbf/divZzcQMk2gnW5PdJaJbqhXJonDA=="
       />
     </item>
   </channel>
