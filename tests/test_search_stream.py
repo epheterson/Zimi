@@ -226,3 +226,38 @@ def test_a_plain_answer_still_comes_for_a_zim_that_is_not_here(served):
     except urllib.error.HTTPError as e:
         assert e.code == 404
         assert "not found" in json.loads(e.read())["error"]
+
+
+def test_a_client_that_leaves_ends_its_full_text_pass_and_nothing_is_kept(served, monkeypatch):
+    """The ZIMs still queued for libzim never start, and the partial answer is not the one a later ask gets."""
+    import socket
+
+    import zimi.search as search
+    import zimi.server as srv
+
+    srv._search_cache_clear()
+    seen = {}
+    entered = threading.Event()
+    done = threading.Event()
+    real = srv.search_all
+
+    def watching(q, limit=5, filter_zim=None, fast=False):
+        if fast:
+            return real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+        seen["cancel"] = search._search_ctx.cancel
+        entered.set()
+        seen["cancel"].wait(10)  # the client is still there until it closes
+        out = real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+        done.set()
+        return out
+
+    monkeypatch.setattr(srv, "search_all", watching)
+    host, port = served.rsplit("//", 1)[1].split(":")
+    s = socket.create_connection((host, int(port)))
+    s.sendall(b"GET /search?q=leaving+water&limit=10&stream=1 HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\n")
+    assert entered.wait(10)
+    s.close()
+    assert seen["cancel"].wait(10), "the stream noticed the client had gone"
+    assert done.wait(10)
+    key = srv._search_cache_key("leaving water", "", 10, False)
+    assert srv._search_cache_get(key) is None

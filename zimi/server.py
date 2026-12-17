@@ -6593,6 +6593,7 @@ from zimi.search import (  # noqa: E402, F401
     _search_cache_put,
     _search_cache_clear,
     search_cached,
+    set_search_cancel,
     result_snippet,
     first_screen,
     _suggest_cache,

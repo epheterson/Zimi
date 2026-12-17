@@ -187,6 +187,9 @@ def _events_enter(ip, per_client=True):
         return True
 
 
+_SEARCH_PEER_POLL_S = 0.5  # how often a streamed search looks for its client having left
+
+
 def _peer_gone(sock):
     """True when the client has closed its end: the socket reads as ready with
     nothing to read. A client sends nothing on an open stream."""
@@ -6274,14 +6277,17 @@ class ZimHandler(BaseHTTPRequestHandler):
             return self._json(404, quick)
         allow = _srv.current_allow()
         full = {}
+        client_left = threading.Event()
 
         def full_pass():
             _srv.set_request_allow(allow)
+            _srv.set_search_cancel(client_left)
             try:
                 full["result"] = run(False)
             except Exception:
                 log.exception("full-text search pass failed")
             finally:
+                _srv.set_search_cancel(None)
                 _srv.clear_request_allow()
 
         worker = threading.Thread(target=full_pass, daemon=True)
@@ -6302,13 +6308,21 @@ class ZimHandler(BaseHTTPRequestHandler):
         try:
             send({"phase": "fast", "result": _with_fieldguide(quick, guide)})
             send(snippets(quick))
-            worker.join()
+            # Waiting on the full pass: a client that closes meanwhile ends it, so its ZIMs
+            # still queued for libzim never start (each holds the GIL while it reads).
+            while worker.is_alive():
+                worker.join(_SEARCH_PEER_POLL_S)
+                if _peer_gone(self.connection):
+                    client_left.set()
+                    self.close_connection = True
+                    return
             result = full.get("result") or dict(quick, partial=False)
             send({"phase": "full", "result": _with_fieldguide(result, guide)})
             send(snippets(result))
             end()
         except (BrokenPipeError, ConnectionResetError):
-            # The client moved on; the passes are kept for the next ask.
+            # The client moved on: a write it can no longer take ends the full pass too.
+            client_left.set()
             self.close_connection = True
 
     def _json_rate_limited(self, retry_after):
