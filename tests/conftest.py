@@ -179,7 +179,28 @@ def pytest_collection_modifyitems(config, items):
                     pass
         if any(src and _drives_a_browser(src) for src in sources) or _skips_without_a_browser(item):
             item.add_marker(pytest.mark.browser)
+    _leave_out_skipped_groups(config, items)
     _group_for_xdist(items)
+
+
+def _leave_out_skipped_groups(config, items):
+    """ZIMI_SKIP_GROUPS="almanac games" (CI's scope job, scripts/ci_scope.py): a pull request whose diff reaches none of a
+    group's paths leaves that group's test files out. Unset, as on main and locally, nothing is left out."""
+    skip = set(os.environ.get("ZIMI_SKIP_GROUPS", "").split())
+    if not skip:
+        return
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+    import ci_scope
+
+    keep = set(ci_scope.GROUPS) - skip
+    kept, dropped = [], []
+    for item in items:
+        (dropped if ci_scope.skipped_test(item.path.name, keep) else kept).append(item)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
 
 
 def _group_for_xdist(items):

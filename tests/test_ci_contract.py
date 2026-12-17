@@ -24,14 +24,18 @@ worth having if something runs all of it.
 
 import os
 import pathlib
+import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import ci_scope  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 # Workflows that gate code — a push, a PR, or a release build. Others (docs
@@ -106,21 +110,22 @@ def test_the_browser_shards_add_up_to_the_whole():
     ci.yml that the matrix does not list, or a split that drops or repeats a
     module, would leave tests that run nowhere: check the arithmetic."""
     body = _text("ci.yml")
-    count = int(re.search(r"--shard \$\{\{ matrix\.shard \}\}/(\d+)", body).group(1))
-    matrix = re.search(r"shard: \[([\d, ]+)\]", body).group(1)
-    assert [int(n) for n in matrix.split(",")] == list(range(1, count + 1)), (
-        f"ci.yml splits the browser tests {count} ways but its matrix runs shards {matrix}"
-    )
-    assert f"name: test-browser (${{{{ matrix.shard }}}}/{count})" in body, "the job's name says another shard count"
+    assert re.search(r"--shard \$\{\{ matrix\.shard \}\}/\$\{\{ needs\.scope\.outputs\.shards \}\}", body), "the shard count is not the scope job's"
+    assert "shard: ${{ fromJSON(needs.scope.outputs.matrix) }}" in body, "the matrix is not the scope job's"
+    for groups in (set(), {"games"}, {"almanac"}, {"almanac", "games"}):
+        out = ci_scope.outputs(groups)
+        count = int(out["shards"])
+        assert json.loads(out["matrix"]) == list(range(1, count + 1)), f"{groups}: the matrix does not list every shard"
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("zimi_tests_conftest", ROOT / "tests" / "conftest.py")
     conftest = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(conftest)
     sizes = {f"test_{i}.py": 100 + (i * 37) % 900 for i in range(60)}
-    placed = conftest.shard_of(sizes, count)
-    assert sorted(placed) == sorted(sizes), "a module was dropped by the split"
-    assert set(placed.values()) == set(range(1, count + 1)), "a shard would run nothing"
+    for count in (ci_scope.SHARDS.values()):
+        placed = conftest.shard_of(sizes, count)
+        assert sorted(placed) == sorted(sizes), "a module was dropped by the split"
+        assert set(placed.values()) == set(range(1, count + 1)), "a shard would run nothing"
 
 
 #: What every ci.yml job's `if` starts with: an `edited` pull request runs a job only when its base changed.
@@ -191,6 +196,74 @@ def test_a_module_heavier_than_a_shards_share_is_cut_into_runs_of_its_tests():
     placed = conftest.shard_of(parts, 4)
     assert len({placed[("drive.py", k)] for k in range(3)}) == 3, "the drive runs share no shard"
     assert conftest.split_parts({"one.py": 900.0}, {"one.py": 1}, 4) == {("one.py", 0): 900.0}, "a single test is never cut"
+
+
+def test_a_pull_request_runs_the_groups_its_paths_reach():
+    """The Almanac's and the Games' tests run when a pull request touches their paths, and on a push or a harness change;
+    a core-only pull request leaves both out, runs 4 browser shards and needs no local gate."""
+    everything = set(ci_scope.GROUPS)
+    assert ci_scope.groups_for(None) == everything, "a push to main runs everything"
+    assert ci_scope.groups_for(["zimi/http.py", "tests/test_search.py"]) == set()
+    assert ci_scope.groups_for(["zimi/static/almanac-earth.js"]) == {"almanac"}
+    assert ci_scope.groups_for(["zimi/static/earth/maps/moon.jpg"]) == {"almanac"}
+    assert ci_scope.groups_for(["zimi/builtin/games/chess.js"]) == {"games"}
+    assert ci_scope.groups_for(["tests/test_games_board.py", "tests/test_almanac_stand_browser.py"]) == everything
+    for harness in ("tests/conftest.py", ".github/workflows/ci.yml", "zimi/builtin/pins.json"):
+        assert ci_scope.groups_for([harness]) == everything, harness
+    core = ci_scope.outputs(set())
+    assert (core["shards"], core["gate"], core["skip"]) == ("4", "false", "almanac games")
+    assert ci_scope.outputs({"games"})["shards"] == "8" and ci_scope.outputs({"games"})["gate"] == "false"
+    full = ci_scope.outputs(everything)
+    assert (full["shards"], full["gate"], full["skip"]) == ("32", "true", "")
+
+
+def test_a_skipped_group_deselects_its_test_files_and_only_those(monkeypatch):
+    keep = {"almanac", "games"}
+    for name in ("test_almanac_sites_browser.py", "test_moon_light.py", "test_orrery_lift_live.py", "test_games_aim_browser.py", "test_game_play.py"):
+        assert not ci_scope.skipped_test(name, keep) and ci_scope.skipped_test(name, set())
+    assert ci_scope.skipped_test("test_almanac_zim.py", {"games"}) and not ci_scope.skipped_test("test_almanac_zim.py", {"almanac"})
+    for name in ("test_search.py", "test_core_corners_browser.py", "test_gamelinks.py", "test_ci_contract.py"):
+        assert not ci_scope.skipped_test(name, set()), name
+    import importlib.util
+    import types
+
+    spec = importlib.util.spec_from_file_location("zimi_tests_conftest5", ROOT / "tests" / "conftest.py")
+    conftest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(conftest)
+    items = [types.SimpleNamespace(path=pathlib.Path(n)) for n in ("test_almanac_x.py", "test_games_x.py", "test_core_x.py")]
+    deselected = []
+    config = types.SimpleNamespace(hook=types.SimpleNamespace(pytest_deselected=lambda items: deselected.extend(items)))
+    monkeypatch.setenv("ZIMI_SKIP_GROUPS", "almanac")
+    conftest._leave_out_skipped_groups(config, items)
+    assert [i.path.name for i in items] == ["test_games_x.py", "test_core_x.py"]
+    assert [i.path.name for i in deselected] == ["test_almanac_x.py"]
+    monkeypatch.delenv("ZIMI_SKIP_GROUPS")
+    conftest._leave_out_skipped_groups(config, items)
+    assert len(items) == 2, "with nothing to skip, nothing is left out"
+
+
+def test_the_core_browser_tests_fit_four_shards():
+    """With the Almanac's and the Games' tests left out, the rest of the browser tests (weighed by the measured seconds,
+    the local gate's included, so an over-estimate) deal into 4 shards that fit the shard step's limit with every rerun
+    spent."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("zimi_tests_conftest4", ROOT / "tests" / "conftest.py")
+    conftest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(conftest)
+    weights = json.loads((ROOT / "tests" / "shard_weights.json").read_text(encoding="utf-8"))
+    core = {n: w for n, w in weights.items() if not ci_scope.skipped_test(n, set())}
+    count = ci_scope.SHARDS["core"]
+    parts = conftest.split_parts(core, {n: 1 << 10 for n in core}, count)
+    load = {}
+    for unit, shard in conftest.shard_of(parts, count).items():
+        load[shard] = load.get(shard, 0) + parts[unit]
+    body = _commands("ci.yml")
+    step = body[body.index("- name: Run the browser tests"):]
+    limit = int(re.search(r"timeout-minutes: (\d+)", step).group(1))
+    reruns = int(re.search(r"--max-suite-reruns (\d+)", step).group(1))
+    timeout = int(re.search(r"--timeout (\d+)", step).group(1))
+    assert max(load.values()) + reruns * timeout <= limit * 60, (max(load.values()) / 60, load)
 
 
 def _local_gate_script():
