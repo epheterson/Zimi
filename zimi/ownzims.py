@@ -11,7 +11,12 @@ the committed file was made: the source's hash is committed beside it
 The month in the name is when the content last changed, Kiwix style, so a
 release that leaves a ZIM alone ships the same file under the same name, and
 the library serves it under its name without the month (/w/zimi_games/...).
-CI fails a pull request whose ZIMs are older than their source.
+
+The pin (``zimi/builtin/pins.json``) names the file and sha256 each install
+ships; ``build()`` rewrites it with every new file, so a ZIM release changes
+its pin in the same commit. Source may run ahead of the committed file: CI
+always checks the bytes against the pin (``--pins``), and checks the file
+against its source (``--check``) only when a pull request changes the pin.
 
 Nothing is built while Zimi runs: the scan finds the committed files, so
 every install kind (Docker, desktop, pip, zimi-mcp) serves the same bytes a
@@ -79,6 +84,7 @@ SOURCE_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin"
 OUT_DIR = SOURCE_ROOT
 _STAMP_EXT = ".source"  # beside the ZIM: the hash of the source it was built from
 _HASH_CHUNK = 1 << 16
+PINS_FILE = "pins.json"  # in OUT_DIR: {name: {"file", "sha256"}}, what every install ships
 
 
 def enabled():
@@ -402,11 +408,68 @@ def source_hash(folder):
         for fn in sorted(filenames):
             fs = os.path.join(dirpath, fn)
             h.update(os.path.relpath(fs, folder).replace(os.sep, "/").encode() + b"\0")
-            with open(fs, "rb") as f:
-                for chunk in iter(lambda: f.read(_HASH_CHUNK), b""):
-                    h.update(chunk)
+            _hash_file(h, fs)
             h.update(b"\0")
     return h.hexdigest()
+
+
+def _hash_file(h, path):
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(_HASH_CHUNK), b""):
+            h.update(chunk)
+    return h
+
+
+def pins_path():
+    return os.path.join(OUT_DIR, PINS_FILE)
+
+
+def pins():
+    """The pin: ``{name: {"file": ..., "sha256": ...}}``; {} when there is none or it is not a JSON object."""
+    try:
+        with open(pins_path(), encoding="utf-8") as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _pin(own, path):
+    """Record ``path`` as the file ``own`` ships."""
+    from zimi import server as _srv
+
+    now = pins()
+    now[own.name] = {"file": os.path.basename(path), "sha256": _hash_file(hashlib.sha256(), path).hexdigest()}
+    ordered = {o.name: now[o.name] for o in OWN if o.name in now}
+    if not _srv._atomic_write_json(pins_path(), ordered, indent=2):
+        raise OSError("could not write %s" % pins_path())
+
+
+def pin_problems():
+    """What is wrong between the pin and the committed files, one line each; [] when every own ZIM is the file its pin
+    names, byte for byte."""
+    pinned, out = pins(), []
+    for own in OWN:
+        pin, path = pinned.get(own.name), zim_path(own)
+        if not isinstance(pin, dict) or not pin.get("file") or not pin.get("sha256"):
+            out.append("%s has no pin in %s" % (own.name, PINS_FILE))
+        elif not path:
+            out.append("%s: %s is pinned but not committed" % (own.name, pin["file"]))
+        elif os.path.basename(path) != pin["file"]:
+            out.append("%s: %s is committed, the pin names %s" % (own.name, os.path.basename(path), pin["file"]))
+        elif _hash_file(hashlib.sha256(), path).hexdigest() != pin["sha256"]:
+            out.append("%s: %s's bytes are not the pinned ones" % (own.name, pin["file"]))
+    return out
+
+
+def pin_changed(ref):
+    """Whether the pin differs from the one at git ``ref`` (the base of a pull request)."""
+    done = subprocess.run(
+        ("git", "diff", "--quiet", ref, "--", PINS_FILE), cwd=OUT_DIR, capture_output=True, timeout=60
+    )
+    if done.returncode not in (0, 1):
+        raise RuntimeError("git diff against %s failed: %s" % (ref, done.stderr.decode("utf-8", "replace").strip()))
+    return done.returncode == 1
 
 
 def _stamp(path):
@@ -565,14 +628,24 @@ def build(own):
             for gone in (old, old + _STAMP_EXT):
                 if os.path.exists(gone):
                     os.remove(gone)
+        _pin(own, path)
         return path
 
     return _with_source(own, _build)
 
 
+def _stale():
+    stale = [o.name for o in OWN if not fresh(o)]
+    for name in stale:
+        print("%s is older than its source: run python -m zimi.ownzims" % name)
+    return stale
+
+
 def main(argv=None):
-    """``python -m zimi.ownzims [--check]``: build what changed, or (--check)
-    list what is stale and exit 1."""
+    """``python -m zimi.ownzims``: build what changed (and pin it).
+    ``--check``: list what is older than its source, exit 1.
+    ``--pins [--since REF]``: exit 1 unless every committed file is its pin, byte for byte; with ``--since``, also
+    ``--check`` when the pin differs from REF's (a ZIM release proves its file is built from the source)."""
     argv = sys.argv[1:] if argv is None else argv
     if not all(os.path.isdir(os.path.join(SOURCE_ROOT, o.folder)) for o in OWN):
         print(
@@ -580,10 +653,18 @@ def main(argv=None):
         )
         return 2
     if "--check" in argv:
-        stale = [o.name for o in OWN if not fresh(o)]
-        for name in stale:
-            print("%s is older than its source: run python -m zimi.ownzims" % name)
-        return 1 if stale else 0
+        return 1 if _stale() else 0
+    if "--pins" in argv:
+        wrong = pin_problems()
+        for line in wrong:
+            print(line)
+        ref = argv[argv.index("--since") + 1] if "--since" in argv[:-1] else None
+        if ref and pin_changed(ref):
+            print("the pin changed since %s: checking the files against their source" % ref)
+            wrong += _stale()
+        if not wrong:
+            print("the own ZIMs are the pinned files")
+        return 1 if wrong else 0
     for own in OWN:
         path = build(own)
         print(

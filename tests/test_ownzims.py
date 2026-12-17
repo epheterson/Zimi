@@ -14,7 +14,6 @@ Run: pytest tests/test_ownzims.py -v
 import datetime
 import os
 import shutil
-import sys
 
 import pytest
 from libzim.reader import Archive
@@ -110,8 +109,9 @@ def test_a_new_month_replaces_last_months_file(home):
     (home["src"] / "index.html").write_text("<!doctype html><title>New</title><p>new</p>", encoding="utf-8")
     assert ownzims.build(own) == first
     assert sorted(os.listdir(str(home["data"]))) == sorted(
-        os.path.basename(p) for p in (first, first + ".source")
+        [os.path.basename(p) for p in (first, first + ".source")] + [ownzims.PINS_FILE]
     )
+    assert ownzims.pins()["zimi_games"]["file"] == os.path.basename(first), "the pin follows the new file"
 
 
 def test_a_second_release_in_one_month_takes_the_next_letter(home, monkeypatch):
@@ -209,16 +209,83 @@ def test_on_home_under_its_own_section_never_as_something_you_made(home):
     assert zhttp._zimi_kind(meta) is None
 
 
-@pytest.mark.skipif(
-    not os.environ.get("ZIMI_OWN_ZIMS_FRESH") or sys.platform == "win32",
-    reason="a release's check, not every pull request's (CI sets ZIMI_OWN_ZIMS_FRESH for a pull request to main, "
-    "scripts/release-gate.sh runs the same --check); and not on Windows, whose checkout may turn line ends into CRLF",
-)
-def test_the_committed_zims_are_built_from_the_source_as_it_is():
-    """A download, Kiwix and Zimi all get these bytes: a release whose ZIMs are older than their source
-    fails until python -m zimi.ownzims runs. Pull requests into a topic or dev branch leave the ZIMs alone
-    (CI builds them from the source for its own tests), so a source edit costs no binary in the diff."""
-    assert ownzims.main(["--check"]) == 0
+def test_the_committed_zims_are_the_pinned_bytes():
+    """A download, Kiwix and Zimi all get these bytes: pins.json names each file and its sha256, and every install
+    kind ships the committed file. Their source may be ahead of them; that is checked only on a ZIM release."""
+    assert ownzims.pin_problems() == []
+
+
+def _git(cwd, *args):
+    import subprocess
+
+    subprocess.run(
+        ("git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null") + args,
+        cwd=cwd, check=True, capture_output=True, timeout=60,
+    )
+
+
+@pytest.fixture
+def pinned(home, monkeypatch):
+    """``home`` with the Games built, pinned and committed in a git repo of its own (the base a pull request is
+    compared with); OWN is the Games alone, so main() needs no Almanac source."""
+    monkeypatch.setattr(ownzims, "OWN", (home["own"],))
+    home["path"] = ownzims.build(home["own"])
+    data = str(home["data"])
+    _git(data, "init", "-q")
+    _git(data, "add", "-A")
+    _git(data, "commit", "-q", "-m", "base")
+    return home
+
+
+def _change_source(home, text):
+    (home["src"] / "index.html").write_text("<!doctype html><title>%s</title><p>%s</p>" % (text, text), encoding="utf-8")
+
+
+def test_a_build_pins_the_file_it_wrote(pinned):
+    pin = ownzims.pins()["zimi_games"]
+    assert pin["file"] == os.path.basename(pinned["path"])
+    import hashlib
+
+    with open(pinned["path"], "rb") as f:
+        assert pin["sha256"] == hashlib.sha256(f.read()).hexdigest()
+    assert ownzims.pin_problems() == []
+    assert ownzims.main(["--pins"]) == 0
+
+
+def test_bytes_that_are_not_the_pinned_ones_fail(pinned, capsys):
+    with open(pinned["path"], "ab") as f:
+        f.write(b"\0")
+    assert ownzims.pin_problems() == ["zimi_games: %s's bytes are not the pinned ones" % os.path.basename(pinned["path"])]
+    assert ownzims.main(["--pins", "--since", "HEAD"]) == 1
+    assert "not the pinned ones" in capsys.readouterr().out
+
+
+def test_a_committed_file_the_pin_does_not_name_fails(pinned):
+    os.rename(pinned["path"], pinned["path"].replace(".zim", "z.zim"))
+    assert "the pin names" in ownzims.pin_problems()[0]
+    os.remove(ownzims.pins_path())
+    assert ownzims.pin_problems() == ["zimi_games has no pin in pins.json"]
+
+
+def test_source_ahead_of_the_file_passes_while_the_pin_is_unchanged(pinned):
+    """A pull request that edits the source and commits no ZIM: the pinned file still ships, and passes."""
+    _change_source(pinned, "ahead")
+    assert not ownzims.fresh(pinned["own"]), "the source is ahead of the committed file"
+    assert ownzims.main(["--check"]) == 1
+    assert not ownzims.pin_changed("HEAD")
+    assert ownzims.main(["--pins", "--since", "HEAD"]) == 0
+
+
+def test_a_changed_pin_checks_the_file_against_its_source(pinned, capsys):
+    """A ZIM release: the rebuild rewrites the pin, and then the file must be the source's as it is now."""
+    _change_source(pinned, "release")
+    assert ownzims.build(pinned["own"]) == pinned["path"], "same month and unreleased: same name, new bytes"
+    assert ownzims.pin_changed("HEAD")
+    assert ownzims.main(["--pins", "--since", "HEAD"]) == 0
+    assert "checking the files against their source" in capsys.readouterr().out
+    _change_source(pinned, "after the build")
+    assert ownzims.main(["--pins", "--since", "HEAD"]) == 1, "a changed pin whose file is older than its source"
+    assert "older than its source" in capsys.readouterr().out
 
 
 def test_display_title_drops_the_brand_suffix():
