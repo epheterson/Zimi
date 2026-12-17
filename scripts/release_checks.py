@@ -3,12 +3,14 @@
 
     python3 scripts/release_checks.py              # every check, one line each, exit 1 if any failed
     python3 scripts/release_checks.py --no-network # skip the checks that need the internet
-    python3 scripts/release_checks.py --fix        # first rebuild what a command can (own ZIMs, whatsnew.json)
+    python3 scripts/release_checks.py --fix        # first rebuild what a command can (whatsnew.json)
 
 Each check is the same rule the suite or CI already holds, run on its own so the last day shows every
 red thing at once instead of one per CI round trip:
 
-  own ZIMs          python -m zimi.ownzims --check         (the committed ZIMs are built from the source)
+  own ZIMs          python -m zimi.ownzims --pins --since origin/main
+                                                           (the committed ZIMs are the pinned bytes; built from the
+                                                           source too when the pin changed)
   whatsnew          scripts/whatsnew.py --check            (zimi/assets/whatsnew.json matches the CHANGELOG)
   changelog         tests/test_release_notes.py            (Highlights rules, the notes build)
   satellites        tests/test_almanac_satellites.py       (the shipped snapshot is whole and recent)
@@ -55,8 +57,12 @@ def check_status(code, tail):
     return (OK, "") if code == 0 else (FAIL, tail)
 
 
+#: What a release merges into: a pin changed since then is a ZIM release, and its files are checked against the source.
+RELEASE_BASE = "origin/main"
+
+
 def own_zims():
-    return check_status(*run(PY, "-m", "zimi.ownzims", "--check"))
+    return check_status(*run(PY, "-m", "zimi.ownzims", "--pins", "--since", RELEASE_BASE))
 
 
 def whatsnew():
@@ -122,7 +128,7 @@ def qids():
 
 
 CHECKS = (
-    ("own ZIMs current", own_zims, False),
+    ("own ZIMs are the pinned files", own_zims, False),
     ("whatsnew.json matches the CHANGELOG", whatsnew, False),
     ("CHANGELOG highlights and release notes", changelog, False),
     ("satellite snapshot recent", satellites, False),
@@ -132,18 +138,13 @@ CHECKS = (
 
 
 def fix():
-    """What one command can bring up to date: the ZIMs built from the source, whatsnew.json from the CHANGELOG."""
-    for label, cmd in (
-        ("own ZIMs", (PY, "-m", "zimi.ownzims")),
-        ("whatsnew.json", (PY, "scripts/whatsnew.py")),
-    ):
-        code, tail = run(*cmd)
-        print("  %-22s %s" % (label, "rebuilt" if code == 0 else "FAILED\n" + tail))
-        if code:
-            return False
-    print(
-        "  commit what changed (the ZIMs take ZIMI_COMMIT_OWN_ZIMS=1; see .githooks/pre-commit)\n"
-    )
+    """What one command can bring up to date: whatsnew.json from the CHANGELOG. Never the own ZIMs: a Zimi release
+    ships the pinned files, and only a ZIM release rebuilds one (python -m zimi.ownzims)."""
+    code, tail = run(PY, "scripts/whatsnew.py")
+    print("  %-22s %s" % ("whatsnew.json", "rebuilt" if code == 0 else "FAILED\n" + tail))
+    if code:
+        return False
+    print("  commit what changed\n")
     return True
 
 

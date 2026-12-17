@@ -60,6 +60,18 @@ Desktop Release builds the draft's body from the version's `## [X.Y.Z]` section 
 
 The Highlights are grouped by area under bold headings, **Zimi** first and **Almanac** last (it is the Easter egg), with **Games** and any other area between, and a bullet or more under each. Each bullet is one short line saying what a person can do now; a fix is listed only when it fixes something an earlier release shipped, and what was built and corrected inside the release is not a fix. `python3 scripts/release_notes.py --check X.Y.Z` (or `Unreleased`) names a block that breaks the order. Add your line to the Unreleased block in the right area as you make the change.
 
+### Own ZIM releases
+
+The Games and the Almanac ship as real ZIM files committed in `zimi/builtin/` (`zimi/ownzims.py`). `zimi/builtin/pins.json` names the file and sha256 that Docker, the desktop apps and pip ship, and CI fails any run whose committed files are not those bytes (`python -m zimi.ownzims --pins`). Their source may run ahead of the committed file: an edit to `zimi/builtin/games/` or the Almanac's sources commits no ZIM, and CI tests the pinned file as it ships.
+
+A ZIM release changes the pin, in its own pull request:
+
+1. `python -m zimi.ownzims` rebuilds each ZIM whose source changed and rewrites `pins.json` to match.
+2. Commit the new `.zim`, its `.zim.source` stamp and `pins.json` together: `ZIMI_COMMIT_OWN_ZIMS=1 git commit` (the pre-commit hook keeps them out of ordinary commits).
+3. CI sees the pin changed and also runs `python -m zimi.ownzims --check`: the committed files must be built from the source as it is in that pull request.
+
+A Zimi release ships whatever the pin names and never rebuilds a ZIM (`scripts/release-gate.sh --fix` leaves them alone).
+
 ### Patch releases
 
 Patch releases (`X.Y.Z`) are cut on demand only: when a real bug hits people on a released version, branch from `main`, fix just that, and release it as the next patch. The release in progress (`X.Y+1.0`) is never held for it and never carries a patch's version number. A merged version is spent: a fix after a merge ships as the next patch, never a re-cut of the same number.
