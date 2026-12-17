@@ -5344,7 +5344,7 @@ function _ocrBlockHtml(o) {
   var line = '';
   if (o.running) line = t('ocr_reading', { name: o.running });
   else if (o.error) line = t('ocr_failed');
-  else if (o.scans) line = t('ocr_summary', { n: o.scans });
+  else if (o.scans) line = tPlural('ocr_summary', o.scans);
   var canRead = o.pending && !o.running && o.mode !== 'never';
   var status = (line || canRead) ? '<div class="ms-hint ocr-line">' + esc(line) +
     (canRead ? ' <button class="lang-banner-btn" onclick="_ocrReadNow()">' + tH('ocr_read_now') + '</button>' : '') + '</div>' : '';
@@ -5613,6 +5613,9 @@ function _offlinePaint() {
 // Paint into the host and keep looking while a piece is coming. ``opts.host`` / ``opts.setup`` as the add-ons list's.
 async function _renderOfflineReady(opts) {
   _offlineOpts = opts || null;
+  // Nothing under the header while the list is read: a placeholder holds the place until the rows paint over it.
+  var pending = document.getElementById((opts && opts.host) || _OFFLINE_HOST_ID);
+  if (pending && !pending.firstChild) pending.innerHTML = _loadingHtml();
   var d = await _offlineFetch();
   var host = document.getElementById((opts && opts.host) || _OFFLINE_HOST_ID);
   if (!host) return d;
