@@ -1252,7 +1252,7 @@
     clearRest();
     if (watching) return;   // a demo plays on a board of its own: the player's last result is not its to show
     var btn = h('button', { class: 'ar-btn gs-primary gs-rest-new', type: 'button', text: label });
-    btn.addEventListener('click', function () { clearRest(); onNew(); });
+    btn.addEventListener('click', function () { onNew(); });
     rest = h('div', { class: 'gs-rest', role: 'status' }, [h('p', { text: title }), btn]);
     d.body.appendChild(rest);
     if (newBtn) newBtn.addEventListener('click', clearRest, { once: true });
@@ -1611,7 +1611,9 @@
     var title = opts.title ? String(opts.title) : opts.name ? T(opts.team ? 'shell.end.winsTeam' : 'shell.end.wins', { name: opts.name }) : T(END_TITLES[opts.result] || END_TITLES.over);
     // A figure that is a name and not an amount (a year) says [label, value, 'static']: it never counts up from nothing.
     var chips = (opts.stats || []).slice(0, 2).map(function (s) { return h('span', { class: 'gs-chip' + (s[2] === 'static' ? ' gs-chip-static' : '') }, [h('span', { text: s[0] }), h('b', { text: String(s[1]) })]); });
-    var newGame = function () { assisted = false; dirty = false; clearRest(); if (Shell.daily) leaveDaily(); else if (opts.onNew) opts.onNew(); else if (newBtn) newBtn.click(); };
+    var begin = function () { assisted = false; dirty = false; clearRest(); if (Shell.daily) leaveDaily(); else if (opts.onNew) opts.onNew(); else if (newBtn) newBtn.click(); };
+    // A game with options of its own offers them first (Next puzzle and the like are not a new game: they go straight on).
+    var newGame = function () { if (opts.newLabel) begin(); else offerNew(begin, function () { showRest(title, label, newGame); }); };
     var length = opts.result === 'win' ? BEAT_MS : opts.result === 'lose' ? LOSS_BEAT_MS : 0;
     var after = opts.after === undefined ? (length && !reducedMotion() ? length : SHEET_GUARD_MS) : opts.after;
     // A win or a loss always gets its whole beat, even when a game asks for a shorter wait for its own flourish.
@@ -1697,6 +1699,8 @@
   function closeMenu() {
     if (!sheet || sheet.hidden) return;
     sheet.hidden = true; paneStack = [];
+    var declined = pendingNew; pendingNew = null;
+    if (declined && declined.cancelled) declined.cancelled();
     holdAll(false);
     if (launchUp) { launchUp = false; drawWaitingStart(); }   // closed without New game: the game's own start card is the way in
     if (opener && opener.focus && d.contains(opener)) try { opener.focus(); } catch (e) { /* gone */ }
@@ -1732,7 +1736,18 @@
   // New game: one tap when nothing is under way. When a game is, one pane asks ("Start a new game?" and what is lost),
   // with the game's own options in that same pane and Start last; without options its button says New game.
   function startNew() {
-    assisted = false; dirty = false; clearRest(); closeMenu(); stopWatching('new'); if (newBtn) newBtn.click();
+    var go = pendingNew && pendingNew.go;
+    pendingNew = null;
+    assisted = false; dirty = false; clearRest(); closeMenu(); stopWatching('new');
+    if (go) go(); else if (newBtn) newBtn.click();
+  }
+  // New game from a place with no Menu open (the end sheet, the button left on a finished board): a game with options of its own
+  // gets the New game pane first, and Cancel puts back what was there. `go` starts the game; `cancelled` restores the place.
+  var pendingNew = null;
+  function offerNew(go, cancelled) {
+    if (Shell.daily || !menuOptions().length) { go(); return; }
+    pendingNew = { go: go, cancelled: cancelled };
+    openMenu(); paneStack = []; show(newPane);
   }
   // A daily is one game: New game from it is an ordinary game of the same page, and the daily stays kept (its own save).
   function leaveDaily() {
@@ -1991,8 +2006,17 @@
       acts.push(h('button', { class: 'ar-btn', type: 'button', text: T('shell.menu.new'), onclick: newGameTapped }));
       acts.push(h('button', { class: 'ar-btn gs-primary', type: 'button', text: T('shell.resume'), onclick: closeMenu }));
     } else {
-      // The game on the table is already a fresh one, so New game is just getting on with it (options stay in the Menu).
-      acts.push(h('button', { class: 'ar-btn gs-primary', type: 'button', text: T('shell.menu.new'), onclick: launchPlay }));
+      // The game on the table is already a fresh one, so New game is just getting on with it. A game with options of its own
+      // shows them above the button; the board is dealt again only when one was changed.
+      var options = menuOptions(), changed = false;
+      if (options.length) {
+        var box = h('div', { class: 'gs-options gs-intro-options' });
+        options.forEach(function (n) { box.appendChild(n); });
+        box.addEventListener('click', function () { changed = true; });
+        box.addEventListener('change', function () { changed = true; });
+        card.appendChild(box);
+      }
+      acts.push(h('button', { class: 'ar-btn gs-primary', type: 'button', text: T('shell.menu.new'), onclick: function () { if (changed && !waitingStart) startNew(); else launchPlay(); } }));
     }
     card.appendChild(h('div', { class: 'ar-sheet-actions gs-actions gs-intro-actions' }, acts));
   }
