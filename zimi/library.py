@@ -4755,8 +4755,6 @@ def _download_thread(dl):
             raise RuntimeError("downloaded file does not match its checksum")
         # Atomic rename: tmp → final
         os.replace(tmp_dest, dl["dest"])
-        if dl.get("_source") == "peer":
-            _adopt_peer_torrent(dl["filename"], dl["dest"])
         dl["done"] = True  # Mark done immediately so UI shows completion
         if dl.get("_chunk"):
             # A chunk of Almanac HD's Maximum, staged out of the library's sight: the book goes in once all are here.
@@ -4770,9 +4768,12 @@ def _download_thread(dl):
             urlparse(dl.get("_mirror_url", dl["url"])).hostname,
         )
         _post_download_finalize(dl)
-        # The BT toggle promises seeding; an HTTP completion (fresh download
-        # or BT fallback) must seed too, or niche/updated ZIMs never share.
-        _seed_after_http_download(dl)
+        if dl.get("_source") == "peer":
+            _adopt_peer_torrent_then_seed(dl)
+        else:
+            # The BT toggle promises seeding; an HTTP completion (fresh download
+            # or BT fallback) must seed too, or niche/updated ZIMs never share.
+            _seed_after_http_download(dl)
     except Exception as e:
         is_transient = isinstance(
             e, (urllib.error.URLError, TimeoutError, ConnectionError, OSError)
@@ -5232,6 +5233,24 @@ def _adopt_peer_torrent(filename, zim_path):
         pass
     log.info("peer torrent for %s does not match the file: discarded", loggable(filename))
     return False
+
+
+def _adopt_peer_torrent_then_seed(dl):
+    """Check the peer's torrent against the pulled file and seed it, in the
+    background. Hashing every piece of a large ZIM takes minutes, and the
+    download is already done and in the library; a torrent whose pieces do not
+    hash the file is removed before anything is seeded. Returns the thread."""
+
+    def run():
+        try:
+            _adopt_peer_torrent(dl["filename"], dl["dest"])  # a torrent that fails is removed: nothing to seed under
+            _seed_after_http_download(dl)
+        except Exception as e:
+            log.warning("peer torrent check failed for %s: %s", loggable(dl["filename"]), type(e).__name__)
+
+    t = threading.Thread(target=run, name="peer-torrent-check", daemon=True)
+    t.start()
+    return t
 
 
 def _start_peer_download(peer_name, filename, size_bytes=None, actor=None):

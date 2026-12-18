@@ -249,3 +249,34 @@ def test_a_peer_that_redirects_is_not_followed(monkeypatch):
         away.shutdown()
         peer.shutdown()
     assert hits == []
+
+
+def test_the_torrent_check_runs_behind_the_finished_download(held, monkeypatch):
+    """Hashing a large pulled file must not hold the download open: the helper
+    returns while the check is still running, and seeding waits for it."""
+    import threading
+
+    gate, order = threading.Event(), []
+
+    def slow_adopt(filename, path):
+        order.append("check start")
+        gate.wait(5)
+        order.append("check end")
+        return True
+
+    monkeypatch.setattr(library, "_adopt_peer_torrent", slow_adopt)
+    monkeypatch.setattr(library, "_seed_after_http_download", lambda dl: order.append("seed"))
+    t = library._adopt_peer_torrent_then_seed({"filename": NAME, "dest": _zim(held, 100)})
+    assert t.is_alive()  # the caller is free while the check runs
+    assert "seed" not in order
+    gate.set()
+    t.join(5)
+    assert order == ["check start", "check end", "seed"]
+
+
+def test_a_bad_torrent_is_dropped_in_the_background(held, monkeypatch):
+    monkeypatch.setattr(library, "_seed_after_http_download", lambda dl: None)
+    _pend(_torrent(NAME, 100, content=b"y" * 100))
+    library._adopt_peer_torrent_then_seed({"filename": NAME, "dest": _zim(held, 100)}).join(5)
+    assert not os.path.exists(library._local_torrent_path(NAME))
+    assert not os.path.exists(library._peer_torrent_pending(NAME))
