@@ -63,5 +63,10 @@
    "Watch any game played to learn how it goes.",
    "Colours every player can tell apart (#156)."
   ]
+ },
+ "1.16.3": {
+  "zimi_games": [
+   "New game from the end sheet opens the game's options."
+  ]
  }
 }
