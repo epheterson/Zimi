@@ -38,7 +38,14 @@ GROUPS = {
 EVERYTHING = (
     "tests/conftest.py", "scripts/ci_scope.py", "tests/shard_weights.json", ".github/workflows/ci.yml",
     "zimi/builtin/pins.json", "pyproject.toml", "requirements*.txt",
+    # code both groups run through: the client, the server, the stores, the shared styles, the translations
+    "zimi/static/app.js", "zimi/static/app.css", "zimi/static/sw.js", "zimi/static/i18n/*", "zimi/static/tokens.css",
+    "zimi/static/kit.css", "zimi/static/apps.*", "zimi/templates/*", "zimi/http.py", "zimi/server.py", "zimi/users.py",
+    "zimi/changes.py", "zimi/ownzims.py", "zimi/almanacstage.py", "zimi/search.py",
 )
+
+#: A pull request into one of these is a release: it never narrows (the full run after the tag is too late).
+RELEASE_BASES = ("main",)
 
 #: Browser shards: the core browser tests in 4, with the Games' in 8, with the Almanac's in 32 (tests/shard_weights.json).
 SHARDS = {"core": 4, "games": 8, "almanac": 32}
@@ -48,9 +55,9 @@ def matches(path, patterns):
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
 
 
-def groups_for(paths):
-    """The groups a diff reaches. None for the paths of no diff (a push, a manual run): all of them."""
-    if paths is None or any(matches(p, EVERYTHING) for p in paths):
+def groups_for(paths, base=None):
+    """The groups a diff reaches. All of them for no diff (a push, a manual run) and for a pull request into a release base."""
+    if paths is None or base in RELEASE_BASES or any(matches(p, EVERYTHING) for p in paths):
         return set(GROUPS)
     return {name for name, (_tests, touched) in GROUPS.items() if any(matches(p, touched) for p in paths)}
 
@@ -83,5 +90,5 @@ def outputs(groups):
 if __name__ == "__main__":
     # python scripts/ci_scope.py [BASE_BRANCH]: a pull request's diff against its base, or everything with no base
     base = sys.argv[1] if len(sys.argv) > 1 else ""
-    for key, value in outputs(groups_for(changed_paths(base) if base else None)).items():
+    for key, value in outputs(groups_for(changed_paths(base) if base else None, base)).items():
         print(f"{key}={value}")

@@ -203,7 +203,11 @@ def test_a_pull_request_runs_the_groups_its_paths_reach():
     a core-only pull request leaves both out, runs 4 browser shards and needs no local gate."""
     everything = set(ci_scope.GROUPS)
     assert ci_scope.groups_for(None) == everything, "a push to main runs everything"
-    assert ci_scope.groups_for(["zimi/http.py", "tests/test_search.py"]) == set()
+    assert ci_scope.groups_for(["tests/test_search.py"]) == set()
+    for shared in ("zimi/http.py", "zimi/static/app.js", "zimi/server.py", "zimi/users.py", "zimi/static/tokens.css", "zimi/static/kit.css"):
+        assert ci_scope.groups_for([shared]) == everything, shared
+    assert ci_scope.groups_for(["zimi/builtin/games/chess.js"], "main") == everything, "a release PR is never narrowed"
+    assert ci_scope.groups_for(["zimi/builtin/games/chess.js"], "dev") == {"games"}
     assert ci_scope.groups_for(["zimi/static/almanac-earth.js"]) == {"almanac"}
     assert ci_scope.groups_for(["zimi/static/earth/maps/moon.jpg"]) == {"almanac"}
     assert ci_scope.groups_for(["zimi/builtin/games/chess.js"]) == {"games"}
