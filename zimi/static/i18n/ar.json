@@ -512,6 +512,7 @@
   "building": "جارٍ البناء…",
   "building_indexes": "جارٍ بناء الفهارس",
   "cache_empty": "لا توجد بيانات مخزّنة مؤقتًا بعد",
+  "cache_files": "الصور المصغرة والسجلات",
   "cache_other": "أخرى",
   "cache_refreshed": "تم تحديث الذاكرة المؤقتة.",
   "cache_staging": "التخزين المؤقت",

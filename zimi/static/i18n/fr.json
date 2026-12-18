@@ -512,6 +512,7 @@
   "building": "Construction…",
   "building_indexes": "Construction des index",
   "cache_empty": "Aucune donnée en cache pour l'instant",
+  "cache_files": "Miniatures et journaux",
   "cache_other": "Autre",
   "cache_refreshed": "Cache actualisé.",
   "cache_staging": "Préparation",

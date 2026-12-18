@@ -512,6 +512,7 @@
   "building": "Wird erstellt…",
   "building_indexes": "Indizes werden erstellt",
   "cache_empty": "Noch keine zwischengespeicherten Daten",
+  "cache_files": "Vorschaubilder und Protokolle",
   "cache_other": "Sonstiges",
   "cache_refreshed": "Cache aktualisiert.",
   "cache_staging": "Zwischenspeicher",

@@ -512,6 +512,7 @@
   "building": "Construindo…",
   "building_indexes": "Construindo índices",
   "cache_empty": "Ainda não há dados em cache",
+  "cache_files": "Miniaturas e registros",
   "cache_other": "Outros",
   "cache_refreshed": "Cache atualizado.",
   "cache_staging": "Preparação",

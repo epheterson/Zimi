@@ -512,6 +512,7 @@
   "building": "Building…",
   "building_indexes": "Building indexes",
   "cache_empty": "No cached data yet",
+  "cache_files": "Thumbnails and logs",
   "cache_other": "Other",
   "cache_refreshed": "Cache refreshed.",
   "cache_staging": "Staging",

@@ -512,6 +512,7 @@
   "building": "构建中…",
   "building_indexes": "正在构建索引",
   "cache_empty": "暂无缓存数据",
+  "cache_files": "缩略图和日志",
   "cache_other": "其他",
   "cache_refreshed": "缓存已刷新。",
   "cache_staging": "暂存",

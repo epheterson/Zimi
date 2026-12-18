@@ -512,6 +512,7 @@
   "building": "बन रहा है…",
   "building_indexes": "इंडेक्स बन रहे हैं",
   "cache_empty": "अभी तक कोई कैश डेटा नहीं",
+  "cache_files": "थंबनेल और लॉग",
   "cache_other": "अन्य",
   "cache_refreshed": "कैश रिफ्रेश हो गया।",
   "cache_staging": "स्टेजिंग",

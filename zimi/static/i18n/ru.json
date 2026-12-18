@@ -512,6 +512,7 @@
   "building": "Построение…",
   "building_indexes": "Построение индексов",
   "cache_empty": "Кэшированных данных пока нет",
+  "cache_files": "Миниатюры и журналы",
   "cache_other": "Прочее",
   "cache_refreshed": "Кэш обновлён.",
   "cache_staging": "Промежуточные файлы",

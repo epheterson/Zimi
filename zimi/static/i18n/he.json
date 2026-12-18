@@ -512,6 +512,7 @@
   "building": "בונה…",
   "building_indexes": "בונה אינדקסים",
   "cache_empty": "אין עדיין נתונים במטמון",
+  "cache_files": "תמונות ממוזערות ויומנים",
   "cache_other": "אחר",
   "cache_refreshed": "המטמון רוענן.",
   "cache_staging": "אחסון ביניים",
