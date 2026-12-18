@@ -4387,6 +4387,9 @@ var _CACHE_SEG_COLORS = {
   qid_indexes: '#d97706',
   catalog_caches: '#60a5fa',
   staging: '#34d399',
+  voices: '#a78bfa',
+  addons: '#f472b6',
+  cache_files: '#22d3ee',
   other: '#6e6e7a',
 };
 function _cacheSegLabel(key) {
@@ -4395,6 +4398,9 @@ function _cacheSegLabel(key) {
     qid_indexes: t('qid_indexes'),
     catalog_caches: t('catalog_caches'),
     staging: t('cache_staging'),
+    voices: t('voices_section'),
+    addons: t('net_addons'),
+    cache_files: t('cache_files'),
     other: t('cache_other'),
   };
   return m[key] || key;

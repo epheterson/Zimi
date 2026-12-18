@@ -1236,6 +1236,17 @@ def _purge_catalog_copies():
     return freed
 
 
+# The data folder's own subfolders that get a bar segment each: the speech
+# voices (engines, models and the said-audio cache), the tools and add-ons
+# fetched once, and the caches that can be rebuilt (thumbnails, page lists,
+# the Almanac's PDFs, the debug log).
+DATA_DIR_BUCKETS = (
+    ("voices", ("voices",)),
+    ("addons", ("tools", "addons")),
+    ("cache_files", ("thumbs", "books", "docs", "almanac-pdf", "debug")),
+)
+
+
 def _cache_info_payload():
     """Size breakdown of the Zimi data dir (indexes + caches, NOT the ZIM
     library). Walks only the small-file-count data dir — never the ZIM files.
@@ -1296,11 +1307,21 @@ def _cache_info_payload():
         os.path.abspath(data_dir) + os.sep
     )
 
+    # Download state kept beside staging (resume data, held .torrent files).
+    bt_dir = os.path.join(data_dir, "bt")
+    bt_bytes = _dir_size(bt_dir)
+    staging_total = staging_bytes + bt_bytes
+    # Every other folder of the data dir that Zimi names: its bytes sit in a
+    # bucket of their own, so "Other" holds only what nothing claims.
+    named = {key: sum(_dir_size(os.path.join(data_dir, d)) for d in dirs) for key, dirs in DATA_DIR_BUCKETS}
+
     data_total = _dir_size(data_dir) if os.path.isdir(data_dir) else 0
     accounted = (
         title_bytes
         + qid_bytes
         + catalog_bytes
+        + bt_bytes
+        + sum(named.values())
         + (staging_bytes if staging_in_data else 0)
     )
     other_bytes = max(0, data_total - accounted)
@@ -1329,7 +1350,8 @@ def _cache_info_payload():
         {"key": "title_indexes", "size_bytes": title_bytes, "count": title_count},
         {"key": "qid_indexes", "size_bytes": qid_bytes, "count": qid_count},
         {"key": "catalog_caches", "size_bytes": catalog_bytes},
-        {"key": "staging", "size_bytes": staging_bytes},
+        *({"key": key, "size_bytes": size} for key, size in named.items()),
+        {"key": "staging", "size_bytes": staging_total},
         {"key": "other", "size_bytes": other_bytes},
     ]
     bar_total = sum(seg["size_bytes"] for seg in breakdown)
