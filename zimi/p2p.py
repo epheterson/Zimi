@@ -752,6 +752,15 @@ class BTBackend(ABC):
         """Where a finished download is, as Zimi sees it."""
         return os.path.join(staging_dir, filename)
 
+    def take_partial(
+        self, partial: str, *, held: str, torrent_name: str | None, staging_dir: str
+    ) -> dict | None:
+        """Take over bytes an HTTP attempt already downloaded, so the check
+        on add keeps every piece they hold. Moves them where this engine
+        will look and returns add_torrent's dest_dir and options, and the
+        path they now have; None when this engine cannot (HTTP finishes)."""
+        return None
+
     def install(self, tid: str, src: str, dest: str) -> str:
         """Put a finished, validated download at ``dest`` and return the id
         that now seeds it (the same one when the engine keeps it). The
@@ -1093,7 +1102,11 @@ class LibtorrentBackend(BTBackend):
             atp = lt.load_torrent_file(source)
         atp.save_path = dest_dir
         if options and options.get("only_file"):
-            self._select_one_file(lt, atp, options["only_file"])
+            self._select_one_file(
+                lt, atp, options["only_file"], options.get("save_as")
+            )
+        elif options and options.get("save_as"):
+            self._lay_file_as(atp, 0, options["save_as"])
         # No auto_managed: Zimi is the manager (ledger enforces caps,
         # policy passes stop seeds). Auto-management would resurrect
         # paused torrents behind our back.
@@ -1124,14 +1137,36 @@ class LibtorrentBackend(BTBackend):
 
     supports_file_select = True
 
+    def take_partial(self, partial, *, held, torrent_name, staging_dir):
+        # Checked in place beside the download, under the held name: no copy,
+        # no second filesystem, and remove() never deletes outside staging,
+        # so the bytes outlive a fallback (library reclaims them for HTTP).
+        if partial != held:
+            os.replace(partial, held)
+        return {
+            "dest_dir": os.path.dirname(held),
+            "options": {"save_as": os.path.basename(held)},
+            "path": held,
+        }
+
     @staticmethod
-    def _select_one_file(lt, atp, name: str) -> None:
+    def _lay_file_as(atp, index: int, name: str) -> None:
+        """Lay file ``index`` of the torrent at ``save_path/name``."""
+        ti = atp.ti
+        if ti is None:
+            raise RuntimeError("laying a file by name needs the torrent's metadata")
+        ti.rename_file(index, name)
+        if ti.files().file_path(index) != name:
+            raise RuntimeError(f"could not lay {name} at the top of the save path")
+
+    @classmethod
+    def _select_one_file(cls, lt, atp, name: str, save_as: str | None = None) -> None:
         """Confine a multi-file torrent to the one file whose last path part
         is ``name``, and lay it at ``save_path/name`` (the Archive's item
-        torrent holds every dated build under the item's folder). Raises
-        when the file is not in the torrent or the engine would not put it
-        where Zimi looks: a seed pointed at the wrong path would otherwise
-        download the whole item again."""
+        torrent holds every dated build under the item's folder), or at
+        ``save_path/save_as``. Raises when the file is not in the torrent or
+        the engine would not put it where Zimi looks: a seed pointed at the
+        wrong path would otherwise download the whole item again."""
         ti = atp.ti
         if ti is None:
             raise RuntimeError("only_file needs the torrent's metadata")
@@ -1146,9 +1181,7 @@ class LibtorrentBackend(BTBackend):
         )
         if index is None:
             raise RuntimeError(f"{name} is not in this torrent")
-        ti.rename_file(index, name)
-        if ti.files().file_path(index) != name:
-            raise RuntimeError(f"could not lay {name} at the top of the save path")
+        cls._lay_file_as(atp, index, save_as or name)
         atp.file_priorities = [4 if i == index else 0 for i in range(fs.num_files())]
 
     # A staging seed that was just remove()d still holds its info-hash for a

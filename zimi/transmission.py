@@ -195,10 +195,10 @@ class TransmissionBackend(ExternalBackend):
         got = self.client.call("torrent-get", fields=FIELDS).get("torrents") or []
         return [r for r in map(self._normalize, got) if r["owned"]]
 
-    def _add(self, tid, *, data, magnet, save_dir, skip_check):
+    def _add(self, tid, *, data, magnet, save_dir, skip_check, paused=False):
         # Transmission has no way to skip the check; seeding a library file
         # costs one read of it.
-        args: dict = {"paused": False}
+        args: dict = {"paused": bool(paused)}
         if magnet:
             args["filename"] = magnet
         else:
@@ -234,6 +234,9 @@ class TransmissionBackend(ExternalBackend):
 
     def _start(self, tid):
         self.client.call("torrent-start", ids=[tid])
+
+    def _recheck(self, tid):
+        self.client.call("torrent-verify", ids=[tid])
 
     def _stop(self, tid):
         self.client.call("torrent-stop", ids=[tid])
