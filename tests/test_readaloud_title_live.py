@@ -28,6 +28,10 @@ PAGE = fx.QUESTION.replace(
     1,
 ).replace("</div></body>", "</div></div></body>")
 
+# the same page with a sidebar beside the main box, under the title's own wrapper
+SIDEBAR = "Linked questions about slicing shallots."
+SIDEBAR_PAGE = PAGE[: PAGE.rindex("</div></body>")] + "<div id='sidebar'>" + SIDEBAR + "</div></div></body>"
+
 PLANS = """(html) => {
   const f = document.createElement('iframe');
   document.body.appendChild(f);
@@ -71,7 +75,7 @@ def zimi(tmp_path_factory):
         proc.wait(timeout=20)
 
 
-@pytest.mark.parametrize("html", [fx.QUESTION, PAGE], ids=["plain", "main-box"])
+@pytest.mark.parametrize("html", [fx.QUESTION, PAGE, SIDEBAR_PAGE], ids=["plain", "main-box", "sidebar"])
 def test_the_title_is_read_first(zimi, html):
     with sync_playwright() as p:
         b = p.chromium.launch()
@@ -84,5 +88,6 @@ def test_the_title_is_read_first(zimi, html):
             assert whole[0] == TITLE, whole
             assert picked[0] == TITLE, picked
             assert "Chill the onion first." in " ".join(whole)
+            assert SIDEBAR not in " ".join(whole + picked), "the sidebar is not read"
         finally:
             b.close()
