@@ -9,8 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Read aloud reads a question's title first on Stack Exchange pages (#195).
 - Downloads: a file that already began over HTTP finishes over HTTP, and the row says why, instead of starting again on BitTorrent (#194).
-- Search: a burst of full-text searches no longer stalls the server, and a search whose client left stops.
+- Search: at most two full-text searches run at once, and a search whose client left stops.
 - Home: the layout and order saved to your account are applied in place when they arrive, with no second draw.
 - Settings: Ready for offline shows a placeholder at once, and the scanned-PDF line says "1 scanned PDF has" for one.
 - Search: titles a ZIM stored HTML-escaped show their quotes, and Did you mean leaves a word alone when a result's title has it.

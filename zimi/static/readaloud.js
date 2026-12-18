@@ -588,11 +588,22 @@ function _ttsSentenceHead(model, at) {
   var next = _ttsSentenceSpans(model.text, sp.e, end, lang)[0] || (end < model.text.length && _ttsSentenceSpans(model.text, sp.e, model.text.length, lang)[0]);
   return next ? next[0] : at;   // no sentence starts after this one: read from where the page opens, never nothing
 }
+// A page's marked title (a question's h1) that sits before its main content
+// rather than in it: the reading starts at the title, so the root is the
+// nearest ancestor holding both.
+function _ttsRootWithTitle(doc, main) {
+  var h = doc.querySelector('h1[itemprop="name"]');
+  if (!h || main.contains(h) || h.contains(main)) return main;
+  var up = main;
+  while (up && !up.contains(h)) up = up.parentElement;
+  return up || main;
+}
 // What to read: the selection if there is one, else (in a book) from the
 // page that is open, else all of the article.
 function _ttsMakePlan(doc) {
   var main = _readerMainContent(doc) || doc.body;
   if (!main) return null;
+  main = _ttsRootWithTitle(doc, main);
   var model = _ttsReadModel(doc, main), sel = _ttsSelectedSpan(model), a = 0, b = model.text.length;
   // A selection inside what a reading skips (a table cell, a caption), or a page
   // that is nothing else: then those are read too, rather than the wrong thing or nothing.
