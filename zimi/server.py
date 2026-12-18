@@ -98,6 +98,7 @@ from libzim.reader import Archive
 from libzim.suggestion import SuggestionSearcher
 
 from zimi.libzimcompat import entry_by_id, result_paths
+from zimi.zimdate import ZIM_DATE_FILE_RE, ZIM_DATE_SUFFIX_RE, ZIM_DAY
 from zimi import changes as _changes
 from zimi import zimparts
 from zimi.safety import loggable
@@ -3186,7 +3187,7 @@ _SCAN_SKIP_DIRS = {
 _SCAN_IGNORE_MARKER = ".nozim"  # drop this file in any subfolder to opt it out
 
 _FLAVOR_TOKEN_RE = re.compile(r"_(maxi|nopic|mini)(?:_|\.zim$)")
-_DATE_TOKEN_RE = re.compile(r"(\d{4}-\d{2}[a-z]?)\.zim$")
+_DATE_TOKEN_RE = ZIM_DATE_FILE_RE
 # Kiwix flavors are strictly nested — maxi carries everything, nopic is full
 # text without media, mini is intros only — so richer beats newer: an old
 # maxi still contains more than this month's mini. An untagged filename is
@@ -3810,12 +3811,12 @@ def _save_disk_cache(file_cache):
 def _extract_zim_date(filename):
     """Extract the date portion from a ZIM filename. Returns (base_name, date_str) or (base_name, None).
     Kiwix re-issues a month under a letter (``_2026-07b``); the letter stays in the date, which orders 07 before 07b."""
-    m = re.search(r"_(\d{4}-\d{2}[a-z]?)\.zim$", filename)
+    m = ZIM_DATE_SUFFIX_RE.search(filename)
     if m:
         base = filename[: m.start()]
         return base, m.group(1)
     # StreetZim dates its builds to the day, with dashes: osm-hawaii-2026-09-08.zim
-    m = re.match(r"^(osm-.+?)-(\d{4}-\d{2}-\d{2}[a-z]?)\.zim$", filename)
+    m = re.match(r"^(osm-.+?)-(" + ZIM_DAY + r")\.zim$", filename)
     if m:
         return m.group(1), m.group(2)
     return filename.replace(".zim", ""), None

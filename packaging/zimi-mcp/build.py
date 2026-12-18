@@ -50,6 +50,7 @@ MODULES = (
     "placedata",
     "subproc",
     "libzimcompat",
+    "zimdate",
     "zimparts",
     "zimwriter",
     "zimpatch",

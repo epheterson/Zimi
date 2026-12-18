@@ -25,6 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from zimi import server as _srv
 from zimi import snapcache
+from zimi.zimdate import ZIM_DAY
 
 log = logging.getLogger("zimi")
 
@@ -45,7 +46,7 @@ FETCH_TIMEOUT_S = 20
 JSON_MAX_BYTES = 8 * 1024 * 1024  # one Archive search or item-metadata answer; a larger one is refused
 _WORKERS = 8
 # A second build on the same day carries a letter: osm-canada-2026-10-24b.zim.
-_ZIM_RE = re.compile(r"^osm-(?P<region>.+?)-(?P<date>\d{4}-\d{2}-\d{2}[a-z]?)\.zim$")
+_ZIM_RE = re.compile(r"^osm-(?P<region>.+?)-(?P<date>" + ZIM_DAY + r")\.zim$")
 # The badges StreetZim shows on its download page, in its order: (badge id,
 # the item's metadata key, a plain label for the summary). Each is a yes/no
 # flag on the Archive item.
@@ -66,7 +67,7 @@ _TIER_SPLIT = '<h3 class="maps-tier-header">'
 _SITE_ITEM_RE = re.compile(r"archive\.org/download/(streetzim-[A-Za-z0-9._-]+)/")
 _DOWNLOAD_RE = re.compile(
     r"^https://archive\.org/download/(?P<identifier>streetzim-[A-Za-z0-9._-]+)/"
-    r"(?P<file>osm-.+?-\d{4}-\d{2}-\d{2}[a-z]?\.zim)$"
+    r"(?P<file>osm-.+?-" + ZIM_DAY + r"\.zim)$"
 )
 IA_TORRENT_URL = "https://archive.org/download/{identifier}/{identifier}_archive.torrent"
 

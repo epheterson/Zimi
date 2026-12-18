@@ -35,6 +35,7 @@ import sys
 import tempfile
 import threading
 from zimi.libzimcompat import entry_by_id
+from zimi.zimdate import ZIM_DATE
 
 #: ``folder``: its source under zimi/builtin/; ``name``: the file it becomes;
 #: ``category``: its Home section (both are "Zimi": one place for what Zimi makes, a name in
@@ -108,7 +109,7 @@ def zim_path(own):
 
 
 #: ``_2026-10.zim``, then ``_2026-10a.zim`` for a second release that month (Kiwix's letter)
-_DATED = r"_\d{4}-\d{2}[a-z]?\.zim$"
+_DATED = r"_" + ZIM_DATE + r"\.zim$"
 
 
 def _released(path):

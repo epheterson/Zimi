@@ -12,6 +12,7 @@ holds, and the feed is built once per library change.
 
 import os
 import re
+import string
 import threading
 import time
 from urllib.parse import quote
@@ -86,7 +87,7 @@ def _day(date):
     """``2024-01`` or ``2024-01-05`` as a full day; epoch when there is none."""
     if not date:
         return "1970-01-01"
-    date = date.rstrip("abcdefghijklmnopqrstuvwxyz")  # a reissue letter is no part of the day
+    date = date.rstrip(string.ascii_lowercase)  # a reissue letter is no part of the day
     return date + "-01" if len(date) == 7 else date[:10]
 
 

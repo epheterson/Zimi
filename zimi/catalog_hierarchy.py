@@ -37,8 +37,10 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
+from zimi.zimdate import ZIM_DATE_ONLY_RE
+
 _DATE_RE = re.compile(r"(\d{4})-(\d{2})")
-_DATE_TOKEN_RE = re.compile(r"^\d{4}-\d{2}$")
+_DATE_TOKEN_RE = ZIM_DATE_ONLY_RE
 # Matches `_all` (or `all` at start) optionally followed by display-only suffix.
 # Must end at end-of-string so topic names after `_all_` (e.g. `_all_cheatography`)
 # are not mistaken for universal bundles.
