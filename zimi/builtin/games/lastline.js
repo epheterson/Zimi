@@ -251,7 +251,7 @@
     page.demoHeld = held;
     var threat = bulletThreat();
     if (threat) {   // out of the shot's way, to the side with more room
-      var goLeft = threat.x >= st.px ? st.px > W / 2 : st.px >= W - PLAYER_W * 1.5;
+      var goLeft = threat.x >= st.px ? st.px > PLAYER_W * 1.5 : st.px >= W - PLAYER_W * 1.5;   // away from the shot, unless a wall is there
       held.left = goLeft; held.right = !goLeft;
       return { key: 'dodge', text: T('lastline.watch.dodge') };
     }

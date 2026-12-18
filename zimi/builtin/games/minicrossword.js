@@ -283,7 +283,7 @@
     pendingMode = null; start(m);
   });
   document.addEventListener('keydown', function (e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || !g || document.querySelector('.ar-sheet:not([hidden])')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || !g || ZimiShell.isWatching() || document.querySelector('.ar-sheet:not([hidden])')) return;   // a demo's grid is not the player's to type in
     if (e.target.closest && e.target.closest('button') && (e.key === 'Enter' || e.key === ' ')) return;
     var k = e.key, at = g.sel;
     if (/^[a-zA-Z]$/.test(k)) put(k.toLowerCase());
