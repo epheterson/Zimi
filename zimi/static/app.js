@@ -5588,7 +5588,11 @@ function _freshDotHtml(list) {
 }
 // How a ZIM came to be what it is (zimi.server.zim_updates), newest first: the Zimi release that changed one of
 // Zimi's own ZIMs with what it brought, or a library ZIM's arrival and each update, with its edition and size.
-var _UPD_EDITION = /_(\d{4}-\d{2})[a-z]?\.zim$/;
+// A ZIM's date: YYYY-MM, plus a letter when the publisher reissued the month (2026-07b). The one source of the
+// pattern for app.js and manage.js; the Python twin is zimi/zimdate.py.
+var ZIM_DATE_SRC = '\\d{4}-\\d{2}[a-z]?';
+var _ZIM_DATE_SUFFIX_RE = new RegExp('_' + ZIM_DATE_SRC + '$');
+var _UPD_EDITION = new RegExp('_(' + ZIM_DATE_SRC + ')\\.zim$');
 function _updateItemHtml(u, title) {
   var day = u.ts ? fmtDate(new Date(u.ts * 1000), { day: 'numeric', month: 'short', year: 'numeric' }) : '';
   var head, more = '';
@@ -6267,7 +6271,7 @@ function _ziOtherHtml(other) {
 }
 
 // A catalog ZIM's file name ends in its edition's month: what the auto-updater matches on.
-var _DATED_ZIM_FILE_RE = /_\d{4}-\d{2}\.zim$/;
+var _DATED_ZIM_FILE_RE = new RegExp('_' + ZIM_DATE_SRC + '\\.zim$');
 
 // When it last changed: its newest update, else when it arrived.
 function _ziLastUpdated(info) {

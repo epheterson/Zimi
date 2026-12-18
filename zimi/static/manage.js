@@ -3,7 +3,7 @@
 // A ZIM's name without its date. The date is YYYY-MM, plus a letter when the
 // publisher reissued the month (2026-07b), the same shape the server reads.
 function _stripZimDate(name) {
-  return name.replace(/_\d{4}-\d{2}[a-z]?$/, '');
+  return name.replace(_ZIM_DATE_SUFFIX_RE, '');
 }
 
 function toggleManage(e) {
@@ -852,7 +852,7 @@ function _hierarchyHint(item) {
 // Runs over the merged full catalog so relationships can cross pagination.
 // Keep these constants in lockstep with catalog_hierarchy.py — drift = bugs.
 const _DATE_RE = /(\d{4})-(\d{2})/;
-const _DATE_TOKEN_RE = /^\d{4}-\d{2}[a-z]?$/;
+const _DATE_TOKEN_RE = new RegExp('^' + ZIM_DATE_SRC + '$');
 const _BUNDLE_RE = /(?:^|_)all(_.*)?$/;
 // Quality/display suffixes that can follow `_all` and still be a universal bundle.
 // Topic-specific names like `angular.js` or `cheatography` are NOT display variants.
@@ -993,7 +993,7 @@ function _enrichCatalogInstalled(items) {
       if (!prefixes.some(p => fb === p || fb.startsWith(p + '_'))) continue;
       if (strict ? _flavorToken(fb) !== itemTok : claimed.has(z.file)) continue;
       item.installed = true;
-      const m = fb.match(/(\d{4}-\d{2}[a-z]?)$/);
+      const m = fb.match(new RegExp('(' + ZIM_DATE_SRC + ')$'));
       item._installedDate = m ? m[1] : null;
       item._installedFile = z.file;
       item._installedExternal = z.external || null;
