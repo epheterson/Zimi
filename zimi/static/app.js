@@ -1720,6 +1720,12 @@ function _voiceTestAll() {
 var _VOICE_SECS_MIN = 0.1; // quicker than this reads as "<0.1 s", never "0 s"
 var _voiceDeviceTesting = false; // this device's voice is being timed
 var _VOICE_DEVICE_TEST_MS = 10000; // two words take a second or two; past this the device has no voice to give
+// Whether this browser says the words aloud whatever volume they are given: desktop Linux
+// (Chromium over speech-dispatcher) does. Timing the device there would speak, so it is not timed.
+function _voiceVolumeIgnored() {
+  var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  return /Linux|X11/.test(ua) && !/Android/.test(ua);
+}
 // This device's own voice, timed in the same tap while the server tests its
 // voices: one word, then another queued behind it, at no volume (iOS may say
 // them anyway). The first is after a rest; the wait between the two is both
@@ -1730,7 +1736,7 @@ var _VOICE_DEVICE_TEST_MS = 10000; // two words take a second or two; past this 
 function _voiceTestDevice() {
   var synth = _TTS_AVAILABLE && window.speechSynthesis;
   var handle = { set: function() {}, cancel: function() {} };
-  if (!synth) return handle;
+  if (!synth || _voiceVolumeIgnored()) return handle;  // not timed there: the column shows a dash, never a voice
   synth.cancel();
   _voiceDeviceTesting = true;
   var asked = performance.now(), ended = 0, cold = 0, warm = null, joins = null;

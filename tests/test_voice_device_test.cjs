@@ -18,7 +18,7 @@ function ok(label, cond, detail) {
   if (!cond) failures++;
 }
 
-function make(loadResult) {
+function make(loadResult, userAgent) {
   const store = {};
   const spoken = [];
   let now = 0;
@@ -45,10 +45,11 @@ function make(loadResult) {
     Math,
     setTimeout, clearTimeout,
     SpeechSynthesisUtterance: function() {},
+    navigator: { userAgent: userAgent || 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15' },
   };
   ctx.window = { speechSynthesis: { cancel() {}, speak(u) { spoken.push(u); if (inTap) log.sync = (log.sync || 0) + 1; } } };
   vm.createContext(ctx);
-  vm.runInContext(fn('_voiceTestDevice') + fn('_voiceTestAll'), ctx);
+  vm.runInContext(fn('_voiceVolumeIgnored') + fn('_voiceTestDevice') + fn('_voiceTestAll'), ctx);
   return { ctx, store, spoken, log, tick: (ms) => { now += ms; }, tap: () => { inTap = true; ctx._voiceTestAll(); inTap = false; } };
 }
 
@@ -72,6 +73,17 @@ function make(loadResult) {
   ok('nothing is stored before the joins are known', m.store.dev === undefined && m.ctx._voiceDeviceTesting === true);
   await new Promise((r) => setTimeout(r, 0));
   ok('and it is stored once they are', m.store.dev && m.store.dev.first_s === 0.1, JSON.stringify(m.store.dev));
+
+  // a browser that ignores volume (desktop Linux) must never speak the two words
+  m = make(true, 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/130 Safari/537.36');
+  m.tap();
+  await new Promise((r) => setTimeout(r, 0));
+  ok('Linux: nothing is spoken, nothing stored, the column is not left spinning',
+    m.spoken.length === 0 && m.store.dev === undefined && m.ctx._voiceDeviceTesting === false);
+  ok('Linux: the server test still runs', m.log.sent === 1);
+  m = make(true, 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/130 Mobile Safari/537.36');
+  m.tap();
+  ok('Android honours volume: still timed', m.spoken.length === 2);
 
   // no reading code, no test
   m = make(false);
