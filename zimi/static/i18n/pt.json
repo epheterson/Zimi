@@ -1203,6 +1203,8 @@
   "dl_delete_all_confirm": "Excluir todos os downloads? Os downloads ativos serão cancelados e a lista será limpa.",
   "dl_delta_reuse": "reutilizado {size}",
   "dl_delta_reuse_tip": "Recuperado da versão anterior — apenas as partes alteradas são baixadas.",
+  "dl_kept": "mantido {size} já baixado",
+  "dl_kept_tip": "Baixado antes por HTTP; o BitTorrent verificou e baixa só o resto.",
   "dl_export_job": "Salvando favoritos em ZIM",
   "dl_filter_empty": "Nada aqui ainda",
   "dl_health_job": "Verificação da biblioteca",

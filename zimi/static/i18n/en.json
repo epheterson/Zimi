@@ -1203,6 +1203,8 @@
   "dl_delete_all_confirm": "Delete all downloads? Active downloads will be cancelled and the list cleared.",
   "dl_delta_reuse": "reused {size}",
   "dl_delta_reuse_tip": "Salvaged from the previous version — only changed pieces are downloading.",
+  "dl_kept": "kept {size} already downloaded",
+  "dl_kept_tip": "Fetched over HTTP before; BitTorrent checked it and is downloading only the rest.",
   "dl_export_job": "Saving bookmarks to ZIM",
   "dl_filter_empty": "Nothing in this view yet",
   "dl_health_job": "Library health check",

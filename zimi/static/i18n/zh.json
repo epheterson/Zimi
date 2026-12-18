@@ -1203,6 +1203,8 @@
   "dl_delete_all_confirm": "删除所有下载？正在进行的下载将被取消，列表将被清空。",
   "dl_delta_reuse": "复用 {size}",
   "dl_delta_reuse_tip": "从上一版本中复用——仅下载有变化的部分。",
+  "dl_kept": "保留已下载的 {size}",
+  "dl_kept_tip": "之前通过 HTTP 下载；BitTorrent 已校验，只下载其余部分。",
   "dl_export_job": "正在将书签保存为 ZIM",
   "dl_filter_empty": "这里还没有内容",
   "dl_health_job": "资料库健康检查",

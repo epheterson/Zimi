@@ -1203,6 +1203,8 @@
   "dl_delete_all_confirm": "Alle Downloads löschen? Aktive Downloads werden abgebrochen und die Liste geleert.",
   "dl_delta_reuse": "{size} wiederverwendet",
   "dl_delta_reuse_tip": "Aus der vorherigen Version übernommen – nur geänderte Teile werden heruntergeladen.",
+  "dl_kept": "{size} bereits geladen, behalten",
+  "dl_kept_tip": "Zuvor über HTTP geladen; BitTorrent hat es geprüft und lädt nur den Rest.",
   "dl_export_job": "Lesezeichen werden als ZIM gespeichert",
   "dl_filter_empty": "Hier ist noch nichts",
   "dl_health_job": "Bibliotheksprüfung",

@@ -1203,6 +1203,8 @@
   "dl_delete_all_confirm": "Supprimer tous les téléchargements ? Les téléchargements en cours seront annulés et la liste effacée.",
   "dl_delta_reuse": "{size} réutilisés",
   "dl_delta_reuse_tip": "Récupéré de la version précédente — seuls les blocs modifiés sont téléchargés.",
+  "dl_kept": "{size} déjà téléchargés conservés",
+  "dl_kept_tip": "Téléchargé avant par HTTP ; BitTorrent l'a vérifié et ne télécharge que le reste.",
   "dl_export_job": "Enregistrement des signets en ZIM",
   "dl_filter_empty": "Rien ici pour le moment",
   "dl_health_job": "Vérification de la bibliothèque",
