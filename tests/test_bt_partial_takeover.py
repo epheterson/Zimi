@@ -23,7 +23,7 @@ import zimi.library as lib  # noqa: E402
 import zimi.p2p as p2p  # noqa: E402
 import zimi.server as srv  # noqa: E402
 from zimi.metalink import bencode  # noqa: E402
-from tests.kit_qbittorrent import REMOTE_DL, _backend, world  # noqa: E402,F401
+from tests.kit_qbittorrent import REMOTE_DL, FakeQbt, _backend, world  # noqa: E402,F401
 
 ITEM = "streetzim-hawaii"
 FILE = "osm-hawaii-2026-09-08.zim"
@@ -157,6 +157,66 @@ def test_an_external_client_that_cannot_see_staging_leaves_it_to_http(
     tmp.write_bytes(payload[: PIECE * 3])
     assert lib._bt_home_for_partial(backend, dl, str(tmp), str(tfile), str(staging)) is None
     assert tmp.exists()
+
+
+def _transmission_backend(fake, lib_local, staging, paths):
+    from zimi import btclient
+    from zimi import transmission as tr
+
+    cfg = {"kind": "transmission", "url": fake.url, "user": "", "password": "",
+           "category": "zimi", "paths": btclient.parse_paths(paths)}
+    b = tr.TransmissionBackend(cfg, library_dir=str(lib_local), staging_dir=str(staging))
+    assert b.available()
+    return b
+
+
+def _give_up_after_takeover(backend, tfile, dl, lib_local, staging):
+    payload = _payload()
+    kept = len(payload) * 4 // 10
+    tmp = lib_local / (FILE + ".tmp")
+    tmp.write_bytes(payload[:kept])
+    home = lib._bt_home_for_partial(backend, dl, str(tmp), str(tfile), str(staging))
+    tid = backend.add_torrent(str(tfile), dest_dir=home["dest_dir"], options=home["options"])
+    # the client has grown the file to full size with holes, as clients do
+    with open(staging / FILE, "r+b") as f:
+        f.truncate(len(payload))
+    lib._bt_give_up(backend, tid, dl, home)
+    return payload, kept, home, tid
+
+
+@pytest.mark.parametrize("client", ["qbittorrent", "transmission"])
+def test_an_external_client_gives_the_bytes_back_when_bittorrent_gives_up(
+    client, tmp_path
+):
+    from tests.kit_transmission import FakeTransmission
+
+    dl_local, lib_local, staging = (tmp_path / n for n in ("dl", "library", "staging"))
+    for d in (dl_local, lib_local, staging):
+        d.mkdir()
+    disk = {REMOTE_DL: str(dl_local), "/zims": str(lib_local)}
+    fake = FakeTransmission(disk) if client == "transmission" else FakeQbt(disk)
+    try:
+        make = _transmission_backend if client == "transmission" else _backend
+        backend = make(fake, lib_local, dl_local, f"{REMOTE_DL}={dl_local}")
+        payload = _payload()
+        tfile = tmp_path / "map.torrent"
+        tfile.write_bytes(_torrent(payload, multi=False))
+        dl = _dl(lib_local)
+        payload, kept, home, tid = _give_up_after_takeover(
+            backend, tfile, dl, lib_local, dl_local
+        )
+        # the torrent left the client, its file did not go with it
+        assert not fake.torrents
+        held = lib_local / (FILE + lib.BT_HELD_SUFFIX)
+        assert held.exists() and not (dl_local / FILE).exists()
+        # HTTP then resumes from the verified whole pieces only
+        lib._reclaim_held_partial(dl, str(lib_local / (FILE + ".tmp")), home["span"])
+        tmp = lib_local / (FILE + ".tmp")
+        good = (kept // PIECE) * PIECE
+        assert tmp.stat().st_size == good and tmp.read_bytes() == payload[:good]
+        assert not held.exists()
+    finally:
+        fake.close()
 
 
 # ── the real engine ─────────────────────────────────────────────────────────

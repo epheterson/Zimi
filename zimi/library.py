@@ -3414,6 +3414,29 @@ def _checked_bytes(dl, status, key):
     return dl[key]
 
 
+def _bt_give_up(backend, tid, dl, home):
+    """Take a torrent out of the engine because HTTP carries the file on. An
+    external client deletes its data on removal, so when it was handed an HTTP
+    partial the torrent leaves without its files and the file is brought back
+    beside the download, where _reclaim_held_partial cuts it to what verifies
+    (never an append after holes). Anything else goes with its files."""
+    kept = (home or {}).get("path") if backend.external else None
+    try:
+        backend.remove(tid, delete_files=not kept)
+    except Exception:
+        return
+    if not kept:
+        return
+    # a client may mark an unfinished file with a suffix of its own
+    for src in (kept, kept + ".!qB", kept + ".part"):
+        if os.path.exists(src):
+            try:
+                os.replace(src, dl["dest"] + BT_HELD_SUFFIX)
+            except OSError as e:
+                log.info("BT: could not take %s's bytes back from the client: %s", dl["filename"], e)
+            return
+
+
 def _bt_fallback(dl, code):
     dl["fallback"] = code
     log.info("Download %s is on HTTP, not BitTorrent: %s", dl.get("filename", ""), code)
@@ -3493,10 +3516,7 @@ def _try_bt_download(
         # BT partial lives in the staging dir and can't feed the HTTP resume,
         # so drop it; the caller re-downloads over HTTP into its own .tmp.
         if dl.get("switch_direct"):
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             log.info(
                 "Switch-to-direct requested for %s — falling back to HTTP",
                 dl["filename"],
@@ -3541,10 +3561,7 @@ def _try_bt_download(
                 "BT engine stopped under %s while running; falling back to HTTP",
                 dl["filename"],
             )
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             return _bt_fallback(dl, "engine_error")
         try:
             status = backend.status(tid)
@@ -3568,10 +3585,7 @@ def _try_bt_download(
             log.warning(
                 "BT status poll failed for %s: %s — falling back", dl["filename"], e
             )
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             return _bt_fallback(dl, "engine_error")
 
         poll_fails, failing_since = 0, None
@@ -3771,10 +3785,7 @@ def _try_bt_download(
                 dl["filename"],
                 status.get("error_message", ""),
             )
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             return _bt_fallback(dl, "engine_error")
 
         # Stall detection. Track byte progress so a swarm that connects but
@@ -3803,10 +3814,7 @@ def _try_bt_download(
                 elapsed,
                 pct * 100,
             )
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             return _bt_fallback(dl, "no_peers")
 
         # (b) Peers present but no bytes for no_progress_timeout — a choked or
@@ -3825,10 +3833,7 @@ def _try_bt_download(
                 pct * 100,
                 status.get("peers", 0),
             )
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             return _bt_fallback(dl, "stalled")
 
         time.sleep(poll_interval)
