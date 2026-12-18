@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Games: New game from the end sheet and the rest button opens the game's options.
+- Updates: an edition reissued within a month shows its letter, such as 2026-12a.
+
 ### Fixed
 
 - Read aloud reads a question's title first on Stack Exchange pages (#195).
@@ -15,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Home: the layout and order saved to your account are applied in place when they arrive, with no second draw.
 - Settings: Ready for offline shows a placeholder at once, and the scanned-PDF line says "1 scanned PDF has" for one.
 - Search: titles a ZIM stored HTML-escaped show their quotes, and Did you mean leaves a word alone when a result's title has it.
+- Games: Watch keeps keys out of the crossword demo, and Last Line's autopilot dodges shots.
+- Nearby: a peer's torrent is kept only when its pieces match the file you pulled, and a peer's list never follows a redirect.
+- Hardening: reissued ZIMs keep their place in the nearby feed, folders and page patterns are bounded, and a map's place index is released with the map.
 
 ## [1.16.2]
 
