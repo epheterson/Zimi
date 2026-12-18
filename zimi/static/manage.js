@@ -5621,7 +5621,7 @@ async function _renderOfflineReady(opts) {
   _offlineOpts = opts || null;
   // Nothing under the header while the list is read: a placeholder holds the place until the rows paint over it.
   var pending = document.getElementById((opts && opts.host) || _OFFLINE_HOST_ID);
-  if (pending && !pending.firstChild) pending.innerHTML = _loadingHtml();
+  if (pending && !pending.firstChild && !(opts && opts.fold)) pending.innerHTML = _loadingHtml();
   var d = await _offlineFetch();
   var host = document.getElementById((opts && opts.host) || _OFFLINE_HOST_ID);
   if (!host) return d;
