@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Highlights
+
+**Zimi**
+
+- An edition reissued within a month shows its letter, such as 2026-12a.
+- Search is steadier: at most two full-text searches at once, and Did you mean leaves title words alone.
+
+**Games**
+
+- New game from the end sheet, and the rest button opens the game's options.
+
 ### Changed
 
 - Games: New game from the end sheet and the rest button opens the game's options.
