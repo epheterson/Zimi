@@ -9206,9 +9206,12 @@ async function _refreshDownloadsInner(useCache) {
           ? _dlSourceHtml(dl, 0) : _dlSourceHtml(dl, parseFloat(speed));
         // Delta-update salvage: pieces reused from the previous version so
         // only changed data downloads. Only meaningful on a BT transfer.
-        var reusePill = (dl.source === 'bt' && dl.reused_bytes > 0)
-          ? '<span class="dl-source dl-source-reuse" title="' + escAttr(t('dl_delta_reuse_tip')) + '">' +
-              tH('dl_delta_reuse', {size: fmtBytes(dl.reused_bytes)}) +
+        // Or bytes an earlier HTTP attempt fetched, kept by the engine's check.
+        var reuse = dl.reused_bytes > 0 ? ['dl_delta_reuse', 'dl_delta_reuse_tip', dl.reused_bytes]
+          : dl.kept_bytes > 0 ? ['dl_kept', 'dl_kept_tip', dl.kept_bytes] : null;
+        var reusePill = (dl.source === 'bt' && reuse)
+          ? '<span class="dl-source dl-source-reuse" title="' + escAttr(t(reuse[1])) + '">' +
+              tH(reuse[0], {size: fmtBytes(reuse[2])}) +
             '</span>'
           : '';
         var pauseBtn = dl.queued ? '' :
