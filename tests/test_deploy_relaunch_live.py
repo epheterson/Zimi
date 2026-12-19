@@ -198,6 +198,61 @@ def _kept_almanac_on_device(ctx, server):
     pg.close()
 
 
+#: How long a window back at the front gets to be on the new build: the reload is at once, the worker already in charge.
+BACK_AT_FRONT_DEADLINE_MS = 20000
+#: A scroll position below the Almanac's top: the person is down at the sky or the 3D view.
+ALMANAC_SCROLLED_PX = 400
+
+
+def test_a_window_open_in_the_almanac_through_a_deploy_runs_the_new_code_when_back_at_the_front(served):
+    """The installed app left open in the Almanac, in use when the deploy lands, comes back to the front on the new code.
+
+    The window was never relaunched: an iPhone keeps an installed app's page alive for a day. The build was heard
+    while the person was using the Almanac, so the reload waited; coming back to the front is the first moment again,
+    before any touch, and the page must take it rather than wait for a quiet the person never gives it.
+    """
+    from playwright.sync_api import sync_playwright
+
+    server, engine = served
+    with sync_playwright() as p:
+        try:
+            br = getattr(p, engine).launch()
+        except Exception as e:  # CI installs only chromium
+            pytest.skip("%s not available: %s" % (engine, e))
+        ctx = br.new_context(service_workers="allow", **p.devices["iPhone 13"])
+        pg = ctx.new_page()
+        pg.goto(server.base + "/#almanac")
+        pg.wait_for_function("() => typeof _almanacOpen !== 'undefined' && _almanacOpen", timeout=30000)
+        pg.wait_for_function("() => navigator.serviceWorker.controller", timeout=30000)
+        _wait_for_the_almanac_kept_whole(pg, server)
+        # In use: scrolled down the Almanac, and touched since it was shown.
+        scrolled = pg.evaluate(
+            "(px) => { var b = document.getElementById('almanac-content'); b.scrollTop = px; _buildTouched = true; return b.scrollTop; }",
+            ALMANAC_SCROLLED_PX,
+        )
+        assert scrolled > 0, "the Almanac must be scrolled for the window to count as in use"
+
+        server.deploy()
+        pg.evaluate("() => _buildCheck()")  # heard while in use (the stream's tick says the same)
+        pg.wait_for_function("() => _buildWorkerBy !== ''", timeout=60000)  # the new worker took charge, or the wait ran out
+        pg.wait_for_timeout(1000)
+        assert _gen(pg) == 0, "in use: the reload waits"
+
+        pg.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")  # back at the front, untouched
+        back = None
+        t0 = time.time()
+        while time.time() - t0 < BACK_AT_FRONT_DEADLINE_MS / 1000:  # the page reloads under the poll: polled, not awaited
+            time.sleep(1)
+            try:
+                back = _gen(pg)
+            except Exception:
+                back = None
+            if back == 1:
+                break
+        br.close()
+    assert back == 1, (engine, back)
+
+
 def test_a_relaunch_inside_a_zim_address_has_the_new_build_by_the_second_start(served):
     """The app opened at /w/... is answered by the kept shell; every start must still fetch the latest for the next."""
     from playwright.sync_api import sync_playwright

@@ -21986,6 +21986,7 @@ function _buildWorker() {
 function _buildReload() {
   var go = function () {
     try { sessionStorage.setItem(_UPDATE_TRIED_KEY, _buildWaiting); sessionStorage.setItem('zimi_update_by', _buildWorkerBy); } catch (e) {}
+    _buildAskedAt = Date.now();
     _updateResumeKeep();
     location.reload();
   };
@@ -22025,7 +22026,9 @@ window.addEventListener('pageshow', function () { _buildShown(); _buildCheck(); 
 // Reloading loses nothing: the page is quiet, or hidden with nothing open over it.
 function _buildSafe() {
   // The Almanac comes back from its #almanac address, so hidden it does not hold the reload.
-  return _buildQuiet() || (document.hidden && !readerOpen && !_createOpen && !_ttsSpeaking) || (_buildFreshHeard && !_buildTouched && !_buildInHand());
+  // Fresh is when it was heard, or now: coming back to the front with a build already waiting is the same first moment
+  // (a build heard while the Almanac was in use otherwise waited for a quiet the person never gave it, or a hide).
+  return _buildQuiet() || (document.hidden && !readerOpen && !_createOpen && !_ttsSpeaking) || ((_buildFreshHeard || _buildFresh()) && !_buildTouched && !_buildInHand());
 }
 // The first moments of a load or a return to the front, before any input:
 // the ideal time to pull the latest (Eric, 2026-11-02: "Fresh load is not a
@@ -22034,8 +22037,25 @@ function _buildSafe() {
 // page, hence the short window rather than "until touched".
 var _BUILD_FRESH_MS = 10000;
 var _buildShownAt = Date.now(), _buildFreshHeard = false;
+var _buildAskedAt = 0; // when this page asked for its reload (0: not asked, or started over)
+var _BUILD_RELOAD_LOST_MS = 10000; // a reload asked this long ago with the page still here was dropped
 function _buildFresh() { return !_buildTouched && Date.now() - _buildShownAt < _BUILD_FRESH_MS; }
-function _buildShown() { _buildTouched = false; _buildShownAt = Date.now(); }
+function _buildShown() {
+  _buildTouched = false; _buildShownAt = Date.now();
+  // Shown again, still this page, after its reload was asked (go() marked the build tried): the reload never happened.
+  // An iPhone app reloading as it goes to the background can have the navigation dropped, and this page then kept the
+  // old build for its whole life, every later build ignored behind the one "waiting". The wait starts over; the
+  // visibility and pageshow handlers ask for the build right after this. A reload still on its way (shown again a
+  // moment after it was asked) is left to land: starting over under it could loop on a page the old worker served.
+  try {
+    if (_buildWaiting && _buildAskedAt && Date.now() - _buildAskedAt > _BUILD_RELOAD_LOST_MS && sessionStorage.getItem(_UPDATE_TRIED_KEY) === _buildWaiting) {
+      _buildAskedAt = 0;
+      sessionStorage.removeItem(_UPDATE_TRIED_KEY);
+      _buildWaiting = '';
+      _buildWorkerBy = '';
+    }
+  } catch (e) {}
+}
 // Something in hand: a reading aloud, a field with text, media playing (here or in the reader's frame).
 function _buildInHand() {
   if (_ttsSpeaking) return true;
