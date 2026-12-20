@@ -463,6 +463,8 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 }
 /* As many columns of rows as fit (one on a phone): a single row 650px wide with its words at one end read as empty. */
 [data-view="index"] .ar-games { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; }
+/* Favorites sits in the flex-wrapped top strip: left to shrink-wrap, its grid collapsed to a narrow column and the row tile squeezed its title. Full width, it lays out like every other section of rows. */
+[data-view="index"] .sh-top .ar-favorites { flex: 1 0 100%; min-width: 0; }
 [data-view="index"] .ar-game { flex-direction: row; align-items: center; gap: 12px; padding: 6px 12px 6px 6px; border-radius: var(--r-sheet); }
 [data-view="index"] .ar-game:hover { transform: none; }
 [data-view="index"] .ar-game-art, [data-view="index"] .ar-game-icon { flex: 0 0 96px; width: 96px; height: 54px; aspect-ratio: auto; border-radius: var(--r-chip); }
@@ -484,13 +486,14 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
   [data-view="index"] .sh-rail-head { display: block; margin: 14px 12px 6px; font-size: 0.6875rem; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink3); }
 }
 .ar-foot { margin-top: 32px; color: var(--ink2); font-size: var(--fs-small); }
-/* The credits: closed until asked for, the long list of licences out of the way of the games. */
-.ar-foot > summary { display: inline-flex; align-items: center; gap: 6px; min-height: var(--target); cursor: pointer; font-weight: 650; list-style: none; }
-.ar-foot > summary::-webkit-details-marker { display: none; }
-.ar-foot > summary::after { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--ink3); border-bottom: 2px solid var(--ink3); transform: translateY(-2px) rotate(45deg); transition: transform 0.2s; }
-.ar-foot[open] > summary::after { transform: translateY(1px) rotate(225deg); }
-.ar-foot > summary:hover { color: var(--ink); }
-.ar-foot > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-chip); }
+/* The credits: closed until asked for, the long list of licences out of the way of the games. The splash's How to play row,
+   when the game's options come first, is the same closed row. */
+:is(.ar-foot, .gs-intro-more) > summary { display: inline-flex; align-items: center; gap: 6px; min-height: var(--target); cursor: pointer; font-weight: 650; list-style: none; }
+:is(.ar-foot, .gs-intro-more) > summary::-webkit-details-marker { display: none; }
+:is(.ar-foot, .gs-intro-more) > summary::after { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--ink3); border-bottom: 2px solid var(--ink3); transform: translateY(-2px) rotate(45deg); transition: transform 0.2s; }
+:is(.ar-foot, .gs-intro-more)[open] > summary::after { transform: translateY(1px) rotate(225deg); }
+:is(.ar-foot, .gs-intro-more) > summary:hover { color: var(--ink); }
+:is(.ar-foot, .gs-intro-more) > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-chip); }
 .ar-foot > p { margin: 0 0 8px; line-height: 1.5; }
 .ar-foot[open] > p { animation: sh-fam-in 0.24s ease-out; }
 
@@ -785,7 +788,7 @@ body:has(> .ar-bar) .gs-splash { top: var(--bar-h); }
 body:has(> .gs-splash) .pl-msg { visibility: hidden; }
 :root:not([data-anim="off"]) .gs-sp-card { animation: gs-sp-in 220ms ease-out; } @keyframes gs-sp-in { from { opacity: 0; transform: translateY(8px) scale(0.97); } }
 @media (max-height: 520px) { .gs-sp-art { display: none; } }
-/* The intro (the Menu's first pane on a first visit and under Help): the picture, the history, how to play, then Watch and Play. */
+/* The intro (the Menu's first pane on a first visit and under Help): the picture, the game's options when nothing is under way, the history, how to play, then Watch and Play. */
 .gs-intro-art { display: block; margin: 0 0 var(--sp-3); flex: none; max-height: 30vh; }
 .gs-card > * { flex-shrink: 0; }
 .gs-card > .gs-intro-actions { position: sticky; z-index: 2; bottom: -20px; margin: auto -20px -20px; padding: var(--sp-2) 20px 20px; background: var(--surface2); box-shadow: 0 -12px 10px -2px var(--surface2); }
@@ -797,6 +800,23 @@ body:has(> .gs-splash) .pl-msg { visibility: hidden; }
 .gs-intro-actions .gs-intro-watch { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding-inline: 8px; white-space: nowrap; }
 .gs-intro-actions .gs-intro-watch:first-child:nth-last-child(2) { flex-basis: 100%; }
 .gs-intro-story { margin-bottom: var(--sp-3); }
+/* A game with options of its own shows them first, under a smaller picture, with the history and how to play behind one row. */
+.gs-card:has(> .gs-intro-options) > .gs-intro-art { max-height: 18vh; }
+.gs-card:has(> .gs-intro-options) > .gs-intro-story { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; margin-bottom: 0; }
+.gs-card:has(> .gs-intro-options) > .gs-intro-story.gs-intro-story-short { -webkit-line-clamp: 1; line-clamp: 1; }
+.gs-intro-options.gs-intro-scroll { overflow-y: auto; overscroll-behavior: contain; }
+.gs-card:has(> .gs-intro-more[open]) > .gs-intro-story { display: block; -webkit-line-clamp: unset; line-clamp: none; }
+.gs-intro-more { color: var(--ink2); }
+.gs-intro-more > summary { color: var(--ink); }
+.gs-intro-more[open] > summary { margin-bottom: var(--sp-2); }
+/* A long list of levels (Chess's six) is a three-wide grid on the splash, two rows instead of three loose ones. */
+.gs-intro-options .gs-seg.is-wrap { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gs-intro-options .gs-seg.is-wrap .ar-btn { padding-inline: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
+/* On a phone a short row keeps its choices beside the label (they drop under it only when they do not fit), one line not two. */
+@media (max-width: 420px) {
+  .gs-intro-options .gs-seg { flex: 1 0 auto; }
+  .gs-intro-options .gs-seg.is-wrap { flex-basis: 100%; }
+}
 .gs-card .gs-intro-story + .gs-how { margin-top: var(--sp-3); }
 
 /* The loss: the board dims under a veil, a ring closes in on the pebble and the pebble settles into the middle. No confetti, no scatter. */

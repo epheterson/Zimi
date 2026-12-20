@@ -578,6 +578,15 @@ class CorrectionTests(unittest.TestCase):
         self.assertFalse(_search._titles_answer_query(results, "ray sight lost"))
         self.assertFalse(_search._titles_answer_query(results, "how did"))  # only stop words
 
+    def test_a_word_of_a_returned_title_is_not_corrected(self):
+        # "water" is missing from a small vocab and "war" is one edit away; the search found "Water purification",
+        # so the word matched something and is not a typo.
+        vocab = {"war": 50, "purify": 5}
+        deadline = time.monotonic() + 1.0
+        self.assertEqual(_search._did_you_mean("purify water", vocab, deadline), "purify war")
+        found = {"water", "purification"}
+        self.assertIsNone(_search._did_you_mean("purify water", vocab, deadline, found))
+
     def test_no_freq_ratio_keeps_legacy_behavior(self):
         # Without freq_ratio, an in-vocab word is never touched.
         self.assertIsNone(_search._best_correction("python", self.vocab))

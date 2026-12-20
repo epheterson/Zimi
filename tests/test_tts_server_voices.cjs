@@ -579,7 +579,7 @@ const tick = () => new Promise(r => setImmediate(r));
       extract(/var _TTS_SKIP_TAGS[\s\S]*?var _ttsRead = null;/, 'the read-along constants'), ax);
     vm.runInContext(extract(/var _TTS_IDLE_FOLLOW_MS = [^\n]*/, 'the idle follow constant') + '\n' + extract(/var _TTS_HEAD_LOOK = [^\n]*/, 'the head look'), ax);
     vm.runInContext(['_ttsCutAfter', '_ttsPlanChunks', '_ttsReadModel', '_ttsPieceAt', '_ttsRange', '_ttsOffsetOf', '_ttsSelectedSpan', '_ttsSpanAtChar',
-      '_ttsSentenceAt', '_ttsScrollBy', '_ttsOnText', '_ttsMakePlan', '_ttsSentenceHead', '_ttsPlanFrom', '_ttsHlOk', '_ttsPaint', '_ttsAlongAt', '_ttsAlongAudio', '_ttsAlongChar',
+      '_ttsSentenceAt', '_ttsScrollBy', '_ttsOnText', '_ttsMakePlan', '_ttsTitleLead', '_ttsSentenceHead', '_ttsPlanFrom', '_ttsHlOk', '_ttsPaint', '_ttsAlongAt', '_ttsAlongAudio', '_ttsAlongChar',
       '_scrollerOf', '_ttsFollow', '_ttsLose', '_ttsFollowResume', '_ttsTap', '_ttsStep', '_ttsBack', '_ttsAlongBegin', '_ttsAlongEnd', '_ttsPauseToggle', '_ttsIdleBusy', '_ttsIdleArm'].map(fn).join('\n'), ax);
 
     // A DOM of just what the reading looks at: elements with a display, text nodes, document order.
@@ -607,7 +607,7 @@ const tick = () => new Promise(r => setImmediate(r));
     function mkDoc(rootSpec, sel) {
       order = 0;
       const main = node(rootSpec, null);
-      const doc = { addEventListener() {}, removeEventListener() {}, main, documentElement: { classList: { contains: () => false, toggle() {}, add(c) { doc.on = c; }, remove(c) { if (doc.on === c) doc.on = null; } } }, head: { appendChild() {} }, getElementById: () => null, createElement: () => ({}),
+      const doc = { addEventListener() {}, removeEventListener() {}, main, documentElement: { classList: { contains: () => false, toggle() {}, add(c) { doc.on = c; }, remove(c) { if (doc.on === c) doc.on = null; } } }, head: { appendChild() {} }, getElementById: () => null, querySelector: () => null, createElement: () => ({}),
         createRange: () => ({ setStart(n, o) { this.startContainer = n; this.startOffset = o; }, setEnd(n, o) { this.endContainer = n; this.endOffset = o; },
           getBoundingClientRect() { return doc.rect(this); }, getClientRects() { return [doc.rect(this)]; } }),
         rect: () => ({ top: 100, bottom: 120, left: 10, right: 90, width: 80, height: 20 }) };

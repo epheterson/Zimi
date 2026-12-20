@@ -1720,6 +1720,12 @@ function _voiceTestAll() {
 var _VOICE_SECS_MIN = 0.1; // quicker than this reads as "<0.1 s", never "0 s"
 var _voiceDeviceTesting = false; // this device's voice is being timed
 var _VOICE_DEVICE_TEST_MS = 10000; // two words take a second or two; past this the device has no voice to give
+// Whether this browser says the words aloud whatever volume they are given: desktop Linux
+// (Chromium over speech-dispatcher) does. Timing the device there would speak, so it is not timed.
+function _voiceVolumeIgnored() {
+  var ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  return /Linux|X11/.test(ua) && !/Android/.test(ua);
+}
 // This device's own voice, timed in the same tap while the server tests its
 // voices: one word, then another queued behind it, at no volume (iOS may say
 // them anyway). The first is after a rest; the wait between the two is both
@@ -1730,7 +1736,7 @@ var _VOICE_DEVICE_TEST_MS = 10000; // two words take a second or two; past this 
 function _voiceTestDevice() {
   var synth = _TTS_AVAILABLE && window.speechSynthesis;
   var handle = { set: function() {}, cancel: function() {} };
-  if (!synth) return handle;
+  if (!synth || _voiceVolumeIgnored()) return handle;  // not timed there: the column shows a dash, never a voice
   synth.cancel();
   _voiceDeviceTesting = true;
   var asked = performance.now(), ended = 0, cold = 0, warm = null, joins = null;
@@ -5135,7 +5141,7 @@ function renderHome(filter) {
   if (!zimsCache || zimsCache.length === 0) {
     statsBar.innerHTML = ''; statsBar.style.display = 'none';
     pillsBar.innerHTML = ''; pillsBar.style.display = 'none'; pillsBar.className = 'pills';
-    output.innerHTML = '<div id="discover-row"></div>'
+    output.innerHTML = _discoverRowHtml()
       + '<div class="empty">' + _emptyLibraryHtml()
       + (manageEnabled ? '<a href="/?manage" onclick="event.preventDefault();enterManage().then(function(ok){if(ok)switchManageTab(\'browse\')})" style="display:inline-block;margin-top:16px;color:var(--amber);font-weight:500;font-size:14px;text-decoration:none;border-bottom:1px solid var(--amber-border)">' + tH('catalog_link') + '</a>' : '')
       + '</div>'
@@ -5304,7 +5310,7 @@ function renderHome(filter) {
   // longer hides discover!? BAD REGRESSION!!").
   var _showDiscover = !homeScope && !filter && !homeLangFilter.size && !discoverHidden;
   if (_showDiscover) {
-    h += '<div id="discover-row"></div>';
+    h += _discoverRowHtml();
   }
   // Offline, what is on this phone is what the page is, and comes right after Discover, which is always first.
   if (!homeScope && !filter && _keepNames.size && _connState !== CONN_OK) {
@@ -5588,7 +5594,11 @@ function _freshDotHtml(list) {
 }
 // How a ZIM came to be what it is (zimi.server.zim_updates), newest first: the Zimi release that changed one of
 // Zimi's own ZIMs with what it brought, or a library ZIM's arrival and each update, with its edition and size.
-var _UPD_EDITION = /_(\d{4}-\d{2})[a-z]?\.zim$/;
+// A ZIM's date: YYYY-MM, plus a letter when the publisher reissued the month (2026-07b). The one source of the
+// pattern for app.js and manage.js; the Python twin is zimi/zimdate.py.
+var ZIM_DATE_SRC = '\\d{4}-\\d{2}[a-z]?';
+var _ZIM_DATE_SUFFIX_RE = new RegExp('_' + ZIM_DATE_SRC + '$');
+var _UPD_EDITION = new RegExp('_(' + ZIM_DATE_SRC + ')\\.zim$');
 function _updateItemHtml(u, title) {
   var day = u.ts ? fmtDate(new Date(u.ts * 1000), { day: 'numeric', month: 'short', year: 'numeric' }) : '';
   var head, more = '';
@@ -6267,7 +6277,7 @@ function _ziOtherHtml(other) {
 }
 
 // A catalog ZIM's file name ends in its edition's month: what the auto-updater matches on.
-var _DATED_ZIM_FILE_RE = /_\d{4}-\d{2}\.zim$/;
+var _DATED_ZIM_FILE_RE = new RegExp('_' + ZIM_DATE_SRC + '\\.zim$');
 
 // When it last changed: its newest update, else when it arrived.
 function _ziLastUpdated(info) {
@@ -7385,6 +7395,7 @@ function renderCardGrid(items, showStars, showCategory, countOf, tail) {
 // ── Discover: computed cards first, random fill to ~4 ──
 // Slot order: 1) Today (always), 2) APOD (if installed), 3) On This Day (if Wikipedia), 4+) Random
 var _discoverLoading = false;
+var DISCOVER_CARDS = 6;         // the row's cards: Today and five from the library
 var DISCOVER_RETRY_MS = 10000;  // a cold start's partial row asks again once, this much later
 var _discoverRetried = {};      // the day's cache keys already asked again in this page
 
@@ -9020,8 +9031,7 @@ function _loadDiscover() {
   }
 
   // Random fill: pick visual ZIMs not already used as named slots
-  var TARGET = 6;
-  var randomNeeded = Math.max(0, TARGET - computed.length - serverSlots.length);
+  var randomNeeded = Math.max(0, DISCOVER_CARDS - computed.length - serverSlots.length);
   var skipCats = {'Stack Exchange':1, 'Dev Docs':1};
   var skipPattern = /^zimgit/i;
   var visualZims = (zimsCache || []).filter(function(z) {
@@ -9049,12 +9059,12 @@ function _loadDiscover() {
     return;
   }
 
-  // Show loading skeletons first, then Today card at position 2 (matching final layout)
-  var loadingCount = Math.min(serverSlots.length, 3);
+  // A skeleton for every card asked for, Today at position 2 (the final layout): each real card lands where its
+  // skeleton was.
   var loadingItems = [];
   loadingItems.push({ type: 'loading' });  // Position 1: skeleton (will become first content card)
   for (var ci = 0; ci < computed.length; ci++) loadingItems.push(computed[ci]);  // Position 2: Today/moon
-  for (var li = 1; li < loadingCount; li++) loadingItems.push({ type: 'loading' });  // Remaining skeletons
+  for (var li = 1; li < serverSlots.length; li++) loadingItems.push({ type: 'loading' });  // Remaining skeletons
   _renderDiscover(el, loadingItems);
   _discoverLoading = true;
 
@@ -9132,12 +9142,32 @@ function _discoverLibKey() {
   // different row.
   return (zimsCache || []).map(function(z) { return z.name; }).join(',') + (_connState !== CONN_OK ? ':off:' + Array.from(_keepNames).sort().join(',') : '');
 }
+// The row's label and the start of its scroller; the cards and '</div></div>' close it.
+function _discoverHeadHtml() {
+  return '<div class="discover-section"><div class="discover-label"><span>' + tH('discover') + '</span><button class="dc-dismiss" onclick="event.stopPropagation();_dismissDiscover()" title="' + escAttr(t('hide_discover')) + '" aria-label="' + escAttr(t('hide_discover')) + '">\u00D7</button></div><div class="discover-scroll">';
+}
+// A card still on its way: the same size as a real one (app.css fixes the card's height).
+function _discoverSkelCardHtml() {
+  return '<div class="discover-card dc-no-click dc-loading" aria-hidden="true">' +
+    '<div class="dc-thumb dc-skel"></div>' +
+    '<div class="dc-body">' +
+      '<div class="dc-skel-line" style="width:60%"></div>' +
+      '<div class="dc-skel-line" style="width:80%"></div>' +
+    '</div></div>';
+}
+// The row as Home first draws it: placeholders at the row's final height, so the page under it never moves when
+// the cards arrive. Pure markup; _loadDiscover replaces it (at once from the day's cache, or card by card).
+function _discoverRowHtml() {
+  var h = '<div id="discover-row">' + _discoverHeadHtml();
+  for (var i = 0; i < DISCOVER_CARDS; i++) h += _discoverSkelCardHtml();
+  return h + '</div></div></div>';
+}
 function _renderDiscover(el, items) {
   // A card whose ZIM is gone (deleted, in this window or another) is not drawn from a day's cache.
   items = items.filter(function(it) { return !(it && it.zim && _zimsByName.size && !_zimInfo(it.zim)); });
   _discoverDrawn = { el: el, items: items };
   el.dataset.lib = _discoverLibKey();
-  var h = '<div class="discover-section"><div class="discover-label"><span>' + tH('discover') + '</span><button class="dc-dismiss" onclick="event.stopPropagation();_dismissDiscover()" title="' + escAttr(t('hide_discover')) + '" aria-label="' + escAttr(t('hide_discover')) + '">\u00D7</button></div><div class="discover-scroll">';
+  var h = _discoverHeadHtml();
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     if (!it) continue; // Skip null results (e.g. failed dated entry lookups)
@@ -9145,12 +9175,7 @@ function _renderDiscover(el, items) {
     // ─── Card: Loading Skeleton ───────────────────────────────────────
     // Shown while fetch requests are in-flight. Replaced by real cards once data arrives.
     if (it.type === 'loading') {
-      h += '<div class="discover-card dc-no-click dc-loading">' +
-        '<div class="dc-thumb dc-skel"></div>' +
-        '<div class="dc-body">' +
-          '<div class="dc-skel-line" style="width:60%"></div>' +
-          '<div class="dc-skel-line" style="width:80%"></div>' +
-        '</div></div>';
+      h += _discoverSkelCardHtml();
       continue;
     }
 
@@ -21452,8 +21477,15 @@ function _prefApplied(keys) {
     var fl = document.getElementById('ms-flavor-seg');
     if (fl) fl.innerHTML = _flavorSegInner();
   }
-  var home = [SK.PREF_LANGUAGES, SK.HIDE_LANG_CHOOSER, SK.HIDE_DISCOVER, SK.HOME_RAIL, SK.HOME_RAIL_PICKS, SK.HOME_RAIL_HIDDEN, SK.HOME_ROW_ANCHORS, SK.LIBRARY_VIEW, SK.LIBRARY_SORT, SK.OPEN_IN_APPS, SK.WELCOME_DISMISSED];
-  if (mode === 'home' && !readerOpen && home.some(has)) { try { renderHome(); } catch (e) {} }
+  if (mode === 'home' && !readerOpen) { try { _homePrefsApplied(has); } catch (e) {} }
+}
+// What changes which cards exist is drawn again; the layout and the order only move the cards that are there, so the
+// account's choice arriving after first paint changes them where they stand (no second draw).
+var HOME_REDRAW_PREFS = [SK.PREF_LANGUAGES, SK.HIDE_LANG_CHOOSER, SK.HIDE_DISCOVER, SK.HOME_RAIL, SK.HOME_RAIL_PICKS, SK.HOME_RAIL_HIDDEN, SK.HOME_ROW_ANCHORS, SK.OPEN_IN_APPS, SK.WELCOME_DISMISSED];
+function _homePrefsApplied(has) {
+  var inPlace = (!has(SK.LIBRARY_VIEW) || _applyLibraryViewInPlace(_getLibraryView())) &&
+    (!has(SK.LIBRARY_SORT) || _reorderLibraryInPlace());
+  if (!inPlace || HOME_REDRAW_PREFS.some(has)) renderHome();
 }
 // ── Games: what a person plays, theirs on every browser they sign in on ──
 // ZimiGames keeps everything in this browser's storage under zimi.games. and

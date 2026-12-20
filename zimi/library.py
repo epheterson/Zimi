@@ -1079,14 +1079,12 @@ def _ensure_magnets_locked(spacing, network_ok, _p2p):
                 data = None
         elif network_ok and filename in catalog_urls:
             try:
-                req = urllib.request.Request(
-                    catalog_urls[filename], headers={"User-Agent": USER_AGENT}
+                from zimi import snapcache
+
+                data = snapcache.fetch_bytes(
+                    catalog_urls[filename], _srv.TORRENT_MAX_BYTES, TORRENT_FETCH_TIMEOUT_S
                 )
-                with urllib.request.urlopen(
-                    req, timeout=TORRENT_FETCH_TIMEOUT_S, context=_srv.SSL_CTX
-                ) as resp:
-                    data = resp.read(_srv.TORRENT_MAX_BYTES)
-            except Exception:
+            except Exception:  # includes a torrent past the cap: refused, not truncated
                 data = None
             time.sleep(spacing)
         if not data:
@@ -1536,7 +1534,9 @@ def classify_partials():
         return protected, orphaned
     now = time.time()
     for f in names:
-        if not f.endswith(".zim.tmp"):
+        # The HTTP partial, or one the built-in engine is holding.
+        suffix = next((s for s in (".tmp", BT_HELD_SUFFIX) if f.endswith(".zim" + s)), None)
+        if suffix is None:
             continue
         fpath = os.path.join(_srv.ZIM_DIR, f)
         try:
@@ -1545,7 +1545,7 @@ def classify_partials():
         except OSError:
             continue
         info = {"filename": f, "size_bytes": size, "age_hours": round(age_hours, 1)}
-        base = f[: -len(".tmp")]  # "<name>.zim.tmp" → "<name>.zim"
+        base = f[: -len(suffix)]  # "<name>.zim.tmp" → "<name>.zim"
         if base in wanted:
             protected.append(info)
         else:
@@ -3227,6 +3227,7 @@ BT_FALLBACK_CODES = (
     "stalled",
     "engine_error",
     "restarts",
+    "partial",
     "switched",
 )
 
@@ -3253,6 +3254,189 @@ def _why_not_bt(backend, torrent_url, torrent_enabled):
     return "cant_carry"
 
 
+def _http_partial_bytes(tmp_dest):
+    """Bytes an earlier HTTP attempt left in the download's .tmp (0 when none)."""
+    try:
+        return os.path.getsize(tmp_dest)
+    except OSError:
+        return 0
+
+
+# Where the built-in engine keeps an HTTP partial while it checks and finishes
+# it: beside the download, so no copy and no second filesystem, under a name
+# the HTTP resume never reads. The engine may grow the file to full size with
+# holes; only _reclaim_held_partial hands it back to HTTP, cut to what verifies.
+BT_HELD_SUFFIX = ".bt.tmp"
+PIECE_HASH_LEN = 20  # a v1 piece hash is one SHA-1
+
+
+def _torrent_bytes(source):
+    """The .torrent's bytes for a URL or a local path; None for a magnet."""
+    if source.startswith("magnet:"):
+        return None
+    if source.startswith(("http://", "https://")):
+        from zimi import p2p as _p2p
+
+        return _p2p.fetch_torrent_bytes(source)
+    with open(source, "rb") as f:
+        return f.read()
+
+
+def _torrent_span(data, filename):
+    """Where ``filename`` sits in a v1 torrent's byte stream: offset, length,
+    piece_length, pieces, and name (the single file's own name; None in a
+    multi-file torrent). None when the torrent does not hold it."""
+    try:
+        info = _bdecode(data)[0][b"info"]
+        span = {"piece_length": int(info[b"piece length"]), "pieces": info[b"pieces"]}
+        if b"files" not in info:
+            span.update(offset=0, length=int(info[b"length"]), name=info[b"name"].decode())
+            return span
+        offset = 0
+        for f in info[b"files"]:
+            if f[b"path"] and f[b"path"][-1] == filename.encode():
+                span.update(offset=offset, length=int(f[b"length"]), name=None)
+                return span
+            offset += int(f[b"length"])
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, UnicodeDecodeError):
+        pass
+    return None
+
+
+def _verified_prefix(path, span, max_pieces=None):
+    """How many bytes at the start of the file at ``path`` are this torrent's
+    file: the head before its first whole piece (shared with the file before
+    it, so only an HTTP fetch can have put bytes there), then each whole piece
+    in turn while it hashes to the torrent's. 0 when the first whole piece
+    does not, or none fits."""
+    import hashlib
+
+    pl, off = span["piece_length"], span["offset"]
+    size = min(os.path.getsize(path), span["length"])
+    k = -(-off // pl)  # the first piece that starts inside the file
+    head = start = k * pl - off
+    good = 0
+    with open(path, "rb") as f:
+        f.seek(start)
+        while start + pl <= size and (max_pieces is None or good < max_pieces):
+            want = span["pieces"][PIECE_HASH_LEN * k : PIECE_HASH_LEN * (k + 1)]
+            if hashlib.sha1(f.read(pl)).digest() != want:
+                break
+            good, k, start = good + 1, k + 1, start + pl
+    return head + good * pl if good else 0
+
+
+def _bt_home_for_partial(backend, dl, tmp_dest, torrent_url, staging_dir):
+    """Hand bytes already downloaded to the engine, so its check keeps every
+    piece they hold and only the rest comes from the swarm. Returns:
+
+    a dict (dest_dir, options, path, span): add the torrent with these and the
+        engine checks the bytes where they now are;
+    {}: they are not this torrent's file (or under one piece): BitTorrent
+        starts clean, and they stay for HTTP until the torrent completes;
+    None: this engine cannot take them over; HTTP finishes the file.
+    """
+    held = dl["dest"] + BT_HELD_SUFFIX
+    src = held if os.path.exists(held) else tmp_dest
+    try:
+        data = _torrent_bytes(torrent_url)
+        span = _torrent_span(data, dl["filename"]) if data else None
+        kept = _verified_prefix(src, span, max_pieces=1) if span else 0
+    except Exception as e:
+        log.info("BT: cannot read %s's torrent to take over its partial: %s", dl["filename"], e)
+        return None
+    if span is None:
+        return None
+    if not kept:
+        log.info(
+            "BT: the bytes already downloaded for %s are not the torrent's file; "
+            "it starts clean and they stay until it finishes",
+            dl["filename"],
+        )
+        return {}
+    try:
+        home = backend.take_partial(
+            src, held=held, torrent_name=span["name"], staging_dir=staging_dir
+        )
+    except Exception as e:
+        log.info("BT: %s could not take %s's partial: %s", backend, dl["filename"], e)
+        home = None
+    if home:
+        home["span"] = span
+    return home
+
+
+def _reclaim_held_partial(dl, tmp_dest, span=None):
+    """Before HTTP carries a download on: bytes the built-in engine was
+    holding go back to the HTTP partial, cut to the prefix that verifies, so an
+    HTTP resume only ever appends to good bytes. Left alone when the torrent
+    cannot be read (a later attempt reclaims it)."""
+    held = dl["dest"] + BT_HELD_SUFFIX
+    if not os.path.exists(held):
+        return
+    try:
+        if os.path.exists(tmp_dest):
+            os.remove(held)  # HTTP has its own; never two partials
+            return
+        if span is None:
+            data = _torrent_bytes(_resolve_torrent_url(dl["url"]) or "")
+            span = _torrent_span(data, dl["filename"]) if data else None
+        keep = _verified_prefix(held, span) if span else 0
+        if keep:
+            os.truncate(held, keep)
+            os.replace(held, tmp_dest)
+        else:
+            os.remove(held)
+        log.info(
+            "BT: %s goes on over HTTP from %s already verified",
+            dl["filename"],
+            _fmt_gb(keep),
+        )
+    except Exception as e:
+        log.warning("BT: could not hand %s's partial back to HTTP: %s", dl["filename"], e)
+
+
+def _drop_partials(dl, tmp_dest):
+    """The download is over (done or cancelled): no partial of it stays."""
+    for path in (tmp_dest, dl["dest"] + BT_HELD_SUFFIX):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def _checked_bytes(dl, status, key):
+    """Once the engine's check of what was already on disk is over, the bytes
+    it kept, recorded once under ``key``. None until then (and after)."""
+    if key in dl or status.get("checking") or status.get("state") == "paused":
+        return None
+    dl[key] = status.get("completed_bytes", 0)
+    return dl[key]
+
+
+def _bt_give_up(backend, tid, dl, home):
+    """Take a torrent out of the engine because HTTP carries the file on. An
+    external client deletes its data on removal, so when it was handed an HTTP
+    partial the torrent leaves without its files and the file is brought back
+    beside the download, where _reclaim_held_partial cuts it to what verifies
+    (never an append after holes). Anything else goes with its files."""
+    kept = (home or {}).get("path") if backend.external else None
+    try:
+        backend.remove(tid, delete_files=not kept)
+    except Exception:
+        return
+    if not kept:
+        return
+    # a client may mark an unfinished file with a suffix of its own
+    for src in (kept, kept + ".!qB", kept + ".part"):
+        if os.path.exists(src):
+            try:
+                os.replace(src, dl["dest"] + BT_HELD_SUFFIX)
+            except OSError as e:
+                log.info("BT: could not take %s's bytes back from the client: %s", dl["filename"], e)
+            return
+
+
 def _bt_fallback(dl, code):
     dl["fallback"] = code
     log.info("Download %s is on HTTP, not BitTorrent: %s", dl.get("filename", ""), code)
@@ -3268,8 +3452,12 @@ def _try_bt_download(
     poll_interval=2.0,
     no_peers_timeout=60.0,
     no_progress_timeout=180.0,
+    home=None,
 ):
     """Attempt to download via the BT backend, with explicit fallback.
+
+    ``home`` (from _bt_home_for_partial) adds the torrent where bytes already
+    downloaded now sit, so the engine's check keeps them.
 
     Returns one of:
       "success"   — file written to dl['dest']; caller is done
@@ -3290,8 +3478,9 @@ def _try_bt_download(
     # Delta update: seed the staging file from the previous version so the
     # hash check below salvages every unchanged piece. Fail-soft — a no-op on
     # anything but a genuine update with room to copy.
+    home = home or {}
     try:
-        if not backend.external:  # an external engine saves where it saves
+        if not backend.external and not home:  # an external engine saves where it saves
             _prepare_delta_staging(dl, staging_dir)
     except Exception as e:
         log.debug("delta-update pre-seed skipped for %s: %s", dl["filename"], e)
@@ -3299,10 +3488,10 @@ def _try_bt_download(
     # Seeding after completion is handled below (re-add against the library
     # path); the download itself needs no per-torrent options — the global
     # rate caps govern bandwidth and the ledger governs the ratio cap.
+    dest_dir = home.get("dest_dir", staging_dir)
+    options = dict(_select_options(dl["filename"]) or {}, **home.get("options", {}))
     try:
-        tid = backend.add_torrent(
-            torrent_url, dest_dir=staging_dir, options=_select_options(dl["filename"]) or None
-        )
+        tid = backend.add_torrent(torrent_url, dest_dir=dest_dir, options=options or None)
     except Exception as e:
         log.warning(
             "BT add_torrent failed for %s: %s — falling back to HTTP", dl["filename"], e
@@ -3327,10 +3516,7 @@ def _try_bt_download(
         # BT partial lives in the staging dir and can't feed the HTTP resume,
         # so drop it; the caller re-downloads over HTTP into its own .tmp.
         if dl.get("switch_direct"):
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             log.info(
                 "Switch-to-direct requested for %s — falling back to HTTP",
                 dl["filename"],
@@ -3375,10 +3561,7 @@ def _try_bt_download(
                 "BT engine stopped under %s while running; falling back to HTTP",
                 dl["filename"],
             )
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             return _bt_fallback(dl, "engine_error")
         try:
             status = backend.status(tid)
@@ -3402,10 +3585,7 @@ def _try_bt_download(
             log.warning(
                 "BT status poll failed for %s: %s — falling back", dl["filename"], e
             )
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             return _bt_fallback(dl, "engine_error")
 
         poll_fails, failing_since = 0, None
@@ -3425,13 +3605,8 @@ def _try_bt_download(
         # Delta salvage: once the hash check finishes, completed_bytes is the
         # fraction libtorrent reused from the pre-seeded old version. Snapshot
         # it once so the UI can show "reused N GB from the previous version".
-        if (
-            dl.get("delta_from")
-            and "reused_bytes" not in dl
-            and not status.get("checking")
-        ):
-            dl["reused_bytes"] = status.get("completed_bytes", 0)
-            _total = status.get("total_bytes", 0) or 1
+        _total = status.get("total_bytes", 0) or 1
+        if dl.get("delta_from") and _checked_bytes(dl, status, "reused_bytes") is not None:
             log.info(
                 "delta-update: hash check salvaged %s (%.1f%%) for %s from %s",
                 _fmt_gb(dl["reused_bytes"]),
@@ -3439,11 +3614,22 @@ def _try_bt_download(
                 dl["filename"],
                 dl["delta_from"],
             )
+        # Bytes an earlier HTTP attempt fetched: what the check kept of them.
+        if home and _checked_bytes(dl, status, "kept_bytes") is not None:
+            log.info(
+                "BT kept %s (%.1f%%) already downloaded for %s; fetching the rest",
+                _fmt_gb(dl["kept_bytes"]),
+                100.0 * dl["kept_bytes"] / _total,
+                dl["filename"],
+            )
 
         state = status.get("state")
         if state == "complete":
             try:
-                staged = backend.payload_path(tid, dl["filename"], staging_dir)
+                backend.finish_writes(tid)  # validated and moved only once all on disk
+                staged = backend.payload_path(
+                    tid, os.path.basename(home.get("path") or dl["filename"]), dest_dir
+                )
             except Exception as e:
                 log.warning("BT payload lookup failed for %s: %s", dl["filename"], e)
                 staged = ""
@@ -3600,10 +3786,7 @@ def _try_bt_download(
                 dl["filename"],
                 status.get("error_message", ""),
             )
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             return _bt_fallback(dl, "engine_error")
 
         # Stall detection. Track byte progress so a swarm that connects but
@@ -3632,10 +3815,7 @@ def _try_bt_download(
                 elapsed,
                 pct * 100,
             )
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             return _bt_fallback(dl, "no_peers")
 
         # (b) Peers present but no bytes for no_progress_timeout — a choked or
@@ -3654,10 +3834,7 @@ def _try_bt_download(
                 pct * 100,
                 status.get("peers", 0),
             )
-            try:
-                backend.remove(tid, delete_files=True)
-            except Exception:
-                pass
+            _bt_give_up(backend, tid, dl, home)
             return _bt_fallback(dl, "stalled")
 
         time.sleep(poll_interval)
@@ -4606,23 +4783,40 @@ def _download_thread(dl):
         # An engine switch mid-download carries on with the new engine; a
         # second switch inside the same download is a person trying engines,
         # and the third gets HTTP.
+        _home = None
         for _attempt in range(ENGINE_RESTARTS):
+            _home = None
             try:
                 _backend = _p2p.get_backend(data_dir=_srv.ZIMI_DATA_DIR)
             except Exception:
                 _backend = None
             if _backend and _torrent_url is None:
                 _torrent_url = _resolve_torrent_url(dl["url"]) or ""
+            _why = None
             if not (
                 _backend
                 and _torrent_url
                 and _engine_can_carry(_backend, dl["filename"])
             ):
-                _bt_outcome = None if _bt_outcome is None else "fallback"
-                _bt_fallback(
+                _why = _why_not_bt(_backend, _torrent_url, _p2p.is_torrent_enabled())
+            elif _http_partial_bytes(tmp_dest) or os.path.exists(
+                dl["dest"] + BT_HELD_SUFFIX
+            ):
+                # Bytes already downloaded go to the engine, whose check keeps
+                # every piece they hold; HTTP finishes them only when this
+                # engine cannot take them.
+                _home = _bt_home_for_partial(
+                    _backend,
                     dl,
-                    _why_not_bt(_backend, _torrent_url, _p2p.is_torrent_enabled()),
+                    tmp_dest,
+                    _torrent_url,
+                    _p2p.get_staging_dir(_srv.ZIMI_DATA_DIR),
                 )
+                if _home is None:
+                    _why = "partial"
+            if _why:
+                _bt_outcome = None if _bt_outcome is None else "fallback"
+                _bt_fallback(dl, _why)
                 break
             try:
                 _bt_outcome = _try_bt_download(
@@ -4630,6 +4824,7 @@ def _download_thread(dl):
                     dl,
                     torrent_url=_torrent_url,
                     staging_dir=_p2p.get_staging_dir(_srv.ZIMI_DATA_DIR),
+                    home=_home,
                 )
             except Exception as e:
                 log.warning("BT path raised: %s — falling back to HTTP", e)
@@ -4658,9 +4853,11 @@ def _download_thread(dl):
             if _bt_outcome == "success":
                 dl["done"] = True
                 log.info("BT download complete: %s", dl["filename"])
+                _drop_partials(dl, tmp_dest)
                 _post_download_finalize(dl)
                 return
             if _bt_outcome == "cancelled":
+                _drop_partials(dl, tmp_dest)
                 dl["done"] = True
                 dl["error"] = "Cancelled"
                 return
@@ -4677,6 +4874,7 @@ def _download_thread(dl):
             dl["checking"] = (
                 False  # HTTP verifies nothing; the row must not say it does
             )
+        _reclaim_held_partial(dl, tmp_dest, (_home or {}).get("span"))
 
         success = False
         last_error = None
@@ -4741,8 +4939,6 @@ def _download_thread(dl):
             raise RuntimeError("downloaded file does not match its checksum")
         # Atomic rename: tmp → final
         os.replace(tmp_dest, dl["dest"])
-        if dl.get("_source") == "peer":
-            _adopt_peer_torrent(dl["filename"], dl["dest"])
         dl["done"] = True  # Mark done immediately so UI shows completion
         if dl.get("_chunk"):
             # A chunk of Almanac HD's Maximum, staged out of the library's sight: the book goes in once all are here.
@@ -4756,9 +4952,12 @@ def _download_thread(dl):
             urlparse(dl.get("_mirror_url", dl["url"])).hostname,
         )
         _post_download_finalize(dl)
-        # The BT toggle promises seeding; an HTTP completion (fresh download
-        # or BT fallback) must seed too, or niche/updated ZIMs never share.
-        _seed_after_http_download(dl)
+        if dl.get("_source") == "peer":
+            _adopt_peer_torrent_then_seed(dl)
+        else:
+            # The BT toggle promises seeding; an HTTP completion (fresh download
+            # or BT fallback) must seed too, or niche/updated ZIMs never share.
+            _seed_after_http_download(dl)
     except Exception as e:
         is_transient = isinstance(
             e, (urllib.error.URLError, TimeoutError, ConnectionError, OSError)
@@ -5171,19 +5370,30 @@ def _bdecode(data, i=0, depth=0):
     raise ValueError("bad bencode")
 
 
-def _torrent_describes(data, filename, size):
-    """Whether the .torrent names ``filename`` with exactly ``size`` bytes
-    (a single file, or one entry of a multi-file torrent)."""
+def _torrent_describes(data, filename, zim_path):
+    """Whether the .torrent is the one for the file at ``zim_path``: a single
+    file named ``filename`` whose bytes hash to every piece the torrent lists.
+    A peer's torrent is otherwise only its word; the pieces are what make it
+    safe to seed and to hand on. A multi-file torrent cannot be proven from
+    one of its files, so it is not kept."""
     try:
         top, _ = _bdecode(data)
         info = top[b"info"]
-        if b"files" not in info:
-            return info.get(b"name") == filename.encode() and info.get(b"length") == size
-        return any(
-            f.get(b"length") == size and f.get(b"path", [None])[-1] == filename.encode()
-            for f in info[b"files"]
-        )
-    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+        length, piece_len, pieces = info[b"length"], info[b"piece length"], info[b"pieces"]
+        if info.get(b"name") != filename.encode() or b"files" in info:
+            return False
+        if length != os.path.getsize(zim_path) or piece_len <= 0 or len(pieces) % 20:
+            return False
+        if len(pieces) // 20 != -(-length // piece_len):
+            return False
+        import hashlib
+
+        with open(zim_path, "rb") as f:
+            for i in range(0, len(pieces), 20):
+                if hashlib.sha1(f.read(piece_len)).digest() != pieces[i : i + 20]:
+                    return False
+        return True
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError, OSError):
         return False
 
 
@@ -5195,7 +5405,7 @@ def _adopt_peer_torrent(filename, zim_path):
     if not data and not os.path.exists(pending):
         return False
     try:
-        ok = _torrent_describes(data, filename, os.path.getsize(zim_path))
+        ok = _torrent_describes(data, filename, zim_path)
         if ok:
             os.replace(pending, _local_torrent_path(filename))
             return True
@@ -5207,6 +5417,24 @@ def _adopt_peer_torrent(filename, zim_path):
         pass
     log.info("peer torrent for %s does not match the file: discarded", loggable(filename))
     return False
+
+
+def _adopt_peer_torrent_then_seed(dl):
+    """Check the peer's torrent against the pulled file and seed it, in the
+    background. Hashing every piece of a large ZIM takes minutes, and the
+    download is already done and in the library; a torrent whose pieces do not
+    hash the file is removed before anything is seeded. Returns the thread."""
+
+    def run():
+        try:
+            _adopt_peer_torrent(dl["filename"], dl["dest"])  # a torrent that fails is removed: nothing to seed under
+            _seed_after_http_download(dl)
+        except Exception as e:
+            log.warning("peer torrent check failed for %s: %s", loggable(dl["filename"]), type(e).__name__)
+
+    t = threading.Thread(target=run, name="peer-torrent-check", daemon=True)
+    t.start()
+    return t
 
 
 def _start_peer_download(peer_name, filename, size_bytes=None, actor=None):
@@ -5374,6 +5602,7 @@ def _get_downloads():
                     "checking": bool(dl.get("checking")),
                     "switching_direct": bool(dl.get("switch_direct", False)),
                     "reused_bytes": dl.get("reused_bytes", 0),
+                    "kept_bytes": dl.get("kept_bytes", 0),
                 }
             )
             # Clean up completed downloads older than 1 hour

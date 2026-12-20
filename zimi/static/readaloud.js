@@ -460,8 +460,9 @@ var _ttsRead = null; // the reading in progress: its plan, its document, whether
 
 // The text of ``main`` as it is read: the text nodes in order (none of script,
 // style or hidden text), a _TTS_BLOCK between blocks and at each <br>. A
-// piece is a text node and where it starts in the text.
-function _ttsReadModel(doc, main, all) {
+// piece is a text node and where it starts in the text. ``lead`` is an element
+// outside ``main`` that is read first (a page's title), as a block of its own.
+function _ttsReadModel(doc, main, all, lead) {
   var win = doc.defaultView, parts = [], pieces = [], index = new Map(), alang = _langPrimary(_ttsLang(doc)), len = 0, said = 0, blockAt = 0, fresh = true, label = false; // said: letters so far, without the page's indentation
   function split() {
     if (label && said - blockAt <= _TTS_LABEL_MAX) { if (len && /\S$/.test(parts[parts.length - 1])) { parts.push(' '); len++; } return; } // "Area:" and its value are one sentence
@@ -472,8 +473,8 @@ function _ttsReadModel(doc, main, all) {
     var cs = win.getComputedStyle(el), tag = el.localName;
     // A book lays out one section at a time and hides the others: they are still its text, as is a closed panel's.
     if (_TTS_SKIP_TAGS.indexOf(' ' + tag + ' ') >= 0 || (cs.display === 'none' && !el.classList.contains('zb-sec') && !(!all && _ttsPanel(el)))) return;
-    if (!all && el !== main && _ttsAside(el, alang)) { if (len && parts[parts.length - 1] !== _TTS_ASIDE) { parts.push(_TTS_ASIDE); len++; } return; }
-    if (!all && el !== main && ((el.matches && el.matches(_TTS_SKIP_SEL)) || _ttsChrome(el) || _ttsCode(el)) && !_ttsLayoutTable(el)) return;
+    if (!all && el !== main && el !== lead && _ttsAside(el, alang)) { if (len && parts[parts.length - 1] !== _TTS_ASIDE) { parts.push(_TTS_ASIDE); len++; } return; }
+    if (!all && el !== main && el !== lead && ((el.matches && el.matches(_TTS_SKIP_SEL)) || _ttsChrome(el) || _ttsCode(el)) && !_ttsLayoutTable(el)) return;
     var block = cs.display.indexOf('inline') !== 0 && cs.display !== 'contents', shown = cs.visibility === 'visible';
     if (block || tag === 'br') split();
     for (var n = el.firstChild; n; n = n.nextSibling) {
@@ -489,6 +490,7 @@ function _ttsReadModel(doc, main, all) {
     }
     if (block) split();
   }
+  if (lead) walk(lead);
   walk(main);
   return { doc: doc, main: main, text: parts.join(''), pieces: pieces, index: index };
 }
@@ -588,17 +590,25 @@ function _ttsSentenceHead(model, at) {
   var next = _ttsSentenceSpans(model.text, sp.e, end, lang)[0] || (end < model.text.length && _ttsSentenceSpans(model.text, sp.e, model.text.length, lang)[0]);
   return next ? next[0] : at;   // no sentence starts after this one: read from where the page opens, never nothing
 }
+// A page's marked title (a question's h1) that sits outside the main content:
+// it is read first, as its own block ahead of the main content, which stays
+// the root (the page's sidebar and the rest around them are not read).
+function _ttsTitleLead(doc, main) {
+  var h = doc.querySelector('h1[itemprop="name"]');
+  return h && !main.contains(h) && !h.contains(main) ? h : null;
+}
 // What to read: the selection if there is one, else (in a book) from the
 // page that is open, else all of the article.
 function _ttsMakePlan(doc) {
   var main = _readerMainContent(doc) || doc.body;
   if (!main) return null;
-  var model = _ttsReadModel(doc, main), sel = _ttsSelectedSpan(model), a = 0, b = model.text.length;
+  var lead = _ttsTitleLead(doc, main);
+  var model = _ttsReadModel(doc, main, false, lead), sel = _ttsSelectedSpan(model), a = 0, b = model.text.length;
   // A selection inside what a reading skips (a table cell, a caption), or a page
   // that is nothing else: then those are read too, rather than the wrong thing or nothing.
   var win = doc.defaultView, picked = win && win.getSelection && win.getSelection();
   if ((picked && !picked.isCollapsed && picked.rangeCount && !sel) || !/[^\s\u2029]/.test(model.text)) {
-    model = _ttsReadModel(doc, main, true); sel = _ttsSelectedSpan(model); b = model.text.length;
+    model = _ttsReadModel(doc, main, true, lead); sel = _ttsSelectedSpan(model); b = model.text.length;
   }
   if (sel) { a = sel[0]; b = sel[1]; }
   else if (doc.__zbHere) {

@@ -143,9 +143,13 @@ def build_library(path):
     with Creator(os.path.join(path, "stackoverflow.com_en_eval.zim")).config_indexing(
         True, "eng"
     ) as z:
-        z.set_mainpath("questions/%d/x" % c["stackexchange"][0]["id"])
-        for q in c["stackexchange"]:
+        for i, q in enumerate(c["stackexchange"]):
             page, slug = sotoki_page(q)
+            if i == 0:
+                # The main page must be an entry that exists: a ZIM whose
+                # main page resolves to nothing has no main_path, and the
+                # library keeps it off Home's Apps row.
+                z.set_mainpath("questions/%d/%s" % (q["id"], slug))
             z.add_item(_Article("questions/%d/%s" % (q["id"], slug), q["title"], page))
         z.add_metadata("Title", "Stack Overflow")
         z.add_metadata("Language", "eng")

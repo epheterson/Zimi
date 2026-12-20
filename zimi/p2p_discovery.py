@@ -493,12 +493,16 @@ def pullable(rows):
 
 
 def _peer_get(host, port, path, timeout):
+    """A peer's answer, redirects refused: a peer that passed the LAN check
+    must not send this server anywhere else."""
     import urllib.request
+
+    from zimi.library import _NO_REDIRECT_OPENER
 
     req = urllib.request.Request(
         f"http://{host}:{port}{path}", headers={"User-Agent": "Zimi-peer/1.0"}
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:
         return resp.read(PEER_LIST_MAX_BYTES)
 
 

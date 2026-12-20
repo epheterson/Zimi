@@ -31,6 +31,7 @@ const ctx = {
   renderInstalled: () => { ctx.repainted = true; },
 };
 vm.createContext(ctx);
+vm.runInContext(extract(/var ZIM_DATE_SRC = .*;/, 'date source'), ctx);
 vm.runInContext(extract(/var _DATED_ZIM_FILE_RE = .*;/, 'dated'), ctx);
 vm.runInContext(extract(/var _AU_GLYPH = .*;/, 'glyph'), ctx);
 vm.runInContext(extract(/function _zimAutoUpdateBtn\(z\) \{[\s\S]*?\n\}/, '_zimAutoUpdateBtn'), ctx);
@@ -40,6 +41,8 @@ const on = ctx._zimAutoUpdateBtn(zims.a), off = ctx._zimAutoUpdateBtn(zims.b);
 ok('an updating ZIM shows a pressed button with a label',
   /aria-pressed="true"/.test(on) && /aria-label="au_zim_toggle"/.test(on) && /title="au_zim_toggle"/.test(on));
 ok('a ZIM left alone shows it unpressed', /aria-pressed="false"/.test(off) && /ci-au-off/.test(off));
+ok('a reissued month (2026-12a) is as reachable as a plain one',
+  ctx._zimAutoUpdateBtn({ name: 'g', file: 'zimi_games_2026-12a.zim' }) !== '' && ctx._zimAutoUpdateBtn({ name: 'g', file: 'zimi_games_2026-12.zim' }) !== '');
 ok('not for a local file the updater cannot reach', ctx._zimAutoUpdateBtn({ name: 'c', file: 'c.zim' }) === '');
 ok('not for a ZIM another program owns', ctx._zimAutoUpdateBtn({ name: 'd', file: 'd_2026-01.zim', external: 'NOMAD' }) === '');
 ctx._manageStatusData.auto_update.enabled = false;

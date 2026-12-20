@@ -27,7 +27,7 @@ pytestmark = [
 def test_each_level_beats_the_one_below(game):
     # Moves are time-limited, so a loaded runner cuts the search shallow; a generous budget keeps the match about strength.
     env = dict(os.environ, MS=os.environ.get("MS", str(THINK_MS)))
-    done = subprocess.run(["node", SCRIPT, game], capture_output=True, text=True, timeout=900, env=env)
+    done = subprocess.run(["node", SCRIPT, game], capture_output=True, text=True, timeout=600, env=env)
     out = json.loads(done.stdout)
     assert out["rows"], done.stderr
     for row in out["rows"]:

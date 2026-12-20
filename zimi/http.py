@@ -78,7 +78,9 @@ def _log_games_start(data):
 # error — under load (e.g. every UI poller timing out at once, #51) treating
 # it as an error printed an interleaved traceback storm plus bogus 500s that
 # read like a crash. Every dispatch backstop routes these to one debug line.
-_DISCONNECT_ERRS = (BrokenPipeError, ConnectionResetError)
+# Windows reports a client that closed its end as ConnectionAbortedError
+# (WinError 10053) on the next write, where macOS and Linux say BrokenPipe.
+_DISCONNECT_ERRS = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
 # ============================================================================
 # Rate Limiting
@@ -187,9 +189,13 @@ def _events_enter(ip, per_client=True):
         return True
 
 
+_SEARCH_PEER_POLL_S = 0.5  # how often a streamed search looks for its client having left
+
+
 def _peer_gone(sock):
     """True when the client has closed its end: the socket reads as ready with
-    nothing to read. A client sends nothing on an open stream."""
+    nothing to read. A client sends nothing on an open stream. Plain sockets
+    only: ``recv`` with flags raises on a TLS socket, which would read as gone."""
     try:
         ready, _, _ = select.select([sock], [], [], 0)
         return bool(ready) and sock.recv(1, socket.MSG_PEEK) == b""
@@ -5680,7 +5686,7 @@ class ZimHandler(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
-        except (BrokenPipeError, ConnectionResetError):
+        except _DISCONNECT_ERRS:
             return
         except OSError as e:
             log.warning(
@@ -5816,7 +5822,7 @@ class ZimHandler(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
+        except _DISCONNECT_ERRS:
             self.close_connection = True
 
     def _accepts_gzip(self):
@@ -6274,14 +6280,17 @@ class ZimHandler(BaseHTTPRequestHandler):
             return self._json(404, quick)
         allow = _srv.current_allow()
         full = {}
+        client_left = threading.Event()
 
         def full_pass():
             _srv.set_request_allow(allow)
+            _srv.set_search_cancel(client_left)
             try:
                 full["result"] = run(False)
             except Exception:
                 log.exception("full-text search pass failed")
             finally:
+                _srv.set_search_cancel(None)
                 _srv.clear_request_allow()
 
         worker = threading.Thread(target=full_pass, daemon=True)
@@ -6302,13 +6311,21 @@ class ZimHandler(BaseHTTPRequestHandler):
         try:
             send({"phase": "fast", "result": _with_fieldguide(quick, guide)})
             send(snippets(quick))
-            worker.join()
+            # Waiting on the full pass: a client that closes meanwhile ends it, so its ZIMs
+            # still queued for libzim never start (each holds the GIL while it reads).
+            while worker.is_alive():
+                worker.join(_SEARCH_PEER_POLL_S)
+                if _peer_gone(self.connection):
+                    client_left.set()
+                    self.close_connection = True
+                    return
             result = full.get("result") or dict(quick, partial=False)
             send({"phase": "full", "result": _with_fieldguide(result, guide)})
             send(snippets(result))
             end()
-        except (BrokenPipeError, ConnectionResetError):
-            # The client moved on; the passes are kept for the next ask.
+        except _DISCONNECT_ERRS:
+            # The client moved on: a write it can no longer take ends the full pass too.
+            client_left.set()
             self.close_connection = True
 
     def _json_rate_limited(self, retry_after):

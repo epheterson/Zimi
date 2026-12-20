@@ -2739,24 +2739,6 @@
   "added": "1.16"
  },
  {
-  "qid": "Q207786",
-  "wiki": "Tamagotchi",
-  "path": "pet.html",
-  "title": "Zimi Pet",
-  "blurb": "Hatch an egg and raise a pet over real days",
-  "why": "Pocket pets in the late 1990s only needed you to come back and feed them.",
-  "origin": {
-   "year": 1996,
-   "era": "1990s"
-  },
-  "region": "East Asia",
-  "players": "1",
-  "length": "5 min",
-  "kind": "kids",
-  "computer": false,
-  "added": "1.16"
- },
- {
   "qid": "Q640673",
   "wiki": "War (card game)",
   "path": "war.html",

@@ -292,7 +292,7 @@ class ExternalBackend(BTBackend):
     A client adapter supplies ``version``, ``default_save_path``, ``_prepare``
     (check it is new enough, make the category), ``_row``/``_rows`` (one
     torrent, or all of Zimi's, as the normalized row below), ``_add``,
-    ``_start``, ``_stop``, ``_delete``, ``_move``, ``_unlimit`` (no seeding
+    ``_start``, ``_stop``, ``_recheck``, ``_delete``, ``_move``, ``_unlimit`` (no seeding
     limits of the client's own) and ``_relabel`` (another category).
 
     The normalized row: hash, owned (in Zimi's category), state
@@ -419,6 +419,26 @@ class ExternalBackend(BTBackend):
             return os.path.join(staging_dir, filename)
         return to_local(row["content_path"] or "", self.paths)
 
+    def take_partial(self, partial, *, held, torrent_name, staging_dir):
+        """Move the bytes into the staging folder under the torrent's own
+        name, for the client to check when the torrent is added. Only a
+        single-file torrent, only a staging folder the client sees, and only
+        a rename (a copy of tens of GB is not taking over); otherwise None
+        and HTTP finishes the file. The client owns them from here: a
+        fallback that removes the torrent removes them too."""
+        if not torrent_name or to_remote(staging_dir, self.paths) is None:
+            return None
+        staged = os.path.join(staging_dir, torrent_name)
+        if os.path.exists(staged):
+            return None  # the client's own partial; not mixed with ours
+        try:
+            os.makedirs(staging_dir, exist_ok=True)
+            os.replace(partial, staged)
+        except OSError as e:
+            log.info("%s: the partial stays with HTTP: %s", self.name, e)
+            return None
+        return {"dest_dir": staging_dir, "options": {"recheck": True}, "path": staged}
+
     def install(self, tid, src, dest):
         """Put the finished file at ``dest``. The client moves it itself when
         it can see the library, and keeps seeding it there; otherwise a
@@ -511,17 +531,24 @@ class ExternalBackend(BTBackend):
             if row["stopped"] and row["state"] != "complete":
                 self._start(tid)
             return tid
+        # Bytes already in the save folder: added stopped, checked, then
+        # started, so the client keeps every piece they hold.
+        recheck = bool(options and options.get("recheck"))
         self._add(
             tid,
             data=data,
             magnet=magnet,
             save_dir=remote,
             skip_check=bool(options and options.get("seed_mode")),
+            paused=recheck,
         )
         # The add can be asynchronous; wait for it to show so status() is honest.
         for _ in range(50):
             if self._row(tid):
                 self._keep_unlimited(tid)
+                if recheck:
+                    self._recheck(tid)
+                    self._start(tid)
                 return tid
             time.sleep(0.1)
         raise ClientError(f"{self.name} accepted the torrent but never listed it")

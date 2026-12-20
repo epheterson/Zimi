@@ -5,8 +5,13 @@ Sound row in Settings and plays them until it is turned off; one that does not h
 Run: ZIMI_TORRENT=0 ZIMI_OFFLINE=1 pytest tests/test_games_intro_browser.py -v
 """
 
+import json
 import os
 import sys
+
+import pytest
+
+PlaywrightTimeout = pytest.importorskip("playwright.sync_api").TimeoutError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import shell_ready  # noqa: E402
@@ -69,9 +74,40 @@ def test_the_key_line_does_not_crowd_the_buttons_on_a_touch_screen(served, brows
     ctx, page, errors = open_game(browser, served, "chess")
     page.wait_for_selector(INTRO, state="attached")
     assert page.locator(".gs-sheet:not([hidden]) .gs-how-note").count() == 1, "the tip stays, the keyboard line goes"
-    card = page.locator(".gs-sheet:not([hidden]) .gs-card")
-    assert card.evaluate("c => c.scrollHeight <= c.clientHeight + 1"), "nothing is left under the pinned buttons"
+    assert_fits(page, "chess")
     assert not errors
+    ctx.close()
+
+
+def assert_fits(page, name):
+    """The splash's card needs no scrolling: nothing is left under its pinned buttons. On failure, each part's height."""
+    fit = page.locator(".gs-sheet:not([hidden]) .gs-card").evaluate("""c => ({
+        fits: c.scrollHeight <= c.clientHeight + 1,
+        sizes: 'card client ' + c.clientHeight + ', scroll ' + c.scrollHeight + '; ' + Array.from(c.children).map(n =>
+            n.tagName.toLowerCase() + '.' + String(n.className).trim().split(/\\s+/).join('.') + ' ' + n.offsetHeight).join(', ')
+    })""")
+    assert fit["fits"], "%s: nothing is left under the pinned buttons: %s" % (name, fit["sizes"])
+
+
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "zimi", "builtin", "games", "games.json"), encoding="utf-8") as _f:
+    SHELF = sorted({row["path"][:-len(".html")] for row in json.load(_f) if row.get("path", "").endswith(".html")})
+
+
+@pytest.mark.parametrize("name", SHELF)
+def test_a_splash_with_options_fits_a_phone(served, browser, name):
+    """Every game that offers its options on the splash fits them, its history, how to play and the pinned buttons on a
+    390 x 844 touch screen without scrolling. A game with no options on its splash has nothing to check here."""
+    ctx, page, errors = open_game(browser, served, name)
+    try:
+        page.wait_for_selector(".gs-sheet:not([hidden]) .gs-intro-actions", timeout=10000)
+    except PlaywrightTimeout:
+        ctx.close()
+        pytest.skip("%s opens without the splash" % name)
+    if not page.locator(".gs-sheet:not([hidden]) .gs-intro-options").count():
+        ctx.close()
+        pytest.skip("%s has no options on its splash" % name)
+    assert_fits(page, name)
+    assert not errors, errors
     ctx.close()
 
 

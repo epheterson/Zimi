@@ -42,12 +42,38 @@ def test_breakdown_segments_present(data_dir):
         "title_indexes",
         "qid_indexes",
         "catalog_caches",
+        "voices",
+        "addons",
+        "cache_files",
         "staging",
         "other",
     ]
     seg = {s["key"]: s for s in p["breakdown"]}
     assert seg["title_indexes"]["size_bytes"] == 3100
     assert seg["qid_indexes"]["size_bytes"] == 500
+
+
+def test_every_cache_has_its_own_bucket_and_other_is_only_the_unclaimed(data_dir):
+    for rel, size in {
+        "voices/cache/said.wav": 4000,
+        "voices/piper/model.onnx": 2000,
+        "tools/warc2zim/bin": 700,
+        "addons/ffmpeg": 300,
+        "thumbs/a.jpg": 90,
+        "debug/zimi-debug.jsonl": 60,
+        "bt/torrents/x.torrent": 50,
+        "staging/part.zim": 800,
+        "userdata/me.json": 11,
+    }.items():
+        f = data_dir / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"x" * size)
+    seg = {s["key"]: s["size_bytes"] for s in manage._cache_info_payload()["breakdown"]}
+    assert seg["voices"] == 6000
+    assert seg["addons"] == 1000
+    assert seg["cache_files"] == 150
+    assert seg["staging"] == 850
+    assert seg["other"] == 11  # only what no bucket claims
 
 
 def test_top_zims_sorted_largest_first(data_dir):

@@ -240,7 +240,7 @@ class QBittorrentBackend(ExternalBackend):
         self.client.call("torrents/setAutoManagement", {"hashes": joined, "enable": "false"})
         self.client.call("torrents/setCategory", {"hashes": joined, "category": new})
 
-    def _add(self, tid, *, data, magnet, save_dir, skip_check):
+    def _add(self, tid, *, data, magnet, save_dir, skip_check, paused=False):
         if magnet:
             fields, files = {"urls": magnet}, None
         else:
@@ -250,6 +250,9 @@ class QBittorrentBackend(ExternalBackend):
             fields.update({"savepath": save_dir, "autoTMM": "false"})
         if skip_check:
             fields["skip_checking"] = "true"
+        if paused:
+            # 5.x reads "stopped", 4.x "paused"; each ignores the other.
+            fields.update({"stopped": "true", "paused": "true"})
         out = self.client.call("torrents/add", fields, files)
         # Its own listing is the last word: an answer this version words in a
         # way not read here must not leave a torrent behind while Zimi falls
@@ -262,6 +265,9 @@ class QBittorrentBackend(ExternalBackend):
 
     def _start(self, tid):
         self._toggle(tid, ("torrents/start", "torrents/resume"))
+
+    def _recheck(self, tid):
+        self.client.call("torrents/recheck", {"hashes": tid})
 
     def _stop(self, tid):
         self._toggle(tid, ("torrents/stop", "torrents/pause"))

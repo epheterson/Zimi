@@ -11,13 +11,13 @@
 # It is deliberately NOT part of `pytest tests/`: it costs minutes and boots
 # subprocesses, so it runs before a release rather than on every save.
 #
-# It also runs the release checklist first (scripts/release_checks.py): own ZIMs current, whatsnew.json,
+# It also runs the release checklist first (scripts/release_checks.py): own ZIMs pinned, whatsnew.json,
 # CHANGELOG highlights, satellite snapshot age, Horizons fixture age, and the Almanac Q-IDs against
 # Wikipedia. Release day is this one command; --fix does what a command can for the red ones.
 #
 # Usage:
 #   ./scripts/release-gate.sh                 # the checklist, then every feature
-#   ./scripts/release-gate.sh --fix           # rebuild the own ZIMs and whatsnew.json first, then as above
+#   ./scripts/release-gate.sh --fix           # rebuild whatsnew.json first, then as above
 #   ./scripts/release-gate.sh --checks        # the checklist alone (seconds, not minutes)
 #   ./scripts/release-gate.sh --no-network    # skip the Q-ID audit (offline)
 #   ./scripts/release-gate.sh -k cross_zim    # one feature, while fixing it (skips the checklist)

@@ -49,6 +49,8 @@ NO_MOTION = """
 # true; ("force", js) run js (api, st, session) to set the table; ("click", css, nth); ("tap", card id); ("text", word, nth) press the button with
 # that text in the open sheet; ("run", ms); ("check", label) keeps the words and a digest of the table.
 WIN_NEAR = [("force", "session.reset(api.almostWon())"), ("run", 300)]
+# A game with options of its own: New game after a win (end sheet or Menu) opens the New game pane, and its Start deals.
+NEW_AFTER_WIN = [("text", "New game", 0), ("text", "Start", 0)]
 STUCK = "doc.querySelector('.ar-sheet:not([hidden])') && api.isStuck && api.isStuck(st)"
 # The win cascade flies every card (a full deck takes about half a minute) before the end sheet: room for it.
 WIN_STEPS = 1200
@@ -105,7 +107,7 @@ SCRIPTS = {
             ("run", 1500),
             ("until", END, WIN_STEPS),
             ("check", "won, auto-finished"),
-            ("text", "New game", 0),
+            *NEW_AFTER_WIN,
             ("play", 20),
             ("check", "after the win"),
             # the shell's own menu: the game's options are taken from its Menu sheet into the New game pane
@@ -161,7 +163,7 @@ SCRIPTS = {
             ("run", 1500),
             ("until", END, WIN_STEPS),
             ("check", "won, auto-moved"),
-            ("text", "New game", 0),
+            *NEW_AFTER_WIN,
             ("click", "#zc-menu", 0),
             ("text", "Off", 0),
             ("text", "Close", 0),
@@ -178,7 +180,7 @@ SCRIPTS = {
             ("check", "won by hand"),
             ("click", ".gs-menu-btn", 0),
             ("check", "shell menu"),
-            ("text", "New game", 0),
+            *NEW_AFTER_WIN,
             ("check", "shell new game"),
             ("force", "ZimiShell.closeMenu()"),
         ],
@@ -211,7 +213,7 @@ SCRIPTS = {
             ("play", 6),
             ("until", END, 600),
             ("check", "won"),
-            ("text", "New game", 0),
+            *NEW_AFTER_WIN,
             ("play", 10),
             ("check", "after the win"),
             ("click", ".gs-menu-btn", 0),

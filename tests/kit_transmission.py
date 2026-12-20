@@ -131,6 +131,8 @@ class FakeTransmission:
                     if method == "torrent-stop"
                     else (6 if t["percentDone"] >= 1 else 4)
                 )
+        elif method == "torrent-verify":
+            self._pick(args)  # a check of the file where it lies
         elif method == "torrent-remove":
             for t in self._pick(args):
                 del self.torrents[t["hashString"]]

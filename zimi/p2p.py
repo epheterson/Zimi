@@ -748,9 +748,23 @@ class BTBackend(ABC):
         many torrents it took out."""
         return 0
 
+    def finish_writes(self, tid: str) -> None:
+        """Return once every byte of a finished download is on disk, so it can
+        be read and moved. Raises when the engine cannot say so. An outside
+        client has written its file by the time it reports it done."""
+
     def payload_path(self, tid: str, filename: str, staging_dir: str) -> str:
         """Where a finished download is, as Zimi sees it."""
         return os.path.join(staging_dir, filename)
+
+    def take_partial(
+        self, partial: str, *, held: str, torrent_name: str | None, staging_dir: str
+    ) -> dict | None:
+        """Take over bytes an HTTP attempt already downloaded, so the check
+        on add keeps every piece they hold. Moves them where this engine
+        will look and returns add_torrent's dest_dir and options, and the
+        path they now have; None when this engine cannot (HTTP finishes)."""
+        return None
 
     def install(self, tid: str, src: str, dest: str) -> str:
         """Put a finished, validated download at ``dest`` and return the id
@@ -812,6 +826,10 @@ def _user_agent():
 # How long the alert pump blocks per iteration. Also the unit the fastresume
 # checkpoint cadence counts in, so the two must be read together.
 ALERT_TICK_S = 1.0
+# How long a finished torrent's queued disk writes may take to land before
+# its file is read and moved. A slow disk with a full write queue needs
+# seconds; minutes means the engine is wedged.
+FLUSH_WAIT_S = 120.0
 # Fastresume checkpoint cadence, in alert-loop ticks. Without a periodic save,
 # resume data is only written on a clean stop(); a hard kill (power loss,
 # `docker kill`) would then force a full re-hash/re-download of every in-flight
@@ -872,6 +890,7 @@ class LibtorrentBackend(BTBackend):
         self._lock = threading.Lock()
         self._alert_stop = threading.Event()
         self._alert_thread: threading.Thread | None = None
+        self._flushed: dict[str, threading.Event] = {}  # tid -> set on cache_flushed
 
     # ── availability / lifecycle ──────────────────────────────────────────
 
@@ -1068,6 +1087,11 @@ class LibtorrentBackend(BTBackend):
             name = alert.what()
             if name == "save_resume_data":
                 self._write_resume_file(alert)
+            elif name == "cache_flushed":
+                with self._lock:
+                    done = self._flushed.pop(str(alert.handle.info_hashes().v1), None)
+                if done is not None:
+                    done.set()
             elif name == "portmap":
                 # UPnP/NAT-PMP mapped our port — we're now connectable.
                 log.info("BT port mapped (connectable): %s", alert.message())
@@ -1093,7 +1117,11 @@ class LibtorrentBackend(BTBackend):
             atp = lt.load_torrent_file(source)
         atp.save_path = dest_dir
         if options and options.get("only_file"):
-            self._select_one_file(lt, atp, options["only_file"])
+            self._select_one_file(
+                lt, atp, options["only_file"], options.get("save_as")
+            )
+        elif options and options.get("save_as"):
+            self._lay_file_as(atp, 0, options["save_as"])
         # No auto_managed: Zimi is the manager (ledger enforces caps,
         # policy passes stop seeds). Auto-management would resurrect
         # paused torrents behind our back.
@@ -1124,14 +1152,53 @@ class LibtorrentBackend(BTBackend):
 
     supports_file_select = True
 
+    def finish_writes(self, tid: str) -> None:
+        # libtorrent calls a torrent finished once its pieces hash, which can
+        # be before its disk threads have written them: a file read or moved
+        # then has holes where the last pieces go (seen on Windows). The flush
+        # is a fence behind every queued write; its alert says they landed.
+        h = self._handles.get(tid)
+        if h is None or not h.is_valid() or not hasattr(h, "flush_cache"):
+            return
+        done = threading.Event()
+        with self._lock:
+            self._flushed[tid] = done
+        h.flush_cache()
+        if not done.wait(FLUSH_WAIT_S):
+            with self._lock:
+                self._flushed.pop(tid, None)
+            raise RuntimeError("the engine did not finish writing the download")
+
+    def take_partial(self, partial, *, held, torrent_name, staging_dir):
+        # Checked in place beside the download, under the held name: no copy,
+        # no second filesystem, and remove() never deletes outside staging,
+        # so the bytes outlive a fallback (library reclaims them for HTTP).
+        if partial != held:
+            os.replace(partial, held)
+        return {
+            "dest_dir": os.path.dirname(held),
+            "options": {"save_as": os.path.basename(held)},
+            "path": held,
+        }
+
     @staticmethod
-    def _select_one_file(lt, atp, name: str) -> None:
+    def _lay_file_as(atp, index: int, name: str) -> None:
+        """Lay file ``index`` of the torrent at ``save_path/name``."""
+        ti = atp.ti
+        if ti is None:
+            raise RuntimeError("laying a file by name needs the torrent's metadata")
+        ti.rename_file(index, name)
+        if ti.files().file_path(index) != name:
+            raise RuntimeError(f"could not lay {name} at the top of the save path")
+
+    @classmethod
+    def _select_one_file(cls, lt, atp, name: str, save_as: str | None = None) -> None:
         """Confine a multi-file torrent to the one file whose last path part
         is ``name``, and lay it at ``save_path/name`` (the Archive's item
-        torrent holds every dated build under the item's folder). Raises
-        when the file is not in the torrent or the engine would not put it
-        where Zimi looks: a seed pointed at the wrong path would otherwise
-        download the whole item again."""
+        torrent holds every dated build under the item's folder), or at
+        ``save_path/save_as``. Raises when the file is not in the torrent or
+        the engine would not put it where Zimi looks: a seed pointed at the
+        wrong path would otherwise download the whole item again."""
         ti = atp.ti
         if ti is None:
             raise RuntimeError("only_file needs the torrent's metadata")
@@ -1146,9 +1213,7 @@ class LibtorrentBackend(BTBackend):
         )
         if index is None:
             raise RuntimeError(f"{name} is not in this torrent")
-        ti.rename_file(index, name)
-        if ti.files().file_path(index) != name:
-            raise RuntimeError(f"could not lay {name} at the top of the save path")
+        cls._lay_file_as(atp, index, save_as or name)
         atp.file_priorities = [4 if i == index else 0 for i in range(fs.num_files())]
 
     # A staging seed that was just remove()d still holds its info-hash for a

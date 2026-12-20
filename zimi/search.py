@@ -6,6 +6,7 @@ suggestion search, and article content reading.
 
 import collections
 import hashlib as _hashlib
+import html as _html
 import itertools
 import json
 import logging
@@ -41,6 +42,13 @@ log = logging.getLogger("zimi")
 # that we need to read (like _zim_list_cache) so we always see current values.
 
 import zimi.server as _srv
+
+
+def entry_title(entry):
+    """An entry's title as text: a ZIM that stored it HTML-escaped ("&quot;yield&quot;") shows the characters."""
+    title = entry.title or ""
+    return _html.unescape(title) if "&" in title else title
+
 
 # Functions/objects we call frequently — bind once for readability.
 _zim_lock = None  # bound lazily (see _ensure_server_refs)
@@ -197,6 +205,8 @@ def search_cached(key, compute):
         return compute(), False
     try:
         result = compute()
+        if result.get("cancelled"):
+            return result, False  # the client left part way: neither kept nor handed to a search waiting on it
         slot["result"] = result
         _search_cache_put(key, result, epoch)
         return result, False
@@ -765,7 +775,7 @@ def _build_title_index(zim_name, zim_path):
                     # and every image, script and font arrives as a "title".
                     if not _looks_like_a_page(entry):
                         continue
-                title = entry.title
+                title = entry_title(entry)
                 if not title:
                     continue
                 batch.append((path, title, title.lower(), target))
@@ -1637,7 +1647,7 @@ def suggest_search_zim(archive, query_str, limit=5):
         for path in result_paths(suggestion, 0, count):
             try:
                 entry = archive.get_entry_by_path(path)
-                results.append({"path": path, "title": entry.title, "snippet": ""})
+                results.append({"path": path, "title": entry_title(entry), "snippet": ""})
             except Exception as e:
                 # Same rule as search_zim: a row nobody can open is not a row.
                 log.debug("Dropping unreadable suggestion %s: %s", path, e)
@@ -1650,6 +1660,38 @@ def suggest_search_zim(archive, query_str, limit=5):
 
 # Archives whose full-text index has already been reported as unreadable.
 _warned_unreadable_index = set()
+
+# python-libzim holds the GIL while it opens an Archive and while it searches, for seconds on a slow
+# disk. One thread per ZIM per search, several searches at once (a client that gives up and asks
+# again leaves its threads running), starved the server's own threads: /health, accept and logging
+# stopped answering. At most this many full-text searches run in libzim at a time, process-wide; the
+# rest wait without holding the GIL.
+FTS_MAX_CONCURRENT = 2
+_FTS_SLOTS = threading.BoundedSemaphore(FTS_MAX_CONCURRENT)
+_FTS_SLOT_POLL_S = 0.25  # how often a waiting search looks to see whether it was given up on
+
+
+_search_ctx = threading.local()
+
+
+def set_search_cancel(event):
+    """The Event that ends this thread's search when set (its client left), or None."""
+    _search_ctx.cancel = event
+
+
+def fts_search_zim(archive, query_str, limit, cancelled):
+    """``search_zim`` once a full-text slot is free; None when ``cancelled`` (an Event) is set first.
+
+    The caller holds the ZIM's own lock (lock, then slot: a slot's holder never waits on a lock)."""
+    while not _FTS_SLOTS.acquire(timeout=_FTS_SLOT_POLL_S):
+        if cancelled.is_set():
+            return None
+    try:
+        if cancelled.is_set():
+            return None
+        return search_zim(archive, query_str, limit=limit, snippets=False)
+    finally:
+        _FTS_SLOTS.release()
 
 
 def search_zim(archive, query_str, limit=10, snippets=True):
@@ -1669,7 +1711,7 @@ def search_zim(archive, query_str, limit=10, snippets=True):
             try:
                 entry = archive.get_entry_by_path(path)
                 if not snippets:
-                    results.append({"path": path, "title": entry.title, "snippet": ""})
+                    results.append({"path": path, "title": entry_title(entry), "snippet": ""})
                     continue
                 item = entry.get_item()
                 content_size = item.size
@@ -1677,7 +1719,7 @@ def search_zim(archive, query_str, limit=10, snippets=True):
                     results.append(
                         {
                             "path": path,
-                            "title": entry.title,
+                            "title": entry_title(entry),
                             "snippet": f"[Large entry: {content_size // 1024}KB]",
                         }
                     )
@@ -1688,7 +1730,7 @@ def search_zim(archive, query_str, limit=10, snippets=True):
                 results.append(
                     {
                         "path": path,
-                        "title": entry.title,
+                        "title": entry_title(entry),
                         "snippet": snippet,
                     }
                 )
@@ -2772,7 +2814,7 @@ def _best_correction(word, vocab, deadline=None, freq_ratio=None):
     return None
 
 
-def _did_you_mean(query_str, vocab, deadline):
+def _did_you_mean(query_str, vocab, deadline, found=frozenset()):
     """Correct misspelled words in `query_str` against `vocab`.
 
     Returns the whole query with corrections swapped in, or None if nothing
@@ -2781,7 +2823,9 @@ def _did_you_mean(query_str, vocab, deadline):
 
     Only the words searched for are corrected: OR, an exclusion (-word) and
     a filter (lang:fr) stay as typed, and so do the quotes of a phrase, so
-    the suggestion is the same search with its spelling mended."""
+    the suggestion is the same search with its spelling mended. A word in
+    ``found`` (a word of a title the search returned) matched something, so
+    it is not a misspelling and stays as typed."""
     if not vocab or not query_str:
         return None
     searched = set()
@@ -2804,7 +2848,7 @@ def _did_you_mean(query_str, vocab, deadline):
             out.append(part)
             continue
         folded = _ascii_fold(part)
-        if len(folded) >= _VOCAB_MIN_WORD_LEN and folded not in STOP_WORDS:
+        if len(folded) >= _VOCAB_MIN_WORD_LEN and folded not in STOP_WORDS and folded not in found:
             if time.monotonic() > deadline:
                 return None
             # freq_ratio lets an in-vocab word still be corrected when a much
@@ -2835,7 +2879,7 @@ def _titles_answer_query(results, query_str):
     )
 
 
-def _maybe_did_you_mean(query_str):
+def _maybe_did_you_mean(query_str, results=()):
     """Compute a spelling suggestion for a sparse query, or None. Fail-soft."""
     if not query_str or not query_str.strip():
         return None
@@ -2844,7 +2888,8 @@ def _maybe_did_you_mean(query_str):
         if not vocab:  # None (still building) or empty (fail-soft) → no suggestion
             return None
         deadline = time.monotonic() + _DYM_BUDGET_S
-        return _did_you_mean(query_str, vocab, deadline)
+        found = {w for r in results for w in _word_split_re.split(_ascii_fold(r["title"])) if w}
+        return _did_you_mean(query_str, vocab, deadline, found)
     except Exception as e:
         log.debug("did_you_mean failed for %s: %s", loggable(repr(query_str)), loggable(e))
         return None
@@ -3433,6 +3478,7 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
     else:
         word_sets = [_words(query_str, cleaned)]
 
+    client_left = False  # the full pass's client went before it finished
     raw_results = []
     by_source = {}
     timings = []
@@ -3515,6 +3561,8 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
     else:
         # ── Full path: Xapian FTS — search every ZIM in parallel ──
         fts_results = {}  # {name: (results_list, dt)}
+        # Set when the client left or this search stops waiting: the ZIMs still queued then never start.
+        gave_up = getattr(_search_ctx, "cancel", None) or threading.Event()
 
         def _full(name, text, lim, exact_title):
             archive, lock = _get_fts_archive(name)
@@ -3524,7 +3572,9 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
             # asked the old way: the full-text search, which fails soft.
             if getattr(archive, "has_fulltext_index", True):
                 with lock:
-                    results = search_zim(archive, text, limit=lim, snippets=False)
+                    results = fts_search_zim(archive, text, lim, gave_up)
+                if results is None:
+                    return None
             else:
                 # No Xapian index to ask (Kiwix's map ZIMs ship _ftindex:no,
                 # so do some small captures). Titles are still there, and
@@ -3583,6 +3633,8 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
             t.start()
         for t in threads:
             t.join(timeout=30)  # Don't wait forever for a single ZIM
+        client_left = gave_up.is_set()
+        gave_up.set()
 
         for name, (results, dt) in fts_results.items():
             if dt > 0.3:
@@ -3638,6 +3690,8 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
         "elapsed": elapsed,
         "partial": fast,
     }
+    if client_left:
+        result["cancelled"] = True  # some ZIMs never ran: not an answer to keep
     if detected_lang:
         result["detected_language"] = detected_lang
     # Places on the installed maps that carry a place index (StreetZim). Not
@@ -3667,7 +3721,7 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
         and _srv.current_allow() is None
         and not _titles_answer_query(deduped, query_str)
     ):
-        suggestion = _maybe_did_you_mean(query_str)
+        suggestion = _maybe_did_you_mean(query_str, deduped)
         if suggestion:
             result["did_you_mean"] = suggestion
     return result
@@ -4225,7 +4279,7 @@ def suggest(query_str, zim_name=None, limit=10):
             for s_path in result_paths(suggestion, 0, count):
                 try:
                     entry = archive.get_entry_by_path(s_path)
-                    results.append({"path": s_path, "title": entry.title})
+                    results.append({"path": s_path, "title": entry_title(entry)})
                 except Exception as e:
                     log.debug("Failed to read suggest entry %s: %s", s_path, e)
                     results.append({"path": s_path, "title": s_path})
@@ -4312,7 +4366,7 @@ def random_entry(archive, max_attempts=8, rng=None):
             for path in rng.sample(sorted(pages), min(len(pages), max_attempts)):
                 try:
                     entry = archive.get_entry_by_path(path)
-                    title = entry.title or ""
+                    title = entry_title(entry)
                     if _meta_title_re.search(title):
                         continue
                     return {"path": entry.path, "title": title}
@@ -4333,7 +4387,7 @@ def random_entry(archive, max_attempts=8, rng=None):
                 if entry.path.startswith("_") or entry.path.startswith("-/"):
                     continue
                 # Skip meta/portal pages — not interesting for "random article"
-                title = entry.title or ""
+                title = entry_title(entry)
                 if _meta_title_re.search(title):
                     continue
                 return {"path": entry.path, "title": title}
@@ -4354,7 +4408,7 @@ def random_entry(archive, max_attempts=8, rng=None):
                     entry = entry.get_redirect_entry()
                 mt = entry.get_item().mimetype or ""
                 if mt.startswith("text/html") or mt == "application/pdf":
-                    return {"path": entry.path, "title": entry.title or ""}
+                    return {"path": entry.path, "title": entry_title(entry)}
             except Exception as e:
                 log.debug("Random front article failed: %s", e)
                 break
@@ -4394,7 +4448,7 @@ def _pick_html_entry(archive, paths, rng=_random):
             mt = item.mimetype or ""
             if mt and not mt.startswith("text/html") and mt != "application/pdf":
                 continue
-            return {"path": entry.path, "title": entry.title}
+            return {"path": entry.path, "title": entry_title(entry)}
         except Exception as e:
             log.debug("Failed to read entry at path %s: %s", path, e)
             continue
@@ -4442,7 +4496,7 @@ def _otd_event_entry(archive, ev):
             item = entry.get_item()
             if not (item.mimetype or "").startswith("text/html"):
                 continue
-            title = entry.title or ""
+            title = entry_title(entry)
             if _meta_title_re.search(title) or _title_too_short(title):
                 continue
             return {
@@ -4513,7 +4567,7 @@ def _get_dated_entry(archive, zim_name, mmdd, rng=None):
             path = f"apod.nasa.gov/apod/ap{yy}{mm}{dd}.html"
             try:
                 entry = archive.get_entry_by_path(path)
-                return {"path": path, "title": entry.title}
+                return {"path": path, "title": entry_title(entry)}
             except KeyError:
                 continue
 
@@ -4604,7 +4658,7 @@ def _get_dated_entry(archive, zim_name, mmdd, rng=None):
                         item = entry.get_item()
                         if not (item.mimetype or "").startswith("text/html"):
                             continue
-                        title = entry.title or ""
+                        title = entry_title(entry)
                         if _meta_title_re.search(title) or _title_too_short(title):
                             continue
                         result = {"path": entry.path, "title": title}

@@ -519,7 +519,7 @@ class TestDidYouMeanRespectsAllowlist(_UsersBase):
         _srv._zim_list_cache = []
         self._orig_dym = search._maybe_did_you_mean
         # Force a correction so the guard is the only thing that can hide it.
-        search._maybe_did_you_mean = lambda q: "corrected"
+        search._maybe_did_you_mean = lambda q, results=(): "corrected"
 
     def tearDown(self):
         _srv._zim_files_cache = self._orig_files

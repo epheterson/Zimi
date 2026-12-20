@@ -81,19 +81,43 @@ jobs:
   #   test-quick    every test that does not need a browser, in parallel
   #                 (pytest-xdist), plus the node tests and the packaging checks
   #   test-browser  the browser tests (the `browser` marker, set in
-  #                 tests/conftest.py), split over 32 shards (--shard i/32, which
+  #                 tests/conftest.py), split over 4 shards (8 with the Games' tests, 32 with the Almanac's; --shard i/N, which
   #                 puts every test in exactly one shard), one browser
   #                 per runner
   #   local-gate    the tests that move the 3D view (`local_gate`, `screen_walk`)
   #                 run on a machine with a GPU (scripts/local_gate.py); this job
-  #                 only checks that their pass is attached to the commit
+  #                 only checks that their pass is attached to the commit, and
+  #                 only for a pull request that touches the Almanac (`scope`)
   #   test          the one check that is green only when all are; the name the
   #                 branch protection and the release know
   #
   # Nothing is dropped: the quick tier is `-m "not browser"`, the shards are the
   # browser tests the local gate leaves, and tests/test_ci_contract.py checks that
   # the three selections together are the old `pytest tests/`.
+  # What this pull request's tests cover (scripts/ci_scope.py). The Almanac's and the Games' tests are the slow part of the
+  # suite and reach only their own paths: a pull request that touches none of a group's paths skips that group, runs the
+  # core browser tests in 4 shards, and needs no local gate unless it touches the Almanac. A push to main, a manual run
+  # and a change to the harness (conftest, this file, the pin) run everything.
+  scope:
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.scope.outputs.skip }}
+      shards: ${{ steps.scope.outputs.shards }}
+      matrix: ${{ steps.scope.outputs.matrix }}
+      gate: ${{ steps.scope.outputs.gate }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: The groups this run covers
+        id: scope
+        run: |
+          python3 scripts/ci_scope.py ${{ github.event_name == 'pull_request' && github.base_ref || '' }} | tee -a "$GITHUB_OUTPUT"
+
   test-quick:
+    needs: scope
     if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     steps:
@@ -114,19 +138,21 @@ jobs:
       - name: Install package
         run: pip install -e ".[pdf,mcp]" pytest pytest-xdist pyflakes "Pillow>=13.0.0" numpy
 
-      # Zimi's own ZIMs (zimi/builtin/*.zim) are committed once per release, not
-      # with every source edit: a pull request into main (a release) fails here
-      # when they are older than their source, and the fix is one command,
-      # ./scripts/release-gate.sh --fix. Pull requests into topic and dev
-      # branches skip this, so no one commits a 17 MB binary per change.
-      - name: Own ZIMs are current (a release)
-        if: github.base_ref == 'main' || github.ref == 'refs/heads/main'
-        run: python -m zimi.ownzims --check
-
-      # Every job tests the ZIMs the source builds to, not whatever was last
-      # committed: a no-op (one hash) when they are current.
-      - name: Build Zimi's own ZIMs from the source
-        run: python -m zimi.ownzims
+      # Zimi's own ZIMs (zimi/builtin/*.zim) are committed once per ZIM release,
+      # and zimi/builtin/pins.json names the bytes every install ships. Every run
+      # checks the committed files against the pin. Their source may run ahead of
+      # them, so the files are checked against the source only when a pull
+      # request changes the pin (that ZIM's release). Every job tests the pinned
+      # files as they ship: nothing here rebuilds them.
+      - name: Own ZIMs are the pinned files
+        shell: bash
+        run: |
+          if [ -n "$GITHUB_BASE_REF" ]; then
+            git fetch -q --depth=1 origin "$GITHUB_BASE_REF"
+            python -m zimi.ownzims --pins --since FETCH_HEAD
+          else
+            python -m zimi.ownzims --pins
+          fi
 
       # The tier without a browser. Tests needing a sidecar are
       # `pytest.mark.skipif`, so they skip cleanly here instead of failing.
@@ -134,6 +160,8 @@ jobs:
       # on one worker, except the parametrized cases of a module that sets
       # XDIST_SPLIT (tests/conftest.py).
       - name: Run the tests that need no browser
+        env:
+          ZIMI_SKIP_GROUPS: ${{ needs.scope.outputs.skip }}
         run: python -m pytest tests/ -m "not browser" -n auto --dist loadgroup -q
 
       # Standalone node tests (vm-extracted client logic). They are not
@@ -188,13 +216,14 @@ jobs:
 
 
   test-browser:
-    name: test-browser (${{ matrix.shard }}/32)
+    name: test-browser (${{ matrix.shard }}/${{ needs.scope.outputs.shards }})
+    needs: scope
     if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
+        shard: ${{ fromJSON(needs.scope.outputs.matrix) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -242,7 +271,7 @@ jobs:
       # (`local_gate`, `screen_walk`) are not here: software GL can't draw their frames in time, and the local-gate job
       # below requires their pass from a machine with a GPU instead.
       # pytest-timeout ends a hung test (the modules' timeout marks), and the job's own limit ends a hung shard.
-      # 32 shards: with the movement tests in the local gate, tests/shard_weights.json puts the heaviest shard near
+      # Up to 32 shards (scripts/ci_scope.py picks 4, 8 or 32): with the movement tests in the local gate, tests/shard_weights.json puts the heaviest shard near
       # 12 minutes, so a job (about a minute of setup) stays near 15. Fewer shards at once, if runners queue, cost wall
       # time; more cost a minute of setup each.
       # -v, not -q: a shard that the step limit kills prints nothing at the end, so the log itself must name the test it was in.
@@ -257,13 +286,14 @@ jobs:
         run: |
           echo "ZIMI_AT_ISO=$(date -u +%Y-%m-%dT%H:%M:%SZ) runner=${RUNNER_OS}-${RUNNER_ARCH} ${ImageOS:-}/${ImageVersion:-} cores=$(nproc) gl=software(SwiftShader) cpu-throttle=none frames=normal viewport=the test's own, else 1280x720 dpr 1"
 
-      - name: Run the browser tests (shard ${{ matrix.shard }} of 32)
+      - name: Run the browser tests (shard ${{ matrix.shard }} of ${{ needs.scope.outputs.shards }})
         timeout-minutes: 25
         env:
           ZIMI_CI_LOG: "1"
+          ZIMI_SKIP_GROUPS: ${{ needs.scope.outputs.skip }}
         run: |
           pip install "pytest-rerunfailures>=16.7" "pytest-timeout>=2.3"
-          python -m pytest tests/ -m "browser and not local_gate and not screen_walk" --shard ${{ matrix.shard }}/32 -v --durations=25 --reruns 2 --max-suite-reruns 2 --timeout 300 --junitxml=junit-shard-${{ matrix.shard }}.xml
+          python -m pytest tests/ -m "browser and not local_gate and not screen_walk" --shard ${{ matrix.shard }}/${{ needs.scope.outputs.shards }} -v --durations=25 --reruns 2 --max-suite-reruns 2 --timeout 300 --junitxml=junit-shard-${{ matrix.shard }}.xml
 
       # The timing report: the shards are dealt by the seconds in tests/shard_weights.json. Download these
       # when one shard runs much longer than its siblings and run scripts/shard_weights.py on them.
@@ -282,7 +312,8 @@ jobs:
   # request's head commit carries that status. A push after the run needs a new run; then re-run this job. Its name is
   # not `local-gate`: that name is the status's alone, so a required `local-gate` check is met only by a real gate run.
   local-gate-check:
-    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
+    needs: scope
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main' && needs.scope.outputs.gate == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -309,7 +340,7 @@ jobs:
       - name: Every test job passed
         run: |
           echo "quick: ${{ needs.test-quick.result }}, browser: ${{ needs.test-browser.result }}, local gate: ${{ needs.local-gate-check.result }}, portable: ${{ needs.portable.result }}"
-          [ "${{ needs.test-quick.result }}" = success ] && [ "${{ needs.test-browser.result }}" = success ] && [ "${{ needs.local-gate-check.result }}" = success ] && [ "${{ needs.portable.result }}" = success ]
+          [ "${{ needs.test-quick.result }}" = success ] && [ "${{ needs.test-browser.result }}" = success ] && { [ "${{ needs.local-gate-check.result }}" = success ] || [ "${{ needs.local-gate-check.result }}" = skipped ]; } && [ "${{ needs.portable.result }}" = success ]
 
   # The portable headless Linux build (#137), built and run from a copied folder on both architectures: the
   # same script the release runs, so the tag never meets it for the first time. 22.04 for the glibc floor.
@@ -352,6 +383,7 @@ jobs:
   # requirements exactly as the release installs them, plus libtorrent, which
   # is bundled there and nowhere else in CI.
   desktop-env:
+    needs: scope
     strategy:
       fail-fast: false
       matrix:
@@ -404,10 +436,6 @@ jobs:
         if: runner.os == 'Linux'
         run: pip install "PyGObject<3.52"
 
-      - name: Build Zimi's own ZIMs from the source
-        shell: bash
-        run: python -m zimi.ownzims
-
       # -v, not -q, and the reason is specific: a hard interpreter crash prints
       # no failure summary at all. The Windows leg of the 1.9.0 tag died at 30%
       # of the suite with nothing but an exit code, and the only way to know
@@ -415,6 +443,8 @@ jobs:
       # `-m "not slow"`: the engine-strength matches take minutes of CPU and are not about the platform (the quick job
       # runs them); the Go match alone passed 900 s on the Intel runner.
       - name: Run the test suite as the desktop build runs it
+        env:
+          ZIMI_SKIP_GROUPS: ${{ needs.scope.outputs.skip }}
         run: python -m pytest tests/ -m "not slow" -v -rf --tb=short -n auto --dist loadgroup
 
       # PyInstaller on the runner the AppImage and snap are actually built on.

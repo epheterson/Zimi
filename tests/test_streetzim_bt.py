@@ -381,3 +381,95 @@ def test_archive_catalog_torrents_includes_streetzim_when_the_catalog_is_empty(e
     lib._catalog_torrents_archived = False
     assert lib.archive_catalog_torrents(spacing=0) == 1
     lib._catalog_torrents_archived = False
+
+
+PIECE = 16384
+
+
+def _item_torrent(payload, before=7000):
+    """The Archive item's torrent: another file first (so the map's first
+    piece straddles it), then the map."""
+    import hashlib
+
+    from zimi.metalink import bencode
+
+    stream = b"o" * before + payload
+    pieces = b"".join(
+        hashlib.sha1(stream[i : i + PIECE]).digest() for i in range(0, len(stream), PIECE)
+    )
+    info = {
+        b"name": ITEM.encode(),
+        b"piece length": PIECE,
+        b"pieces": pieces,
+        b"files": [
+            {b"length": before, b"path": [b"other.zim"]},
+            {b"length": len(payload), b"path": [FILE.encode()]},
+        ],
+    }
+    return bencode({b"announce": b"http://t.invalid/a", b"info": info})
+
+
+def _partial_world(tmp_path, monkeypatch, backend, good=True):
+    payload = bytes(range(256)) * 400  # ~100 KB, six whole pieces
+    http = _thread_env(monkeypatch, backend)
+    monkeypatch.setattr(lib, "_torrent_bytes", lambda source: _item_torrent(payload))
+    dl = _dl(tmp_path)
+    part = payload[: len(payload) * 4 // 10]
+    (tmp_path / (FILE + ".tmp")).write_bytes(part if good else b"x" * len(part))
+    return dl, http
+
+
+class _Builtin(_Engine):
+    take_partial = p2p.LibtorrentBackend.take_partial
+
+
+def test_an_http_partial_goes_to_bittorrent_with_its_bytes(env, tmp_path, monkeypatch):
+    # A map that began over HTTP (an older Zimi, or no engine at the time)
+    # goes to the swarm with the bytes it has: the engine checks them where
+    # they lie and fetches only the rest, instead of HTTP finishing it.
+    dl, http = _partial_world(tmp_path, monkeypatch, _Builtin(select=True))
+    seen = []
+    monkeypatch.setattr(
+        lib, "_try_bt_download", lambda b, dl, **kw: seen.append(kw["home"]) or "success"
+    )
+    lib._download_thread(dl)
+    held = str(tmp_path / (FILE + lib.BT_HELD_SUFFIX))
+    assert http == [] and dl.get("fallback") is None
+    assert seen[0]["dest_dir"] == str(tmp_path) and seen[0]["path"] == held
+    assert seen[0]["options"] == {"save_as": FILE + lib.BT_HELD_SUFFIX}
+    # Completed: neither the held bytes nor an HTTP partial is left behind.
+    assert not os.path.exists(held) and not (tmp_path / (FILE + ".tmp")).exists()
+
+
+class _CannotTake(_Engine):
+    take_partial = p2p.BTBackend.take_partial
+
+
+def test_an_engine_that_cannot_take_the_partial_finishes_it_over_http(
+    env, tmp_path, monkeypatch
+):
+    dl, http = _partial_world(tmp_path, monkeypatch, _CannotTake(select=True))
+    monkeypatch.setattr(
+        lib, "_try_bt_download", lambda *a, **k: pytest.fail("finish it over HTTP")
+    )
+    lib._download_thread(dl)
+    assert http == [URL]
+    assert dl["fallback"] == "partial"
+    assert (tmp_path / (FILE + ".tmp")).exists()
+
+
+def test_bytes_that_are_not_the_torrents_stay_until_bittorrent_finishes(
+    env, tmp_path, monkeypatch
+):
+    dl, http = _partial_world(tmp_path, monkeypatch, _Builtin(select=True), good=False)
+    tmp = tmp_path / (FILE + ".tmp")
+    seen = []
+
+    def bt(b, dl, **kw):
+        seen.append((kw["home"], tmp.exists()))
+        return "success"
+
+    monkeypatch.setattr(lib, "_try_bt_download", bt)
+    lib._download_thread(dl)
+    assert seen == [({}, True)]  # a clean start, the partial still there
+    assert http == [] and not tmp.exists()  # gone once the torrent completed

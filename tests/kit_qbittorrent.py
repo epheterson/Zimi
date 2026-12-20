@@ -39,6 +39,7 @@ class FakeQbt:
         self.password = password
         self.v5 = v5
         self.torrents = {}
+        self.calls = []  # adds, rechecks and starts, in order
         self.categories = set()
         self.logins = 0
         fake = self
@@ -137,6 +138,9 @@ class FakeQbt:
                 "progress": 0.0, "size": 11, "completed": 0, "uploaded": 0,
                 "num_seeds": 1, "num_leechs": 0, "skip": form.get("skip_checking"),
             }
+            if form.get("stopped") == "true" or form.get("paused") == "true":
+                self.torrents[tid]["state"] = "stoppedDL" if self.v5 else "pausedDL"
+            self.calls.append(("add", self.torrents[tid]["state"]))
             # 5.2 answers with counts; earlier versions with "Ok.".
             if self.v5:
                 return h._send(200, {"added_torrent_ids": [tid], "failure_count": 0, "pending_count": 0, "success_count": 1})
@@ -188,6 +192,12 @@ class FakeQbt:
             return h._send(200)
         if path in ("torrents/start", "torrents/resume"):
             self.torrents[form["hashes"]]["state"] = "downloading"
+            self.calls.append(("start", form["hashes"]))
+            return h._send(200)
+        if path == "torrents/recheck":
+            t = self.torrents[form["hashes"]]
+            # What a recheck reads: the file in the save folder, as it is now.
+            self.calls.append(("recheck", os.path.exists(self.local(t["content_path"]))))
             return h._send(200)
         return h._send(404)
 

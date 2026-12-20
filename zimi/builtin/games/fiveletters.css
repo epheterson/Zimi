@@ -64,3 +64,9 @@
 .fl-how .fl-row { --tile: 40px; gap: 4px; }
 .fl-how-cap { margin: 0; color: var(--ink); font-size: var(--fs-small); direction: initial; }
 .fl-how-note { margin: var(--sp-3) 0 0; color: var(--ink2); font-size: var(--fs-small); direction: initial; }
+/* On the splash, beside the game's options, the same examples sit closer: smaller tiles and tighter spacing, all still shown. */
+.gs-card:has(> .gs-intro-options) .fl-how { gap: var(--sp-2); }
+.gs-card:has(> .gs-intro-options) .fl-how-ex { gap: 2px; }
+.gs-card:has(> .gs-intro-options) .fl-how .fl-row { --tile: 30px; gap: 3px; }
+.gs-card:has(> .gs-intro-options) .fl-how-note { margin-top: var(--sp-2); }
+.gs-card:has(> .gs-intro-options) .gs-how-ex { margin-top: var(--sp-2); }
