@@ -1673,8 +1673,14 @@
     if (sheet) return;
     card = h('div', { class: 'ar-sheet-card gs-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': titleOf(), tabindex: '-1' });
     sheet = h('div', { class: 'ar-sheet gs-sheet', hidden: '' }, [card]);
-    sheet.addEventListener('pointerdown', function (e) { if (e.target === sheet) closeMenu(); });
-    sheetKeys(sheet, card, function () { if (paneStack.length > 1) back(); else closeMenu(); }, false);
+    sheet.addEventListener('pointerdown', function (e) { if (e.target === sheet) dismissMenu(); });
+    sheetKeys(sheet, card, function () { if (paneStack.length > 1) back(); else dismissMenu(); }, false);
+    // Enter on the splash itself (focus is on the sheet, not in a control) is its main button: New game, or Resume.
+    card.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || e.target !== card || !introUp()) return;
+      var go = card.querySelector('.gs-intro-actions .gs-primary');
+      if (go) { e.preventDefault(); e.stopPropagation(); go.click(); }
+    });
     d.body.appendChild(sheet);
   }
   // A game's own clock waits while the Menu (and Settings inside it) or any other sheet is open: fn(true) when the first one
@@ -1721,7 +1727,7 @@
     var row = h('div', { class: 'gs-head' + (isRoot ? ' gs-head-root' : '') });
     if (!isRoot) row.appendChild(h('button', { class: 'gs-back', type: 'button', 'aria-label': T('shell.back'), onclick: back }));
     row.appendChild(h('h2', { text: title }));
-    row.appendChild(h('button', { class: 'gs-x', type: 'button', 'aria-label': T('shell.close'), onclick: closeMenu }));
+    row.appendChild(h('button', { class: 'gs-x', type: 'button', 'aria-label': T('shell.close'), onclick: dismissMenu }));
     card.appendChild(row);
   }
 
@@ -1984,44 +1990,86 @@
   }
   function underwaySaved() { return keptStarted() || !!(game.resumable && game.resumable()) || (dirty && underway()); }
   function introPane() {
-    var stem = pageStem(), name = gameWord(stem, 'title') || titleOf(), hp = helpFor(ID), story = historyFor(ID);
+    var stem = pageStem(), name = gameWord(stem, 'title') || titleOf(), hp = helpFor(ID), story = historyFor(ID), going = underwaySaved();
     head(name, true);
+    var art = null, storyEl = null, helpEl = null;
     if (stem) {
-      var art = h('img', { class: 'gs-sp-art gs-intro-art', src: thumbOf(stem), alt: '' });
+      art = h('img', { class: 'gs-sp-art gs-intro-art', src: thumbOf(stem), alt: '' });
       art.addEventListener('error', function () { art.remove(); });
       card.appendChild(art);
     }
-    if (story) card.appendChild(h('p', { class: 'gs-text gs-intro-story', text: story }));
+    // The game on the table is already a fresh one, so New game is just getting on with it. A game with options of its own
+    // shows them first, under its picture and above the history, so a launch is where they are chosen; the board is dealt
+    // again only when one was changed. A game under way keeps them one tap away, under New game.
+    var options = going || watching ? [] : menuOptions();
+    if (options.length) {
+      var box = h('div', { class: 'gs-options gs-intro-options' });
+      options.forEach(function (n) { box.appendChild(n); });
+      box.addEventListener('click', function () { introChanged = true; });
+      box.addEventListener('change', function () { introChanged = true; });
+      card.appendChild(box);
+    }
+    // With the options first there is no room for everything on a phone: the history stays, cut to two lines until the row
+    // is opened, and how to play sits behind one closed row. A game whose how to play shows worked examples (Five Letters'
+    // tiles) keeps it open.
+    var shown = hp && hp.examples && hp.examples.length, more = null;
+    if (options.length && hp && !shown) more = h('details', { class: 'gs-intro-more' }, [h('summary', { text: T('shell.menu.how') })]);
+    var tuck = function (n, keepOut) { (more && !keepOut ? more : card).appendChild(n); };
+    if (story) card.appendChild(storyEl = h('p', { class: 'gs-text gs-intro-story', text: story }));
     // The key line is for a keyboard: on a touch screen only a game's own touch wording shows (a keyboard line would crowd the buttons pinned below it).
-    if (hp) card.appendChild(helpList(hp, coarsePointer() ? (hp.keysTouch || '') : (hp.keys || keysLine())));
+    if (hp) tuck(helpEl = helpList(hp, coarsePointer() ? (hp.keysTouch || '') : (hp.keys || keysLine())), shown);
     if (game.splashCard) {   // the article the game draws on, where it knows one at the start (GamesLib.articleCard)
       var extra = null;
       try { extra = game.splashCard(); } catch (e) { extra = null; }
-      if (extra) card.appendChild(extra);
+      if (extra) tuck(extra);
     }
+    if (more) card.appendChild(more);
     // Nothing under way: New game is the one primary. A game under way: Resume is primary, New game and Watch and learn beside it.
-    var going = underwaySaved(), acts = [];
+    var acts = [];
     if (game.watch && !Shell.daily && !watching) acts.push(h('button', { class: 'ar-btn gs-intro-watch', type: 'button', onclick: function () { closeMenu(); startWatching(); } }, [iconNode('watch'), h('span', { text: T('shell.menu.watch') })]));
     if (going) {
       acts.push(h('button', { class: 'ar-btn', type: 'button', text: T('shell.menu.new'), onclick: newGameTapped }));
       acts.push(h('button', { class: 'ar-btn gs-primary', type: 'button', text: T('shell.resume'), onclick: closeMenu }));
     } else {
-      // The game on the table is already a fresh one, so New game is just getting on with it. A game with options of its own
-      // shows them above the button; the board is dealt again only when one was changed.
-      var options = menuOptions(), changed = false;
-      if (options.length) {
-        var box = h('div', { class: 'gs-options gs-intro-options' });
-        options.forEach(function (n) { box.appendChild(n); });
-        box.addEventListener('click', function () { changed = true; });
-        box.addEventListener('change', function () { changed = true; });
-        card.appendChild(box);
-      }
-      acts.push(h('button', { class: 'ar-btn gs-primary', type: 'button', text: T('shell.menu.new'), onclick: function () { if (changed && !waitingStart) startNew(); else launchPlay(); } }));
+      acts.push(h('button', { class: 'ar-btn gs-primary', type: 'button', text: T('shell.menu.new'), onclick: function () { if (introChanged && !waitingStart) startNew(); else launchPlay(); } }));
     }
     card.appendChild(h('div', { class: 'ar-sheet-actions gs-actions gs-intro-actions' }, acts));
+    if (box) fitIntro({ box: box, art: art, story: storyEl, help: helpEl, examples: !!shown });
+  }
+  // A splash with options gives way in steps until it fits the screen without scrolling: the history keeps one line, the
+  // picture goes, how to play folds, and last a long list of options scrolls in a box of its own above the pinned buttons.
+  // Each step is taken only while the card still overflows. A how to play with worked examples (Five Letters' tiles) is the
+  // game's lesson and never folds: there the options give way instead, down to a smaller box.
+  var OPTIONS_MIN_PX = 132;   // about three rows of choices: the least a list that scrolls in its own box still shows
+  var OPTIONS_MIN_BESIDE_EXAMPLES_PX = 88;   // about two rows, beside a how to play that stays open
+  function fitIntro(p) {
+    var over = function () { return card.scrollHeight > card.clientHeight + 1; };
+    var steps = [
+      function () { if (p.story) p.story.classList.add('gs-intro-story-short'); },
+      function () { if (p.art) p.art.style.display = 'none'; },
+      function () {
+        if (!p.help || p.help.parentNode !== card || p.examples) return;
+        var row = h('details', { class: 'gs-intro-more' }, [h('summary', { text: T('shell.menu.how') })]);
+        card.insertBefore(row, p.help); row.appendChild(p.help);
+      },
+      function () {
+        var excess = card.scrollHeight - card.clientHeight;
+        p.box.style.maxHeight = Math.max(p.examples ? OPTIONS_MIN_BESIDE_EXAMPLES_PX : OPTIONS_MIN_PX, p.box.offsetHeight - excess) + 'px';
+        p.box.classList.add('gs-intro-scroll');
+      }
+    ];
+    for (var i = 0; i < steps.length && over(); i++) steps[i]();
+  }
+  // Whether the splash's options were touched since it opened (kept outside the pane: a redraw of the pane keeps the choice).
+  var introChanged = false;
+  function introUp() { return !!sheet && !sheet.hidden && paneStack[paneStack.length - 1] === introPane; }
+  // Closing the splash another way (Escape, its ×, a tap beside it) keeps the choices shown on it: a board dealt under other
+  // options is dealt again. A real-time game's run still waits for its own start card, as before.
+  function dismissMenu() {
+    if (introUp() && introChanged && !waitingStart) startNew(); else closeMenu();
   }
   // Straight to the splash (a game's ? button, and every launch): the Menu opens on that pane.
-  Shell.showHelp = function () { openMenu(); paneStack = []; show(introPane); return true; };
+  Shell.showHelp = function () { introChanged = false; openMenu(); paneStack = []; show(introPane); return true; };
   // A browser under automation is not a launch, so it is not stopped by one (?intro=1 asks for it). A page the game itself
   // reloaded to leave a daily (sessionStorage flag) is not one either.
   var NOSPLASH_KEY = 'zimi.games.nosplash';

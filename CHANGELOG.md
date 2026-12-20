@@ -18,11 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 **Games**
 
-- New game from the end sheet, and the rest button opens the game's options.
+- Pick a game's options as it opens; New game from the end sheet, and the rest button opens the game's options.
 
 ### Changed
 
 - Games: New game from the end sheet and the rest button opens the game's options.
+- Games: a game's options are on its opening screen, under the picture, and the screen fits a phone.
 - Updates: an edition reissued within a month shows its letter, such as 2026-12a.
 
 ### Fixed
