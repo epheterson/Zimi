@@ -261,3 +261,60 @@ def test_a_client_that_leaves_ends_its_full_text_pass_and_nothing_is_kept(served
     assert done.wait(10)
     key = srv._search_cache_key("leaving water", "", 10, False)
     assert srv._search_cache_get(key) is None
+
+
+def test_a_write_windows_aborts_ends_the_full_text_pass_too(served, monkeypatch):
+    """Windows reports a client that closed as ConnectionAbortedError on the
+    stream's next write, not BrokenPipe: that also ends the full pass, and the
+    server answers it with no second response."""
+    import socket
+
+    import zimi.search as search
+    import zimi.server as srv
+    from zimi.http import ZimHandler
+
+    srv._search_cache_clear()
+    seen = {}
+    entered = threading.Event()
+    done = threading.Event()
+    real = srv.search_all
+    real_stream = ZimHandler._ndjson_stream
+    errors = []
+
+    def watching(q, limit=5, filter_zim=None, fast=False):
+        if fast:
+            return real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+        seen["cancel"] = search._search_ctx.cancel
+        entered.set()
+        seen["cancel"].wait(10)
+        out = real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+        done.set()
+        return out
+
+    def aborting(self):
+        _send, end = real_stream(self)
+        assert entered.wait(10)
+
+        def send(obj):
+            raise ConnectionAbortedError(10053, "An established connection was aborted")
+
+        return send, end
+
+    def no_error_response(self, e):
+        errors.append(e)
+
+    monkeypatch.setattr(srv, "search_all", watching)
+    monkeypatch.setattr(ZimHandler, "_ndjson_stream", aborting)
+    monkeypatch.setattr(ZimHandler, "_dispatch_error", no_error_response)
+    host, port = served.rsplit("//", 1)[1].split(":")
+    s = socket.create_connection((host, int(port)))
+    try:
+        s.sendall(b"GET /search?q=aborted+water&limit=10&stream=1 HTTP/1.1\r\nHost: x\r\n\r\n")
+        assert entered.wait(10)
+        assert seen["cancel"].wait(10), "the aborted write ended the full pass"
+        assert done.wait(10)
+    finally:
+        s.close()
+    assert errors == []
+    key = srv._search_cache_key("aborted water", "", 10, False)
+    assert srv._search_cache_get(key) is None

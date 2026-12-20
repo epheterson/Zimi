@@ -78,7 +78,9 @@ def _log_games_start(data):
 # error — under load (e.g. every UI poller timing out at once, #51) treating
 # it as an error printed an interleaved traceback storm plus bogus 500s that
 # read like a crash. Every dispatch backstop routes these to one debug line.
-_DISCONNECT_ERRS = (BrokenPipeError, ConnectionResetError)
+# Windows reports a client that closed its end as ConnectionAbortedError
+# (WinError 10053) on the next write, where macOS and Linux say BrokenPipe.
+_DISCONNECT_ERRS = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
 # ============================================================================
 # Rate Limiting
@@ -5684,7 +5686,7 @@ class ZimHandler(BaseHTTPRequestHandler):
                         break
                     self.wfile.write(chunk)
                     remaining -= len(chunk)
-        except (BrokenPipeError, ConnectionResetError):
+        except _DISCONNECT_ERRS:
             return
         except OSError as e:
             log.warning(
@@ -5820,7 +5822,7 @@ class ZimHandler(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
+        except _DISCONNECT_ERRS:
             self.close_connection = True
 
     def _accepts_gzip(self):
@@ -6321,7 +6323,7 @@ class ZimHandler(BaseHTTPRequestHandler):
             send({"phase": "full", "result": _with_fieldguide(result, guide)})
             send(snippets(result))
             end()
-        except (BrokenPipeError, ConnectionResetError):
+        except _DISCONNECT_ERRS:
             # The client moved on: a write it can no longer take ends the full pass too.
             client_left.set()
             self.close_connection = True
