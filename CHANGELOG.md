@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Settings: Test voice speed no longer speaks on desktop Linux, where the browser ignores volume; the Device column shows a dash there.
 - Search: at most two full-text searches run at once, and a search whose client left stops.
 - Home: the layout and order saved to your account are applied in place when they arrive, with no second draw.
+- Home: the Discover row holds its space with placeholder cards from the first paint, so nothing below it jumps as cards arrive.
 - Settings: Ready for offline shows a placeholder at once, and the scanned-PDF line says "1 scanned PDF has" for one.
 - Search: titles a ZIM stored HTML-escaped show their quotes, and Did you mean leaves a word alone when a result's title has it.
 - Games: Watch keeps keys out of the crossword demo, and Last Line's autopilot dodges shots.

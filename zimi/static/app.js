@@ -5141,7 +5141,7 @@ function renderHome(filter) {
   if (!zimsCache || zimsCache.length === 0) {
     statsBar.innerHTML = ''; statsBar.style.display = 'none';
     pillsBar.innerHTML = ''; pillsBar.style.display = 'none'; pillsBar.className = 'pills';
-    output.innerHTML = '<div id="discover-row"></div>'
+    output.innerHTML = _discoverRowHtml()
       + '<div class="empty">' + _emptyLibraryHtml()
       + (manageEnabled ? '<a href="/?manage" onclick="event.preventDefault();enterManage().then(function(ok){if(ok)switchManageTab(\'browse\')})" style="display:inline-block;margin-top:16px;color:var(--amber);font-weight:500;font-size:14px;text-decoration:none;border-bottom:1px solid var(--amber-border)">' + tH('catalog_link') + '</a>' : '')
       + '</div>'
@@ -5310,7 +5310,7 @@ function renderHome(filter) {
   // longer hides discover!? BAD REGRESSION!!").
   var _showDiscover = !homeScope && !filter && !homeLangFilter.size && !discoverHidden;
   if (_showDiscover) {
-    h += '<div id="discover-row"></div>';
+    h += _discoverRowHtml();
   }
   // Offline, what is on this phone is what the page is, and comes right after Discover, which is always first.
   if (!homeScope && !filter && _keepNames.size && _connState !== CONN_OK) {
@@ -7395,6 +7395,7 @@ function renderCardGrid(items, showStars, showCategory, countOf, tail) {
 // ── Discover: computed cards first, random fill to ~4 ──
 // Slot order: 1) Today (always), 2) APOD (if installed), 3) On This Day (if Wikipedia), 4+) Random
 var _discoverLoading = false;
+var DISCOVER_CARDS = 6;         // the row's cards: Today and five from the library
 var DISCOVER_RETRY_MS = 10000;  // a cold start's partial row asks again once, this much later
 var _discoverRetried = {};      // the day's cache keys already asked again in this page
 
@@ -9030,8 +9031,7 @@ function _loadDiscover() {
   }
 
   // Random fill: pick visual ZIMs not already used as named slots
-  var TARGET = 6;
-  var randomNeeded = Math.max(0, TARGET - computed.length - serverSlots.length);
+  var randomNeeded = Math.max(0, DISCOVER_CARDS - computed.length - serverSlots.length);
   var skipCats = {'Stack Exchange':1, 'Dev Docs':1};
   var skipPattern = /^zimgit/i;
   var visualZims = (zimsCache || []).filter(function(z) {
@@ -9059,12 +9059,12 @@ function _loadDiscover() {
     return;
   }
 
-  // Show loading skeletons first, then Today card at position 2 (matching final layout)
-  var loadingCount = Math.min(serverSlots.length, 3);
+  // A skeleton for every card asked for, Today at position 2 (the final layout): each real card lands where its
+  // skeleton was.
   var loadingItems = [];
   loadingItems.push({ type: 'loading' });  // Position 1: skeleton (will become first content card)
   for (var ci = 0; ci < computed.length; ci++) loadingItems.push(computed[ci]);  // Position 2: Today/moon
-  for (var li = 1; li < loadingCount; li++) loadingItems.push({ type: 'loading' });  // Remaining skeletons
+  for (var li = 1; li < serverSlots.length; li++) loadingItems.push({ type: 'loading' });  // Remaining skeletons
   _renderDiscover(el, loadingItems);
   _discoverLoading = true;
 
@@ -9142,12 +9142,32 @@ function _discoverLibKey() {
   // different row.
   return (zimsCache || []).map(function(z) { return z.name; }).join(',') + (_connState !== CONN_OK ? ':off:' + Array.from(_keepNames).sort().join(',') : '');
 }
+// The row's label and the start of its scroller; the cards and '</div></div>' close it.
+function _discoverHeadHtml() {
+  return '<div class="discover-section"><div class="discover-label"><span>' + tH('discover') + '</span><button class="dc-dismiss" onclick="event.stopPropagation();_dismissDiscover()" title="' + escAttr(t('hide_discover')) + '" aria-label="' + escAttr(t('hide_discover')) + '">\u00D7</button></div><div class="discover-scroll">';
+}
+// A card still on its way: the same size as a real one (app.css fixes the card's height).
+function _discoverSkelCardHtml() {
+  return '<div class="discover-card dc-no-click dc-loading" aria-hidden="true">' +
+    '<div class="dc-thumb dc-skel"></div>' +
+    '<div class="dc-body">' +
+      '<div class="dc-skel-line" style="width:60%"></div>' +
+      '<div class="dc-skel-line" style="width:80%"></div>' +
+    '</div></div>';
+}
+// The row as Home first draws it: placeholders at the row's final height, so the page under it never moves when
+// the cards arrive. Pure markup; _loadDiscover replaces it (at once from the day's cache, or card by card).
+function _discoverRowHtml() {
+  var h = '<div id="discover-row">' + _discoverHeadHtml();
+  for (var i = 0; i < DISCOVER_CARDS; i++) h += _discoverSkelCardHtml();
+  return h + '</div></div></div>';
+}
 function _renderDiscover(el, items) {
   // A card whose ZIM is gone (deleted, in this window or another) is not drawn from a day's cache.
   items = items.filter(function(it) { return !(it && it.zim && _zimsByName.size && !_zimInfo(it.zim)); });
   _discoverDrawn = { el: el, items: items };
   el.dataset.lib = _discoverLibKey();
-  var h = '<div class="discover-section"><div class="discover-label"><span>' + tH('discover') + '</span><button class="dc-dismiss" onclick="event.stopPropagation();_dismissDiscover()" title="' + escAttr(t('hide_discover')) + '" aria-label="' + escAttr(t('hide_discover')) + '">\u00D7</button></div><div class="discover-scroll">';
+  var h = _discoverHeadHtml();
   for (var i = 0; i < items.length; i++) {
     var it = items[i];
     if (!it) continue; // Skip null results (e.g. failed dated entry lookups)
@@ -9155,12 +9175,7 @@ function _renderDiscover(el, items) {
     // ─── Card: Loading Skeleton ───────────────────────────────────────
     // Shown while fetch requests are in-flight. Replaced by real cards once data arrives.
     if (it.type === 'loading') {
-      h += '<div class="discover-card dc-no-click dc-loading">' +
-        '<div class="dc-thumb dc-skel"></div>' +
-        '<div class="dc-body">' +
-          '<div class="dc-skel-line" style="width:60%"></div>' +
-          '<div class="dc-skel-line" style="width:80%"></div>' +
-        '</div></div>';
+      h += _discoverSkelCardHtml();
       continue;
     }
 

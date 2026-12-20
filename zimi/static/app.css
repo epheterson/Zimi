@@ -4236,7 +4236,10 @@
   }
 
   /* ── Discover homepage — horizontal scroll row ── */
-  .discover-section { margin-bottom: 20px; }
+  /* Every card is one fixed height, so the row is the same height from the first paint, with placeholders, to the
+     cards that replace them: nothing under it moves while Discover loads. The tallest card (Today: moon, date, phase,
+     teaser) fits in it. */
+  .discover-section { margin-bottom: 20px; --dc-card-h: 272px; }
   .discover-label {
     margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between;
   }
@@ -4251,13 +4254,14 @@
   /* A card keeps its size at every width and a wider screen shows more of them ("sized nicely
      before, just more visible"). A phone shows one card with 24px of the next (R9), never one cut mid-word. */
   .discover-card {
-    flex: 0 0 260px; min-height: 200px; max-height: 320px; scroll-snap-align: start;
+    flex: 0 0 260px; height: var(--dc-card-h); scroll-snap-align: start;
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
     cursor: pointer; transition: all var(--dur-settle) var(--ease-settle);
     overflow: hidden; display: flex; flex-direction: column;
   }
-  /* One height across the row (Eric, 2026-10-18: "the discover cards are still not uniform height"):
-     the row stretches every card to its tallest, never under the 200px floor. */
+  /* A mouse's bar (kit.css) is always there, not only once the row overflows: a row of few cards and a full one are
+     the same height. */
+  @media (hover: hover) and (pointer: fine) { .discover-scroll { overflow-x: scroll; } }
   .discover-card:hover { background: var(--surface2); border-color: var(--amber-border); box-shadow: 0 4px 24px var(--amber-glow), 0 0 0 1px var(--amber-glow); transform: translateY(-2px); }
   .discover-card.dc-no-click { cursor: default; }
   .discover-card.dc-no-click:hover { background: var(--surface); border-color: var(--border); box-shadow: none; transform: none; }
@@ -4346,6 +4350,7 @@
   .dc-skel, .dc-skel-line { background: linear-gradient(90deg, var(--surface2) 25%, var(--border) 50%, var(--surface2) 75%); background-size: 200% 100%; animation: dc-shimmer 1.5s ease-in-out infinite; }
   .dc-skel-line { height: 12px; border-radius: 4px; margin-bottom: 6px; }
   @keyframes dc-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+  @media (prefers-reduced-motion: reduce) { .dc-skel, .dc-skel-line { animation: none; } }
 
   /* ── Reduced motion ── */
   @media (prefers-reduced-motion: reduce) {
