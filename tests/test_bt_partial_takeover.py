@@ -254,12 +254,14 @@ def test_libtorrent_keeps_the_http_bytes_and_fetches_only_the_rest(tmp_path, mon
     payload = _payload()
     seed_dir = tmp_path / "seed"
     (seed_dir / ITEM).mkdir(parents=True)
-    # libtorrent lists a folder's files by name: this one sorts first, so the
-    # map's first piece straddles it, as in an Archive item.
+    # The other file goes first, so the map's first piece straddles it, as in
+    # an Archive item. Added one by one: add_files takes the folder in the
+    # filesystem's own listing order, which differs between OSes.
     (seed_dir / ITEM / "a-other.zim").write_bytes(b"o" * BEFORE)
     (seed_dir / ITEM / FILE).write_bytes(payload)
     fs = lt.file_storage()
-    lt.add_files(fs, str(seed_dir / ITEM))
+    fs.add_file(ITEM + "/a-other.zim", BEFORE)
+    fs.add_file(ITEM + "/" + FILE, len(payload))
     ct = lt.create_torrent(fs, PIECE, flags=lt.create_torrent.v1_only)
     lt.set_piece_hashes(ct, str(seed_dir))
     tfile = tmp_path / "item.torrent"
@@ -313,7 +315,12 @@ def test_libtorrent_keeps_the_http_bytes_and_fetches_only_the_rest(tmp_path, mon
         handle.connect_peer(("127.0.0.1", seeder.listen_port()))
         t.join(120)
         assert out == ["success"]
-        assert hashlib.sha256(open(dl["dest"], "rb").read()).digest() == hashlib.sha256(payload).digest()
+        with open(dl["dest"], "rb") as f:
+            got = f.read()
+        if got != payload:
+            first = next((i for i, (a, b) in enumerate(zip(got, payload)) if a != b), min(len(got), len(payload)))
+            pytest.fail("the file differs from offset %d (piece %d of the stream): %d bytes, %d wanted" % (
+                first, (BEFORE + first) // PIECE, len(got), len(payload)))
         assert not os.path.exists(dl["dest"] + lib.BT_HELD_SUFFIX)
         # Only the rest crossed the wire (the straddling first piece included).
         sent = seed.status().total_payload_upload

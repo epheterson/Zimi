@@ -66,7 +66,7 @@
  },
  "1.16.3": {
   "zimi_games": [
-   "New game from the end sheet opens the game's options."
+   "Pick a game's options as it opens; New game from the end sheet, and the rest button opens the game's options."
   ]
  }
 }
