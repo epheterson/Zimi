@@ -91,7 +91,7 @@
       light: { ground: '#efeafa', surface: '#f9f4ff', surface2: '#fef9ff', line: '#d6d1e1', strong: '#777182', ink: '#1c152f', ink2: '#4f4866', ink3: '#5d5574', accent: '#b01474', accentInk: '#ffffff', table: '#462e69', tableDeep: '#341b55', wood: '#5b3f8f', woodDark: '#3d2766', glow: 'radial-gradient(60% 40% at 6% -4%, rgba(210,40,150,.15), transparent 70%), radial-gradient(55% 38% at 100% 0%, rgba(40,160,220,.13), transparent 70%)', lift: '0 2px 0 var(--accent-line)', texture: 'none' },
       dark: { ground: '#060212', surface: '#0e081b', surface2: '#171226', line: '#2a253b', strong: '#797291', ink: '#ede8f7', ink2: '#b3aebc', ink3: '#9a96a3', accent: '#4ae9f9', accentInk: '#0a0a0c', table: '#271143', tableDeep: '#17002f', wood: '#2f1d58', woodDark: '#190e36', glow: 'radial-gradient(60% 40% at 6% -4%, rgba(255,40,160,.26), transparent 70%), radial-gradient(55% 38% at 100% 0%, rgba(40,230,250,.17), transparent 70%)', lift: '0 0 0 1px rgba(74,233,249,.2), 0 0 20px -2px rgba(74,233,249,.24)', texture: 'none' }
     } },
-    { id: 'kids', key: 'shelf.room.kids', policy: { level: 'easy', sound: 'on', layout: 'grid' }, filter: { kind: 'kids', also: ['fourinarow.html', 'dotsandboxes.html', 'crazyeights.html', 'higherlower.html', 'jigsaw.html', 'ludo.html', 'war.html', 'wordsearch.html', 'guessword.html', 'pictureslide.html'] }, favorites: ['fourinarow.html', 'memory.html', 'noughts.html', 'snakesandladders.html', 'ludo.html', 'dotsandboxes.html', 'crazyeights.html', 'jigsaw.html', 'pet.html'], tokens: {
+    { id: 'kids', key: 'shelf.room.kids', policy: { level: 'easy', sound: 'on', layout: 'grid' }, filter: { kind: 'kids', also: ['fourinarow.html', 'dotsandboxes.html', 'crazyeights.html', 'higherlower.html', 'jigsaw.html', 'ludo.html', 'war.html', 'wordsearch.html', 'guessword.html', 'pictureslide.html'] }, favorites: ['fourinarow.html', 'memory.html', 'noughts.html', 'snakesandladders.html', 'ludo.html', 'dotsandboxes.html', 'crazyeights.html', 'jigsaw.html'], tokens: {
       light: { ground: '#faefd6', surface: '#fff6dd', surface2: '#fffce2', line: '#ded3bb', strong: '#7f7358', ink: '#191731', ink2: '#4a4968', ink3: '#585776', accent: '#b12d26', accentInk: '#ffffff', table: '#214f7c', tableDeep: '#0b3c67', wood: '#e3bf86', woodDark: '#c79b57', glow: 'radial-gradient(50% 35% at 12% 0%, rgba(255,205,60,.34), transparent 70%), radial-gradient(45% 30% at 96% 6%, rgba(110,180,255,.26), transparent 70%)', lift: '2px 2px 0 var(--line-strong)', texture: GRAIN },
       dark: { ground: '#17112a', surface: '#221d37', surface2: '#2c2642', line: '#3b3653', strong: '#787198', ink: '#f1ebd5', ink2: '#b7b19c', ink3: '#9e9884', accent: '#f9d544', accentInk: '#0a0a0c', table: '#002a4e', tableDeep: '#00183b', wood: '#7a5c36', woodDark: '#553d22', glow: 'radial-gradient(50% 35% at 12% 0%, rgba(255,214,70,.15), transparent 70%), radial-gradient(45% 30% at 96% 6%, rgba(140,120,255,.22), transparent 70%)', lift: '2px 2px 0 rgba(0,0,0,.45)', texture: GRAIN }
     } },
@@ -1744,7 +1744,8 @@
   function startNew() {
     var go = pendingNew && pendingNew.go;
     pendingNew = null;
-    assisted = false; dirty = false; clearRest(); closeMenu(); stopWatching('new');
+    // The last game's end sheet, up under the Menu or still on its beat, goes with it: it never comes back over the new deal.
+    assisted = false; dirty = false; dropEnds(); closeMenu(); stopWatching('new');
     if (go) go(); else if (newBtn) newBtn.click();
   }
   // New game from a place with no Menu open (the end sheet, the button left on a finished board): a game with options of its own

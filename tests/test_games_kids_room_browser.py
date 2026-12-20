@@ -59,13 +59,13 @@ def _shelf(ctx, site, hash_="#room=kids"):  # noqa: F811
     return page
 
 
-def test_the_room_holds_each_kids_game_once_and_pet_but_not_odd_one_out(site, browser):  # noqa: F811
+def test_the_room_holds_each_kids_game_once_but_not_pet_or_odd_one_out(site, browser):  # noqa: F811
     ctx = _ctx(browser)
     page = _shelf(ctx, site)
     shown = page.evaluate(SHOWN)
     assert sorted(shown) == _kids_paths(), (sorted(shown), _kids_paths())
     assert len(shown) == len(set(shown)), "a game is on the shelf twice"
-    assert "pet.html" in shown and "oddone.html" not in shown
+    assert "pet.html" not in shown and "oddone.html" not in shown
     ctx.close()
 
 

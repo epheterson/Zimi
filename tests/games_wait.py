@@ -48,6 +48,15 @@ def visible(page, selector, timeout=WAIT_MS):
     page.locator(selector).first.wait_for(state="visible", timeout=timeout)
 
 
+NEW_PANE_START = ".gs-sheet:not([hidden]) .gs-options ~ .gs-actions .gs-primary"
+
+
+def start_new(page, timeout=WAIT_MS):
+    """A New game tap outside the Menu, in a game with options of its own, opens the New game pane: its Start deals."""
+    visible(page, NEW_PANE_START, timeout)
+    page.locator(NEW_PANE_START).first.click()
+
+
 def becomes(page, expr, expected, timeout=WAIT_MS):
     """`expr` reads as `expected` (a restored position coming back): the wait ends the moment it does, and the caller's assert reports a miss."""
     try:

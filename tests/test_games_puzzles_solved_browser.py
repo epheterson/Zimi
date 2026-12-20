@@ -1,5 +1,5 @@
 """Five of Tatham's puzzles solved by touch on a 390 px phone from a known game: the win sheet comes up, and New game then gives a
-fresh board with no sheet. (Flip, the sixth, needs its lit squares read off the canvas: see scripts/games_bot/flipsolve.py.)
+fresh board with no sheet once the New game pane's Start is pressed. (Flip, the sixth, needs its lit squares read off the canvas: see scripts/games_bot/flipsolve.py.)
 
 Net 2x2 and Twiddle 2x2 are crafted one move from solved; Mines 4x4 seed 5 (after the first touch one corner square is safe by the
 numbers); Towers and Unequal 3x3 seed 1 are solved from their clues, the digits typed on the page's keypad.
@@ -14,7 +14,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tests.kit_games_pc_ends_browser import PHONE, base, browser  # noqa: E402,F401
-from games_wait import shell_ready  # noqa: E402
+from games_wait import shell_ready, start_new  # noqa: E402
 
 SHEET = ".ar-sheet:not([hidden])"
 
@@ -95,6 +95,7 @@ def test_a_puzzle_solved_by_touch_wins_and_new_game_starts_fresh(
     pg.wait_for_selector(SHEET, timeout=15000)
     assert "You won" in pg.inner_text(SHEET)
     pg.get_by_role("button", name="New game").first.click()
+    start_new(pg)
     pg.wait_for_function(
         "() => !document.querySelector('.ar-sheet:not([hidden])')", timeout=15000
     )

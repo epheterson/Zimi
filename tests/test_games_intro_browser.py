@@ -10,7 +10,8 @@ import os
 import sys
 
 import pytest
-from playwright.sync_api import TimeoutError as PlaywrightTimeout
+
+PlaywrightTimeout = pytest.importorskip("playwright.sync_api").TimeoutError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from games_wait import shell_ready  # noqa: E402

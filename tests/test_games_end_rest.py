@@ -2,7 +2,7 @@
 
 - a win's title has its exclamation mark, and its beat has confetti in the mark's colours;
 - closing the end sheet is never a dead end: the result and a large New game stay on the board, and pressing it starts a new game
-  and takes the line away (so does the game's own New game);
+  (through the New game pane's Start, for a game with options) and takes the line away (so does the game's own New game);
 - under reduced motion the sheet is there at once, with no confetti;
 - a game table's box opens its menu with the game's name alone as the title ("Reset Dominoes?"), and the time as body text.
 
@@ -19,7 +19,7 @@ import time
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from games_wait import game_ready, visible  # noqa: E402
+from games_wait import game_ready, start_new, visible  # noqa: E402
 
 pytest.importorskip("playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
@@ -89,6 +89,7 @@ def test_win_has_its_mark_confetti_and_a_rest_that_starts_a_new_game(browser, ba
     btn = page.locator(".gs-rest .gs-rest-new")
     assert btn.bounding_box()["height"] >= 56
     btn.click()
+    start_new(page)
     assert page.locator(".gs-rest").count() == 0
     assert page.evaluate("window.__news") >= 1
     c.close()
