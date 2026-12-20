@@ -463,6 +463,8 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 }
 /* As many columns of rows as fit (one on a phone): a single row 650px wide with its words at one end read as empty. */
 [data-view="index"] .ar-games { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 8px; }
+/* Favorites sits in the flex-wrapped top strip: left to shrink-wrap, its grid collapsed to a narrow column and the row tile squeezed its title. Full width, it lays out like every other section of rows. */
+[data-view="index"] .sh-top .ar-favorites { flex: 1 0 100%; min-width: 0; }
 [data-view="index"] .ar-game { flex-direction: row; align-items: center; gap: 12px; padding: 6px 12px 6px 6px; border-radius: var(--r-sheet); }
 [data-view="index"] .ar-game:hover { transform: none; }
 [data-view="index"] .ar-game-art, [data-view="index"] .ar-game-icon { flex: 0 0 96px; width: 96px; height: 54px; aspect-ratio: auto; border-radius: var(--r-chip); }
