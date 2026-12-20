@@ -3626,6 +3626,7 @@ def _try_bt_download(
         state = status.get("state")
         if state == "complete":
             try:
+                backend.finish_writes(tid)  # validated and moved only once all on disk
                 staged = backend.payload_path(
                     tid, os.path.basename(home.get("path") or dl["filename"]), dest_dir
                 )

@@ -748,6 +748,11 @@ class BTBackend(ABC):
         many torrents it took out."""
         return 0
 
+    def finish_writes(self, tid: str) -> None:
+        """Return once every byte of a finished download is on disk, so it can
+        be read and moved. Raises when the engine cannot say so. An outside
+        client has written its file by the time it reports it done."""
+
     def payload_path(self, tid: str, filename: str, staging_dir: str) -> str:
         """Where a finished download is, as Zimi sees it."""
         return os.path.join(staging_dir, filename)
@@ -821,6 +826,10 @@ def _user_agent():
 # How long the alert pump blocks per iteration. Also the unit the fastresume
 # checkpoint cadence counts in, so the two must be read together.
 ALERT_TICK_S = 1.0
+# How long a finished torrent's queued disk writes may take to land before
+# its file is read and moved. A slow disk with a full write queue needs
+# seconds; minutes means the engine is wedged.
+FLUSH_WAIT_S = 120.0
 # Fastresume checkpoint cadence, in alert-loop ticks. Without a periodic save,
 # resume data is only written on a clean stop(); a hard kill (power loss,
 # `docker kill`) would then force a full re-hash/re-download of every in-flight
@@ -881,6 +890,7 @@ class LibtorrentBackend(BTBackend):
         self._lock = threading.Lock()
         self._alert_stop = threading.Event()
         self._alert_thread: threading.Thread | None = None
+        self._flushed: dict[str, threading.Event] = {}  # tid -> set on cache_flushed
 
     # ── availability / lifecycle ──────────────────────────────────────────
 
@@ -1077,6 +1087,11 @@ class LibtorrentBackend(BTBackend):
             name = alert.what()
             if name == "save_resume_data":
                 self._write_resume_file(alert)
+            elif name == "cache_flushed":
+                with self._lock:
+                    done = self._flushed.pop(str(alert.handle.info_hashes().v1), None)
+                if done is not None:
+                    done.set()
             elif name == "portmap":
                 # UPnP/NAT-PMP mapped our port — we're now connectable.
                 log.info("BT port mapped (connectable): %s", alert.message())
@@ -1136,6 +1151,23 @@ class LibtorrentBackend(BTBackend):
         return tid
 
     supports_file_select = True
+
+    def finish_writes(self, tid: str) -> None:
+        # libtorrent calls a torrent finished once its pieces hash, which can
+        # be before its disk threads have written them: a file read or moved
+        # then has holes where the last pieces go (seen on Windows). The flush
+        # is a fence behind every queued write; its alert says they landed.
+        h = self._handles.get(tid)
+        if h is None or not h.is_valid() or not hasattr(h, "flush_cache"):
+            return
+        done = threading.Event()
+        with self._lock:
+            self._flushed[tid] = done
+        h.flush_cache()
+        if not done.wait(FLUSH_WAIT_S):
+            with self._lock:
+                self._flushed.pop(tid, None)
+            raise RuntimeError("the engine did not finish writing the download")
 
     def take_partial(self, partial, *, held, torrent_name, staging_dir):
         # Checked in place beside the download, under the held name: no copy,

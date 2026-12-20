@@ -414,6 +414,27 @@ class TestResume:
 # ── Real-engine smoke (Docker CI only — needs importable libtorrent) ──────
 
 
+class TestFinishWrites:
+    """A finished torrent's file is read and moved only after the engine says
+    its queued writes landed: the hash check can finish before they do."""
+
+    def test_returns_once_the_flush_is_confirmed(self, backend, tmp_path):
+        tid = backend.add_torrent(MAGNET, dest_dir=str(tmp_path / "staging"))
+        backend.finish_writes(tid)
+        assert tid not in backend._flushed
+
+    def test_an_engine_that_never_confirms_is_not_trusted(self, backend, tmp_path, monkeypatch):
+        tid = backend.add_torrent(MAGNET, dest_dir=str(tmp_path / "staging"))
+        backend._handles[tid].wedged = True
+        monkeypatch.setattr(p2p, "FLUSH_WAIT_S", 0.2)
+        with pytest.raises(RuntimeError):
+            backend.finish_writes(tid)
+        assert tid not in backend._flushed
+
+    def test_a_torrent_already_gone_has_nothing_to_wait_for(self, backend):
+        backend.finish_writes("cd" * 20)
+
+
 class TestRealEngine:
     def test_real_session_starts_and_stops(self, tmp_path, monkeypatch):
         lt = pytest.importorskip("libtorrent")

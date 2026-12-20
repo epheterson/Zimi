@@ -160,6 +160,21 @@ class torrent_handle:
     def unset_flags(self, flags):
         self._atp.flags &= ~flags
 
+    # Set True to script an engine whose disk writes never land.
+    wedged = False
+
+    def flush_cache(self):
+        if not self.wedged:
+            self._session._alerts.append(cache_flushed_alert(self))
+
+
+class cache_flushed_alert:
+    def __init__(self, handle):
+        self.handle = handle
+
+    def what(self):
+        return "cache_flushed"
+
 
 class save_resume_data_alert:
     def __init__(self, handle):
