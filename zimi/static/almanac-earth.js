@@ -1065,7 +1065,7 @@ var AE_CSS = [
   '.ae-bm-quiet b{display:none}',
   // Landmarks: a dot and a name each, tappable (the dot sits on the place, AE_LM_DOT_X from the button's edge).
   '.ae-lms{position:absolute;inset:0;pointer-events:none;overflow:hidden}',
-  '.ae-lm{position:absolute;left:0;top:0;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;margin:0;padding:calc(6px + var(--hit,0px)) 8px calc(6px + var(--hit,0px)) 18px;border:0;background:none;font:inherit;font-size:11px;color:#dfe6f0;white-space:nowrap;text-shadow:0 1px 2px #000,0 0 4px #000;pointer-events:none;cursor:pointer}',
+  '.ae-lm{position:absolute;left:0;top:0;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis;margin:0;padding:calc(6px + var(--hit,0px)) 8px calc(6px + var(--hit,0px)) 18px;border:0;background:none;font:inherit;font-size:11px;line-height:14px;color:#dfe6f0;white-space:nowrap;text-shadow:0 1px 2px #000,0 0 4px #000;pointer-events:none;cursor:pointer}',
   '.ae-lm::before{content:"";position:absolute;left:6px;top:50%;width:6px;height:6px;border-radius:50%;background:currentColor;transform:translateY(-50%);box-shadow:0 0 3px #000}',
   '.ae-lm.ae-lm-left{padding:calc(6px + var(--hit,0px)) 18px calc(6px + var(--hit,0px)) 8px}.ae-lm.ae-lm-left::before{left:auto;right:6px}',
   '.ae-lm:focus-visible{outline:2px solid var(--amber);outline-offset:-2px;border-radius:6px}',
@@ -6251,7 +6251,7 @@ var AE_LM_MAX = 18;
 var AE_LM_MIN_PX = 28;
 var AE_LM_LANDING_MIN_R_PX = 80;
 var AE_LM_HIT_PX = 9;                        // a label's hit area reaches this far above and below its drawn box (44 = 26 + 2 x 9); it is the label's padding (--hit), the text stays where it is
-var AE_LM_BOX_H = 26;                        // a label's box is this tall (its padding and line), centred on its dot
+var AE_LM_BOX_H = 26;                        // a label's box is this tall (6 px padding, its 14 px line, 6 px: .ae-lm), centred on its dot
 var AE_LM_PAD_X = 26, AE_LM_FONT_PX = 11;   // its padding either side of the name (.ae-lm), and the name's size
 var AE_LM_DOT_X = 9;                         // the dot's centre, from the label's left edge (.ae-lm::before)
 var AE_LM_MIN_W_PX = 48;
@@ -6457,17 +6457,22 @@ function _aeLmTextW(text) {
   }
   return _aeLmWidths[text];
 }
+// The box is where the label is drawn: its anchor (the edge at the dot) and its middle on whole pixels, as its transform puts them.
 function _aeLmBox(c) {
   var w = AE_LM_PAD_X + _aeLmTextW(c.row[0]), left = c.s.x - AE_LM_DOT_X + w > _aeLmRight(c.row);
-  var x0 = left ? c.s.x + AE_LM_DOT_X - w : c.s.x - AE_LM_DOT_X;
-  return { x0: x0, x1: x0 + w, y0: c.s.y - AE_LM_BOX_H / 2, y1: c.s.y + AE_LM_BOX_H / 2, left: left };
+  var ax = Math.round(left ? c.s.x + AE_LM_DOT_X : c.s.x - AE_LM_DOT_X), ay = Math.round(c.s.y), x0 = left ? ax - w : ax;
+  return { x0: x0, x1: x0 + w, y0: ay - AE_LM_BOX_H / 2, y1: ay + AE_LM_BOX_H / 2, ax: ax, ay: ay, left: left };
 }
+// Two labels share a column when their boxes come within AE_LM_ROOM_PX across (the drawn name is a hair wider than the canvas
+// measured it). Placement and the hit area ask the same question, so a hit area never grows into a neighbour's name.
+var AE_LM_ROOM_PX = 1;
+function _aeLmSameColumn(a, b) { return a.x0 < b.x1 + AE_LM_ROOM_PX && b.x0 < a.x1 + AE_LM_ROOM_PX; }
 // How far a label's hit area reaches above and below its text (its padding): the finger's 44 px where there is room, else half of what is
 // between it and the placed label above or below it (the nearer label wins the gap; drawn boxes never overlap).
 function _aeLmHitRoom(c, placed) {
   var up = AE_LM_HIT_PX, down = AE_LM_HIT_PX, b = c.box;
   placed.forEach(function (q) {
-    if (q === c || b.x0 >= q.box.x1 || q.box.x0 >= b.x1) return;
+    if (q === c || !_aeLmSameColumn(b, q.box)) return;
     if (q.box.y1 <= b.y0) up = Math.min(up, (b.y0 - q.box.y1) / 2);
     else if (q.box.y0 >= b.y1) down = Math.min(down, (q.box.y0 - b.y1) / 2);
   });
@@ -6535,7 +6540,7 @@ function _aeUpdateLandmarks() {
       if (bx.x0 < 0 || bx.x1 > _ae.w || bx.y0 < (_ae.pinPx || 0) || bx.y1 > _ae.h) continue;   // a name is never drawn partly off the screen or under the bars   // a name is never drawn partly off the screen or under the bars
       if (shipBox && bx.x0 < shipBox.x1 && shipBox.x0 < bx.x1 && bx.y0 < shipBox.y1 && shipBox.y0 < bx.y1) continue;
       if (youBox && bx.x0 < youBox.x1 && youBox.x0 < bx.x1 && bx.y0 < youBox.y1 && youBox.y0 < bx.y1) continue;   // the You marker has the place
-      if (placed.some(function (q) { return bx.x0 < q.box.x1 + 1 && q.box.x0 < bx.x1 + 1 && bx.y0 < q.box.y1 && q.box.y0 < bx.y1; })) continue;   // (a pixel of room: the drawn name is a hair wider than the canvas measured it)
+      if (placed.some(function (q) { return _aeLmSameColumn(bx, q.box) && bx.y0 < q.box.y1 && q.box.y0 < bx.y1; })) continue;
       placed.push(c);
     }
   } else if (_ae.target === 'moon' || (_aeLmLayerOn() && (_ae.target === 'earth' || _aeIsPlanet(_ae.target)))) _aeLmLoad();   // at the Moon its names come with it (the Landings chip works first time); with Landmarks on, at any body
@@ -6559,8 +6564,7 @@ function _aeUpdateLandmarks() {
     // A name longer than the room it has (a long landing's, any language) is cut with an ellipsis inside the screen, never off it.
     el.style.maxWidth = Math.max(AE_LM_MIN_W_PX, Math.floor(left ? c2.s.x + AE_LM_DOT_X - AE_LM_EDGE_PX : _aeLmRight(c2.row) - (c2.s.x - AE_LM_DOT_X))) + 'px';
     el.style.setProperty('--hit', _aeLmHitRoom(c2, placed) + 'px');
-    el.style.transform = left ? 'translate(' + Math.round(c2.s.x + AE_LM_DOT_X) + 'px,' + Math.round(c2.s.y) + 'px) translate(-100%,-50%)' :
-      'translate(' + Math.round(c2.s.x - AE_LM_DOT_X) + 'px,' + Math.round(c2.s.y) + 'px) translateY(-50%)';
+    el.style.transform = 'translate(' + c2.box.ax + 'px,' + c2.box.ay + 'px) ' + (left ? 'translate(-100%,-50%)' : 'translateY(-50%)');
   }
 }
 // The Sun's height (its sine) over a place on the Moon at a time.
