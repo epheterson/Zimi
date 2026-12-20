@@ -124,7 +124,10 @@ def test_the_buttons_go_where_the_locate_button_goes_and_the_sheets_band_keeps_o
 
 # ── ──
 SATS_ON = """async () => { _aeSatsAllSet(true); }"""
-CAMERA = """() => ({ goS: _ae.goS || 1, goX: _ae.goX || 0, shift: _ae.infoShift || 0, proj: Array.from(_ae.gl.camera.projectionMatrix.elements).map(x => Math.round(x * 1e4) / 1e4) })"""
+# Where the picture stands: its scale (projection elements 0 and 5) and its centre (8 and 9, the view offset). Elements 10 and
+# 14 are the near plane, which follows the nearest body each frame (the planets move on the running clock): not the picture.
+CAMERA = """() => { var e = _ae.gl.camera.projectionMatrix.elements, r = x => Math.round(x * 1e4) / 1e4;
+  return { goS: _ae.goS || 1, goX: _ae.goX || 0, shift: _ae.infoShift || 0, scaleX: r(e[0]), scaleY: r(e[5]), centreX: r(e[8]), centreY: r(e[9]) }; }"""
 FRAMED = """() => {
   var S = _ae.gl, cam = S.camera, V = S.THREE.Vector3, w = _ae.w, h = _ae.h, cloud = _as.cloud;
   cam.updateMatrixWorld(true); cloud.updateMatrixWorld(true);
@@ -236,6 +239,7 @@ def test_browsing_the_sheet_leaves_the_picture_where_it_was(three_d_still, prese
     pg.wait_for_timeout(600)
     pg.evaluate("() => { _ae.dirty = true; _aeKick(); _aeUpdate(_aeDisplayMs()); }")
     after = pg.evaluate(CAMERA)
-    assert after == before, ("opening the sheet to browse moves nothing", before, after)
+    moved = {k: (before[k], after[k]) for k in before if before[k] != after[k]}
+    assert not moved, ("opening the sheet to browse moves nothing", moved)
     pg.evaluate("() => { _aeShowGo(false); }")
     assert not pg.errors, pg.errors
