@@ -167,6 +167,7 @@
   .dicts { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--text2); }
   .dicts div { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
   .dicts img { width: 16px; height: 16px; border-radius: 4px; }
+  .dicts .ml { font-size: 11px; }
   .dicts .n { margin-inline-start: auto; font-variant-numeric: tabular-nums; font-size: 12px; }
   .hint { color: var(--text2); font-size: 13.5px; margin: 0 0 22px; }
 
@@ -395,6 +396,13 @@ function pickMore(words, langs, skip) {
   });
   return out;
 }
+// Whether another source has the same title (two Wiktionaries, both
+// "Wiktionary"): those are told apart by their language, named beside them.
+function sharesTitle(sources) {
+  var count = {};
+  (sources || []).forEach(function(x) { count[x.title] = (count[x.title] || 0) + 1; });
+  return function(x) { return count[x.title] > 1; };
+}
 
 // ── views ────────────────────────────────────────────────────────────────
 // Zimi's language, then your languages (Settings > Languages), else the browser's.
@@ -545,8 +553,10 @@ function renderHome() {
   html += moreHtml(w);
   html += cloudOf(recentWords(), STR.recent);
   html += cloudOf(savedWords(), STR.saved_words);
+  var shared = sharesTitle(h.wiktionaries);
   html += '<section class="shelf"><div class="shelf-h"><h2>' + esc(STR.sources) + '</h2></div><div class="dicts">' + h.wiktionaries.map(function(x) {
-    return '<div>' + zimIcon(x.name) + '<span>' + esc(x.title) + '</span><span class="n">' + esc(fill(STR.entries, { n: Number(x.entries || 0).toLocaleString(STR.lang) })) + '</span></div>';
+    var lang = shared(x) && x.lang ? '<span class="ml">' + esc(langName(x.lang)) + '</span>' : '';
+    return '<div>' + zimIcon(x.name) + '<span>' + esc(x.title) + '</span>' + lang + '<span class="n">' + esc(fill(STR.entries, { n: Number(x.entries || 0).toLocaleString(STR.lang) })) + '</span></div>';
   }).join('') + '</div></section>';
   $('view').innerHTML = html;
   wireSpeech();
