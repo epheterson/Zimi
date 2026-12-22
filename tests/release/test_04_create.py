@@ -52,10 +52,34 @@ def gate_server(gate_library, tmp_path_factory):
         yield server
 
 
+def _allow_private(server, allowed):
+    status, body = server.post_json("/manage/creator", {"allow_private": allowed})
+    assert status == 200, body
+
+
+def test_a_page_on_a_private_address_waits_for_an_admin(gate_server, source_site):
+    """A web-started capture is a request the server makes for someone, so it
+    may not be pointed at the server's own network: the fixture site, on
+    loopback, is refused until an admin allows private captures (Manage,
+    Creator), and the answer says so."""
+    _allow_private(gate_server, False)
+    try:
+        status, body = gate_server.post_json(
+            "/manage/create/probe", {"mode": "page", "source": source_site}
+        )
+        assert status == 200, body
+        assert body.get("ok") is False, f"a loopback page was captured unasked: {body}"
+        assert "private address" in body.get("detail", ""), body
+    finally:
+        _allow_private(gate_server, True)
+
+
 @pytest.fixture(scope="module")
-def source_site(source_folder):
+def source_site(source_folder, gate_server):
     """The fixture folder, served over real HTTP on an ephemeral port —
-    what the web creation flow actually points at."""
+    what the web creation flow actually points at. It is on loopback, so the
+    module's server is told an admin allowed private captures."""
+    _allow_private(gate_server, True)
 
     class QuietHandler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *a, **kw):
