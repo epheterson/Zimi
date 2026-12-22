@@ -74,18 +74,18 @@ def test_a_source_still_queued_at_the_deadline_never_starts(library, monkeypatch
         server,
         "_zim_list_cache",
         [{"name": n, "entries": e, "language": "en"} for n, e in
-         (("slow_c", 1), ("slow_d", 2), ("fast_a", 3), ("fast_b", 4))],
+         (("slow_c", 1), ("fast_a", 2), ("fast_b", 3), ("slow_d", 4))],
     )
-    # The slow two take both slots before the fast two can.
+    # The slow two, the smallest and the largest, are what the two workers take first.
     real = _search.fts_search_zim
     gate = threading.Barrier(2, timeout=5)
 
-    def ordered(archive, q, limit, cancelled):
+    def ordered(archive, q, limit, cancelled, until):
         if archive.name.startswith("slow"):
             gate.wait()
         else:
             time.sleep(0.05)
-        return real(archive, q, limit, cancelled)
+        return real(archive, q, limit, cancelled, until)
 
     monkeypatch.setattr(_search, "fts_search_zim", ordered)
     res = _search.search_all("water", limit=5, fast=False)
@@ -109,3 +109,54 @@ def test_a_pass_that_finishes_names_nothing_unfinished(library):
     res = _search.search_all("water", limit=5, fast=False)
     assert "unfinished" not in res
     assert {r["zim"] for r in res["results"]} == {"fast_a", "fast_b", "slow_c", "slow_d"}
+
+
+def test_a_big_library_is_worked_through_a_few_sources_at_a_time(monkeypatch):
+    """Sources past the deadline are neither opened nor searched: with a thread for each, every archive of a large
+    library was opened at once, and libzim, which holds the GIL, kept the clock's own thread from running."""
+    opened, searched = [], []
+
+    def search_zim(archive, q, limit=10, snippets=True):
+        searched.append(time.monotonic())
+        time.sleep(0.05)
+        return [{"path": "A/x", "title": "Water"}]
+
+    names = ["s%02d" % i for i in range(80)]
+    fake_fts_library.install(monkeypatch, [(n, "en", i + 1) for i, n in enumerate(names)], search_zim)
+    get = _search._get_fts_archive
+    monkeypatch.setattr(_search, "_get_fts_archive", lambda n: opened.append(n) or get(n))
+    monkeypatch.setattr(_search, "_FTS_SLOT_POLL_S", 0.01)
+    monkeypatch.setattr(_search, "FTS_PASS_DEADLINE_S", DEADLINE_S)
+    t0 = time.monotonic()
+    res = _search.search_all("water", limit=5, fast=False)
+    assert time.monotonic() - t0 < DEADLINE_S + 0.5
+    assert max(searched) < t0 + DEADLINE_S + 0.1, "none starts after the deadline"
+    assert len(opened) <= len(searched) + _search.FTS_MAX_CONCURRENT, "nothing is opened ahead of its turn"
+    assert names[0] in opened and names[-1] in opened, "from both ends: the largest is never the one always cut off"
+    assert names[40] not in opened
+    assert len(res["unfinished"]) >= 80 - len(opened)
+
+
+def test_a_search_whose_turn_comes_after_the_deadline_does_not_start(library):
+    _release, started = library
+    archive = fake_fts_library.FakeArchive("fast_a")
+    assert _search.fts_search_zim(archive, "water", 5, threading.Event(), time.monotonic() - 1) is None
+    assert started == []
+
+
+def test_sources_in_the_readers_language_are_not_the_ones_cut_off(monkeypatch):
+    """Sixty sources, a third in the reader's language: at the deadline those have been asked, whatever their size."""
+    asked = []
+
+    def search_zim(archive, q, limit=10, snippets=True):
+        asked.append(archive.name)
+        time.sleep(0.03)
+        return []
+
+    sources = [("%s%02d" % ("de" if i % 3 == 0 else "fr", i), "de" if i % 3 == 0 else "fr", i + 1) for i in range(60)]
+    fake_fts_library.install(monkeypatch, sources, search_zim)
+    monkeypatch.setattr(_search, "_FTS_SLOT_POLL_S", 0.01)
+    monkeypatch.setattr(_search, "FTS_PASS_DEADLINE_S", DEADLINE_S)
+    res = _search.search_all("berlin", limit=5, fast=False, ui_lang="de")
+    assert res["unfinished"], "too many to finish, as meant"
+    assert not [n for n in res["unfinished"] if n.startswith("de")], res["unfinished"]

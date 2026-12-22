@@ -1695,15 +1695,16 @@ def set_search_cancel(event):
     _search_ctx.cancel = event
 
 
-def fts_search_zim(archive, query_str, limit, cancelled):
-    """``search_zim`` once a full-text slot is free; None when ``cancelled`` (an Event) is set first.
+def fts_search_zim(archive, query_str, limit, cancelled, until=float("inf")):
+    """``search_zim`` once a full-text slot is free; None when ``cancelled`` (an Event) is set first, or ``until``
+    (a time.monotonic()) has passed.
 
     The caller holds the ZIM's own lock (lock, then slot: a slot's holder never waits on a lock)."""
     while not _FTS_SLOTS.acquire(timeout=_FTS_SLOT_POLL_S):
         if cancelled.is_set():
             return None
     try:
-        if cancelled.is_set():
+        if cancelled.is_set() or time.monotonic() >= until:
             return None
         return search_zim(archive, query_str, limit=limit, snippets=False)
     finally:
@@ -3404,7 +3405,7 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None, ui
       "partial": bool  (True when fast=True, False otherwise)
     }
 
-    Searches smallest ZIMs first. The full pass has one deadline
+    Searches the smallest and the largest ZIMs first, a few at a time. The full pass has one deadline
     (FTS_PASS_DEADLINE_S); the sources that had not answered by then are
     named in "unfinished" and the rest is the answer. Use fast=True for
     instant title matches, then full FTS for complete results (progressive
@@ -3588,6 +3589,8 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None, ui
         fts_results = {}  # {name: (results_list, dt)}
         # Set when the client left or this search stops waiting: the ZIMs still queued then never start.
         gave_up = getattr(_search_ctx, "cancel", None) or threading.Event()
+        # One deadline for the whole pass: a limit per source adds up to no limit at all on a large library.
+        deadline = time.monotonic() + FTS_PASS_DEADLINE_S
 
         def _full(name, text, lim, exact_title):
             archive, lock = _get_fts_archive(name)
@@ -3597,7 +3600,7 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None, ui
             # asked the old way: the full-text search, which fails soft.
             if getattr(archive, "has_fulltext_index", True):
                 with lock:
-                    results = fts_search_zim(archive, text, lim, gave_up)
+                    results = fts_search_zim(archive, text, lim, gave_up, deadline)
                 if results is None:
                     return None
             else:
@@ -3650,25 +3653,40 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None, ui
                 log.debug("FTS search failed for %s query %r: %s", name, cleaned, e)
                 pass
 
-        threads = [
-            threading.Thread(target=_fts_one_zim, args=(n,), daemon=True)
-            for n in target_names
+        # One worker a slot, reading the clock before each source: libzim holds the GIL, so with a thread per source the one
+        # that should have called time did not get to run until every source had finished. One takes the smallest sources,
+        # the other the largest (the encyclopedia is worth the most and takes the longest: last in line, a deadline would
+        # always cut it). Sources in another language wait in the middle.
+        ours = [n for n in target_names if not boost_lang or _speaks(cache_lang.get(n), boost_lang)]
+        half = len(ours) // 2
+        others = sorted(set(target_names) - set(ours), key=target_names.index)
+        waiting = collections.deque(ours[:half] + others + ours[half:])
+        answered = set()  # with results or without: a source that has none to give is not unfinished
+
+        def _work(take):
+            while time.monotonic() < deadline and not gave_up.is_set():
+                try:
+                    name = take()
+                except IndexError:
+                    return
+                _fts_one_zim(name)
+                if name in fts_results or (time.monotonic() < deadline and not gave_up.is_set()):
+                    answered.add(name)
+
+        workers = [
+            threading.Thread(target=_work, args=(waiting.pop if k % 2 else waiting.popleft,), daemon=True)
+            for k in range(min(FTS_MAX_CONCURRENT, len(target_names)))
         ]
-        for t in threads:
+        for t in workers:
             t.start()
-        # One deadline for the whole pass. The slots run two sources at a
-        # time, so a limit per source, waited for in turn, added up to no
-        # limit at all on a large library.
-        deadline = time.monotonic() + FTS_PASS_DEADLINE_S
-        for t in threads:
+        for t in workers:
             t.join(timeout=max(0.0, deadline - time.monotonic()))
-        running = {n for n, t in zip(target_names, threads) if t.is_alive()}
         client_left = gave_up.is_set()
         gave_up.set()  # the sources still queued never start
         # A source still in libzim writes its answer later; this pass has
         # stopped listening, so it reads what had come back by now.
         finished = dict(fts_results)
-        unfinished = sorted(running - set(finished))
+        unfinished = sorted(set(target_names) - set(answered) - set(finished))
 
         for name, (results, dt) in finished.items():
             if dt > 0.3:
