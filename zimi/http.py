@@ -3064,6 +3064,8 @@ class ZimHandler(BaseHTTPRequestHandler):
                 # places of one name; part of the cache key, since it can
                 # change the answer.
                 near_at = _srv.parse_latlng(param("near_at"))
+                # The reader's language ranks a query whose words name none.
+                ui_lang = param("ui") or ""
 
                 def run(fast_pass):
                     # Key includes the request's allowlist identity (see
@@ -3076,6 +3078,7 @@ class ZimHandler(BaseHTTPRequestHandler):
                         zim_scope_str,
                         limit,
                         fast_pass,
+                        ui_lang,
                     )
                     t0 = time.time()
                     result, hit = _srv.search_cached(
@@ -3085,6 +3088,7 @@ class ZimHandler(BaseHTTPRequestHandler):
                             limit=limit,
                             filter_zim=filter_zim,
                             fast=fast_pass,
+                            ui_lang=ui_lang,
                             # Only a near: search's request carries it.
                             **({"near_at": near_at} if near_at else {}),
                         ),
@@ -3208,7 +3212,8 @@ class ZimHandler(BaseHTTPRequestHandler):
                     else (filter_zim or "")
                 )
                 t0 = time.time()
-                result = _srv.best_answer_for(q, scope_str, filter_zim, limit)
+                # The reader's language, as the search sent it: the same cache entry.
+                result = _srv.best_answer_for(q, scope_str, filter_zim, limit, param("ui") or "")
                 _record_metric("/bestanswer", time.time() - t0)
                 return self._json(200, result)
 

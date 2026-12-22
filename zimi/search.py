@@ -122,7 +122,17 @@ def _query_key(q):
     )
 
 
-def _search_cache_key(q, zim_scope_str, limit, fast):
+def _ui_primary(ui_lang):
+    """'pt-BR' -> 'pt': the reader's language as the library's metadata writes it ("" for none)."""
+    return (ui_lang or "").split("-")[0].strip().lower()
+
+
+def _speaks(zim_lang, lang):
+    """Whether a ZIM's language ("en", or "en,fr" for a multilingual one) includes ``lang``."""
+    return bool(lang) and lang in (zim_lang or "").split(",")
+
+
+def _search_cache_key(q, zim_scope_str, limit, fast, ui_lang=""):
     """Build the search-result cache key for the CURRENT request.
 
     The key folds in the request's allowlist identity so a restricted user can
@@ -133,7 +143,8 @@ def _search_cache_key(q, zim_scope_str, limit, fast):
     admin/anonymous/all-access (allow_key None); a restricted allowlist becomes a
     sorted tuple, so two users with identical allowlists correctly share entries.
     The library's generation is in it too: a library loaded again never answers
-    from the one before.
+    from the one before. So is the reader's language, which ranks a query whose
+    own words name none (see search_all).
     """
     allow = _srv.current_allow()
     allow_key = None if allow is None else tuple(sorted(allow))
@@ -143,6 +154,7 @@ def _search_cache_key(q, zim_scope_str, limit, fast):
         limit,
         fast,
         getattr(_srv, "_cache_generation", 0),
+        _ui_primary(ui_lang),
         allow_key,
     )
 
@@ -208,7 +220,8 @@ def search_cached(key, compute):
         if result.get("cancelled"):
             return result, False  # the client left part way: neither kept nor handed to a search waiting on it
         slot["result"] = result
-        _search_cache_put(key, result, epoch)
+        if not result.get("unfinished"):  # a pass cut off at its deadline may finish next time: not kept
+            _search_cache_put(key, result, epoch)
         return result, False
     finally:
         with _search_cache_lock:
@@ -1669,6 +1682,9 @@ _warned_unreadable_index = set()
 FTS_MAX_CONCURRENT = 2
 _FTS_SLOTS = threading.BoundedSemaphore(FTS_MAX_CONCURRENT)
 _FTS_SLOT_POLL_S = 0.25  # how often a waiting search looks to see whether it was given up on
+# How long one full-text pass waits for all its sources together. What has not answered by then is left out and
+# named in the answer's "unfinished"; the sources still queued for a slot never start.
+FTS_PASS_DEADLINE_S = 30.0
 
 
 _search_ctx = threading.local()
@@ -3370,11 +3386,14 @@ def _with_documents(name, text, limit, results, body):
     return docs + [r for r in (results or []) if r.get("path") not in have][:limit]
 
 
-def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
+def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None, ui_lang=None):
     """Search across all ZIM files, a specific one, or a list.
 
     filter_zim can be None (all), a string (single ZIM), or a list of strings.
     fast=True: title-only search via SuggestionSearcher (~10-50ms), returns partial=True.
+    ui_lang: the reader's language ("pt-BR"). Sources in the query's own
+    language rank higher; when its words show none ("berlin"), sources in the
+    reader's language do. Nothing is left out for its language.
 
     Returns unified ranked format:
     {
@@ -3385,9 +3404,11 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
       "partial": bool  (True when fast=True, False otherwise)
     }
 
-    Searches smallest ZIMs first. No time budgets or skipping — every ZIM is
-    searched fully. Use fast=True for instant title matches, then full FTS for
-    complete results (progressive two-phase pattern).
+    Searches smallest ZIMs first. The full pass has one deadline
+    (FTS_PASS_DEADLINE_S); the sources that had not answered by then are
+    named in "unfinished" and the rest is the answer. Use fast=True for
+    instant title matches, then full FTS for complete results (progressive
+    two-phase pattern).
     """
     zims = _srv.content_zims()
     cache_meta = {
@@ -3424,6 +3445,9 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
     detected_lang = _srv._detect_query_language(
         _query.term_words(plan[0]) if plan else query_str
     )
+    # The language a source is favoured for: the query's own when its words
+    # show one, else the reader's.
+    boost_lang = detected_lang or _ui_primary(ui_lang)
 
     # Normalize filter_zim to None or list
     if isinstance(filter_zim, str):
@@ -3479,6 +3503,7 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
         word_sets = [_words(query_str, cleaned)]
 
     client_left = False  # the full pass's client went before it finished
+    unfinished = []  # sources the full pass stopped waiting for at its deadline
     raw_results = []
     by_source = {}
     timings = []
@@ -3543,7 +3568,7 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
             if valid:
                 entry_count = cache_meta.get(name, 1)
                 for rank, r in enumerate(valid):
-                    lm = bool(detected_lang and cache_lang.get(name) == detected_lang)
+                    lm = _speaks(cache_lang.get(name), boost_lang)
                     score = _best_score(r["title"], word_sets, rank, entry_count, lm)
                     raw_results.append(
                         {
@@ -3631,12 +3656,21 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
         ]
         for t in threads:
             t.start()
+        # One deadline for the whole pass. The slots run two sources at a
+        # time, so a limit per source, waited for in turn, added up to no
+        # limit at all on a large library.
+        deadline = time.monotonic() + FTS_PASS_DEADLINE_S
         for t in threads:
-            t.join(timeout=30)  # Don't wait forever for a single ZIM
+            t.join(timeout=max(0.0, deadline - time.monotonic()))
+        running = {n for n, t in zip(target_names, threads) if t.is_alive()}
         client_left = gave_up.is_set()
-        gave_up.set()
+        gave_up.set()  # the sources still queued never start
+        # A source still in libzim writes its answer later; this pass has
+        # stopped listening, so it reads what had come back by now.
+        finished = dict(fts_results)
+        unfinished = sorted(running - set(finished))
 
-        for name, (results, dt) in fts_results.items():
+        for name, (results, dt) in finished.items():
             if dt > 0.3:
                 timings.append(f"{name}={dt:.1f}s")
             valid = _shelf_games_only(
@@ -3646,7 +3680,7 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
             if valid:
                 entry_count = cache_meta.get(name, 1)
                 for rank, r in enumerate(valid):
-                    lm = bool(detected_lang and cache_lang.get(name) == detected_lang)
+                    lm = _speaks(cache_lang.get(name), boost_lang)
                     score = _best_score(r["title"], word_sets, rank, entry_count, lm)
                     raw_results.append(
                         {
@@ -3692,6 +3726,8 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None):
     }
     if client_left:
         result["cancelled"] = True  # some ZIMs never ran: not an answer to keep
+    if unfinished:
+        result["unfinished"] = unfinished  # the answer is partial: these had not answered by the deadline
     if detected_lang:
         result["detected_language"] = detected_lang
     # Places on the installed maps that carry a place index (StreetZim). Not
@@ -4145,7 +4181,7 @@ def _chunk_raw(
     }
 
 
-def best_answer_for(q, zim_scope_str, filter_zim, limit):
+def best_answer_for(q, zim_scope_str, filter_zim, limit, ui_lang=""):
     """The best-answer card for a query: the search's own top hits (the same
     cache a search just filled, so a card asked after its search reads them
     for nothing), their passages, the quote that answers or none.
@@ -4160,11 +4196,11 @@ def best_answer_for(q, zim_scope_str, filter_zim, limit):
         return {"answer": None}  # a keyword search: no reading, no cache entry
 
     def hits_for(query, fast=False):
-        key = _search_cache_key(query, zim_scope_str, limit, fast)
+        key = _search_cache_key(query, zim_scope_str, limit, fast, ui_lang)
         found, _ = search_cached(
             key,
             lambda: search_all(
-                query, limit=limit, filter_zim=filter_zim, fast=fast
+                query, limit=limit, filter_zim=filter_zim, fast=fast, ui_lang=ui_lang
             ),
         )
         return found.get("results", [])
@@ -4222,7 +4258,7 @@ def best_answer_for(q, zim_scope_str, filter_zim, limit):
             q, hits, read_chunks, kinds, started=started
         )
 
-    key = ("best",) + _search_cache_key(q, zim_scope_str, limit, False)
+    key = ("best",) + _search_cache_key(q, zim_scope_str, limit, False, ui_lang)
     return bestanswer.cached_best_answer(key, compute)
 
 

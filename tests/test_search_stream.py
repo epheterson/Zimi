@@ -135,10 +135,10 @@ def test_the_title_pass_arrives_before_the_full_text_pass_ends(served, monkeypat
     release = threading.Event()
     real = srv.search_all
 
-    def held(q, limit=5, filter_zim=None, fast=False):
+    def held(q, limit=5, filter_zim=None, fast=False, **kw):
         if not fast:
             release.wait(10)
-        return real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+        return real(q, limit=limit, filter_zim=filter_zim, fast=fast, **kw)
 
     monkeypatch.setattr(srv, "search_all", held)
     r = urllib.request.urlopen(
@@ -158,10 +158,10 @@ def test_identical_searches_at_once_run_once(served, monkeypatch):
     runs = []
     real = srv.search_all
 
-    def slow(q, limit=5, filter_zim=None, fast=False):
+    def slow(q, limit=5, filter_zim=None, fast=False, **kw):
         runs.append(fast)
         time.sleep(0.4)
-        return real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+        return real(q, limit=limit, filter_zim=filter_zim, fast=fast, **kw)
 
     monkeypatch.setattr(srv, "search_all", slow)
     out = []
@@ -241,13 +241,13 @@ def test_a_client_that_leaves_ends_its_full_text_pass_and_nothing_is_kept(served
     done = threading.Event()
     real = srv.search_all
 
-    def watching(q, limit=5, filter_zim=None, fast=False):
+    def watching(q, limit=5, filter_zim=None, fast=False, **kw):
         if fast:
-            return real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+            return real(q, limit=limit, filter_zim=filter_zim, fast=fast, **kw)
         seen["cancel"] = search._search_ctx.cancel
         entered.set()
         seen["cancel"].wait(10)  # the client is still there until it closes
-        out = real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+        out = real(q, limit=limit, filter_zim=filter_zim, fast=fast, **kw)
         done.set()
         return out
 
@@ -281,13 +281,13 @@ def test_a_write_windows_aborts_ends_the_full_text_pass_too(served, monkeypatch)
     real_stream = ZimHandler._ndjson_stream
     errors = []
 
-    def watching(q, limit=5, filter_zim=None, fast=False):
+    def watching(q, limit=5, filter_zim=None, fast=False, **kw):
         if fast:
-            return real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+            return real(q, limit=limit, filter_zim=filter_zim, fast=fast, **kw)
         seen["cancel"] = search._search_ctx.cancel
         entered.set()
         seen["cancel"].wait(10)
-        out = real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+        out = real(q, limit=limit, filter_zim=filter_zim, fast=fast, **kw)
         done.set()
         return out
 
@@ -318,3 +318,23 @@ def test_a_write_windows_aborts_ends_the_full_text_pass_too(served, monkeypatch)
     assert errors == []
     key = srv._search_cache_key("aborted water", "", 10, False)
     assert srv._search_cache_get(key) is None
+
+
+def test_both_passes_rank_for_the_readers_language_and_keep_it_apart(served, monkeypatch):
+    """The page sends its language with a search: both passes are ranked for
+    it, and each language's answer is kept under its own key."""
+    import zimi.server as srv
+
+    srv._search_cache_clear()
+    asked = []
+    real = srv.search_all
+
+    def watching(q, limit=5, filter_zim=None, fast=False, **kw):
+        asked.append((fast, kw.get("ui_lang")))
+        return real(q, limit=limit, filter_zim=filter_zim, fast=fast, **kw)
+
+    monkeypatch.setattr(srv, "search_all", watching)
+    _lines(served, "water ui", extra="&ui=de")
+    assert sorted(asked) == [(False, "de"), (True, "de")]
+    assert srv._search_cache_get(srv._search_cache_key("water ui", "", 10, False, "de")) is not None
+    assert srv._search_cache_get(srv._search_cache_key("water ui", "", 10, False, "en")) is None
