@@ -50,6 +50,7 @@ function makeSandbox() {
     tH: k => esc(STRINGS[k] || k),
     esc, escAttr: esc,
     _zimTitle: z => 'Wikipedia',
+    _uiLangPrimary: () => 'en',
     _articleDeepLinkPath: (z, p) => '/?a=' + encodeURIComponent(z + '/' + p),
     _spaNav: (e, fn) => { fn(); return false; },
     opened: [],
@@ -117,7 +118,7 @@ const jsonRes = (body, ok = true) => Promise.resolve({ ok, json: () => Promise.r
     S.fetchImpl = () => jsonRes(answer);
     S._searchCardStart('how to purify water', null, '&zim=wiki', 10, {});
     await tick();
-    check(S.fetched.length === 1 && S.fetched[0] === '/bestanswer?q=how%20to%20purify%20water&limit=10&zim=wiki', 'same query, limit and scope as the search: ' + S.fetched[0]);
+    check(S.fetched.length === 1 && S.fetched[0] === '/bestanswer?q=how%20to%20purify%20water&limit=10&zim=wiki&ui=en', 'same query, limit, scope and reader\'s language as the search: ' + S.fetched[0]);
     check(S.output.firstChild && S.output.firstChild.innerHTML.includes('best-card'), 'the card is first in the results');
     check(S.output.firstChild.dataset.card === 'best', 'and says which card it is');
   }

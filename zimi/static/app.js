@@ -10740,7 +10740,8 @@ async function doSearch(query, push, perSource) {
     clearInterval(timerInterval);
     if (searchSeq !== _searchSeq) return;
     _snippetsStreamSeq = 0;
-    if (gotFull) _searchKeptPut(keptKey, allResults);
+    // A pass cut off at its deadline is not kept: asked again, it may finish.
+    if (gotFull && !(allResults.unfinished || []).length) _searchKeptPut(keptKey, allResults);
     // The card comes after the results, never with them.
     if (gotFull || (d1 && !d1.partial)) _searchCardStart(query, scope, zimParam, perSource, allResults);
     // Any card the answer brought no snippet for asks on its own.
@@ -10865,6 +10866,8 @@ function mergeSearchResults(phase1, phase2) {
     partial: false,
     did_you_mean: phase2.did_you_mean || phase1.did_you_mean,
     unsearched: phase2.unsearched || phase1.unsearched,
+    // Sources the full pass stopped waiting for: the answer is partial.
+    unfinished: phase2.unfinished,
     _clientElapsed: phase2._clientElapsed,
     _query: phase2._query,
     _limit: phase2._limit,
@@ -11059,7 +11062,12 @@ function renderSearchResults(data, scope) {
   // A count of results has one phrase in each plural form ("1 result"),
   // Zimipedia's and this box's alike.
   document.getElementById('search-count').textContent = tPlural('wiki_results', totalCount);
-  document.getElementById('search-time').textContent = displayElapsed ? t('in_time', {time: displayElapsed}) : '';
+  // A full pass cut off at its deadline says how many sources it left out.
+  const unfinished = (data.unfinished || []).length;
+  document.getElementById('search-time').textContent = [
+    displayElapsed ? t('in_time', {time: displayElapsed}) : '',
+    unfinished ? tPlural('search_unfinished', unfinished) : '',
+  ].filter(Boolean).join(' · ');
   searchMeta.style.display = items.length ? 'flex' : 'none';
 
   // "Did you mean X?" — a clickable correction. The server decides when one
@@ -11372,7 +11380,7 @@ registerSearchCard({
   priority: 100,
   async ask(ctx) {
     if (!_bestMayHelp(ctx.query)) return null;
-    const res = await fetch('/bestanswer?q=' + encodeURIComponent(ctx.query) + '&limit=' + ctx.limit + ctx.zimParam, { signal: ctx.signal });
+    const res = await fetch('/bestanswer?q=' + encodeURIComponent(ctx.query) + '&limit=' + ctx.limit + ctx.zimParam + '&ui=' + encodeURIComponent(_uiLangPrimary()), { signal: ctx.signal });
     if (!res.ok) return null;
     const d = await res.json();
     return d && d.answer ? d : null;
