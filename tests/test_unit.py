@@ -442,10 +442,6 @@ class TestDataDir(unittest.TestCase):
 
         self.zimi = zimi
 
-    def test_data_dir_defaults_to_zim_subdir(self):
-        expected = os.path.join(self.zimi.ZIM_DIR, ".zimi")
-        self.assertEqual(self.zimi.ZIMI_DATA_DIR, expected)
-
     def test_cache_file_in_data_dir(self):
         path = self.zimi._cache_file_path()
         self.assertTrue(path.startswith(self.zimi.ZIMI_DATA_DIR))

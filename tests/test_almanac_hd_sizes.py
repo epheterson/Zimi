@@ -81,6 +81,8 @@ def lib(tmp_path, monkeypatch, prefs):
     monkeypatch.setenv("ZIMI_BUILTIN_ZIMS", "0")
     box = {"rel": _rel(MAX), "queued": []}
     monkeypatch.setattr(almanachd, "release", lambda read=False: box["rel"])
+    for key, unread in (("tried", 0), ("why", None)):   # nothing asked yet, whatever a test before this one asked
+        monkeypatch.setitem(almanachd._manifest, key, unread)
 
     def enqueue(url, mirrors, filename, size_bytes=None, extra=None):
         box["queued"].append(
