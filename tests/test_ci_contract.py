@@ -341,18 +341,32 @@ def test_every_test_file_is_collectable():
     assert os.path.basename(__file__) in names
 
 
+def _job_block(name, job):
+    """One job of a workflow, its comments stripped."""
+    body = _text(name)
+    start = body.index(f"\n  {job}:")
+    nxt = re.search(r"\n  [a-z][a-z0-9_-]*:\n", body[start + 1 :])
+    block = body[start : start + 1 + nxt.start()] if nxt else body[start:]
+    return "\n".join(
+        ln for ln in block.splitlines() if not ln.lstrip().startswith("#")
+    )
+
+
+def _suite_markers(name, job):
+    """The ``-m`` expression of every ``pytest tests/`` call in one job ("" for none)."""
+    markers = []
+    for rest in re.findall(r"pytest\s+tests/?(\s[^\n]*)?$", _job_block(name, job), re.M):
+        m = re.search(r"""\s-m\s+(["'])(.*?)\1""", rest)
+        markers.append(m.group(2) if m else "")
+    return markers
+
+
 def _runners(name, job):
     """Every runner a job's matrix expands to.
 
     Both forms appear here: ``os: [a, b]`` in the CI matrix, and a list of
     ``- os: x`` entries under ``include:`` in the release matrix."""
-    body = _text(name)
-    start = body.index(f"\n  {job}:")
-    nxt = re.search(r"\n  [a-z][a-z0-9_-]*:\n", body[start + 1 :])
-    block = body[start : start + 1 + nxt.start()] if nxt else body[start:]
-    block = "\n".join(
-        ln for ln in block.splitlines() if not ln.lstrip().startswith("#")
-    )
+    block = _job_block(name, job)
     inline = re.search(r"^\s*os:\s*\[([^\]]+)\]", block, re.M)
     if inline:
         return {v.strip().strip("'\"") for v in inline.group(1).split(",")}
@@ -382,6 +396,39 @@ def test_the_pr_gate_runs_on_every_runner_the_release_builds_on():
         f"the release: {sorted(release - gate) or 'none'}. A platform in the "
         "release alone is one whose failures cannot be seen before the tag."
     )
+
+
+def test_the_pr_gate_and_the_release_build_leave_out_the_same_tests():
+    """Same runners is not enough: the same tests, too.
+
+    CI's desktop-env left the ``slow`` engine-strength matches out after one
+    ran past its time on the Intel runner; the release build kept running them,
+    and the same kind of match stopped a release after its version was spent.
+    A test the gate skips and the release runs can only fail after the tag."""
+    gate = _suite_markers("ci.yml", "desktop-env")
+    release = _suite_markers("desktop-release.yml", "build")
+    assert gate and release, "a gate no longer runs the suite (see the whole-suite test)"
+    assert set(gate) == set(release) and len(set(gate)) == 1, (
+        f"desktop-env runs the suite with -m {gate}, the release build with -m {release}"
+    )
+    assert "not slow" in gate[0], "the engine-strength matches belong to the quick job only"
+
+
+def test_a_release_build_has_a_time_limit():
+    """A hang fails in an hour and a half, not after GitHub's six-hour default."""
+    limit = re.search(r"^    timeout-minutes:\s*(\d+)", _job_block("desktop-release.yml", "build"), re.M)
+    assert limit and int(limit.group(1)) <= 90
+
+
+def test_almanac_hd_never_decides_whether_zimi_ships():
+    """The release waits for Almanac HD but runs when it failed: every Zimi
+    build and portable leg must pass, and nothing else decides."""
+    block = _job_block("desktop-release.yml", "release")
+    cond = re.search(r"^    if:\s*(.+)$", block, re.M).group(1)
+    assert "always()" in cond, "without always(), one failed job skips the release"
+    assert "needs.build.result == 'success'" in cond
+    assert "needs.portable.result == 'success'" in cond
+    assert "almanac-maxi" not in cond
 
 
 def test_the_repo_refuses_commit_messages_with_session_links():
@@ -629,6 +676,15 @@ def test_a_release_without_its_snap_still_ships_the_rest(tmp_path):
     done = _run_release_naming(tmp_path, _BUILDS)
     assert done.returncode == 0, done.stderr
     assert len(list((tmp_path / "release").iterdir())) == len(_BUILDS) + len(_OWN_ZIMS)
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="the release job runs on macOS")
+def test_a_release_without_almanac_hd_still_ships_the_rest(tmp_path):
+    builds = [b for b in _BUILDS if b[0] != "Almanac-maxi"]
+    done = _run_release_naming(tmp_path, builds)
+    assert done.returncode == 0, done.stderr
+    assert len(list((tmp_path / "release").iterdir())) == len(builds) + len(_OWN_ZIMS)
+    assert "::warning::no Almanac HD" in done.stdout
 
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="the release job runs on macOS")
