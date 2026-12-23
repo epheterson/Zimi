@@ -6,15 +6,15 @@
     <description>Offline knowledge server for ZIM files</description>
     <language>en</language>
     <item>
-      <title>Version 1.16.2</title>
-      <sparkle:version>1.16.2</sparkle:version>
-      <sparkle:shortVersionString>1.16.2</sparkle:shortVersionString>
-      <pubDate>Thu, 17 Dec 2026 17:57:31 +0000</pubDate>
+      <title>Version 1.16.3</title>
+      <sparkle:version>1.16.3</sparkle:version>
+      <sparkle:shortVersionString>1.16.3</sparkle:shortVersionString>
+      <pubDate>Wed, 23 Dec 2026 16:32:17 +0000</pubDate>
       <enclosure
-        url="https://github.com/epheterson/Zimi/releases/download/v1.16.2/Zimi-1.16.2-windows-x64-setup.exe"
-        length="146186540"
+        url="https://github.com/epheterson/Zimi/releases/download/v1.16.3/Zimi-1.16.3-windows-x64-setup.exe"
+        length="146211883"
         type="application/octet-stream"
-        sparkle:edSignature="Dndjx5MjHCoFGFlEgt6K3x51LPT/fqGN2gHMw4fe5oU0S1/159U+i33gnlUNsSPOtvgBfEmwjN4qCnaOM2DAAA==" sparkle:installerArguments="/SILENT /SP-"
+        sparkle:edSignature="cmo0sg19zcRDw2HijEm7rDPjnV1oQ5Ww5drXtB9+PWB/lBuu5D4at3jQiRu7tkPZNRBaKemX802DW5hzJxCXDw==" sparkle:installerArguments="/SILENT /SP-"
       />
     </item>
   </channel>
