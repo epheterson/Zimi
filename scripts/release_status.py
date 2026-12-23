@@ -41,7 +41,8 @@ def _found(pattern, text):
 
 
 def _pypi(name):
-    return lambda v: json.loads(fetch("https://pypi.org/pypi/%s/json" % name) or '{"info": {"version": null}}')["info"]["version"]
+    # (the version's own page: the package's summary is served from a cache for a while after a release)
+    return lambda v: v if fetch("https://pypi.org/pypi/%s/%s/json" % (name, v)) else None
 
 
 def _release(v):
