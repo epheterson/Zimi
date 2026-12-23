@@ -132,7 +132,7 @@ except ImportError:
 # SSL context using certifi CA bundle (PyInstaller bundles lack system certs)
 SSL_CTX = ssl.create_default_context(cafile=certifi.where())
 
-ZIMI_VERSION = "1.16.3"
+ZIMI_VERSION = "1.16.4"
 
 
 def bundled(module):

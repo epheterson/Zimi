@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.16.4]
+
+### Highlights
+
+**Zimi**
+
+- A search over a big library no longer hangs: it shows what it found and says how many sources timed out.
+- Search puts your language first when the words could be any language.
+
+### Changed
+
+- Search: full-text search starts no new source after 30 seconds, and the results line says how many timed out.
+- Search: when the words don't show a language, results in yours come first.
+- Dictionary: two sources with the same title show their language.
+
+### Fixed
+
+- An installed app whose reload was dropped picks up the next version.
+- Almanac: with the detail pack, standing in low places such as Hadley or Gale Crater no longer loads the whole world's photos.
+
 ## [1.16.3]
 
 ### Highlights
