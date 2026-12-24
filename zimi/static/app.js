@@ -3803,10 +3803,17 @@ function _renderConnBanner() {
 function _connPillTap(e) {
   e.preventDefault(); e.stopPropagation();
   const el = document.getElementById('conn-pill'), r = el.getBoundingClientRect();
-  window._openMenuAt('<div class="ctx-item ctx-info">' + tH('conn_pill_' + el.dataset.why + '_hint') + '</div>' +
-    '<div class="ctx-sep"></div><div class="ctx-item" data-action="check">' + tH('conn_check') + '</div>',
-    r.left, r.bottom + 4, function() { _connProbeStep = 0; _connProbeNow(); });
+  const open = function(st) {
+    if (st) _ownStatusLast = st;
+    const own = _ownOfflineLine(_ownStatusLast);
+    window._openMenuAt('<div class="ctx-item ctx-info">' + tH('conn_pill_' + el.dataset.why + '_hint') + '</div>' +
+      (own ? '<div class="ctx-item ctx-info own-offline-line">' + esc(own) + '</div>' : '') +
+      '<div class="ctx-sep"></div><div class="ctx-item" data-action="check">' + tH('conn_check') + '</div>',
+      r.left, r.bottom + 4, function() { _connProbeStep = 0; _connProbeNow(); });
+  };
+  _swAsk({ type: 'own-status' }, _OWN_STATUS_ASK_MS).then(open);
 }
+var _OWN_STATUS_ASK_MS = 600;   // the menu opens without the line rather than wait longer for it (the last word heard stands in)
 
 // The banner's height was content-dependent; the pill takes no room.
 function _syncConnBannerHeight() { document.documentElement.style.setProperty('--conn-h', '0px'); }
@@ -4043,6 +4050,8 @@ async function init() {
   // carries itself): what a kept ZIM needs offline comes again.
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('controllerchange', function() { if (_keepNames.size) _keepPrimeOffline(); });
+    // The first worker to take charge: what the reader shows came past it, and is kept now.
+    if (!_readerFrameUnderWorker) navigator.serviceWorker.addEventListener('controllerchange', _keepFrameShown, { once: true });
   }
   // A kept answer marked the connection offline while the words were still
   // loading: say it again now they are here.
@@ -6580,13 +6589,15 @@ function _keepAlmanac() {
 function _keepOwnApps() { _swSay({ type: 'keep-own-apps' }); }
 var _OWN_KEPT_ZIMS = ['zimi_games', 'zimi_almanac'];
 var _ownForgotten = {};
+// A list without them is not proof they were removed (a list answered before sign-in, or for an account without them):
+// the worker asks the server, and drops its copy only when the server has the ZIM for no one (sw.js keepOwnZim).
 function _keepOwnForget() {
   if (!_libraryKnown || _connState !== CONN_OK) return;
   _OWN_KEPT_ZIMS.forEach(function(zim) {
-    if (_zimsByName.has(zim)) { _ownForgotten[zim] = false; return; }   // here again: the next removal is forgotten afresh
+    if (_zimsByName.has(zim)) { _ownForgotten[zim] = false; return; }   // here again: the next removal is asked about afresh
     if (_ownForgotten[zim]) return;
     _ownForgotten[zim] = true;
-    _swSay({ type: 'forget-own', zim: zim });
+    _swSay({ type: 'own-check' });
   });
 }
 // ZimiGames' own keys in this browser (saved games, stats, settings, snapshots, the pet; ZimCity's cities
@@ -6630,14 +6641,77 @@ function _keepAheadBusy() {
   return !!(_almanacOpen || _almanacOpenPending || (_almanacModulesLoading && !_almanacLoaded)
     || document.documentElement.classList.contains('almanac-boot'));
 }
+// The keeping is resumed, never left for the next cold start: an installed app on a phone is brought back from the
+// background for days without loading again. Asked once the page has loaded and gone idle, again when the browser says it
+// is online, when the app is shown, when a new worker takes charge, and after a pass that did not finish, with a wait
+// that grows (_KEEP_AHEAD_BACKOFF_MS, doubling to _KEEP_AHEAD_BACKOFF_MAX_MS). Each pass fetches only what is missing.
+var _KEEP_AHEAD_BACKOFF_MS = 15000, _KEEP_AHEAD_BACKOFF_MAX_MS = 600000;
+var _keepAheadWait = _KEEP_AHEAD_BACKOFF_MS, _keepAheadTimer = 0, _keepAheadAsking = false, _keepAheadBound = false;
+var _ownStatusLast = null;   // the worker's last word on what is kept (sw.js ownStatus), for the offline line
 function _keepOwnAheadWhenIdle() {
   var ask = function() {
+    clearTimeout(_keepAheadTimer); _keepAheadTimer = 0;
+    if (_keepAheadAsking || document.hidden) return;
     if (!_keepAheadAllowed(navigator.connection, location.hostname, _isStandalonePWA())) return;
-    if (_keepAheadBusy()) { setTimeout(ask, _KEEP_AHEAD_RETRY_MS); return; }
-    _swSay({ type: 'keep-own-ahead' });
+    if (_keepAheadBusy()) { _keepAheadTimer = setTimeout(ask, _KEEP_AHEAD_RETRY_MS); return; }
+    _keepAheadAsking = true;
+    _ownPersistOnce();
+    _swAsk({ type: 'keep-own-ahead' }).then(function(st) {
+      _keepAheadAsking = false;
+      if (st) _ownStatusLast = st;
+      if (st && _ownOfflineReady(st)) { _keepAheadWait = _KEEP_AHEAD_BACKOFF_MS; return; }
+      _keepAheadTimer = setTimeout(ask, _keepAheadWait);
+      _keepAheadWait = Math.min(_KEEP_AHEAD_BACKOFF_MAX_MS, _keepAheadWait * 2);
+    });
   };
-  var settle = function() { setTimeout(function() { (window.requestIdleCallback || setTimeout)(ask); }, _KEEP_AHEAD_IDLE_MS); };
+  var soon = function() { (window.requestIdleCallback || setTimeout)(ask); };
+  var settle = function() { setTimeout(soon, _KEEP_AHEAD_IDLE_MS); };
   if (document.readyState === 'complete') settle(); else window.addEventListener('load', settle, { once: true });
+  if (_keepAheadBound) return;
+  _keepAheadBound = true;
+  // A pass the browser stopped (the app sent to the background) never answers: each of these asks afresh, and the worker
+  // joins a pass already on its way rather than starting a second.
+  var again = function() { _keepAheadAsking = false; settle(); };
+  window.addEventListener('online', function() { _keepAheadWait = _KEEP_AHEAD_BACKOFF_MS; again(); });
+  document.addEventListener('visibilitychange', function() { if (!document.hidden) again(); });
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('controllerchange', again);
+}
+// The worker's answer to a message (a MessageChannel), or null when it gives none (an older worker, or none in charge).
+var _SW_ASK_MS = 600000;   // a pass over a weak signal can take minutes
+function _swAsk(msg, ms) {
+  if (!('serviceWorker' in navigator)) return Promise.resolve(null);
+  return new Promise(function(done) {
+    setTimeout(function() { done(null); }, ms || _SW_ASK_MS);   // also when no worker is ever ready
+    navigator.serviceWorker.ready.then(function(reg) {
+      if (!reg.active) { done(null); return; }
+      var ch = new MessageChannel();
+      ch.port1.onmessage = function(e) { done(e.data); };
+      reg.active.postMessage(msg, [ch.port2]);
+    }).catch(function() { done(null); });
+  });
+}
+// The games and the Almanac are here whole (sw.js ownStatus): the games' ZIM where the library has it, and the Almanac's files.
+function _ownOfflineReady(st) {
+  return !!(st && st.almanac && st.almanac.whole && (!_zimsByName.has(_GAMES_ZIM) || (st.zimi_games && st.zimi_games.whole)));
+}
+// An installed app asks the browser to keep its storage: without it, iOS may clear it under pressure. Asked once a start.
+var _ownPersistAsked = false;
+function _ownPersistOnce() {
+  if (_ownPersistAsked || !_isStandalonePWA() || !navigator.storage || !navigator.storage.persist) return;
+  _ownPersistAsked = true;
+  navigator.storage.persist().catch(function() {});
+}
+// One line for the offline pill's menu: the games and the Almanac ready offline, or how far their keeping has got, or that
+// they need a connection first. '' before the worker has said.
+function _ownOfflineLine(st) {
+  if (!st || !st.almanac) return '';
+  // Out of room: what is whole stays and works (ready, the version before), or the device has no room to finish.
+  if (_ownOfflineReady(st)) return t(st.short ? 'own_offline_ready_full' : 'own_offline_ready');
+  if (st.short) return t('own_offline_full');
+  var g = st.zimi_games || {}, a = st.almanac;
+  var total = (g.total || 0) + (a.total || 0), have = (g.whole ? g.total || 0 : g.have || 0) + (a.have || 0);
+  if (_connState === CONN_OFFLINE) return t('own_offline_needs');
+  return t('own_offline_saving', { pct: total ? Math.min(99, Math.floor(have * 100 / total)) : 0 });
 }
 function _swSay(msg) {
   if (!('serviceWorker' in navigator)) return;
@@ -18203,7 +18277,35 @@ function _whenFrameDocReady(frame, prevDoc, fn) {
   };
   setTimeout(tick, _FRAME_DOC_POLL_MS);
 }
+// The reader's frame is in the page from its first paint. On the visit that installs the worker, the worker takes charge
+// of the page afterwards (clients.claim): whatever the frame loaded before that (a library of one ZIM opens its main page
+// at once: the games' shelf) went past the worker and was never kept, and a hash change of the same page never loads it
+// again, so offline later the shelf was blank. Two things put it right: the frame is put back fresh, once, the first
+// time it is used after the worker took charge (its own attributes kept; openReader sets its handlers on every open),
+// so it loads through the worker; and the page it shows at that moment is handed to the worker to keep (_keepFrameShown).
+var _readerFrameUnderWorker = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+function _readerFrameControlled() {
+  if (_readerFrameUnderWorker || !navigator.serviceWorker || !navigator.serviceWorker.controller) return;
+  _readerFrameUnderWorker = true;
+  var old = document.getElementById('reader-frame');
+  if (old && old.parentNode) old.parentNode.replaceChild(old.cloneNode(false), old);
+}
+// The page the frame shows and the files it loaded, for the worker to fetch again and keep (sw.js keep-urls).
+var _KEEP_SHOWN_MAX = 300;   // a page and its scripts, styles and pictures; a page with more is kept in part
+function _keepFrameShown() {
+  try {
+    var w = document.getElementById('reader-frame').contentWindow, mine = function(u) {
+      try { var x = new URL(u, location.href); return x.origin === location.origin && x.pathname.indexOf('/w/') === 0 ? x.pathname + x.search : null; } catch (e) { return null; }
+    };
+    var page = mine(w.location.href);
+    if (!page) return;
+    var urls = [page].concat(w.performance.getEntriesByType('resource').map(function(e) { return mine(e.name); }))
+      .filter(function(u, i, all) { return u && all.indexOf(u) === i; });
+    _swSay({ type: 'keep-urls', urls: urls.slice(0, _KEEP_SHOWN_MAX) });
+  } catch (e) { /* no frame, or another origin's page */ }
+}
 function openReader(url) {
+  _readerFrameControlled();   // first: a frame put back fresh is never the same document, so it loads through the worker
   _chromeReset(); // a new page starts with the header in place
   var seenApp = _appOfReaderUrl(url);
   if (seenApp) _appSeen(seenApp);
