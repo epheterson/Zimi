@@ -213,18 +213,31 @@ class TestInstall(unittest.TestCase):
         self.assertEqual(out["again"], 0, "what is kept is not fetched again")
 
     def test_a_new_deploy_keeps_the_almanac_a_device_had(self):
-        # Activate drops the old cache; the new pack comes in the same activation, not before the worker may take
-        # charge (a phone that closed the app first never got the worker, and ran the old build for days).
+        # A new build takes charge only once it can do offline what the one before could: on a device that kept the
+        # Almanac, the new build's Almanac is kept at install, before activate drops the old cache. Until then the older
+        # worker stays in charge with everything it had.
         out = _run(
             "store('zimi-old').set(ORIGIN + '/static/almanac.js?v=a1', new FakeResponse('old'));"
-            "await install(); const atInstall = keptPaths(); await activate();"
-            "return { atInstall, kept: keptPaths() };",
+            "const done = await install(); const atInstall = keptPaths(); await activate();"
+            "return { done, atInstall, kept: keptPaths() };",
             shell=SHELL,
             almanac=ALMANAC,
         )
+        self.assertEqual(out["done"], "installed")
         for u in ALMANAC:
-            self.assertNotIn(u, out["atInstall"], "install does not wait on the Almanac")
+            self.assertIn(u, out["atInstall"], "the Almanac is kept before the new build takes charge")
             self.assertIn(u, out["kept"])
+
+    def test_a_new_deploy_that_cannot_keep_the_almanac_leaves_the_old_build_in_charge(self):
+        out = _run(
+            "store('zimi-old').set(ORIGIN + '/static/almanac.js?v=a1', new FakeResponse('old'));"
+            "network['/static/almanac.js?v=a2'] = 'down';"
+            "const done = await install(); return { done, old: stores['zimi-old'] ? stores['zimi-old'].size : 0 };",
+            shell=SHELL,
+            almanac=ALMANAC,
+        )
+        self.assertEqual(out["done"], "failed", "the install fails rather than take charge without the Almanac")
+        self.assertEqual(out["old"], 1, "and the old build's cache is untouched")
 
     def test_a_window_inside_w_refreshes_the_kept_shell(self):
         # The shell answers /w/ addresses at once; it must also be fetched again, or a phone that opens the app
