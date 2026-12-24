@@ -766,4 +766,56 @@
       if (data && data.length) ready(data); else { state.sort = 'sections'; shelf.classList.remove('sh-wait'); }
     });
   } else shelf.classList.remove('sh-wait');
+
+  // ── Offline: a game this device has not kept yet says so ──
+  // Inside Zimi a game opens with no server only if Zimi's worker kept its page (and, kept in that order, its scripts).
+  // A tile whose page is not kept says "Needs a connection" and does not open onto nothing. Asked of the device's caches
+  // first; the server is asked whether it answers only when some page is missing, so a device that has everything asks
+  // nothing. The words go when the server answers again.
+  var OWN_STAGING_CACHE = 'zimi-own-next';   // sw.js OWN_NEXT: files of a version not yet whole, never what opens
+  var PROBE_MS = 4000;
+  function keptPages() {
+    return root.caches.keys().then(function (names) {
+      return Promise.all(names.filter(function (n) { return n !== OWN_STAGING_CACHE; }).map(function (n) {
+        return root.caches.open(n).then(function (c) { return c.keys(); });
+      }));
+    }).then(function (lists) {
+      var have = {};
+      lists.forEach(function (reqs) { reqs.forEach(function (r) { have[new URL(r.url).pathname] = 1; }); });
+      return have;
+    });
+  }
+  function serverAnswers() {
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, PROBE_MS) : null;
+    return root.fetch('/health?ping=' + Date.now(), { cache: 'no-store', signal: ctl ? ctl.signal : undefined }).then(function (r) {
+      if (timer) clearTimeout(timer);
+      return r.ok && !r.headers.get('X-Zimi-Offline');
+    }, function () { if (timer) clearTimeout(timer); return false; });
+  }
+  function markUnkept() {
+    if (!base || !root.caches || !Shell || !Shell.hosted) return;
+    keptPages().then(function (have) {
+      var missing = [];
+      tilePath.forEach(function (path, t) { if (!have[new URL(path, base).pathname]) missing.push(t); });
+      return missing.length ? serverAnswers().then(function (up) { return up ? [] : missing; }) : [];
+    }).then(function (missing) {
+      tilePath.forEach(function (path, t) {
+        var off = missing.indexOf(t) >= 0, note = t.querySelector('.sh-need');
+        t.classList.toggle('sh-unkept', off);
+        if (off) t.setAttribute('aria-disabled', 'true'); else t.removeAttribute('aria-disabled');
+        if (off && !note) { note = el('small', 'sh-need', ''); note.textContent = T('shelf.needsConnection'); t.appendChild(note); }
+        if (!off && note) note.remove();
+      });
+    }).catch(function () { /* no caches to ask: every tile as it is */ });
+  }
+  // On the document, in capture: before the shelf's own handlers and the tile menu, which open a game by script too.
+  doc.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a.ar-game.sh-unkept');
+    if (a) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  markUnkept();
+  root.addEventListener('online', markUnkept);
+  root.addEventListener('offline', markUnkept);
+  doc.addEventListener('visibilitychange', function () { if (!doc.hidden) markUnkept(); });
 })(typeof window !== 'undefined' ? window : globalThis);

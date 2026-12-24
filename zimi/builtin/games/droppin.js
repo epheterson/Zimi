@@ -84,6 +84,22 @@
     if (g && g.ans) gameMap.reveal();
   }
   function mapCenter() { return root.DropPinFrame.centre(els.frame); }
+  // A map round whose map cannot be reached now (the phone offline: the library is then empty, see librarykit; or the map
+  // removed) goes on over the world outline, the same places and score: never a blank frame.
+  function onWorldIfNoMap(round) {
+    if (round && round.mode === 'map' && !libList.some(function (z) { return z.name === round.zim; })) { round.mode = 'world'; round.zim = ''; }
+    return round;
+  }
+  // The connection went during a map round: the frame gets Zimi's offline page (it says so in a meta tag), and the round
+  // goes on over the world outline at once.
+  els.frame.addEventListener('load', function () {
+    var doc = null;
+    try { doc = els.frame.contentDocument; } catch (e) { doc = null; }
+    if (!g || g.mode !== 'map' || !doc || !doc.querySelector('meta[name="zimi-offline"]')) return;
+    if (gameMap) { gameMap.stop(); gameMap = null; }
+    g.mode = 'world'; g.zim = ''; mapZim = '';
+    ask();
+  });
   // ── the world outline ──
   function buildWorld() {
     els.frame.hidden = true; els.cross.hidden = true; els.world.toggleAttribute('hidden', false); els.zoom.hidden = false;
@@ -254,7 +270,7 @@
           ask();
         },
         restore: function (back, got) {
-          g = back.g || got; done = back.done;
+          g = onWorldIfNoMap(back.g || got); done = back.done;
           if (!g) { if (!building) start(); return; }
           mapZim = g.mode === 'map' ? g.zim : '';   // the round's own map: a fallback while the demo ran may have cleared it
           ask();
@@ -283,6 +299,7 @@
     mapZim = m ? m.name : ''; mapBounds = m && m.map_bounds ? m.map_bounds : null;
     var kept = ZimiShell.saved();
     if (kept && kept.g && kept.g.qs && kept.g.qs.length) {
+      onWorldIfNoMap(kept.g);
       mapZim = kept.g.mode === 'map' ? kept.g.zim : '';
       if (ZimiShell.defer(kept.g)) return;   // a demo already has the page: the kept round comes back when it ends
       g = kept.g; ask();
