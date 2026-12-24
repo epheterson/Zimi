@@ -3513,13 +3513,20 @@ def get_zim_files():
     When a restricted user is logged in (current_allow() is not None), the mapping
     is filtered to their allowlist — a fresh dict, never a mutation of the cache.
     This is the single choke point every dict-based read path flows through."""
+    files = all_zim_files()
+    allow = current_allow()
+    if allow is None:
+        return files
+    return {k: v for k, v in files.items() if k in allow}
+
+
+def all_zim_files():
+    """The SERVER's whole mapping, whoever is asking: for server-level facts only (how many, whether one exists at
+    all), never for what a request may read."""
     global _zim_files_cache
     if _zim_files_cache is None:
         _zim_files_cache = _scan_zim_files()
-    allow = current_allow()
-    if allow is None:
-        return _zim_files_cache
-    return {k: v for k, v in _zim_files_cache.items() if k in allow}
+    return _zim_files_cache
 
 
 #: ZIMs that are data for a part of Zimi, not something to read: served at /w/<name>/ to the part that uses them,
@@ -3542,10 +3549,7 @@ def server_zim_count():
     anonymous access reported zim_count 0 while the library served 73. Three
     releases of a monitoring endpoint answering "empty" about a full library.
     """
-    global _zim_files_cache
-    if _zim_files_cache is None:
-        _zim_files_cache = _scan_zim_files()
-    return len(_zim_files_cache)
+    return len(all_zim_files())
 
 
 def open_archive(path):

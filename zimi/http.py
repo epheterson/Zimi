@@ -3306,19 +3306,18 @@ class ZimHandler(BaseHTTPRequestHandler):
             elif parsed.path == "/almanac-ages":
                 return self._json(200, _almanac_ages())
             elif parsed.path == "/own-offline":
-                # What the phone keeps of one of Zimi's own ZIMs (the games)
-                # so it opens with no signal: ownzims.offline_paths. Asked
-                # by the worker once the ZIM has been opened, never by Home.
+                # What the phone keeps of one of Zimi's own ZIMs so it opens
+                # with no signal: ownzims.offline_manifest (each file and its
+                # content key, in keeping order). Asked by the worker, never by
+                # Home. A phone that says which version it holds (have=) and
+                # holds this one gets the version alone, not the whole list.
                 from zimi import ownzims
 
-                zim = param("zim") or ""
-                return self._json(
-                    200,
-                    {
-                        "paths": ownzims.offline_paths(zim),
-                        "version": ownzims.offline_version(zim),
-                    },
-                )
+                manifest = ownzims.offline_manifest(param("zim") or "")
+                have = param("have") or ""
+                if have and have == manifest["version"]:
+                    return self._json(200, {"version": have, "same": True})
+                return self._json(200, manifest)
             elif parsed.path == "/games-links":
                 # ZimiGames <-> encyclopedia: which installed article carries
                 # each game's Q-ID (zimi/gamelinks.py). Asked once, lazily.
