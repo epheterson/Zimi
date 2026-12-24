@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - A search over a big library no longer hangs: it shows what it found and says how many sources timed out.
 - Search puts your language first when the words could be any language.
+- The games and the Almanac stay on your phone through an update, and open offline.
 
 ### Changed
 
@@ -24,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Offline: an update no longer removes the saved games, the Almanac or the pages you read; the new version takes over once all of it is saved, and only changed files are fetched.
+- Offline: saving goes on each time the app is opened or shown, and the offline badge says how far it is.
+- Games: offline, a game not saved yet says it needs a connection, and Drop Pin plays on its own world map.
 - An installed app whose reload was dropped picks up the next version.
 - Almanac: with the detail pack, standing in low places such as Hadley or Gale Crater no longer loads the whole world's photos.
 
