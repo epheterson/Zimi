@@ -742,133 +742,345 @@ self.addEventListener('message', event => {
   }
   if (event.data && event.data.type === 'keep-almanac') event.waitUntil(keepAlmanac());
   if (event.data && event.data.type === 'keep-own-apps') event.waitUntil(keepOwnApps());
-  // The page has loaded, gone idle and judged the connection fine for it (app.js _keepAheadAllowed).
-  if (event.data && event.data.type === 'keep-own-ahead') event.waitUntil(keepOwnAhead());
+  // The page has loaded, gone idle and judged the connection fine for it (app.js _keepAheadAllowed); it is told when the
+  // pass ends whether everything is here, and asks again later if not.
+  if (event.data && event.data.type === 'keep-own-ahead') event.waitUntil(replyWith(event, keepOwnAhead().then(ownStatus)));
+  // What is kept of the games and the Almanac, for the one line the page shows (app.js _ownOfflineLine).
+  if (event.data && event.data.type === 'own-status') event.waitUntil(replyWith(event, ownStatus()));
   if (event.data && event.data.type === 'forget-own' && OWN_ZIM_PREFIXES.includes('/w/' + event.data.zim + '/')) event.waitUntil(forgetOwnZim(event.data.zim));
+  // Pages the page saw load before this worker was in charge (app.js _keepFrameShown): fetched again and kept.
+  if (event.data && event.data.type === 'keep-urls' && Array.isArray(event.data.urls)) event.waitUntil(keepShown(event.data.urls));
+  // The page's library no longer lists one of them: the server is asked, and only its word that the ZIM is gone drops it.
+  if (event.data && event.data.type === 'own-check') event.waitUntil(Promise.all(OWN_APPS.map(z => ownStarted(z).then(s => s && keepOwnZim(z, true)))).catch(() => {}));
 });
+function replyWith(event, promise) {
+  return promise.catch(() => null).then(v => { if (event.ports && event.ports[0]) event.ports[0].postMessage(v); });
+}
 
-// A device that kept the Almanac keeps each new deploy's too, read before activate drops the old cache: a page
-// asking later may be gone, or gone offline.
+// A device that kept the Almanac keeps each new build's too, before that build takes charge (install).
+const ALMANAC_HAD_PROBE = 5;   // how many of its files are looked for in an older cache
 async function hadAlmanac() {
-  if (!ALMANAC_URLS.length) return false;
-  for (const k of await caches.keys()) {
-    if (k !== CACHE_VERSION && await (await caches.open(k)).match(ALMANAC_URLS[0], { ignoreSearch: true })) return true;
+  for (const old of await olderCaches()) {
+    for (const u of ALMANAC_URLS.slice(0, ALMANAC_HAD_PROBE)) if (await old.match(u, { ignoreSearch: true })) return true;
   }
   return false;
 }
 
-// Only what this cache does not have yet is fetched; one that fails is skipped.
+// Only what this cache does not have yet is fetched, a few at a time and in the server's order (the 3D view's own files
+// first), each after the person's own requests: all at once, ~230 files queued the view's three.js and maps behind
+// them for a minute on a home uplink. A network that goes away stops it; the next ask finishes it.
 // One pass at a time: the page's ask and the keeping ahead of time can arrive together, and two passes that both found a
 // file missing would fetch it twice, the second put landing after anything that removed the first.
+// Resolves to how many are not kept for want of a network.
 let _almanacKeeping = null;
 function keepAlmanac() {
   if (_almanacKeeping) return _almanacKeeping;
   return (_almanacKeeping = (async () => {
     try {
-      const cache = await caches.open(CACHE_VERSION);
-      await Promise.allSettled(ALMANAC_URLS.map(async u => { if (!(await cache.match(u))) await cache.add(u); }));
+      return await keepFew(await caches.open(CACHE_VERSION), ALMANAC_URLS, { priority: 'low' });
     } finally { _almanacKeeping = null; }
   })());
 }
 
-// The games (and the Almanac beside them) open with no signal once either has been used, or the phone keeps anything
-// offline: Eric, 2026-10-27, "Games and almanac should always be available offline if any app is offline unless user
-// explicitly removes." The server lists what the games are made of (/own-offline: ~6.5 MB, 2.2 MB on the wire; the
-// puzzle files and thumbnails come as they are played); a few at a time, only what this cache lacks, in the
-// background after the page that asked has loaded. An empty list means the person removed the ZIM: what was kept of it goes.
-const OWN_KEEP_PARALLEL = 4;
-const OWN_KEEP_MARK = '/_kept/own/';   // a small answer saying this cache holds a ZIM's pages whole
-const OWN_KEEP_DELAY_MS = 4000;
-const ACTIVATE_KEEP_WAIT_MS = 2500;   // how long activation lets the deploy's re-keeping run before the worker is in charge
-const OWN_KEEP_HEADROOM_BYTES = 150 * 1024 * 1024;   // free storage the keeping needs before it starts ahead of time (the games and the Almanac are ~40 MB; the rest is the person's own ZIMs' room)
-const OWN_KEEP_MAX_FAILS = 5;   // a network that went away stops the keeping; the next open asks again
-const _ownKeeping = {};
-let _ownKeepAsked = false;   // once per worker life: a page of the games has been asked for
-
-async function keepOwnApps() {
-  await keepAlmanac();
-  await keepOwnZim('zimi_games');
-  await keepOwnZim('zimi_almanac');
+// The person's requests (anything the worker answers) come before the keeping: it waits while one is on its way, each
+// wait bounded, so a long answer cannot hold it for ever.
+const KEEP_YIELD_MAX_MS = 3000;
+let _pageInFlight = 0, _pageQuietWaiters = [];
+function answer(event, promise) {
+  _pageInFlight++;
+  const done = () => { if (--_pageInFlight === 0) _pageQuietWaiters.splice(0).forEach(r => r()); };
+  promise.then(done, done);
+  event.respondWith(promise);
+}
+function pageQuiet() {
+  if (!_pageInFlight) return Promise.resolve();
+  return new Promise(r => { _pageQuietWaiters.push(r); setTimeout(r, KEEP_YIELD_MAX_MS); });
+}
+// Keep what `cache` lacks of urls, in order; resolves to how many are not kept for want of a network (fetchFew).
+async function keepFew(cache, urls, init) {
+  const todo = [];
+  for (const u of urls) if (!(await cache.match(u))) todo.push(u);
+  return fetchFew(todo, init, (u, r) => cache.put(new Request(u), r).catch(e => { if (_isNoRoom(e)) _ownShortOfRoom = true; throw e; }));
+}
+// Fetch urls OWN_KEEP_PARALLEL at a time, in order, each after the person's own requests, and hand each answer to
+// `store`. Resolves to how many are not kept for want of a network: a fetch that failed, and those left when it stopped
+// after OWN_KEEP_MAX_FAILS of them. One the server refused (not in this build) is not counted: waiting for it would hold
+// a new build back for ever. A write the browser refuses (no room) stops it.
+async function fetchFew(urls, init, store) {
+  const todo = urls.slice();
+  let failed = 0;
+  const worker = async () => {
+    while (todo.length && failed < OWN_KEEP_MAX_FAILS) {
+      await pageQuiet();
+      const u = todo.shift();
+      if (!u) break;
+      let r;
+      try { r = await fetchWithin(new Request(u, init), KEEP_FETCH_MS); } catch (e) { failed++; continue; }
+      if (_gatewayDown(r)) { failed++; continue; }
+      if (!r.ok || r.status === 206) continue;
+      try { await store(u, r); } catch (e) { failed = OWN_KEEP_MAX_FAILS; }
+    }
+  };
+  await Promise.all(Array.from({ length: OWN_KEEP_PARALLEL }, worker));
+  return failed + todo.length;
 }
 
-// Keeping them ahead of time, on a device that has not opened either: only after the page has loaded and gone idle, and
-// never at the cost of the person's own kept ZIMs (nothing here evicts; short of room it does not start, and a write the
-// browser refuses stops it, quietly). Nothing is asked of the network when both are already kept whole. An install
-// with no own ZIMs (ZIMI_BUILTIN_ZIMS=0) lists none, so nothing is kept, the Almanac's files included.
+// Zimi's own ZIMs, the games and the Almanac, open with no signal on every device that keeps them ahead of time
+// (keepOwnAhead) and on any that opens them, until the person removes them. The server lists each file with its content
+// key, in the order that matters (/own-offline: the shelf, what every game shares, each game's page after its scripts,
+// then the other strings, the puzzles and the pictures). Only a file whose key this device does not hold is fetched: a
+// deploy that left the ZIMs alone costs one small question, one that changed a game costs that game. Once, the games
+// are ~41 MB on the device (~22 MB on the wire) and the Almanac's ZIM ~27 MB (~16 MB). An empty list means the person
+// removed the ZIM: what was kept of it goes.
+const OWN_APPS = ['zimi_games', 'zimi_almanac'];
+const OWN_KEEP_PARALLEL = 4;
+const OWN_KEEP_MARK = '/_kept/own/';   // in OWN_CACHE: {version, build, count} of the version held whole
+const OWN_PROGRESS = '/_kept/own-progress/';   // in OWN_CACHE: {have, total} of the last pass, for the page's line
+const OWN_CONTENT_HEADER = 'X-Zimi-Content';   // a kept file's content key, written on it as it is kept
+const OWN_KEY_BYTES = 8;   // ownzims.OFFLINE_HASH_HEX / 2
+const OWN_KEEP_DELAY_MS = 4000;
+const OWN_KEEP_HEADROOM_BYTES = 150 * 1024 * 1024;   // free storage the keeping needs before it starts ahead of time (the games and the Almanac are ~76 MB; the rest is the person's own ZIMs' room)
+const OWN_KEEP_MAX_FAILS = 5;   // a network that went away stops the pass; the page asks again (on open, online, shown, and after a wait)
+const KEEP_FETCH_MS = 20000;   // a file's first byte on a weak signal
+const _ownKeeping = {};
+const _ownProgress = {};   // zim -> {have, total} of the pass on its way
+let _ownKeepAsked = false;   // once per worker life: a page of the games has been asked for
+let _almanacZimAsked = false;   // the same for the Almanac's ZIM
+
+// The games opened: the games first, then the Almanac (its files; its ZIM only once its own page was opened).
+async function keepOwnApps() {
+  await keepOwnZim('zimi_games');
+  await keepAlmanac();
+  if (await ownStarted('zimi_almanac')) await keepOwnZim('zimi_almanac');
+}
+
+// The Almanac's ZIM is the Almanac as a ZIM for Kiwix and other readers (~27 MB on the device): Zimi runs its Almanac
+// from its own files (ALMANAC_URLS), so the ZIM is kept only once its own page has been opened here (from the library
+// or a search), and then kept up to date like the games.
+async function ownStarted(zim) {
+  const live = await caches.open(OWN_CACHE);
+  return !!((await live.match(OWN_KEEP_MARK + zim)) || (await live.match(OWN_PROGRESS + zim)));
+}
+
+// Keeping them ahead of time: after the page has loaded and gone idle, and never at the cost of the person's own kept
+// ZIMs (nothing here evicts; short of room it does not start and says so, and a write the browser refuses stops it).
+// What is whole is asked of the server once a build, and costs nothing after. An install with no own ZIMs
+// (ZIMI_BUILTIN_ZIMS=0) lists none, so nothing is kept, the Almanac's files included.
+let _ownShortOfRoom = false;   // the last pass did not start, or stopped, for want of room (ownStatus says so)
+// Own ZIMs whose new version did not fit, for this worker's life; the mark says it too (written when the browser lets
+// it: right after a refused write it may refuse the mark as well, so each pass tries again until it is down).
+const _ownShortZims = new Set();
 async function keepOwnAhead() {
-  let marked;
+  _ownShortOfRoom = false;
   try {
-    const cache = await caches.open(CACHE_VERSION);
-    marked = await cache.match(OWN_KEEP_MARK + 'zimi_games') && await cache.match(OWN_KEEP_MARK + 'zimi_almanac');
-    // Both ZIMs kept whole is not the Almanac kept: its own files (almanac.css...) are fetched apart, and one that failed stays missing.
-    const filesHere = (await Promise.all(ALMANAC_URLS.map(u => cache.match(u)))).every(Boolean);
-    if (marked && filesHere) return;
-    if (self.navigator && navigator.storage && navigator.storage.estimate) {
+    if (!(await ownWhole('zimi_games')) && self.navigator && navigator.storage && navigator.storage.estimate) {
       const est = await navigator.storage.estimate();
-      if (est.quota - est.usage < OWN_KEEP_HEADROOM_BYTES) return;
+      if (est.quota - est.usage < OWN_KEEP_HEADROOM_BYTES) { _ownShortOfRoom = true; return; }
     }
   } catch (e) { return; }
-  if (marked) { await keepAlmanac(); return; }   // the pages are kept: only the Almanac's files were missing
-  const kept = (await keepOwnZim('zimi_games')) + (await keepOwnZim('zimi_almanac'));
-  if (kept) await keepAlmanac();
+  const games = await keepOwnZim('zimi_games');
+  const almanacZim = await ownStarted('zimi_almanac') && await keepOwnZim('zimi_almanac');
+  // The Almanac's files, on a server with own ZIMs (asked of the Almanac's list only when the games are not there).
+  if (games || almanacZim || await ownListed('zimi_almanac')) await keepAlmanac();
 }
 
-// Resolves to how many pages the server lists for the ZIM (0 when removed or unreachable).
-async function keepOwnZim(zim) {
-  if (_ownKeeping[zim]) return _ownKeeping[zim];
+// How many files the server lists for an own ZIM, asked without keeping any (0 when none, or unreachable).
+async function ownListed(zim) {
+  try {
+    const resp = await fetchWithin(new Request('/own-offline?zim=' + encodeURIComponent(zim), { credentials: 'same-origin', cache: 'no-store' }), DEADLINE_COLD_MS);
+    return resp.ok && !_gatewayDown(resp) ? ((await resp.json()).paths || []).length : 0;
+  } catch (e) { return 0; }
+}
+
+// The version of an own ZIM held whole here, or null. {} for one an older worker kept (its mark was the file's size and
+// time): whole, of a content not known, so each file is checked.
+async function ownMark(live, zim) {
+  const r = await live.match(OWN_KEEP_MARK + zim);
+  if (!r) return null;
+  try { const m = JSON.parse(await r.text()); return m && typeof m === 'object' ? m : {}; } catch (e) { return {}; }
+}
+function putJson(cache, key, value) {
+  return cache.put(key, new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } }));
+}
+async function ownWhole(zim) { return !!(await ownMark(await caches.open(OWN_CACHE), zim)); }
+
+// A kept answer with its content key on it (the body as it came: a stored answer is already decoded).
+async function withContentKey(resp, key) {
+  const h = new Headers(resp.headers);
+  h.set(OWN_CONTENT_HEADER, key);
+  h.delete('Content-Encoding');
+  h.delete('Content-Length');
+  return new Response(await resp.blob(), { status: resp.status, statusText: resp.statusText, headers: h });
+}
+// A body's content key, worked out as the server does (ownzims.offline_manifest): the first bytes of its sha256.
+async function contentKey(resp) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await resp.arrayBuffer()));
+  return Array.from(digest.slice(0, OWN_KEY_BYTES), b => b.toString(16).padStart(2, '0')).join('');
+}
+// Whether `cache` holds `path` with content `key`. A copy kept before files carried their key (moved over from an older
+// build's cache) is checked by its content, once, and labelled.
+async function heldAs(cache, path, key) {
+  const r = await cache.match(path);
+  if (!r) return false;
+  const k = r.headers.get(OWN_CONTENT_HEADER);
+  if (k) return k === key;
+  try { if (await contentKey(r.clone()) !== key) return false; } catch (e) { return false; }
+  await cache.put(path, await withContentKey(r, key));
+  return true;
+}
+// The strings in the device's language come first: without them every label is a raw key.
+function _ownFirst(path, lang) { return path.endsWith('/text/' + lang + '.json') ? 1 : 0; }
+
+// Resolves to how many files the server lists for the ZIM (0 when removed or unreachable). A pass that stops part way
+// leaves what it kept; the next goes on from there.
+// `force`: ask the server even when this build already did (the page saw the library change).
+async function keepOwnZim(zim, force) {
+  // One pass at a time; a forced ask that finds one on its way (which may have taken the version for done) runs after it.
+  if (_ownKeeping[zim]) return force ? _ownKeeping[zim].then(() => keepOwnZim(zim, true)) : _ownKeeping[zim];
   return (_ownKeeping[zim] = (async () => {
     try {
-      const cache = await caches.open(CACHE_VERSION);
-      const resp = await fetch('/own-offline?zim=' + encodeURIComponent(zim), { credentials: 'same-origin' });
+      const live = await caches.open(OWN_CACHE), next = await caches.open(OWN_NEXT);
+      const mark = await ownMark(live, zim);
+      // A version this build already asked about needs no second look: a new version comes with a new build.
+      if (_ownShortZims.has(zim) && mark && !mark.short) await putJson(live, OWN_KEEP_MARK + zim, Object.assign({}, mark, { build: '', short: true })).catch(() => {});
+      if (!force && mark && mark.version && mark.build === CACHE_VERSION) return mark.count || 1;
+      const ask = '/own-offline?zim=' + encodeURIComponent(zim) + (mark && mark.version ? '&have=' + encodeURIComponent(mark.version) : '');
+      const resp = await fetchWithin(new Request(ask, { credentials: 'same-origin', cache: 'no-store' }), DEADLINE_COLD_MS);
       if (!resp.ok || _gatewayDown(resp)) return 0;
       const body = await resp.json();
-      const paths = body.paths || [], version = String(body.version || '');
-      if (!paths.length) { await forgetOwnZim(zim); return 0; }
-      // The file the kept pages came from: when it is another file (a new edition under the same name and paths), every page is
-      // fetched again; a cache holding the old copy of a path would otherwise answer offline with the old file.
-      const marked = await cache.match(OWN_KEEP_MARK + zim), had = marked ? await marked.text() : null;
-      const replace = had !== null && had !== version;
+      if (body.same) {   // nothing newer to fit: no longer short of room for it
+        _ownShortZims.delete(zim);
+        await putJson(live, OWN_KEEP_MARK + zim, Object.assign({}, mark, { build: CACHE_VERSION, short: undefined }));
+        return mark.count || 1;
+      }
+      const paths = body.paths || [], keys = body.hashes || [], version = String(body.version || '');
+      // Not listed: dropped only when the server has it for no one (gone). Listed for no one in this request (signed out,
+      // another account, a login page answering) is not the person removing it, and the phone keeps what it has.
+      if (!paths.length) { if (body.gone) await forgetOwnZim(zim); return 0; }
+      const want = {};
+      paths.forEach((p, i) => { want[p] = keys[i]; });
+      // Nothing whole here yet: each file goes straight in, in the list's order, so a game whose page is here has its
+      // scripts too. A whole version here: the new one's changed files wait in OWN_NEXT and go over together, so a phone
+      // offline part way has the whole version before, never a page of one beside a script of the other.
+      const first = !mark, into = first ? live : next;
       const todo = [];
-      for (const u of paths) if (replace || !(await cache.match(u))) todo.push(u);
-      let failed = 0;
-      const worker = async () => {
-        while (todo.length && failed < OWN_KEEP_MAX_FAILS) {
-          const u = todo.pop();
-          try { await cache.add(new Request(u, { cache: 'no-cache', priority: 'low', headers: { 'X-Zimi-Keep': '1' } })); } catch (e) { failed++; }
+      let have = 0;
+      for (const p of paths) {
+        if (await heldAs(live, p, want[p]) || (!first && await heldAs(next, p, want[p]))) have++;
+        else todo.push(p);
+      }
+      const lang = ((self.navigator && navigator.language) || 'en').split('-')[0].toLowerCase();
+      todo.sort((a, b) => _ownFirst(b, lang) - _ownFirst(a, lang));
+      const progress = _ownProgress[zim] = { have: have, total: paths.length, full: false };
+      await putJson(live, OWN_PROGRESS + zim, progress).catch(() => {});
+      // A new version is on its way: until it is whole, the next pass asks again whatever the build (a version found by
+      // the page's check, or one cut short, is never taken for done by the once-a-build rule).
+      if (!first && todo.length) await putJson(live, OWN_KEEP_MARK + zim, Object.assign({}, mark, { build: '' })).catch(() => {});
+      try {
+        await fetchFew(todo, { cache: 'no-cache', priority: 'low', headers: { 'X-Zimi-Keep': '1' } }, async (u, r) => {
+          try { await into.put(u, await withContentKey(r, want[u])); } catch (e) { progress.full = _isNoRoom(e); progress.why = String((e && e.name) || '') + ': ' + String((e && e.message) || e).slice(0, 120); throw e; }
+          progress.have++;
+        });
+        // Out of room part way through a new version: the whole version before stays and answers offline; what was
+        // waiting beside it goes, so the room it took is the person's again, and the mark says so (the page's line
+        // reads it, after a restart of the worker too). The next pass tries again.
+        if (progress.full && !first) {
+          await dropWaiting(zim);
+          await putJson(live, OWN_KEEP_MARK + zim, Object.assign({}, mark, { build: '', short: true })).catch(() => {});
         }
-      };
-      await Promise.all(Array.from({ length: OWN_KEEP_PARALLEL }, worker));
-      if (!failed) await cache.put(OWN_KEEP_MARK + zim, new Response(version));
+      } finally { await putJson(live, OWN_PROGRESS + zim, progress).catch(() => {}); }
+      if (progress.full) _ownShortZims.add(zim);
+      if (progress.have < paths.length) return paths.length;   // not whole yet
+      if (!first) {
+        for (const p of paths) {
+          const r = await next.match(p);
+          if (r) { await live.put(p, r); await next.delete(p); }
+        }
+      }
+      await dropUnlisted(zim, want);
+      await putJson(live, OWN_KEEP_MARK + zim, { version: version, build: CACHE_VERSION, count: paths.length });
+      _ownShortZims.delete(zim);
       return paths.length;
-    } catch (e) { return 0; /* offline or busy: asked again the next time it opens */ }
-    finally { delete _ownKeeping[zim]; }
+    } catch (e) { return 0; /* offline or busy: asked again on the next open, online, or show */ }
+    finally { delete _ownKeeping[zim]; delete _ownProgress[zim]; }
   })());
 }
 
-// A ZIM the person removed: its kept pages go with it.
-async function forgetOwnZim(zim) {
-  try {
-    const cache = await caches.open(CACHE_VERSION);
-    const prefix = '/w/' + zim + '/';
+// A write the browser refused for want of room (Cache Storage over the origin's quota).
+function _isNoRoom(e) {
+  return !!e && (e.name === 'QuotaExceededError' || e.code === 22 || /quota/i.test(String(e.message || e)));
+}
+// The files of a new version still waiting in OWN_NEXT, dropped.
+async function dropWaiting(zim) {
+  const next = await caches.open(OWN_NEXT), prefix = '/w/' + zim + '/';
+  for (const r of await next.keys()) if (new URL(r.url).pathname.startsWith(prefix)) await next.delete(r);
+}
+
+// Files of an own ZIM the new version no longer has.
+async function dropUnlisted(zim, want) {
+  const prefix = '/w/' + zim + '/';
+  for (const name of OWN_CACHES) {
+    const cache = await caches.open(name);
     for (const r of await cache.keys()) {
       const path = new URL(r.url).pathname;
-      if (path.startsWith(prefix) || path === OWN_KEEP_MARK + zim) await cache.delete(r);
+      if (path.startsWith(prefix) && !(path in want)) await cache.delete(r);
+    }
+  }
+}
+
+// A ZIM the person removed: its kept pages go with it, from every cache.
+async function forgetOwnZim(zim) {
+  try {
+    const prefix = '/w/' + zim + '/';
+    for (const name of OWN_CACHES.concat([CACHE_VERSION])) {
+      const cache = await caches.open(name);
+      for (const r of await cache.keys()) {
+        const path = new URL(r.url).pathname;
+        if (path.startsWith(prefix) || path === OWN_KEEP_MARK + zim || path === OWN_PROGRESS + zim) await cache.delete(r);
+      }
     }
   } catch (e) { /* nothing kept */ }
 }
 
-// Which own ZIMs an older cache held whole, read before activate drops it: the new deploy keeps them again.
-async function ownKeptBefore() {
-  const had = [];
-  for (const k of await caches.keys()) {
-    if (k === CACHE_VERSION) continue;
-    const cache = await caches.open(k);
-    for (const o of OWN_ZIM_PREFIXES) {
-      const zim = o.split('/')[2];
-      if (!had.includes(zim) && await cache.match(OWN_KEEP_MARK + zim)) had.push(zim);
+// A phone that kept the games before they had a cache of their own: what an older build's cache holds of them moves
+// over, with its mark when it was whole, and the keeping checks each file's content instead of fetching it again.
+// One older cache only (the newest that held it whole, else the newest that held any of it): two would be two versions.
+async function moveOwnOver() {
+  const live = await caches.open(OWN_CACHE), olds = await olderCaches();
+  for (const zim of OWN_APPS) {
+    if (await live.match(OWN_KEEP_MARK + zim)) continue;   // a whole version is here already
+    const prefix = '/w/' + zim + '/';
+    let from = null;
+    for (const old of olds) if (await old.match(OWN_KEEP_MARK + zim)) { from = old; break; }
+    if (!from) for (const old of olds) if ((await old.keys()).some(r => new URL(r.url).pathname.startsWith(prefix))) { from = old; break; }
+    if (!from) continue;
+    for (const req of await from.keys()) {
+      if (!new URL(req.url).pathname.startsWith(prefix) || await live.match(req)) continue;
+      const r = await from.match(req);
+      if (r) await live.put(req, r);
     }
+    const mark = await from.match(OWN_KEEP_MARK + zim);
+    if (mark) await live.put(OWN_KEEP_MARK + zim, mark);
   }
-  return had;
+}
+
+// What is kept of the games and the Almanac: each own ZIM whole or not and how far its keeping got, and the Almanac's
+// files, counted.
+async function ownStatus() {
+  const live = await caches.open(OWN_CACHE), cache = await caches.open(CACHE_VERSION);
+  const out = {};
+  for (const zim of OWN_APPS) {
+    let p = _ownProgress[zim];
+    if (!p) { const r = await live.match(OWN_PROGRESS + zim); try { p = r ? await r.json() : null; } catch (e) { p = null; } }
+    const mark = await ownMark(live, zim);
+    out[zim] = { whole: !!mark, have: p ? p.have : 0, total: p ? p.total : 0, keeping: !!_ownKeeping[zim], full: !!((p && p.full) || (mark && mark.short)) };
+  }
+  let have = 0;
+  for (const u of ALMANAC_URLS) if (await cache.match(u)) have++;
+  out.almanac = { whole: have === ALMANAC_URLS.length, have: have, total: ALMANAC_URLS.length, keeping: !!_almanacKeeping };
+  // The device ran out of room (or had too little to start): what is whole stays and works; the line says so.
+  out.short = _ownShortOfRoom || _ownShortZims.size > 0 || OWN_APPS.some(z => out[z].full);
+  return out;
 }
 
 // Only the last few searches and tiles are kept, newest first: whichever kind this request was is trimmed.
