@@ -6465,6 +6465,7 @@
   "shelf.players.two": "اثنان",
   "shelf.players.two.note": "وجهًا لوجه",
   "shelf.recent.none": "لم تُلعب أي لعبة بعد",
+  "shelf.needsConnection": "تحتاج إلى اتصال",
   "shelf.recent.played": "لُعبت مؤخرًا",
   "shelf.recent.played.note": "الأحدث أولًا",
   "shelf.recent.rest": "لم تُلعب بعد",

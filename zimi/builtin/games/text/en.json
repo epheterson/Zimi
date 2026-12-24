@@ -6011,6 +6011,7 @@
   "shelf.players.two": "Two",
   "shelf.players.two.note": "head to head",
   "shelf.recent.none": "Nothing played yet",
+  "shelf.needsConnection": "Needs a connection",
   "shelf.recent.played": "Played lately",
   "shelf.recent.played.note": "newest first",
   "shelf.recent.rest": "Not played yet",

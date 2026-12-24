@@ -7223,6 +7223,7 @@
  "shelf.length.l5": "About 5 minutes",
  "shelf.minutes": "{n} min",
  "shelf.minutes.plus": "{n} min+",
+ "shelf.needsConnection": "Needs a connection",
  "shelf.noMatch": "No game matches that.",
  "shelf.play": "Play",
  "shelf.players.line": {
