@@ -54,14 +54,8 @@ const keepChanged = async () => {
   cached.set('/catalog?zim=water', 'kept water');
   await keepChanged();
   ok('offline, the listing a library was kept with stays', cached.get('/catalog?zim=water') === 'kept water');
-  // Whenever the phone keeps a ZIM, the page says keep-own-apps: the games and the Almanac are kept whole, marked as keeps.
-  online = true;
-  let kept = null;
-  listeners.message({ data: { type: 'keep-own-apps' }, waitUntil: (p) => { kept = p; } });
-  await kept;
-  ok('the games and the Almanac are both kept when asked', ['zimi_games', 'zimi_almanac'].every((z) => added.some((a) => a.key === '/w/' + z + '/index.html')));
-  ok('their pages are fetched as keeps', added.filter((a) => a.key.startsWith('/w/')).every((a) => a.keep === '1'));
-  ok('each is marked as kept whole', cached.has('/_kept/own/zimi_games') && cached.has('/_kept/own/zimi_almanac'));
+  // Whenever the phone keeps a ZIM, the page says keep-own-apps: the games and the Almanac are kept whole (what that
+  // keeping does is tests/test_sw_own_keep.cjs).
   const app = fs.readFileSync(path.join(__dirname, '..', 'zimi', 'static', 'app.js'), 'utf8');
   ok('the page asks for it whenever any ZIM is kept', /function _keepPrimeOffline\([^)]*\) \{\s*_keepAlmanac\(\);\s*_keepOwnApps\(\);/.test(app) && /_keepNames\.size\) _keepPrimeOffline\(\)/.test(app));
   process.exit(failures ? 1 : 0);
