@@ -6,6 +6,7 @@ const CACHE_VERSION = 'zimi-vdev';
 // versioned by the server like CACHE_VERSION so a changed reader is a changed
 // worker. Imports are stored with the worker, so they load with no network.
 const KEEP_V = '0';
+const KEEP_SCRIPT_PATHS = ['/static/fzstd.js', '/static/zimreader.js', '/static/keepstore.js'];
 try {
   importScripts('/static/fzstd.js?v=' + KEEP_V, '/static/zimreader.js?v=' + KEEP_V, '/static/keepstore.js?v=' + KEEP_V);
 } catch (e) { /* no reader: nothing kept can be read, everything else works */ }
@@ -1227,7 +1228,9 @@ async function staleWhileRevalidate(request) {
   // beside the other files of the build that asked (every Almanac script is kept at its own content key, so the exact
   // one is here once the Almanac has been kept).
   const path = new URL(request.url).pathname;
-  if (!/\.(?:js|css)$/.test(path)) {
+  // The keep worker imports the decoder, the reader and the storage at its own file's key, not theirs; each is kept once
+  // in the build's cache, so the file under another key is the same file.
+  if (!/\.(?:js|css)$/.test(path) || KEEP_SCRIPT_PATHS.includes(path)) {
     const otherVersion = await cache.match(request, { ignoreSearch: true });
     if (otherVersion) return otherVersion;
   } else {
