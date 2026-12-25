@@ -267,7 +267,7 @@ const rng = seed => load(['librarykit.js']).GamesLib.rng(seed);
     // article links follow the library: a ZIM deleted while a game is open hides its "Read about" link, at once from the server's
     // change stream and when the next link is made; a ZIM that returns shows it again; the Dictionary's link never depends on a ZIM
     let zims = [{ name: 'wikipedia', title: 'Wikipedia', kind: 'wiki' }, { name: 'wiktionary', title: 'Wiktionary', kind: 'wiki' }], streams = [];
-    const fetchStub = u => Promise.resolve(u === '/health' ? { ok: true, json: () => Promise.resolve({ status: 'ok' }) } : u === '/list' ? { ok: true, json: () => Promise.resolve(zims) } : { ok: false, status: 404 });
+    const fetchStub = u => Promise.resolve(u === '/health' ? { ok: true, json: () => Promise.resolve({ status: 'ok' }) } : u === '/list' ? { ok: true, headers: new Headers(), json: () => Promise.resolve(zims) } : { ok: false, status: 404 });
     class FakeSource { constructor(url) { this.url = url; this.on = {}; streams.push(this); } addEventListener(k, f) { this.on[k] = f; } close() { this.closed = true; } }
     const sb = load(['librarykit.js'], { fetch: fetchStub, location: { protocol: 'http:', pathname: '/w/games/x.html', search: '' }, EventSource: FakeSource });
     const L = sb.GamesLib, link = () => ({ dataset: {}, hidden: false, isConnected: true });
@@ -301,7 +301,7 @@ const rng = seed => load(['librarykit.js']).GamesLib.rng(seed);
   {
     // the page's two listeners (visibilitychange, pagehide) are added once, however often the stream is opened again after a pagehide
     const zims = [{ name: 'wikipedia', title: 'Wikipedia', kind: 'wiki' }], streams = [], added = { visibilitychange: 0, pagehide: 0 };
-    const fetchStub = u => Promise.resolve(u === '/health' ? { ok: true, json: () => Promise.resolve({ status: 'ok' }) } : u === '/list' ? { ok: true, json: () => Promise.resolve(zims) } : { ok: false, status: 404 });
+    const fetchStub = u => Promise.resolve(u === '/health' ? { ok: true, json: () => Promise.resolve({ status: 'ok' }) } : u === '/list' ? { ok: true, headers: new Headers(), json: () => Promise.resolve(zims) } : { ok: false, status: 404 });
     class FakeSource { constructor(url) { this.url = url; streams.push(this); } addEventListener() {} close() { this.closed = true; } }
     let hide = null;
     const sb = load(['librarykit.js'], {
