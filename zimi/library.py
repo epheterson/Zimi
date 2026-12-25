@@ -1621,7 +1621,7 @@ def _switch_to_direct(dl_id):
     return "switching", 200
 
 
-KIWIX_OPDS_BASE = "https://library.kiwix.org/catalog/search"
+KIWIX_OPDS_BASE = "https://library.kiwix.org/catalog/v2/entries"
 
 # Server-side catalog cache: {cache_key: (timestamp, total, items)}
 _opds_cache = {}
@@ -2416,6 +2416,10 @@ def _fetch_kiwix_catalog(
         total = 0
 
     items = _parse_opds_items(root, ns, "https://library.kiwix.org")
+    for item in items:
+        # The feed links the .zim itself; its metalink, beside it, is where the mirrors and the torrent are found.
+        if item["download_url"].endswith(".zim"):
+            item["download_url"] += ".meta4"
 
     with _opds_lock:
         _opds_cache[cache_key] = (time.time(), total, items)
