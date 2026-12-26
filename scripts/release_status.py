@@ -5,6 +5,7 @@
 A merge tags the version and pushes Docker; the desktop builds, the release page and what publishing it starts (PyPI, the update
 feeds, Homebrew, the snap) come after, and each can stop on its own. One line for each place, the version it has; the exit code is 1
 while any is behind. Public pages only, no token: a draft reads as not published, because nobody else can see it either.
+(GitHub's own image registry gets each version too, and is not listed: its copy is private.)
 """
 
 import http.client
@@ -100,6 +101,9 @@ def status(version, places):
 
 def main(argv, places=PLACES):
     version = argv[0].lstrip("v") if argv else main_version()
+    if not version:
+        print("NOT known: main's version could not be read. Say which: release_status.py 1.2.3")
+        return 1
     rows = status(version, places)
     print("Zimi %s" % version)
     for name, has, ok in rows:

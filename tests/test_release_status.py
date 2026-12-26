@@ -26,6 +26,12 @@ def test_an_older_version_nothing_at_all_and_no_answer_are_all_behind(capsys):
     assert "9.9.8" in out and "nothing" in out and "could not be read" in out
 
 
+def test_a_version_nobody_can_say_is_not_out_everywhere(capsys, monkeypatch):
+    monkeypatch.setattr(rs, "main_version", lambda: None)
+    assert rs.main([], (("a", lambda v: None),)) == 1
+    assert "Out everywhere." not in capsys.readouterr().out
+
+
 def test_the_places_are_the_ones_a_release_goes_to():
     names = " ".join(n for n, _ in rs.PLACES)
     for place in ("Docker", "GitHub release", "PyPI zimi", "PyPI zimi-mcp", "Apple", "Intel", "Windows", "Homebrew", "Snap"):
