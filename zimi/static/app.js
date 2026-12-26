@@ -13295,6 +13295,9 @@ var _READER_MAIN_SELECTOR = '#mw-content-text, .mw-parser-output, main, article,
 function _readerMainContent(doc) {
   if (!doc) return null;
   var main = null;
+  // A book Zimi makes of its pages (zimi/bookpages.py, zimi/epub.py) is its whole body: each chapter can bring its own <main>, and
+  // the first one's is not the book.
+  try { if (doc.querySelector('meta[name="zimi-book"]')) return doc.body; } catch(e) {}
   try { main = doc.querySelector(_READER_MAIN_SELECTOR); } catch(e) {}
   if (!main && _isBookDoc(doc)) main = doc.body;
   return main;

@@ -306,6 +306,31 @@ def test_a_wikisource_work_reads_in_the_e_reader(served, phone, tmp_path):
         pw.stop()
 
 
+def test_a_book_whose_pages_each_have_a_main_is_read_whole(served):
+    """Wikibooks and Wikisource pages of today keep their text in a <main> each: the first one's was taken for the book, so the book
+    ended after its first page and its contents led nowhere."""
+    import zimi.renderer as renderer
+
+    if not renderer.browser_available():
+        pytest.skip("playwright + chromium are not usable here")
+    filename, meta, entries, main = _work()
+    for path in [p for p in entries if p.split("/")[0] == WORK]:
+        mime, html, title = entries[path]
+        html = html.replace("</h1>", '</h1><main id="content"><div class="mw-parser-output">').replace("</body>", "</div></main></body>")
+        entries[path] = (mime, html, title)
+    base, names = served([(filename, meta, entries, main)])
+    pw, br, pg = _open(base, _card(names["wikisource_eo_all_nopic_2026-07"], "Adjuvilo"), lambda pw: pw.devices["iPhone 13"])
+    try:
+        got = pg.evaluate(_STATE)
+        assert got["toc"] == ["Adjuvilo", "Enkonduko", "Ĉapitro I", "Ĉapitro II", "Aldono"]
+        lost = pg.evaluate("""() => { var d = document.getElementById('reader-frame').contentDocument, at = Array.from(d.querySelectorAll('.zimi-reader-body a[href^="#zb-p"]'));
+          return { links: at.length, lost: at.filter((a) => !d.querySelector('.zimi-reader-body ' + a.getAttribute('href'))).length, text: d.querySelector('.zimi-reader-body').textContent.includes('Dua ĉapitro.') }; }""")
+        assert lost["links"] and not lost["lost"] and lost["text"], lost
+    finally:
+        br.close()
+        pw.stop()
+
+
 def test_a_work_whose_first_page_is_only_its_name_opens_on_its_first_text(served):
     """A work whose own page holds nothing once its contents are taken out
     opened on its name alone over "Last page in chapter · 2%". Its name heads
