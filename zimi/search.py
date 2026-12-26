@@ -3241,7 +3241,9 @@ def _operator_hits(parsed, alts, run, name, limit):
     fetch = limit * _OPERATOR_OVERFETCH if filtering else limit
     per_alt = []
     for alt in alts:
-        got = run(name, _query.term_words(alt), fetch) or []
+        got = run(name, _query.term_words(alt), fetch)
+        if got is None:  # not asked (its time was up): the source as a whole has not answered
+            return None
         per_alt.append(
             [
                 r
@@ -3532,7 +3534,7 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None, ui
             try:
                 if plan:
                     thread_results[name] = _operator_hits(
-                        parsed, plan, _quick, name, limit
+                        parsed, plan, lambda *a: _quick(*a) or [], name, limit
                     )
                     return
                 cached_suggest = _suggest_cache_get(q_lower, name)
@@ -3637,6 +3639,8 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None, ui
                         name,
                         limit,
                     )
+                    if results is None:
+                        return
                 else:
                     results = _full(name, index_query, limit, query_str)
                     if results is None:
@@ -3685,8 +3689,10 @@ def search_all(query_str, limit=5, filter_zim=None, fast=False, near_at=None, ui
         gave_up.set()  # the sources still queued never start
         # A source still in libzim writes its answer later; this pass has
         # stopped listening, so it reads what had come back by now.
+        # (Who has answered is read first: one that answers between the two reads is then in the results or named.)
+        had_answered = set(answered)
         finished = dict(fts_results)
-        unfinished = sorted(set(target_names) - set(answered) - set(finished))
+        unfinished = sorted(set(target_names) - had_answered - set(finished))
 
         for name, (results, dt) in finished.items():
             if dt > 0.3:

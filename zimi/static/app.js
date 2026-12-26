@@ -11142,7 +11142,7 @@ function renderSearchResults(data, scope) {
     displayElapsed ? t('in_time', {time: displayElapsed}) : '',
     unfinished ? tPlural('search_unfinished', unfinished) : '',
   ].filter(Boolean).join(' · ');
-  searchMeta.style.display = items.length ? 'flex' : 'none';
+  searchMeta.style.display = items.length || unfinished ? 'flex' : 'none';
 
   // "Did you mean X?" — a clickable correction. The server decides when one
   // is worth offering (fewer than 30 results and a likely misspelling, since

@@ -145,18 +145,33 @@ def test_a_search_whose_turn_comes_after_the_deadline_does_not_start(library):
 
 
 def test_sources_in_the_readers_language_are_not_the_ones_cut_off(monkeypatch):
-    """Sixty sources, a third in the reader's language: at the deadline those have been asked, whatever their size."""
-    asked = []
+    """Sixty sources, a third in the reader's language: at the deadline those have been asked, whatever their size.
+
+    The other sources never answer, so each worker stops at the first one it takes: any taken too early leaves
+    some of the reader's own unasked, on a machine of any speed."""
+    release = threading.Event()
 
     def search_zim(archive, q, limit=10, snippets=True):
-        asked.append(archive.name)
-        time.sleep(0.03)
+        if archive.name.startswith("fr"):
+            release.wait(10)
         return []
 
     sources = [("%s%02d" % ("de" if i % 3 == 0 else "fr", i), "de" if i % 3 == 0 else "fr", i + 1) for i in range(60)]
     fake_fts_library.install(monkeypatch, sources, search_zim)
     monkeypatch.setattr(_search, "_FTS_SLOT_POLL_S", 0.01)
     monkeypatch.setattr(_search, "FTS_PASS_DEADLINE_S", DEADLINE_S)
-    res = _search.search_all("berlin", limit=5, fast=False, ui_lang="de")
+    try:
+        res = _search.search_all("berlin", limit=5, fast=False, ui_lang="de")
+    finally:
+        release.set()
     assert res["unfinished"], "too many to finish, as meant"
     assert not [n for n in res["unfinished"] if n.startswith("de")], res["unfinished"]
+
+
+def test_a_source_with_an_alternative_not_asked_is_unfinished():
+    """"cats OR dogs", its time up between the two: half an answer is not given (and kept) as the whole one."""
+    from zimi import query
+
+    parsed = query.parse_query("cats OR dogs")
+    said = iter([[{"path": "A/Cat", "title": "Cat"}], None])
+    assert _search._operator_hits(parsed, query.alternatives(parsed), lambda *_a: next(said), "a", 5) is None
