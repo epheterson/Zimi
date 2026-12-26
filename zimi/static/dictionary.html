@@ -399,7 +399,7 @@ function pickMore(words, langs, skip) {
 // Whether another source has the same title (two Wiktionaries, both
 // "Wiktionary"): those are told apart by their language, named beside them.
 function sharesTitle(sources) {
-  var count = {};
+  var count = Object.create(null);   // (a title can be any word, "constructor" too)
   (sources || []).forEach(function(x) { count[x.title] = (count[x.title] || 0) + 1; });
   return function(x) { return count[x.title] > 1; };
 }

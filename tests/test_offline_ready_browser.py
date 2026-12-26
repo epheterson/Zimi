@@ -373,6 +373,12 @@ def test_offline_a_game_not_kept_says_so_and_the_pill_says_where_things_stand(pw
         shelf.wait_for_function("() => document.querySelectorAll('a.ar-game.sh-unkept').length > 100", timeout=30_000)
         note = shelf.evaluate("() => document.querySelector('a.ar-game.sh-unkept .sh-need').textContent")
         assert note == "Needs a connection"
+        # A game's page without a script it names cannot start either; with it, it can.
+        golf = """(files) => caches.open('zimi-own').then(async c => { for (const f in files) await c.put('/w/zimi_games/' + f, new Response(files[f], { headers: { 'Content-Type': 'text/html' } }));
+          window.dispatchEvent(new Event('offline')); await new Promise(r => setTimeout(r, 6000));
+          return document.querySelector('a.ar-game[href="golf.html"]').classList.contains('sh-unkept'); })"""
+        assert shelf.evaluate(golf, {"golf.html": '<script src="golf.js"></script>'}) is True, "its script is not here"
+        assert shelf.evaluate(golf, {"golf.js": "1"}) is False
         before = shelf.evaluate("() => location.pathname")
         shelf.evaluate("() => document.querySelector('a.ar-game.sh-unkept').click()")
         page.wait_for_timeout(800)

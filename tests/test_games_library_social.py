@@ -325,7 +325,9 @@ def test_drop_pin(browser, world, mode, gone):
         ), "a tap on the place scores nearly everything"
     before, after = leave_and_return(ctx, page, world, mode, "droppin.html", gone, "JSON.stringify(__drop.g)")
     visible(page, "#dp-next")
-    assert after == before
+    if gone and mode == "zimi":   # (its map went with the library: the same round, over the world outline)
+        before = json.dumps(dict(json.loads(before), mode="world", zim=""))
+    assert json.loads(after) == json.loads(before)
     tap(page, page.locator("#dp-next"))
     assert page.evaluate("__drop.g.at") == 1 and page.evaluate("__drop.g.ans") is None
     assert not errors, errors

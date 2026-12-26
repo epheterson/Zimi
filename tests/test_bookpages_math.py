@@ -389,6 +389,11 @@ def test_a_wikis_formulas_read_in_their_line_and_in_the_dark(served, theme):
         base, zim, lambda pw: pw.devices["iPhone 13"], theme, root="_zimi_book_/Geometri"
     )
     try:
+        # The book opens at its start; one chapter shows at a time.
+        frame = pg.frame_locator("#reader-frame")
+        frame.locator(".zb-toc").click()
+        frame.locator(".zb-toc-list button").filter(has_text="Trianglar").first.click()
+        frame.locator("img.mwe-math-fallback-image-display").first.wait_for(state="visible", timeout=10_000)
         pg.wait_for_timeout(600)
         got = pg.evaluate(_WIKI_MATH)
         if os.environ.get("ZIMI_SHOTS"):

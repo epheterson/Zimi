@@ -78,6 +78,8 @@ eq('more words take the reader\'s languages in turn, then the rest, never the da
 const dicts = [{ title: 'Wiktionary', lang: 'en' }, { title: 'Wiktionary', lang: 'fr' }, { title: 'Wikcionario', lang: 'es' }];
 const shared = ctx.sharesTitle(dicts);
 eq('two sources with one title are told apart by language; a title of its own needs nothing', dicts.map(shared), [true, true, false]);
+const odd = [{ title: 'constructor', lang: 'en' }, { title: 'constructor', lang: 'fr' }];
+eq('whatever word the title is', odd.map(ctx.sharesTitle(odd)), [true, true]);
 const front = page.slice(page.indexOf('// ── the front'), page.indexOf('// ── what the box finds'));
 ok('the front\'s source list names the language beside a shared title', /sharesTitle\(h\.wiktionaries\)/.test(front) && /shared\(x\)[^;]*langName\(x\.lang\)/.test(front));
 eq('more words stop at a handful', ctx.pickMore(Array.from({ length: 20 }, (_, i) => W('w' + i, 'en')), ['en'], '').length, ctx.MORE_SHOWN);

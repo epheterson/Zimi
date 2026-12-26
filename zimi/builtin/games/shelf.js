@@ -768,7 +768,7 @@
   } else shelf.classList.remove('sh-wait');
 
   // ── Offline: a game this device has not kept yet says so ──
-  // Inside Zimi a game opens with no server only if Zimi's worker kept its page (and, kept in that order, its scripts).
+  // Inside Zimi a game opens with no server only if Zimi's worker kept its page and the scripts the page names.
   // A tile whose page is not kept says "Needs a connection" and does not open onto nothing. Asked of the device's caches
   // first; the server is asked whether it answers only when some page is missing, so a device that has everything asks
   // nothing. The words go when the server answers again.
@@ -785,6 +785,20 @@
       return have;
     });
   }
+  var WHOLE_MARK = '/_kept/own/zimi_games';   // sw.js OWN_KEEP_MARK: every file is here, so no page needs reading
+  // The tiles whose game cannot start from what is kept.
+  function unkeptTiles(have) {
+    return Promise.all(Array.from(tilePath, function (at) {
+      var url = new URL(at[1], base);
+      if (!have[url.pathname]) return at[0];
+      if (have[WHOLE_MARK]) return null;
+      return root.caches.match(url.href, { ignoreSearch: true }).then(function (r) { return r ? r.text() : ''; }).then(function (html) {
+        var re = /<script[^>]+src="([^"]+)"/g, m;
+        while ((m = re.exec(html))) if (!have[new URL(m[1], url).pathname]) return at[0];
+        return null;
+      });
+    })).then(function (tiles) { return tiles.filter(Boolean); });
+  }
   function serverAnswers() {
     var ctl = typeof AbortController === 'function' ? new AbortController() : null;
     var timer = ctl ? setTimeout(function () { ctl.abort(); }, PROBE_MS) : null;
@@ -795,9 +809,7 @@
   }
   function markUnkept() {
     if (!base || !root.caches || !Shell || !Shell.hosted) return;
-    keptPages().then(function (have) {
-      var missing = [];
-      tilePath.forEach(function (path, t) { if (!have[new URL(path, base).pathname]) missing.push(t); });
+    keptPages().then(unkeptTiles).then(function (missing) {
       return missing.length ? serverAnswers().then(function (up) { return up ? [] : missing; }) : [];
     }).then(function (missing) {
       tilePath.forEach(function (path, t) {
