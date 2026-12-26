@@ -224,7 +224,9 @@ def test_the_first_frame_is_the_page_before_the_scripts_are_read_and_nothing_mov
         pg.wait_for_function(SHOWN, timeout=SHOWN_MS * 20, polling=100)
         pg.wait_for_timeout(500)
         final = pg.evaluate(BOXES)
-        assert final == first, "the head and the sky stand where the first frame had them: first %s final %s" % (first, final)
+        # (rounding aside: a long date can measure 301.49 px in one frame and 301.5 in the next)
+        moved = max(abs(a - b) for was, now in zip(first, final) for a, b in zip(was, now))
+        assert moved <= 1, "the head and the sky stand where the first frame had them: first %s final %s" % (first, final)
     finally:
         ctx.close()
 
