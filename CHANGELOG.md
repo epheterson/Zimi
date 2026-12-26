@@ -34,7 +34,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Offline: saving goes on each time the app is opened or shown, and the offline badge says how far it is.
 - Games: offline, a game not saved yet says it needs a connection, and Drop Pin plays on its own world map.
 - An installed app whose reload was dropped picks up the next version.
-- Almanac: with the detail pack, standing in low places such as Hadley or Gale Crater no longer loads the whole world's photos.
 
 ## [1.16.3]
 

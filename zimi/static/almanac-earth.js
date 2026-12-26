@@ -3359,7 +3359,6 @@ var AE_HD_MIN_BODY_PX = 40;      // a body smaller than this (radius, CSS px) ke
 var AE_HD_SEG_DEG = 2.8;         // a tile's mesh no coarser than the base sphere's (AE_EARTH_SEGMENTS)
 var AE_HD_MIN_SEG = 8;
 var AE_HD_SKIRT = 0.002;         // each tile's edges hang this far below the surface (of its radius): no crack shows where levels meet
-var AE_HD_EYE_LOW = 0.001;       // the least height the horizon is worked out from, as a share of the radius (the Moon 1.7 km, the Earth 6.4)
 var AE_HD_TILE_REACH = 0.75;     // a tile's angular radius, as a share of its side (half its diagonal, and a margin)
 var AE_HD_Z_ORDER = 0.01;       // each level's step in the draw order, finer last
 var AE_HD_TILE_ORDER = -1;       // tiles are drawn before their body's one map, which fills in round them (_aeHdMask)
@@ -3804,7 +3803,7 @@ function _aeHdSelect(S, b, ahead) {
   var P = cam.position.clone().applyMatrix4(inv);
   var fwd = cam.position.clone().add(cam.getWorldDirection(new S.THREE.Vector3())).applyMatrix4(inv).sub(P).normalize();
   var p = [P.x / b.radius, P.y / b.radius, P.z / b.radius], d = _aeLen(p);
-  var horizon = Math.acos(1 / Math.max(d, 1 + AE_HD_EYE_LOW));   // (in a valley under the mean level too: no horizon there put every tile of the world in view)
+  var horizon = d > 1 ? Math.acos(Math.min(1, 1 / d)) : Math.PI;
   var focal = _aeFocalPx() * S.dpr;
   var halfDiag = Math.atan(_aeTanHalf(cam.fov) * Math.sqrt(1 + cam.aspect * cam.aspect));
   var leaves = [];
