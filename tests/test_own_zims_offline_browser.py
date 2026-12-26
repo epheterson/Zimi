@@ -1,7 +1,6 @@
 """Zimi's own apps, the games and the Almanac, on a phone: a reload brings the game back, and with the network cut they still open.
 
-Eric, 2026-10-27: "I'm getting a lot of safari reloads on games when switching away and back" and "Games and almanac
-should always be available offline if any app is offline unless user explicitly removes."
+They are there offline on every device that opened them, until the person removes them.
 
 A real server (own ZIMs on, no outbound), a real Chromium with the service worker in charge, the network cut by
 the browser's offline mode. Opening the games keeps them whole (sw.js keepOwnZim): a game never opened comes up offline,
@@ -131,7 +130,13 @@ def test_the_games_and_the_almanac_open_with_the_network_cut(phone, server):
     while not _kept(page, "/_kept/own/zimi_games") and time.time() < deadline:
         time.sleep(0.5)
     assert _kept(page, "/w/zimi_games/golf.html")
-    assert _kept(page, "/static/almanac.js")
+    # The Almanac's files come after the games: all of them, once their number stands still.
+    assert _wait_kept(page, "/static/almanac.js")
+    count = "async () => { let n = 0; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) n += r.url.includes('/static/'); return n; }"
+    before = -1
+    while before != (now := page.evaluate(count)) and time.time() < deadline + KEEP_WAIT_S:
+        before = now
+        time.sleep(3)
     ctx.set_offline(True)
     page.reload()
     assert _position(page) == position, "the saved game did not come back with no network"
@@ -160,9 +165,10 @@ def test_the_list_the_worker_keeps_is_empty_for_a_removed_zim(server):
 def test_a_removed_zim_takes_its_kept_pages_with_it(phone, server):
     ctx, page = phone
     worker = ctx.service_workers[0]
-    assert worker.evaluate("async () => { await keepOwnZim('zimi_games'); return !!(await (await caches.open(CACHE_VERSION)).match('/w/zimi_games/golf.html')); }")
+    assert worker.evaluate("async () => { await keepOwnZim('zimi_games'); return !!(await (await caches.open(OWN_CACHE)).match('/w/zimi_games/golf.html')); }")
     worker.evaluate("async () => { await forgetOwnZim('zimi_games'); }")
-    assert not worker.evaluate("async () => { const c = await caches.open(CACHE_VERSION); return (await c.keys()).some(r => r.url.includes('/w/zimi_games/') || r.url.includes('/_kept/own/')); }")
+    assert not worker.evaluate("async () => { for (const n of OWN_CACHES.concat([CACHE_VERSION])) { const c = await caches.open(n);"
+                               " if ((await c.keys()).some(r => r.url.includes('/w/zimi_games/') || r.url.includes('/_kept/own/zimi_games'))) return true; } return false; }")
 
 
 # ── Kept ahead of time, on every device that loads Zimi and may (app.js _keepAheadAllowed, sw.js keepOwnAhead) ──
@@ -191,9 +197,12 @@ def test_a_fresh_profile_keeps_the_games_and_the_almanac_without_either_being_op
         page = ctx.new_page()
         page.goto(server + "/", wait_until="load")
         assert not _kept(page, "/_kept/own/zimi_games"), "nothing is kept at install or first paint"
-        assert _wait_kept(page, "/_kept/own/zimi_games") and _wait_kept(page, "/_kept/own/zimi_almanac")
-        # The Almanac's own files go in after its ZIM is marked kept (see the next test): wait for them, never read them once.
+        assert _wait_kept(page, "/_kept/own/zimi_games")
+        # The Almanac's own files go in after the games (see the next test): wait for them, never read them once.
         assert _wait_kept(page, _a_puzzle_file(server)) and _wait_kept(page, "/static/almanac.js")
+        # The Almanac's ZIM is not kept ahead: Zimi runs its Almanac from its own files, and the ZIM (for other readers)
+        # is kept only once its own page has been opened here.
+        assert not _kept(page, "/w/zimi_almanac/index.html") and not _kept(page, "/_kept/own/zimi_almanac")
     finally:
         br.close()
 
@@ -205,7 +214,7 @@ def test_an_almanac_file_that_failed_to_keep_is_fetched_again_next_time(pw, serv
         ctx = br.new_context(viewport=VIEW)
         page = ctx.new_page()
         page.goto(server + "/", wait_until="load")
-        assert _wait_kept(page, "/_kept/own/zimi_games") and _wait_kept(page, "/_kept/own/zimi_almanac")
+        assert _wait_kept(page, "/_kept/own/zimi_games")
         assert _wait_kept(page, "/static/almanac.js")
         page.evaluate("async () => { for (const k of await caches.keys()) { const c = await caches.open(k); for (const r of await c.keys()) if (r.url.includes('/static/almanac.js')) await c.delete(r); } }")
         assert not _kept(page, "/static/almanac.js")
@@ -236,8 +245,8 @@ def test_a_second_load_fetches_nothing_again(pw, server):
         ctx = br.new_context(viewport=VIEW)
         page = ctx.new_page()
         page.goto(server + "/", wait_until="load")
-        assert _wait_kept(page, "/_kept/own/zimi_games") and _wait_kept(page, "/_kept/own/zimi_almanac")
-        time.sleep(5)  # the Almanac's own files follow the last mark
+        assert _wait_kept(page, "/_kept/own/zimi_games") and _wait_kept(page, "/static/almanac.js")
+        time.sleep(5)  # the rest of the Almanac's own files follow
         again = []
         ctx.on("request", lambda r: again.append(r.url) if "/own-offline" in r.url or "/w/zimi_" in r.url or "almanac" in r.url else None)
         page.reload(wait_until="load")
@@ -280,7 +289,7 @@ def test_the_rule_for_keeping_ahead_of_time(phone, conn, host, standalone, want,
 def test_the_keeper_waits_while_the_almanac_is_open(phone):
     """Its ~1,400 files (~50 MB) must not share the connection and the server with the 3D view's own fetches: the ask waits for the Almanac to close."""
     _, page = phone
-    page.evaluate("() => { window._asks = []; _swSay = function(m) { window._asks.push(m.type); }; "
+    page.evaluate("() => { window._asks = []; _swAsk = function(m) { window._asks.push(m.type); return Promise.resolve(null); }; "
                   "window.requestIdleCallback = function(f) { setTimeout(f, 0); }; _KEEP_AHEAD_IDLE_MS = 0; _KEEP_AHEAD_RETRY_MS = 300; }")
     page.evaluate("() => openAlmanac()")
     page.wait_for_function("() => _almanacOpen", timeout=60000)

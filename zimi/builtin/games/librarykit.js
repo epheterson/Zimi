@@ -120,10 +120,23 @@
     return zimiAnswer;
   };
 
-  // The library, once: the cached ZIM list Zimi already keeps.
+  // The library, once: the cached ZIM list Zimi already keeps. With no server (the phone offline), Zimi's worker answers with
+  // the list it kept (X-Zimi-Stale): the ZIMs on it cannot be read now, so the game is told there are none and plays from
+  // its own material at once, never a map or a page that will not come.
   var listAnswer = null;
+  Lib.STALE_HEADER = 'X-Zimi-Stale';
+  // Zimi's list as the server says it now, or null (no answer, or only the kept one).
+  function liveList() {
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = ctl ? setTimeout(function () { ctl.abort(); }, JSON_MS) : null;
+    return fetch('/list', ctl ? { signal: ctl.signal } : {}).then(function (r) {
+      if (timer) clearTimeout(timer);
+      if (!r.ok || r.headers.get(Lib.STALE_HEADER)) return null;
+      return r.json().then(function (l) { return Array.isArray(l) ? l : null; });
+    }).catch(function () { if (timer) clearTimeout(timer); return null; });
+  }
   Lib.zims = function () {
-    if (!listAnswer) listAnswer = Lib.json('/list').then(function (l) { return Array.isArray(l) ? l : []; }, function () { return []; });
+    if (!listAnswer) listAnswer = liveList().then(function (l) { return l || []; });
     return listAnswer;
   };
 
@@ -408,7 +421,7 @@
   // The library as it is now, asked again (nothing cached), the links updated to it. A failed ask changes nothing.
   Lib.recheck = function () {
     return Lib.mode().then(function (m) {
-      if (m === 'zimi') return Lib.json('/list').then(function (l) { return Array.isArray(l) ? l : null; });
+      if (m === 'zimi') return liveList();
       if (m !== 'kiwix') return null;
       return Lib.text(kiwixPrefix + '/catalog/v2/entries?count=500').then(function (x) { return /<feed[\s>]/.test(x) ? Lib.parseCatalog(x) : null; });
     }).then(function (list) {

@@ -238,3 +238,21 @@ def test_every_icon_referenced_by_an_entry_is_in_the_tar():
         assert wanted <= have, f"{len(wanted - have)} entries point at a missing icon"
     finally:
         catalog_snapshot._reset_for_tests()
+
+
+def test_the_builder_asks_for_a_metalink_never_the_zim_itself():
+    """Kiwix's feed links the .zim: fetched as it stands, the refresh would download whole ZIMs."""
+    import importlib.util
+
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "build_catalog_snapshot.py")
+    spec = importlib.util.spec_from_file_location("build_catalog_snapshot", path)
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    entry = (
+        "<entry><title>T</title><name>t_en</name>"
+        '<link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="https://x.org/zim/t_en_2026-12.zim%s" length="9" /></entry>'
+    )
+    for tail in ("", ".meta4"):
+        (got,) = builder.parse_entries(entry % tail)
+        assert got["download_url"] == "https://x.org/zim/t_en_2026-12.zim.meta4"
+        assert builder.filename_of(got) == "t_en_2026-12.zim"

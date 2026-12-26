@@ -107,6 +107,22 @@ def test_fetch_sends_ua_gzip_and_conditional_headers(_env, monkeypatch):
     assert hdrs.get("if-modified-since") == "Mon, 01 Jan 2026 00:00:00 GMT"
 
 
+def test_a_kiwix_link_to_the_zim_becomes_its_metalink(_env, monkeypatch):
+    """Kiwix's current feed links the .zim itself; mirrors and torrents are found through the .meta4 beside it."""
+    zim = "https://lb.download.kiwix.org/zim/other/polite_zim_2026-12.zim"
+    link = '<link rel="http://opds-spec.org/acquisition/open-access" type="application/x-zim" href="%s" length="12"/></entry>' % zim
+    asked = []
+
+    def fake_urlopen(req, *a, **k):
+        asked.append(req.full_url)
+        return _FakeResp(_FEED_XML.replace(b"</entry>", link.encode()))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _total, items, err = lib._fetch_kiwix_catalog("", "eng", 5, 0, _background=True)
+    assert err is None and items[0]["download_url"] == zim + ".meta4" and items[0]["size_bytes"] == 12
+    assert asked[0].startswith("https://library.kiwix.org/catalog/v2/entries?")  # /catalog/search is gone (404)
+
+
 def test_no_conditional_headers_without_cached_body(_env, monkeypatch):
     """Never send validators when there is no body to fall back on: a 304
     answer would leave us with nothing to serve."""

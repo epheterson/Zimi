@@ -36,6 +36,7 @@ import concurrent.futures as futures
 import datetime
 import gzip
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -51,7 +52,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from zimi import catalog_snapshot  # noqa: E402
 from zimi.metalink import bencode, infohash_from_metalink  # noqa: E402
 
-OPDS = "https://opds.library.kiwix.org/v2/entries"
+OPDS = "https://opds.library.kiwix.org/catalog/v2/entries"
 PAGE = 500
 WORKERS = 8
 TIMEOUT = 60
@@ -75,8 +76,14 @@ _THUMB = re.compile(
 
 def fetch(url: str, timeout: int = TIMEOUT) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read()
+    for tries_left in (2, 1, 0):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read()
+        except http.client.HTTPException as e:  # an answer cut short (IncompleteRead is no OSError): asked for again
+            if not tries_left:
+                raise OSError(f"{url}: {e!r}") from e
+            time.sleep(1)
 
 
 def _text(block: str, tag: str) -> str:
@@ -103,6 +110,8 @@ def parse_entries(xml: str) -> list[dict]:
         if not name or not acq:
             continue
         thumb = _THUMB.search(block)
+        # The feed links the .zim itself: its metalink is the small file beside it. (Fetching the link as it is would fetch the ZIM.)
+        url = acq.group(1)
         out.append(
             {
                 "name": name,
@@ -116,7 +125,7 @@ def parse_entries(xml: str) -> list[dict]:
                 "article_count": int(_text(block, "articleCount") or 0),
                 "media_count": int(_text(block, "mediaCount") or 0),
                 "size_bytes": int(acq.group(2)),
-                "download_url": acq.group(1),
+                "download_url": url + ".meta4" if url.endswith(".zim") else url,
                 "icon_url": thumb.group(1) if thumb else "",
             }
         )

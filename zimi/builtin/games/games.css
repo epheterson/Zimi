@@ -364,6 +364,10 @@ html.gs-hosted .ar-shelf header:not(:has(.sh-tools)) { display: none; }
 .ar-games { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px; }
 .ar-game { content-visibility: auto; contain-intrinsic-size: auto 150px; display: flex; flex-direction: column; text-decoration: none; color: inherit; border-radius: var(--r-sheet); overflow: hidden; background: var(--surface2); border: 1px solid var(--line); transition: transform 0.15s, border-color 0.15s; }
 .ar-game[hidden] { display: none; }
+/* Offline, a game this device has not kept yet (shelf.js markUnkept): dimmed, with the reason, and it does not open. */
+.ar-game.sh-unkept { opacity: 0.55; cursor: default; }
+.ar-game.sh-unkept:hover { transform: none; border-color: var(--line); }
+.ar-game .sh-need { display: block; padding: 0 12px 10px; font-size: 0.8rem; color: var(--ink2); }
 .ar-game:hover { transform: translateY(-2px); border-color: var(--accent); }
 .ar-game-art { aspect-ratio: 16 / 9; display: block; width: 100%; }
 .ar-game-live { object-fit: cover; }

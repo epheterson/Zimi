@@ -1,1 +1,4 @@
 *.zim binary
+# The same bytes on every machine that builds from a checkout: what a page weighs, and the names made from its content.
+zimi/static/*.js text eol=lf
+zimi/static/*.css text eol=lf

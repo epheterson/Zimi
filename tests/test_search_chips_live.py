@@ -237,10 +237,10 @@ def _hold_full_pass(monkeypatch, scoped_too=True):
     release = threading.Event()
     real = srv.search_all
 
-    def held(q, limit=5, filter_zim=None, fast=False):
+    def held(q, limit=5, filter_zim=None, fast=False, **kw):
         if not fast and (scoped_too or not filter_zim):
             release.wait(20)
-        return real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+        return real(q, limit=limit, filter_zim=filter_zim, fast=fast, **kw)
 
     monkeypatch.setattr(srv, "search_all", held)
     srv._search_cache_clear()

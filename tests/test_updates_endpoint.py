@@ -6,6 +6,8 @@ can drill in.
 
 import os
 import sys
+import time
+import urllib.request
 from unittest.mock import MagicMock
 
 import pytest
@@ -60,6 +62,27 @@ def _get(path):
     return captured["status"], captured["payload"]
 
 
+_EMPTY_FEED = b'<feed xmlns="http://www.w3.org/2005/Atom"><totalResults>0</totalResults></feed>'
+
+
+class _Feed:
+    """What urlopen answers: a body and no headers of note."""
+
+    headers = {}
+
+    def __init__(self, body):
+        self._body = body
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
 def test_updates_endpoint_returns_count():
     status, body = _get("/manage/updates")
     assert status == 200
@@ -90,6 +113,66 @@ def test_updates_endpoint_no_updates_returns_empty(monkeypatch):
     assert status == 200
     assert body["count"] == 0
     assert body["updates"] == []
+
+
+def test_no_updates_from_a_catalog_that_did_not_come_says_so(monkeypatch):
+    """Kiwix's catalog answered 404 and the page still said everything was up to date."""
+    import urllib.error
+
+    from zimi import library, p2p
+
+    def gone(req, *a, **k):
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(library, "_load_opds_disk_cache", lambda: None)
+    monkeypatch.setattr(library, "_opds_cache", {})
+    monkeypatch.setattr(library, "_opds_last_fail", 0.0)
+    monkeypatch.setattr(library, "_opds_failed", set())
+    monkeypatch.setattr(library, "_persist_opds_cache", lambda: None)
+    monkeypatch.setattr(library, "_kick_magnet_resolution", lambda: None)
+    monkeypatch.setattr(urllib.request, "urlopen", gone)
+    monkeypatch.setattr(p2p, "is_offline", lambda: False)
+    monkeypatch.setattr(server, "_check_updates", lambda: library._full_catalog())
+    _status, body = _get("/manage/check-updates")
+    assert body["count"] == 0 and body["catalog_failed"] is True
+    # One that cannot be read is no better.
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Feed(b"<html>a login page"))
+    assert _get("/manage/check-updates")[1]["catalog_failed"] is True
+    # The next one comes: nothing found is then nothing new.
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: _Feed(_EMPTY_FEED))
+    assert _get("/manage/check-updates")[1]["catalog_failed"] is False
+
+
+def test_a_catalog_page_that_failed_and_then_came_is_no_longer_a_failure(monkeypatch):
+    """The first page is kept from before; a later one fails, then comes."""
+    from zimi import library
+
+    size = library._FULL_CATALOG_PAGE_SIZE
+    monkeypatch.setattr(library, "_opds_cache", {"||%d|0" % size: (time.time(), size + 1, [])})
+    monkeypatch.setattr(library, "_opds_failed", {"||%d|%d" % (size, size)})
+    assert library.catalog_check_failed() is True
+    monkeypatch.setattr(library, "_opds_failed", {"cats||20|0"})
+    assert library.catalog_check_failed() is False, "a search that failed is not the update check"
+
+
+def test_a_check_on_an_old_catalog_waits_for_the_new_one(monkeypatch):
+    """A day-old copy answers at once and is fetched again behind: the check says how that went, not how the copy looked."""
+    from zimi import library, p2p
+
+    def gone(*a, **k):
+        time.sleep(0.3)
+        raise OSError("no answer")
+
+    key = "||%d|0" % library._FULL_CATALOG_PAGE_SIZE
+    monkeypatch.setattr(library, "_load_opds_disk_cache", lambda: None)
+    monkeypatch.setattr(library, "_opds_cache", {key: (time.time() - 10 * 86400, 0, [])})
+    monkeypatch.setattr(library, "_opds_failed", set())
+    monkeypatch.setattr(library, "_opds_last_fail", 0.0)
+    monkeypatch.setattr(library, "_OPDS_BG_REFRESH", True)
+    monkeypatch.setattr(urllib.request, "urlopen", gone)
+    monkeypatch.setattr(p2p, "is_offline", lambda: False)
+    monkeypatch.setattr(server, "_check_updates", lambda: library._full_catalog())
+    assert _get("/manage/check-updates")[1]["catalog_failed"] is True
 
 
 def test_check_updates_alias_returns_same_shape():

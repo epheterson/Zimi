@@ -132,6 +132,12 @@ def build_openapi():
                     _param("lang", {"type": "string"}),
                     _param("limit", {"type": "integer", "default": 5}),
                     _param("fast", {"type": "string", "enum": ["1"]}),
+                    _param(
+                        "ui",
+                        {"type": "string"},
+                        description="The reader's language (en, pt-BR). When the query's own words "
+                        "show no language, sources in this one rank higher; none are left out.",
+                    ),
                 ],
                 "responses": {
                     **_json_response(
@@ -204,6 +210,16 @@ def build_openapi():
                                         "makes at most 8 searches (each alternative "
                                         "is one), and the rest are named here. "
                                         "Optional."
+                                    ),
+                                },
+                                "unfinished": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                    "description": (
+                                        "Sources the full-text pass stopped "
+                                        "waiting for at its deadline: the results "
+                                        "are partial and leave them out. Not on "
+                                        "fast=1. Optional."
                                     ),
                                 },
                                 "incomplete": {
@@ -434,6 +450,11 @@ def build_openapi():
                         "limit",
                         {"type": "integer", "minimum": 1, "default": 10},
                         description="The search's per-source limit; the same as the search it follows reads that search's cached results",
+                    ),
+                    _param(
+                        "ui",
+                        {"type": "string"},
+                        description="The reader's language, as the search it follows sent it",
                     ),
                 ],
                 "responses": {

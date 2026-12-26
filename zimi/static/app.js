@@ -3803,10 +3803,17 @@ function _renderConnBanner() {
 function _connPillTap(e) {
   e.preventDefault(); e.stopPropagation();
   const el = document.getElementById('conn-pill'), r = el.getBoundingClientRect();
-  window._openMenuAt('<div class="ctx-item ctx-info">' + tH('conn_pill_' + el.dataset.why + '_hint') + '</div>' +
-    '<div class="ctx-sep"></div><div class="ctx-item" data-action="check">' + tH('conn_check') + '</div>',
-    r.left, r.bottom + 4, function() { _connProbeStep = 0; _connProbeNow(); });
+  const open = function(st) {
+    if (st) _ownStatusLast = st;
+    const own = _ownOfflineLine(_ownStatusLast);
+    window._openMenuAt('<div class="ctx-item ctx-info">' + tH('conn_pill_' + el.dataset.why + '_hint') + '</div>' +
+      (own ? '<div class="ctx-item ctx-info own-offline-line">' + esc(own) + '</div>' : '') +
+      '<div class="ctx-sep"></div><div class="ctx-item" data-action="check">' + tH('conn_check') + '</div>',
+      r.left, r.bottom + 4, function() { _connProbeStep = 0; _connProbeNow(); });
+  };
+  _swAsk({ type: 'own-status' }, _OWN_STATUS_ASK_MS).then(open);
 }
+var _OWN_STATUS_ASK_MS = 600;   // the menu opens without the line rather than wait longer for it (the last word heard stands in)
 
 // The banner's height was content-dependent; the pill takes no room.
 function _syncConnBannerHeight() { document.documentElement.style.setProperty('--conn-h', '0px'); }
@@ -4043,6 +4050,8 @@ async function init() {
   // carries itself): what a kept ZIM needs offline comes again.
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('controllerchange', function() { if (_keepNames.size) _keepPrimeOffline(); });
+    // The first worker to take charge: what the reader shows came past it, and is kept now.
+    if (!_readerFrameUnderWorker) navigator.serviceWorker.addEventListener('controllerchange', _keepFrameShown, { once: true });
   }
   // A kept answer marked the connection offline while the words were still
   // loading: say it again now they are here.
@@ -6580,13 +6589,15 @@ function _keepAlmanac() {
 function _keepOwnApps() { _swSay({ type: 'keep-own-apps' }); }
 var _OWN_KEPT_ZIMS = ['zimi_games', 'zimi_almanac'];
 var _ownForgotten = {};
+// A list without them is not proof they were removed (a list answered before sign-in, or for an account without them):
+// the worker asks the server, and drops its copy only when the server has the ZIM for no one (sw.js keepOwnZim).
 function _keepOwnForget() {
   if (!_libraryKnown || _connState !== CONN_OK) return;
   _OWN_KEPT_ZIMS.forEach(function(zim) {
-    if (_zimsByName.has(zim)) { _ownForgotten[zim] = false; return; }   // here again: the next removal is forgotten afresh
+    if (_zimsByName.has(zim)) { _ownForgotten[zim] = false; return; }   // here again: the next removal is asked about afresh
     if (_ownForgotten[zim]) return;
     _ownForgotten[zim] = true;
-    _swSay({ type: 'forget-own', zim: zim });
+    _swSay({ type: 'own-check' });
   });
 }
 // ZimiGames' own keys in this browser (saved games, stats, settings, snapshots, the pet; ZimCity's cities
@@ -6630,14 +6641,77 @@ function _keepAheadBusy() {
   return !!(_almanacOpen || _almanacOpenPending || (_almanacModulesLoading && !_almanacLoaded)
     || document.documentElement.classList.contains('almanac-boot'));
 }
+// The keeping is resumed, never left for the next cold start: an installed app on a phone is brought back from the
+// background for days without loading again. Asked once the page has loaded and gone idle, again when the browser says it
+// is online, when the app is shown, when a new worker takes charge, and after a pass that did not finish, with a wait
+// that grows (_KEEP_AHEAD_BACKOFF_MS, doubling to _KEEP_AHEAD_BACKOFF_MAX_MS). Each pass fetches only what is missing.
+var _KEEP_AHEAD_BACKOFF_MS = 15000, _KEEP_AHEAD_BACKOFF_MAX_MS = 600000;
+var _keepAheadWait = _KEEP_AHEAD_BACKOFF_MS, _keepAheadTimer = 0, _keepAheadAsking = false, _keepAheadBound = false;
+var _ownStatusLast = null;   // the worker's last word on what is kept (sw.js ownStatus), for the offline line
 function _keepOwnAheadWhenIdle() {
   var ask = function() {
+    clearTimeout(_keepAheadTimer); _keepAheadTimer = 0;
+    if (_keepAheadAsking || document.hidden) return;
     if (!_keepAheadAllowed(navigator.connection, location.hostname, _isStandalonePWA())) return;
-    if (_keepAheadBusy()) { setTimeout(ask, _KEEP_AHEAD_RETRY_MS); return; }
-    _swSay({ type: 'keep-own-ahead' });
+    if (_keepAheadBusy()) { _keepAheadTimer = setTimeout(ask, _KEEP_AHEAD_RETRY_MS); return; }
+    _keepAheadAsking = true;
+    _ownPersistOnce();
+    _swAsk({ type: 'keep-own-ahead' }).then(function(st) {
+      _keepAheadAsking = false;
+      if (st) _ownStatusLast = st;
+      if (st && _ownOfflineReady(st)) { _keepAheadWait = _KEEP_AHEAD_BACKOFF_MS; return; }
+      _keepAheadTimer = setTimeout(ask, _keepAheadWait);
+      _keepAheadWait = Math.min(_KEEP_AHEAD_BACKOFF_MAX_MS, _keepAheadWait * 2);
+    });
   };
-  var settle = function() { setTimeout(function() { (window.requestIdleCallback || setTimeout)(ask); }, _KEEP_AHEAD_IDLE_MS); };
+  var soon = function() { (window.requestIdleCallback || setTimeout)(ask); };
+  var settle = function() { setTimeout(soon, _KEEP_AHEAD_IDLE_MS); };
   if (document.readyState === 'complete') settle(); else window.addEventListener('load', settle, { once: true });
+  if (_keepAheadBound) return;
+  _keepAheadBound = true;
+  // A pass the browser stopped (the app sent to the background) never answers: each of these asks afresh, and the worker
+  // joins a pass already on its way rather than starting a second.
+  var again = function() { _keepAheadAsking = false; settle(); };
+  window.addEventListener('online', function() { _keepAheadWait = _KEEP_AHEAD_BACKOFF_MS; again(); });
+  document.addEventListener('visibilitychange', function() { if (!document.hidden) again(); });
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('controllerchange', again);
+}
+// The worker's answer to a message (a MessageChannel), or null when it gives none (an older worker, or none in charge).
+var _SW_ASK_MS = 600000;   // a pass over a weak signal can take minutes
+function _swAsk(msg, ms) {
+  if (!('serviceWorker' in navigator)) return Promise.resolve(null);
+  return new Promise(function(done) {
+    setTimeout(function() { done(null); }, ms || _SW_ASK_MS);   // also when no worker is ever ready
+    navigator.serviceWorker.ready.then(function(reg) {
+      if (!reg.active) { done(null); return; }
+      var ch = new MessageChannel();
+      ch.port1.onmessage = function(e) { done(e.data); };
+      reg.active.postMessage(msg, [ch.port2]);
+    }).catch(function() { done(null); });
+  });
+}
+// The games and the Almanac are here whole (sw.js ownStatus): the games' ZIM where the library has it, and the Almanac's files.
+function _ownOfflineReady(st) {
+  return !!(st && st.almanac && st.almanac.whole && (!_zimsByName.has(_GAMES_ZIM) || (st.zimi_games && st.zimi_games.whole)));
+}
+// An installed app asks the browser to keep its storage: without it, iOS may clear it under pressure. Asked once a start.
+var _ownPersistAsked = false;
+function _ownPersistOnce() {
+  if (_ownPersistAsked || !_isStandalonePWA() || !navigator.storage || !navigator.storage.persist) return;
+  _ownPersistAsked = true;
+  navigator.storage.persist().catch(function() {});
+}
+// One line for the offline pill's menu: the games and the Almanac ready offline, or how far their keeping has got, or that
+// they need a connection first. '' before the worker has said.
+function _ownOfflineLine(st) {
+  if (!st || !st.almanac) return '';
+  // Out of room: what is whole stays and works (ready, the version before), or the device has no room to finish.
+  if (_ownOfflineReady(st)) return t(st.short ? 'own_offline_ready_full' : 'own_offline_ready');
+  if (st.short) return t('own_offline_full');
+  var g = st.zimi_games || {}, a = st.almanac;
+  var total = (g.total || 0) + (a.total || 0), have = (g.whole ? g.total || 0 : g.have || 0) + (a.have || 0);
+  if (_connState === CONN_OFFLINE) return t('own_offline_needs');
+  return t('own_offline_saving', { pct: total ? Math.min(99, Math.floor(have * 100 / total)) : 0 });
 }
 function _swSay(msg) {
   if (!('serviceWorker' in navigator)) return;
@@ -10740,7 +10814,8 @@ async function doSearch(query, push, perSource) {
     clearInterval(timerInterval);
     if (searchSeq !== _searchSeq) return;
     _snippetsStreamSeq = 0;
-    if (gotFull) _searchKeptPut(keptKey, allResults);
+    // A pass cut off at its deadline is not kept: asked again, it may finish.
+    if (gotFull && !(allResults.unfinished || []).length) _searchKeptPut(keptKey, allResults);
     // The card comes after the results, never with them.
     if (gotFull || (d1 && !d1.partial)) _searchCardStart(query, scope, zimParam, perSource, allResults);
     // Any card the answer brought no snippet for asks on its own.
@@ -10865,6 +10940,8 @@ function mergeSearchResults(phase1, phase2) {
     partial: false,
     did_you_mean: phase2.did_you_mean || phase1.did_you_mean,
     unsearched: phase2.unsearched || phase1.unsearched,
+    // Sources the full pass stopped waiting for: the answer is partial.
+    unfinished: phase2.unfinished,
     _clientElapsed: phase2._clientElapsed,
     _query: phase2._query,
     _limit: phase2._limit,
@@ -11059,8 +11136,13 @@ function renderSearchResults(data, scope) {
   // A count of results has one phrase in each plural form ("1 result"),
   // Zimipedia's and this box's alike.
   document.getElementById('search-count').textContent = tPlural('wiki_results', totalCount);
-  document.getElementById('search-time').textContent = displayElapsed ? t('in_time', {time: displayElapsed}) : '';
-  searchMeta.style.display = items.length ? 'flex' : 'none';
+  // A full pass cut off at its deadline says how many sources it left out.
+  const unfinished = (data.unfinished || []).length;
+  document.getElementById('search-time').textContent = [
+    displayElapsed ? t('in_time', {time: displayElapsed}) : '',
+    unfinished ? tPlural('search_unfinished', unfinished) : '',
+  ].filter(Boolean).join(' · ');
+  searchMeta.style.display = items.length || unfinished ? 'flex' : 'none';
 
   // "Did you mean X?" — a clickable correction. The server decides when one
   // is worth offering (fewer than 30 results and a likely misspelling, since
@@ -11372,7 +11454,7 @@ registerSearchCard({
   priority: 100,
   async ask(ctx) {
     if (!_bestMayHelp(ctx.query)) return null;
-    const res = await fetch('/bestanswer?q=' + encodeURIComponent(ctx.query) + '&limit=' + ctx.limit + ctx.zimParam, { signal: ctx.signal });
+    const res = await fetch('/bestanswer?q=' + encodeURIComponent(ctx.query) + '&limit=' + ctx.limit + ctx.zimParam + '&ui=' + encodeURIComponent(_uiLangPrimary()), { signal: ctx.signal });
     if (!res.ok) return null;
     const d = await res.json();
     return d && d.answer ? d : null;
@@ -13213,6 +13295,9 @@ var _READER_MAIN_SELECTOR = '#mw-content-text, .mw-parser-output, main, article,
 function _readerMainContent(doc) {
   if (!doc) return null;
   var main = null;
+  // A book Zimi makes of its pages (zimi/bookpages.py, zimi/epub.py) is its whole body: each chapter can bring its own <main>, and
+  // the first one's is not the book.
+  try { if (doc.querySelector('meta[name="zimi-book"]')) return doc.body; } catch(e) {}
   try { main = doc.querySelector(_READER_MAIN_SELECTOR); } catch(e) {}
   if (!main && _isBookDoc(doc)) main = doc.body;
   return main;
@@ -18195,7 +18280,35 @@ function _whenFrameDocReady(frame, prevDoc, fn) {
   };
   setTimeout(tick, _FRAME_DOC_POLL_MS);
 }
+// The reader's frame is in the page from its first paint. On the visit that installs the worker, the worker takes charge
+// of the page afterwards (clients.claim): whatever the frame loaded before that (a library of one ZIM opens its main page
+// at once: the games' shelf) went past the worker and was never kept, and a hash change of the same page never loads it
+// again, so offline later the shelf was blank. Two things put it right: the frame is put back fresh, once, the first
+// time it is used after the worker took charge (its own attributes kept; openReader sets its handlers on every open),
+// so it loads through the worker; and the page it shows at that moment is handed to the worker to keep (_keepFrameShown).
+var _readerFrameUnderWorker = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+function _readerFrameControlled() {
+  if (_readerFrameUnderWorker || !navigator.serviceWorker || !navigator.serviceWorker.controller) return;
+  _readerFrameUnderWorker = true;
+  var old = document.getElementById('reader-frame');
+  if (old && old.parentNode) old.parentNode.replaceChild(old.cloneNode(false), old);
+}
+// The page the frame shows and the files it loaded, for the worker to fetch again and keep (sw.js keep-urls).
+var _KEEP_SHOWN_MAX = 300;   // a page and its scripts, styles and pictures; a page with more is kept in part
+function _keepFrameShown() {
+  try {
+    var w = document.getElementById('reader-frame').contentWindow, mine = function(u) {
+      try { var x = new URL(u, location.href); return x.origin === location.origin && x.pathname.indexOf('/w/') === 0 ? x.pathname + x.search : null; } catch (e) { return null; }
+    };
+    var page = mine(w.location.href);
+    if (!page) return;
+    var urls = [page].concat(w.performance.getEntriesByType('resource').map(function(e) { return mine(e.name); }))
+      .filter(function(u, i, all) { return u && all.indexOf(u) === i; });
+    _swSay({ type: 'keep-urls', urls: urls.slice(0, _KEEP_SHOWN_MAX) });
+  } catch (e) { /* no frame, or another origin's page */ }
+}
 function openReader(url) {
+  _readerFrameControlled();   // first: a frame put back fresh is never the same document, so it loads through the worker
   _chromeReset(); // a new page starts with the header in place
   var seenApp = _appOfReaderUrl(url);
   if (seenApp) _appSeen(seenApp);
@@ -21978,6 +22091,7 @@ function _buildWorker() {
 function _buildReload() {
   var go = function () {
     try { sessionStorage.setItem(_UPDATE_TRIED_KEY, _buildWaiting); sessionStorage.setItem('zimi_update_by', _buildWorkerBy); } catch (e) {}
+    _buildAskedAt = Date.now();
     _updateResumeKeep();
     location.reload();
   };
@@ -22017,7 +22131,9 @@ window.addEventListener('pageshow', function () { _buildShown(); _buildCheck(); 
 // Reloading loses nothing: the page is quiet, or hidden with nothing open over it.
 function _buildSafe() {
   // The Almanac comes back from its #almanac address, so hidden it does not hold the reload.
-  return _buildQuiet() || (document.hidden && !readerOpen && !_createOpen && !_ttsSpeaking) || (_buildFreshHeard && !_buildTouched && !_buildInHand());
+  // Fresh is when it was heard, or now: coming back to the front with a build already waiting is the same first moment
+  // (a build heard while the Almanac was in use otherwise waited for a quiet the person never gave it, or a hide).
+  return _buildQuiet() || (document.hidden && !readerOpen && !_createOpen && !_ttsSpeaking) || ((_buildFreshHeard || _buildFresh()) && !_buildTouched && !_buildInHand());
 }
 // The first moments of a load or a return to the front, before any input:
 // the ideal time to pull the latest (Eric, 2026-11-02: "Fresh load is not a
@@ -22026,8 +22142,25 @@ function _buildSafe() {
 // page, hence the short window rather than "until touched".
 var _BUILD_FRESH_MS = 10000;
 var _buildShownAt = Date.now(), _buildFreshHeard = false;
+var _buildAskedAt = 0; // when this page asked for its reload (0: not asked, or started over)
+var _BUILD_RELOAD_LOST_MS = 10000; // a reload asked this long ago with the page still here was dropped
 function _buildFresh() { return !_buildTouched && Date.now() - _buildShownAt < _BUILD_FRESH_MS; }
-function _buildShown() { _buildTouched = false; _buildShownAt = Date.now(); }
+function _buildShown() {
+  _buildTouched = false; _buildShownAt = Date.now();
+  // Shown again, still this page, after its reload was asked (go() marked the build tried): the reload never happened.
+  // An iPhone app reloading as it goes to the background can have the navigation dropped, and this page then kept the
+  // old build for its whole life, every later build ignored behind the one "waiting". The wait starts over; the
+  // visibility and pageshow handlers ask for the build right after this. A reload still on its way (shown again a
+  // moment after it was asked) is left to land: starting over under it could loop on a page the old worker served.
+  try {
+    if (_buildWaiting && _buildAskedAt && Date.now() - _buildAskedAt > _BUILD_RELOAD_LOST_MS && sessionStorage.getItem(_UPDATE_TRIED_KEY) === _buildWaiting) {
+      _buildAskedAt = 0;
+      sessionStorage.removeItem(_UPDATE_TRIED_KEY);
+      _buildWaiting = '';
+      _buildWorkerBy = '';
+    }
+  } catch (e) {}
+}
 // Something in hand: a reading aloud, a field with text, media playing (here or in the reader's frame).
 function _buildInHand() {
   if (_ttsSpeaking) return true;

@@ -6120,6 +6120,7 @@
   "shelf.players.two": "Dois",
   "shelf.players.two.note": "frente a frente",
   "shelf.recent.none": "Nada jogado ainda",
+  "shelf.needsConnection": "Precisa de conexão",
   "shelf.recent.played": "Jogados recentemente",
   "shelf.recent.played.note": "os mais recentes primeiro",
   "shelf.recent.rest": "Ainda não jogados",

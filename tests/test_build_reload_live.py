@@ -169,6 +169,62 @@ def test_coming_back_to_the_front_asks_and_reloads(served):
     assert len(pages) == 1, pages
 
 
+def test_a_reload_that_never_happened_is_asked_again_when_back_at_the_front(served):
+    """The reload was asked as the app went to the background and the navigation was dropped (an iPhone app is frozen
+    as it hides): the page is still here, on the old build, with that build marked tried. Shown again a while later, it
+    asks again and reloads; it never sits on the old build for every deploy after."""
+    import json
+
+    from playwright.sync_api import sync_playwright
+
+    pages = []
+    with sync_playwright() as p:
+        br = p.chromium.launch()
+        ctx = br.new_context(service_workers="block", **p.devices["iPhone 13"])
+        pg = ctx.new_page()
+        pg.goto(served + "/")
+        pg.wait_for_function("() => typeof readerOpen !== 'undefined' && typeof _BUILD === 'string' && _BUILD", timeout=20000)
+        pg.wait_for_timeout(1000)
+
+        def newer(route):
+            real = route.fetch().json()
+            real["asset_version"] = NEW_BUILD
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(real))
+
+        pg.route("**/health", newer)
+        # What the dropped reload leaves: the build waiting, marked tried, asked a minute ago, and the page still here.
+        pg.evaluate(
+            """(b) => { _buildWaiting = b; _buildWorkerBy = 'change'; _buildTouched = true;
+                        sessionStorage.setItem('zimi_update_tried', b); _buildAskedAt = Date.now() - 60000; }""",
+            NEW_BUILD,
+        )
+        pg.on("request", lambda r: pages.append(r.url) if r.resource_type == "document" and r.frame.parent_frame is None else None)
+        pg.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")  # back at the front
+        pg.wait_for_timeout(3000)
+        br.close()
+    assert len(pages) == 1, pages
+
+
+def test_a_reload_still_on_its_way_is_left_to_land(served):
+    """Shown again a moment after the reload was asked: the navigation may still land, so the page does not start over
+    (starting over under it could loop on a page an old worker served)."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        br = p.chromium.launch()
+        ctx = br.new_context(service_workers="block", **p.devices["iPhone 13"])
+        pg = ctx.new_page()
+        pg.goto(served + "/")
+        pg.wait_for_function("() => typeof _BUILD === 'string' && _BUILD", timeout=20000)
+        state = pg.evaluate(
+            """(b) => { _buildWaiting = b; sessionStorage.setItem('zimi_update_tried', b); _buildAskedAt = Date.now();
+                        _buildShown(); return [_buildWaiting, sessionStorage.getItem('zimi_update_tried')]; }""",
+            NEW_BUILD,
+        )
+        br.close()
+    assert state == [NEW_BUILD, NEW_BUILD], state
+
+
 # ---- from test_build_admin1.py ----
 # The region outlines' builder (scripts/build_admin1.py), its pure parts: a hole in a region stays (the even-odd rule
 # needs it to leave an enclave out), a rock off its coast does not.

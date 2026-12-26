@@ -359,8 +359,10 @@ def test_a_catalog_download_is_nomads_job_and_zimi_shows_its_progress(box):
     # Zimi wrote nothing into NOMAD's folder: the new ZIM is NOMAD's work, and
     # NOMAD replaced the recorded old edition itself.
     assert _names(str(nomad)) == sorted([NEW, OTHER])
-    assert _wait(lambda: "wikipedia_en_100" in server.get_zim_files())
-    assert os.path.basename(server.get_zim_files()["wikipedia_en_100"]) == NEW
+    # The library rescans in the background; wait for it to name the new file.
+    assert _wait(
+        lambda: os.path.basename(server.get_zim_files().get("wikipedia_en_100", "")) == NEW
+    )
     assert not any(n.endswith(".tmp") for n in os.listdir(nomad))
     assert not os.listdir(server.ZIM_DIR), "nothing landed in Zimi's own library"
 

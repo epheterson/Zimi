@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.16.4]
+
+### Highlights
+
+**Zimi**
+
+- The Kiwix catalog and ZIM updates work again: Kiwix moved the address Zimi used.
+- Wikibooks and Wikisource books show every chapter, not only the first.
+- A search over a big library no longer hangs: it shows what it found and says how many sources timed out.
+- Search puts your language first when the words could be any language.
+- The games and the Almanac stay on your phone through an update, and open offline.
+
+### Changed
+
+- Search: full-text search starts no new source after 30 seconds, and the results line says how many timed out.
+- Search: when the words don't show a language, results in yours come first.
+- Dictionary: two sources with the same title show their language.
+
+### Fixed
+
+- Catalog: Kiwix's list and ZIM updates load again, after Kiwix moved its address (#208).
+- Updates: when the catalog can't be reached, Zimi says it couldn't check instead of "up to date" (#208).
+- Bookshelf: Wikibooks and Wikisource books open with all their chapters, and their contents links work (#207).
+- Offline: an update no longer removes the saved games, the Almanac or the pages you read; the new version takes over once all of it is saved, and only changed files are fetched.
+- Offline: saving goes on each time the app is opened or shown, and the offline badge says how far it is.
+- Games: offline, a game not saved yet says it needs a connection, and Drop Pin plays on its own world map.
+- An installed app whose reload was dropped picks up the next version.
+
 ## [1.16.3]
 
 ### Highlights

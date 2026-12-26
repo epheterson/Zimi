@@ -6239,6 +6239,7 @@
   "shelf.players.two": "Двое",
   "shelf.players.two.note": "один на один",
   "shelf.recent.none": "Пока ничего не сыграно",
+  "shelf.needsConnection": "Нужно подключение",
   "shelf.recent.played": "Недавно сыгранные",
   "shelf.recent.played.note": "сначала новые",
   "shelf.recent.rest": "Ещё не сыграно",

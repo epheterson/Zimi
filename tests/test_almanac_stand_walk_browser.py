@@ -230,10 +230,8 @@ def test_walking_keys_on_the_moon_and_on_earths_ground(page, where):
     h = page.evaluate("() => { const s = _ae.stand, w = s.walk; return [w.h, _aeStandWalkGround(s, w.x, w.y)]; }")
     assert abs(h[0] - h[1]) < 1e-6, h
     # Space jumps: a 2.6 m/s launch, v0^2 / 2g: about 2.1 m on the Moon, 0.34 m on the Earth.
-    page.keyboard.down(" ")
-    page.wait_for_function("() => _ae.stand.walk.hop", timeout=60_000, polling=50)
-    r = page.evaluate(WALK_STEPS, [160])
-    page.keyboard.up(" ")
+    # Pressed and stepped in one go: the page's next frame takes the ask for a jump, so a look from outside can miss it.
+    r = page.evaluate("(n) => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true })); return (%s)([n]); }" % WALK_STEPS, 160)
     if body == "moon":
         assert 1.8 < r["peak"] < 2.4, r
     else:

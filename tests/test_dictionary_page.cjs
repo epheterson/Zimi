@@ -75,6 +75,13 @@ const W = (w, lang) => ({ w: w, lang: lang });
 eq('more words take the reader\'s languages in turn, then the rest, never the day\'s word',
   ctx.pickMore([W('feu', 'fr'), W('ilma', 'mt'), W('lune', 'fr'), W('cat', 'en'), W('dog', 'en'), W('feu', 'en'), W('sun', 'en')], ['en', 'fr'], 'sun').map(x => x.w),
   ['cat', 'feu', 'dog', 'lune', 'ilma']);
+const dicts = [{ title: 'Wiktionary', lang: 'en' }, { title: 'Wiktionary', lang: 'fr' }, { title: 'Wikcionario', lang: 'es' }];
+const shared = ctx.sharesTitle(dicts);
+eq('two sources with one title are told apart by language; a title of its own needs nothing', dicts.map(shared), [true, true, false]);
+const odd = [{ title: 'constructor', lang: 'en' }, { title: 'constructor', lang: 'fr' }];
+eq('whatever word the title is', odd.map(ctx.sharesTitle(odd)), [true, true]);
+const front = page.slice(page.indexOf('// ── the front'), page.indexOf('// ── what the box finds'));
+ok('the front\'s source list names the language beside a shared title', /sharesTitle\(h\.wiktionaries\)/.test(front) && /shared\(x\)[^;]*langName\(x\.lang\)/.test(front));
 eq('more words stop at a handful', ctx.pickMore(Array.from({ length: 20 }, (_, i) => W('w' + i, 'en')), ['en'], '').length, ctx.MORE_SHOWN);
 const g = { entries: [
   { pron: { audio: [], ipa: [{ accent: 'US', ipa: ['/ˈwɔtəɹ/'] }] }, groups: [] },

@@ -52,6 +52,8 @@ jobs:
             asset: Zimi-windows-x64.zip
 
     runs-on: ${{ matrix.os }}
+    # A hang fails within the hour and a half, not after the six-hour default.
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -106,7 +108,12 @@ jobs:
 
       # ── Pre-build tests ──────────────────────────────────────────────
       #
-      # This is a RELEASE gate, so it runs the whole suite.
+      # This is a RELEASE gate, so it runs the whole suite, as CI's desktop-env
+      # job runs it on these same runners: `-m "not slow"` leaves out the
+      # engine-strength matches, which take minutes of CPU, are not about the
+      # platform (CI's quick job runs them), and ran out of time on the Intel
+      # runner here after the version was already spent.
+      # tests/test_ci_contract.py holds the two markers the same.
       #
       # It previously ran two things, and one of them was not a test run at
       # all: `python tests/test_unit.py` imports the module and exits 0 without
@@ -117,7 +124,7 @@ jobs:
       # Tests needing a browser or a sidecar are `pytest.mark.skipif` and skip
       # cleanly on a runner that lacks them.
       - name: Run the test suite
-        run: python -m pytest tests/ -q
+        run: python -m pytest tests/ -m "not slow" -q
 
       # The Dictionary's voices: Piper and Kokoro, which zimi_desktop.spec
       # builds into zimi-voice, an executable of their own beside Zimi and
@@ -699,8 +706,11 @@ jobs:
   release:
     needs: [build, portable, almanac-maxi]
     # Tag pushes and explicit tag dispatches release; a bare dispatch (e.g.
-    # validating a branch build) stops after the build jobs.
-    if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.tag != ''
+    # validating a branch build) stops after the build jobs. Every build and
+    # portable leg must pass; Almanac HD is waited for but never decides
+    # whether Zimi ships (a release without it is named in a warning below,
+    # and Zimi offers no HD download when the manifest is missing).
+    if: always() && needs.build.result == 'success' && needs.portable.result == 'success' && (startsWith(github.ref, 'refs/tags/') || github.event.inputs.tag != '')
     runs-on: macos-latest
     permissions:
       contents: write # the draft release
@@ -777,10 +787,15 @@ jobs:
           done
           # Almanac HD, built in this run: HD, Maximum's chunks, and the manifest Zimi reads (zimi_almanac_hd.json).
           # A tile source with nothing past HD's levels makes no Maximum, and its manifest names none.
-          cp Almanac-maxi/zimi_almanac_hd_[0-9]*.zim Almanac-maxi/zimi_almanac_hd.json release/
-          for c in Almanac-maxi/zimi_almanac_hd_maxi_*.zim[a-z][a-z]; do
-            if [ -e "$c" ]; then cp "$c" release/; fi
-          done
+          # A failed Almanac HD build leaves no folder: the release ships without it, with a warning.
+          if [ -d Almanac-maxi ]; then
+            cp Almanac-maxi/zimi_almanac_hd_[0-9]*.zim Almanac-maxi/zimi_almanac_hd.json release/
+            for c in Almanac-maxi/zimi_almanac_hd_maxi_*.zim[a-z][a-z]; do
+              if [ -e "$c" ]; then cp "$c" release/; fi
+            done
+          else
+            echo "::warning::no Almanac HD this release; attach it later with gh release upload"
+          fi
           ls -la release
 
       # A GitHub build-provenance attestation for every file that ships.

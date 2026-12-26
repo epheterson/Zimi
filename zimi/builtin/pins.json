@@ -1,10 +1,10 @@
 {
   "zimi_games": {
-    "file": "zimi_games_2026-12a.zim",
-    "sha256": "f05dc089858735fde6e0716067e142c628ba59819edeb3be0e12614bbce51e20"
+    "file": "zimi_games_2026-12b.zim",
+    "sha256": "fe9991585a0caa99ed965139bf215159eba168d5a9de76d681d24525334d6fea"
   },
   "zimi_almanac": {
-    "file": "zimi_almanac_2026-12a.zim",
-    "sha256": "aea6dddf6dbd1b0caed3bfeedbd0cdd37ceadf1e5d79638be921ac43e8111058"
+    "file": "zimi_almanac_2026-12b.zim",
+    "sha256": "2e772bc17ee5f68dca96bb5cae39ebd5896ab7d8a4f17d4c5409bbd20164851b"
   }
 }

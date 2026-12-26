@@ -199,28 +199,60 @@ def is_own_path(path):
 #: the rest (a game opens with no signal whether or not it was played before); the worker decides whether this device keeps
 #: anything ahead (sw.js keepOwnAhead).
 OFFLINE_SKIP = ()
-_offline_cache = {}  # name -> (file identity, [paths])
+_offline_cache = {}  # name -> (file identity, manifest)
 _offline_lock = threading.Lock()
 _OFFLINE_RUN = 64  # entries read per hold of the library lock
+#: A file's content key in the list: the first hex digits of its sha256. The phone checks a copy it holds the same way
+#: (sw.js contentKey), so a file a deploy did not change is never fetched again.
+OFFLINE_HASH_HEX = 16
+#: Folders kept with the first things (a game needs them the moment it starts: the board engines, the chess and go
+#: data, ZimCity's engine) and the strings every page falls back to.
+_OFFLINE_EARLY_DIRS = ("engines", "data", "zimcity")
+_OFFLINE_EARLY_FILES = ("text/en.json",)
+#: Kept last: the shelf's pictures (the shelf draws without them).
+_OFFLINE_LATE_DIRS = ("thumbs",)
+_PAGE_REF = re.compile(rb"""<(?:script|link)\b[^>]*?\b(?:src|href)=["']([^"':?#]+)""", re.I)
+_EMPTY_MANIFEST = {"version": "", "paths": [], "hashes": [], "gone": False}
 
 
-def offline_paths(name):
-    """What the phone keeps so an own ZIM opens with no signal (``GET /own-offline``): the address of each page, script,
-    style and engine, less OFFLINE_SKIP. Empty when the ZIM is not in this request's library (removed, deleted, off the
-    account's list), so nothing is kept for what the person took away. Read once per file, then from memory.
+def _offline_rank(rel, front):
+    """Where a file comes in the keeping order: the front page and what it names first, then what every game shares
+    and the pages (a page after the scripts it runs, so a page that is here is a page that starts), then the other
+    strings and the puzzles, then the pictures."""
+    top = rel.split("/", 1)[0] if "/" in rel else ""
+    if rel in front:
+        rank = 0
+    elif top == "" or top in _OFFLINE_EARLY_DIRS or rel in _OFFLINE_EARLY_FILES:
+        rank = 1
+    elif top in _OFFLINE_LATE_DIRS:
+        rank = 3
+    else:
+        rank = 2
+    return (rank, rel.endswith(".html"), rel)
+
+
+def offline_manifest(name):
+    """What the phone keeps so an own ZIM opens with no signal (``GET /own-offline``): ``paths``, the address of each
+    page, script, style, engine, puzzle and picture (less OFFLINE_SKIP) in the order to keep them; ``hashes``, each
+    one's content key beside it; ``version``, one key for the whole list. A phone keeps a new version file by file,
+    fetching only the files whose key changed. Empty when the ZIM is not in this request's library; ``gone`` says
+    whether that is because the server has it for no one (removed, deleted), the one case a phone drops what it kept: a
+    request that may not see it (signed out, another account) leaves the phone's copy alone. Read once per file, then
+    from memory.
     """
     from zimi import server as _srv
 
     path = _srv.get_zim_files().get(name)
     if not path or not any(o.name == name for o in OWN):
-        return []
+        own = any(o.name == name for o in OWN)
+        return dict(_EMPTY_MANIFEST, gone=own and name not in _srv.all_zim_files())
     st = os.stat(path)
     ident = (path, st.st_size, st.st_mtime_ns)
     with _offline_lock:
         hit = _offline_cache.get(name)
         if hit and hit[0] == ident:
             return hit[1]
-    out = []
+    keys, front = {}, set()
     with _srv._zim_lock:
         archive = _srv.get_archive(name) or _srv.open_archive(path)
         total = archive.all_entry_count
@@ -231,29 +263,39 @@ def offline_paths(name):
                 entry = entry_by_id(archive, i)
                 # The ZIM's own metadata (Counter, Title, Illustration_48x48@1) has no extension and is no page.
                 if (
-                    not entry.is_redirect
-                    and "." in entry.path
-                    and not entry.path.startswith(
-                        OFFLINE_SKIP + ("_", "-/", "Illustration")
-                    )
+                    entry.is_redirect
+                    or "." not in entry.path
+                    or entry.path.startswith(OFFLINE_SKIP + ("_", "-/", "Illustration"))
                 ):
-                    out.append("/w/%s/%s" % (name, entry.path))
+                    continue
+                body = bytes(entry.get_item().content)
+                keys[entry.path] = hashlib.sha256(body).hexdigest()[:OFFLINE_HASH_HEX]
+                if entry.path == "index.html":
+                    front = {m.decode("utf-8", "replace") for m in _PAGE_REF.findall(body)}
+    front.add("index.html")
+    order = sorted(keys, key=lambda rel: _offline_rank(rel, front))
+    whole = hashlib.sha256("".join("%s\0%s\n" % (rel, keys[rel]) for rel in sorted(keys)).encode())
+    manifest = {
+        "gone": False,
+        "version": whole.hexdigest()[:OFFLINE_HASH_HEX],
+        "paths": ["/w/%s/%s" % (name, rel) for rel in order],
+        "hashes": [keys[rel] for rel in order],
+    }
     with _offline_lock:
-        _offline_cache[name] = (ident, out)
-    return out
+        _offline_cache[name] = (ident, manifest)
+    return manifest
+
+
+def offline_paths(name):
+    """The addresses ``offline_manifest`` lists, in keeping order."""
+    return offline_manifest(name)["paths"]
 
 
 def offline_version(name):
-    """Which file version ``offline_paths`` describes (its size and time), so a phone that kept an earlier one knows to replace
-    what it has under the same paths. "" when the ZIM is not in this request's library.
-    """
-    from zimi import server as _srv
-
-    path = _srv.get_zim_files().get(name)
-    if not path or not any(o.name == name for o in OWN):
-        return ""
-    st = os.stat(path)
-    return "%d-%d" % (st.st_size, st.st_mtime_ns)
+    """Which content ``offline_paths`` describes, so a phone that kept an earlier one knows what to replace: a key of
+    every file's content, the same whenever the files are the same (a deploy that writes the same ZIM again changes
+    nothing). "" when the ZIM is not in this request's library."""
+    return offline_manifest(name)["version"]
 
 
 def name_of_file(filename):

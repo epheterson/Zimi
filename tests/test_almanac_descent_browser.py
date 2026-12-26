@@ -31,13 +31,8 @@ MATCHED = """() => { const sh = _ae.ship, g = sh.gnd, st = g.st, M = g.match, r 
   gu.uCam.value = was.cam; gu.uMatch.value = was.hue; gu.uKg.value = was.k;
   if (g.craft) g.craft.root.visible = was.craft;
   return _aeRigMean(M.groundRt.rt, M.groundRt.buf).then((shown) => ({ globe: M.globe, ground: M.ground, shown: shown, k: M.k, hue: M.hue })); }"""
-LUMA = (0.2126, 0.7152, 0.0722)
-APART = 0.08   # the two pictures' own brightness differs by at least this where the test looks (else it proves nothing). Was 0.12: the globe's eye vector moved to the world's axes (5f7169c27, the ring fix), which dimmed Mars's lit globe toward the ground's (0.098 to 0.112 now, by the run)
+APART = 0.08   # the two pictures' own colours differ by more than this in some channel where the test looks (else it proves nothing): more than SAME, so an unmatched ground fails below. Not by their brightness: under some suns Mars's globe is as bright as its ground, only greyer
 SAME = 0.06    # and the matched ground is within this of the globe, each channel (of 1)
-
-
-def _luma(c):
-    return sum(x * w for x, w in zip(c, LUMA))
 
 
 def _into_the_band(page, body, share):
@@ -65,7 +60,7 @@ def test_the_ground_comes_in_at_the_globes_own_brightness_and_colour(page, body)
     _into_the_band(page, body, 0.5)
     try:
         got = page.evaluate(MATCHED)
-        assert abs(_luma(got["ground"]) - _luma(got["globe"])) > APART, got   # left alone the ground is another picture: far brighter or darker
+        assert max(abs(a - b) for a, b in zip(got["ground"], got["globe"])) > APART, got   # left alone the ground is another picture
         assert all(abs(a - b) < SAME for a, b in zip(got["shown"], got["globe"])), got
         # Down the band the match gives way: nothing of it is left two tenfolds of height under the top.
         settled = page.evaluate("() => { const g = _ae.ship.gnd; return [_aeRigSettled(g.top, g.top), _aeRigSettled(g.top, g.top / 10), _aeRigSettled(g.top, g.top / 100), _aeRigSettled(g.top, 0.002)]; }")

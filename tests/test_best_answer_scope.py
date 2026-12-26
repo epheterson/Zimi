@@ -76,11 +76,11 @@ def _record_searches(monkeypatch, first_takes=0.0):
     real = search.search_all
     calls = []
 
-    def spy(q, limit=5, filter_zim=None, fast=False):
+    def spy(q, limit=5, filter_zim=None, fast=False, **kw):
         calls.append((q, fast))
         if len(calls) == 1 and first_takes:
             time.sleep(first_takes)
-        return real(q, limit=limit, filter_zim=filter_zim, fast=fast)
+        return real(q, limit=limit, filter_zim=filter_zim, fast=fast, **kw)
 
     monkeypatch.setattr(search, "search_all", spy)
     return calls
