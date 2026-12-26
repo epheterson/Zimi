@@ -1148,6 +1148,14 @@ def check_app_update(force=False):
         return entry
 
 
+def _updates_payload():
+    """The ZIM updates found, and whether the catalog they are looked for in could not be fetched."""
+    from zimi import library as _lib
+
+    updates = _srv._check_updates()
+    return {"updates": updates, "count": len(updates), "catalog_failed": _lib.catalog_check_failed()}
+
+
 def _app_update_payload(force=False):
     """The /manage/app-update response: check state + install-type routing.
 
@@ -5739,15 +5747,13 @@ def handle_manage_get(handler, parsed, params):
         return handler._json(200, resp)
 
     elif parsed.path == "/manage/check-updates":
-        updates = _srv._check_updates()
-        return handler._json(200, {"updates": updates, "count": len(updates)})
+        return handler._json(200, _updates_payload())
 
     elif parsed.path == "/manage/updates":
         # Same shape as /manage/check-updates — stable name without "check-"
         # so callers reading last-known state aren't named for the side
         # effect. Triggers a catalog fetch; fast when cached.
-        updates = _srv._check_updates()
-        return handler._json(200, {"updates": updates, "count": len(updates)})
+        return handler._json(200, _updates_payload())
 
     elif parsed.path == "/manage/app-update":
         # The Zimi APP itself — not /manage/auto-update (ZIM-content refresh)

@@ -4155,6 +4155,13 @@ def _owned_zim_files():
     }
 
 
+def catalog_check_failed():
+    """Whether the last try at Kiwix's catalog failed, with nothing newer kept since: "no updates" is then not known."""
+    with _opds_lock:
+        kept = _opds_cache.get(f"||{_FULL_CATALOG_PAGE_SIZE}|0")
+    return _opds_last_fail > (kept[0] if kept else 0)
+
+
 def _check_updates():
     """Compare installed ZIMs against Kiwix catalog to find available updates.
 

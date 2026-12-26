@@ -9614,15 +9614,16 @@ async function checkForUpdates(force) {
   _renderUpdatesSummary();
   try {
     const res = await manageFetch('/manage/check-updates');
-    _lastUpdateCheck = now;
     const data = await res.json();
+    const failed = data.catalog_failed && !data.count;   // (nothing found in a catalog that did not come is not "up to date")
+    _lastUpdateCheck = failed ? 0 : now;
     _availableUpdates = {};
     if (data.updates) {
       for (const u of data.updates) {
         if (u.installed_file) _availableUpdates[u.installed_file] = u;
       }
     }
-    _updatesStatus = 'ready';
+    _updatesStatus = failed ? 'error' : 'ready';
     _renderUpdatesSummary();
     // Re-render installed tab to show inline update buttons
     if (manageTab === 'installed') renderInstalled();

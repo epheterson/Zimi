@@ -92,6 +92,30 @@ def test_updates_endpoint_no_updates_returns_empty(monkeypatch):
     assert body["updates"] == []
 
 
+def test_no_updates_from_a_catalog_that_did_not_come_says_so(monkeypatch):
+    """Kiwix's catalog answered 404 and the page still said everything was up to date."""
+    import urllib.error
+    import urllib.request
+
+    from zimi import library, p2p
+
+    def gone(req, *a, **k):
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(library, "_load_opds_disk_cache", lambda: None)
+    monkeypatch.setattr(library, "_opds_cache", {})
+    monkeypatch.setattr(library, "_opds_last_fail", 0.0)
+    monkeypatch.setattr(urllib.request, "urlopen", gone)
+    monkeypatch.setattr(p2p, "is_offline", lambda: False)
+    monkeypatch.setattr(server, "_check_updates", lambda: library._full_catalog())
+    _status, body = _get("/manage/check-updates")
+    assert body["count"] == 0 and body["catalog_failed"] is True
+    # The next one comes: nothing found is then nothing new.
+    key = "||%d|0" % library._FULL_CATALOG_PAGE_SIZE
+    library._opds_cache[key] = (library._opds_last_fail + 1, 0, [])
+    assert _get("/manage/check-updates")[1]["catalog_failed"] is False
+
+
 def test_check_updates_alias_returns_same_shape():
     status_a, body_a = _get("/manage/updates")
     status_b, body_b = _get("/manage/check-updates")
