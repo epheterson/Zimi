@@ -81,7 +81,7 @@ const mkCache = (n) => ({
     if (o && o.ignoreSearch) { const bare = u.split('?')[0];
       for (const [k, v] of store(n)) if (k.split('?')[0] === bare) return Promise.resolve(v); }
     return Promise.resolve(store(n).get(u)); },
-  put: (r, resp) => { store(n).set(r.url, resp); return Promise.resolve(); },
+  put: (r, resp) => { store(n).set(typeof r === 'string' ? ORIGIN + r : r.url, resp); return Promise.resolve(); },
   add: (u) => net(new FakeRequest(u)).then((resp) => { if (!resp.ok) throw new TypeError('bad status'); store(n).set(ORIGIN + u, resp); }),
   addAll: (us) => Promise.all(us.map((u) => mkCache(n).add(u))),
   keys: () => Promise.resolve([...store(n).keys()].map((u) => ({ url: u }))),
@@ -144,7 +144,8 @@ async function message(data) {
   listeners.message({ data, waitUntil: (x) => { waited = x; } });
   await waited;
 }
-const keptPaths = () => [...store(CV).keys()].map((u) => u.replace(ORIGIN, ''));
+// (the worker's own notes, under /_kept/, are not files or pages kept)
+const keptPaths = () => [...store(CV).keys()].map((u) => u.replace(ORIGIN, '')).filter((u) => !u.startsWith('/_kept/'));
 
 // SCENARIO is a string literal written in this test file, never input.
 eval('(async () => {' + SCENARIO + '})()').then((out) => process.stdout.write(JSON.stringify(out)),

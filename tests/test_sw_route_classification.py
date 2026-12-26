@@ -86,7 +86,8 @@ function makeEnv() {
   const cacheReads = [], cacheWrites = [];
   const fakeCache = {
     match: (r) => { cacheReads.push(r.url); return Promise.resolve(KEPT ? KEPT_RESPONSE() : undefined); },
-    put: (r) => { cacheWrites.push(r.url); return Promise.resolve(); },
+    // (the worker's own note that someone signed in or out, under /_kept/, is not an answer kept)
+    put: (r) => { if (!(typeof r === 'string' && r.startsWith('/_kept/'))) cacheWrites.push(r.url || r); return Promise.resolve(); },
     addAll: () => Promise.resolve(),
     keys: () => Promise.resolve([]),
   };

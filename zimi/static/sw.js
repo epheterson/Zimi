@@ -115,8 +115,10 @@ self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_VERSION)
       .then(cache => carryKept(cache).catch(() => {})
-        .then(() => carryOver(cache).catch(() => {}))
-        .then(() => moveOwnOver().catch(() => {}))
+        // What a person kept has only the older cache until it is copied, and that cache goes when this worker takes
+        // charge: a copy that fails (no room) fails the install.
+        .then(() => carryOver(cache))
+        .then(() => moveOwnOver())
         .then(() => cache.addAll(PRECACHE_URLS))
         .then(() => keepFew(cache, SHELL_URLS))
         // A first install keeps what it can (failing it would leave no worker at all); a new build keeps all the old one had.
@@ -139,6 +141,7 @@ function _isBuildsOwn(path) {
   return path === '/' || path.startsWith('/static/') || PRECACHE_URLS.includes(path);
 }
 async function carryOver(cache) {
+  await putJson(cache, IDENTITY_MARK, await identityMark());
   for (const old of await olderCaches()) {
     for (const req of await old.keys()) {
       const path = new URL(req.url).pathname;
@@ -181,6 +184,7 @@ self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
       .then(keys => Promise.all(keys.filter(k => k !== CACHE_VERSION && !OWN_CACHES.includes(k)).map(k => caches.delete(k))))
+      .then(() => dropIfIdentityChanged())
       .then(() => self.clients.claim())
       .then(() => checkVersion())
   );
@@ -446,13 +450,29 @@ async function networkOnly(request) {
 // Forget the pages kept for offline reading (see IDENTITY_CHANGE_PATHS).
 async function purgeKeptContent() {
   try {
-    const cache = await caches.open(CACHE_VERSION);
-    const keys = await cache.keys();
-    await Promise.all(keys.filter(r => _hasPrefix(new URL(r.url).pathname, KEPT_CONTENT_PREFIXES))
-      .map(r => cache.delete(r)));
+    // Said first: a new build being installed may be copying these pages at this moment (carryOver).
+    await putJson(await caches.open(OWN_CACHE), IDENTITY_MARK, { at: Date.now() }).catch(() => {});
+    for (const k of await caches.keys()) if (!OWN_CACHES.includes(k)) await dropKeptContent(await caches.open(k));
     // ZIMs kept under an account go the same way; those kept with none stay.
     if (self.KeepStore && KeepStore.supported()) await KeepStore.purgeOwned();
   } catch (e) {}
+}
+
+async function dropKeptContent(cache) {
+  const keys = await cache.keys();
+  await Promise.all(keys.filter(r => _hasPrefix(new URL(r.url).pathname, KEPT_CONTENT_PREFIXES)).map(r => cache.delete(r)));
+}
+// When someone last signed in or out here: in OWN_CACHE as it is now, and in a build's cache as it was when that build
+// began to copy the kept pages of the one before.
+const IDENTITY_MARK = '/_kept/identity';
+async function identityMark(cache) {
+  const r = await (cache || await caches.open(OWN_CACHE)).match(IDENTITY_MARK);
+  try { return r ? await r.json() : {}; } catch (e) { return {}; }
+}
+// A build that copied kept pages while someone signed in or out has pages of the person before: they go before it answers.
+async function dropIfIdentityChanged() {
+  const cache = await caches.open(CACHE_VERSION);
+  if ((await identityMark(cache)).at !== (await identityMark()).at) await dropKeptContent(cache);
 }
 
 // A proxy or tunnel in front of a server that is down or restarting answers
@@ -895,8 +915,9 @@ async function keepFew(cache, urls, init) {
 }
 // Fetch urls OWN_KEEP_PARALLEL at a time, in order, each after the person's own requests, and hand each answer to
 // `store`. Resolves to how many are not kept for want of a network: a fetch that failed, and those left when it stopped
-// after OWN_KEEP_MAX_FAILS of them. One the server refused (not in this build) is not counted: waiting for it would hold
-// a new build back for ever. A write the browser refuses (no room) stops it.
+// after OWN_KEEP_MAX_FAILS of them. One the server refuses for now (asked too often, an error of its own) is not kept
+// either; one it does not have (not in this build) is not counted: waiting for it would hold a new build back for ever.
+// A write the browser refuses (no room) stops it.
 async function fetchFew(urls, init, store) {
   const todo = urls.slice();
   let failed = 0;
@@ -907,7 +928,7 @@ async function fetchFew(urls, init, store) {
       if (!u) break;
       let r;
       try { r = await fetchWithin(new Request(u, init), KEEP_FETCH_MS); } catch (e) { failed++; continue; }
-      if (_gatewayDown(r)) { failed++; continue; }
+      if (r.status === 429 || r.status >= 500) { failed++; continue; }
       if (!r.ok || r.status === 206) continue;
       try { await store(u, r); } catch (e) { failed = OWN_KEEP_MAX_FAILS; }
     }
@@ -1042,6 +1063,7 @@ async function keepOwnZim(zim, force) {
       if (body.same) {   // nothing newer to fit: no longer short of room for it
         _ownShortZims.delete(zim);
         await putJson(live, OWN_KEEP_MARK + zim, Object.assign({}, mark, { build: CACHE_VERSION, short: undefined }));
+        await putJson(live, OWN_PROGRESS + zim, { have: mark.count || 1, total: mark.count || 1, full: false });
         return mark.count || 1;
       }
       const paths = body.paths || [], keys = body.hashes || [], version = String(body.version || '');
@@ -1085,7 +1107,10 @@ async function keepOwnZim(zim, force) {
       if (!first) {
         for (const p of paths) {
           const r = await next.match(p);
-          if (r) { await live.put(p, r); await next.delete(p); }
+          if (!r) continue;
+          // (one left from a version given up part way is not this version's: the live copy is)
+          if (r.headers.get(OWN_CONTENT_HEADER) === want[p]) await live.put(p, r);
+          await next.delete(p);
         }
       }
       await dropUnlisted(zim, want);

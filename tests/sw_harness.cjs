@@ -53,7 +53,7 @@ global.Request = class extends NodeRequest {
 // ── The server ──
 const sha16 = (s) => nodeCrypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
 // removed: the server has the ZIM for no one; hidden: not in this request's library (signed out, another account).
-const server = { up: true, cutAfter: Infinity, build: 'zimi-v1', zims: {}, asked: [], removed: new Set(), hidden: new Set() };
+const server = { up: true, cutAfter: Infinity, build: 'zimi-v1', zims: {}, asked: [], removed: new Set(), hidden: new Set(), refuse: {} };   // refuse: {address: status} answered instead of the file
 function setZim(zim, files) { server.zims[zim] = files; }   // files: [[path, content]] in keeping order
 function manifest(zim) {
   if (server.removed.has(zim) || server.hidden.has(zim) || !server.zims[zim]) return { version: '', paths: [], hashes: [], gone: !server.hidden.has(zim) };
@@ -77,6 +77,8 @@ global.fetch = async (req) => {
   if (!server.up) throw new TypeError('offline');
   server.asked.push(u.pathname + u.search);
   if (u.pathname.startsWith('/w/')) server.cutAfter--;
+  const refused = server.refuse[u.pathname + u.search];
+  if (refused) return new Response('{}', { status: refused, headers: { 'Content-Type': 'application/json' } });
   const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'Content-Type': 'application/json' } });
   if (u.pathname === '/own-offline') {
     const m = manifest(u.searchParams.get('zim'));
