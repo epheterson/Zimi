@@ -1153,6 +1153,9 @@ def _updates_payload():
     from zimi import library as _lib
 
     updates = _srv._check_updates()
+    # A catalog a day old answers at once and is fetched again behind: a check says what the new one holds, or that it did not come.
+    if _lib.wait_for_catalog_refresh():
+        updates = _srv._check_updates()
     return {"updates": updates, "count": len(updates), "catalog_failed": _lib.catalog_check_failed()}
 
 

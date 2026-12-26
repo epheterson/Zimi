@@ -1655,6 +1655,8 @@ _opds_validators = {}
 # refresh on every request while Kiwix (or the network) is down.
 _opds_last_fail = 0.0
 _OPDS_FAIL_COOLDOWN = 300  # seconds
+# The cache keys whose last try at Kiwix failed (no answer, or one that cannot be read), until a try brings them.
+_opds_failed = set()
 
 # The standing 12h maintenance refresh only runs for instances that actually
 # consume the catalog: Mirror mode, auto-update, or a user who browsed the
@@ -2371,6 +2373,7 @@ def _fetch_kiwix_catalog(
             ts, total, items = cached
             with _opds_lock:
                 _opds_cache[cache_key] = (time.time(), total, items)
+            _opds_failed.discard(cache_key)
             _catalog_stale_ts = None
             _persist_opds_cache()
             # A 304 is still a real network round trip made for a real
@@ -2378,6 +2381,7 @@ def _fetch_kiwix_catalog(
             _kick_magnet_resolution()
             return total, items, None
         _opds_last_fail = time.time()
+        _opds_failed.add(cache_key)
         log.warning("OPDS fetch failed: %s", e)
         if cached:
             ts, total, items = cached
@@ -2387,6 +2391,7 @@ def _fetch_kiwix_catalog(
         return 0, [], "Catalog fetch failed"
     except Exception as e:
         _opds_last_fail = time.time()
+        _opds_failed.add(cache_key)
         log.warning("OPDS fetch failed: %s", e)
         if cached:
             # Offline: a day-old catalog beats an error page (post-world:
@@ -2402,6 +2407,7 @@ def _fetch_kiwix_catalog(
     try:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError as e:
+        _opds_failed.add(cache_key)
         log.warning("OPDS parse failed: %s", e)
         return 0, [], "Catalog parse failed"
 
@@ -2423,6 +2429,7 @@ def _fetch_kiwix_catalog(
 
     with _opds_lock:
         _opds_cache[cache_key] = (time.time(), total, items)
+    _opds_failed.discard(cache_key)
     _catalog_stale_ts = None
     _persist_opds_cache()
     if not _internal:
@@ -4155,11 +4162,32 @@ def _owned_zim_files():
     }
 
 
+CATALOG_REFRESH_WAIT_S = 20.0
+
+
 def catalog_check_failed():
-    """Whether the last try at Kiwix's catalog failed, with nothing newer kept since: "no updates" is then not known."""
+    """Whether the last try at any page of Kiwix's whole catalog failed: "no updates" is then not known."""
+    return any(key in _opds_failed for key in _full_catalog_keys())
+
+
+def _full_catalog_keys():
+    """The cache keys of the whole catalog's pages (_full_catalog), as many as the first one says there are."""
     with _opds_lock:
-        kept = _opds_cache.get(f"||{_FULL_CATALOG_PAGE_SIZE}|0")
-    return _opds_last_fail > (kept[0] if kept else 0)
+        first = _opds_cache.get(f"||{_FULL_CATALOG_PAGE_SIZE}|0")
+    return [f"||{_FULL_CATALOG_PAGE_SIZE}|{start}" for start in range(0, max(1, first[1] if first else 0), _FULL_CATALOG_PAGE_SIZE)]
+
+
+def wait_for_catalog_refresh():
+    """Wait (CATALOG_REFRESH_WAIT_S at most) for the whole catalog's pages being fetched behind an old copy of them.
+    True when there were any: what was read before is then worth reading again."""
+    keys, deadline, waited = _full_catalog_keys(), time.monotonic() + CATALOG_REFRESH_WAIT_S, False
+    while time.monotonic() < deadline:
+        with _opds_lock:
+            if not _opds_refreshing.intersection(keys):
+                break
+        waited = True
+        time.sleep(0.1)
+    return waited
 
 
 def _check_updates():
