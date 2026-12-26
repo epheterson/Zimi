@@ -935,10 +935,10 @@ def test_a_hand_on_the_stick_mid_journey_lands_where_the_vehicle_has_got_to(page
     per_deg = 1737400 * math.pi / 180
     lat = st["lat"] + 600_000 / per_deg
     assert page.evaluate("(t) => _aeDriveGoTo({ lat: t[0], lon: t[1] })", [lat, st["lon"]])["trip"]
-    page.evaluate("() => _aeSiteAdvance(8)")
-    gone = page.evaluate("() => { var T = _ae.site.auto.trip; return T.total - T.left; }")
+    # Read and stopped in one go: the page's own frames drive on between two calls, hundreds of metres on a slow machine.
+    gone = page.evaluate("""() => { _aeSiteAdvance(8); var T = _ae.site.auto.trip, gone = T.total - T.left;
+      _ae.site.input.sy = 1; _aeSiteAdvance(0.1); _ae.site.input.sy = 0; return gone; }""")
     assert gone > 1000
-    page.evaluate("() => { _ae.site.input.sy = 1; _aeSiteAdvance(0.1); _ae.site.input.sy = 0; }")
     _land(page, st["lat"] + (gone / per_deg))
     now = page.evaluate("() => _aeSiteState()")
     assert abs(_haversine_m(now["rover"]["lat"], now["rover"]["lon"], st["lat"], st["lon"]) - gone) < 100, "where the great circle had brought it"

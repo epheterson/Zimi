@@ -861,7 +861,7 @@ def test_the_chip_shows_in_every_state_only_what_that_state_needs(three_d):
     assert len(live["d"].split()) == 4 and live["d"].split()[-1].isdigit(), live   # "Mon, Nov 16, 2026": a phone has room for the whole date
     run = _chip(pg, "() => { _almClockSetRate(3600); }")
     assert run["d"] and "1969" not in run["d"] and not any(ch.isdigit() and False for ch in run["d"]) and run["t"] and run["rate"] == "1 h/s" and run["arrow"].startswith("M3") and run["now"], run
-    assert 2 <= len(run["d"].split()) <= 3 and run["d"].split()[-1].isdigit() and len(run["d"].split()[-1]) <= 2, run   # "Nov 14" or "Tue, Nov 14" as the line has room (the day's name and the time's own width vary): never this year's year
+    assert 2 <= len(run["d"].split()) <= 3 and run["d"].split()[-1].isdigit() and run["h"] <= 48 and run["fits"] and run["clear"], run   # "Nov 14", or "Apr 1, 2026" when so short a date leaves room for its year: whatever fits on the one line
     paused = _chip(pg, "() => { _aeGoTo(%s); _almClockSetRate(0); }" % PAST)
     assert "1969" in paused["d"] and paused["t"] and paused["paused"] and paused["rate"] == "" and paused["now"], paused   # the year, the clock, a pause mark, Now
     back = _chip(pg, "() => { _almClockSetRate(-3600); }")
