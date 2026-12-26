@@ -377,7 +377,9 @@ def test_offline_a_game_not_kept_says_so_and_the_pill_says_where_things_stand(pw
         golf = """(files) => caches.open('zimi-own').then(async c => { for (const f in files) await c.put('/w/zimi_games/' + f, new Response(files[f], { headers: { 'Content-Type': 'text/html' } }));
           window.dispatchEvent(new Event('offline')); await new Promise(r => setTimeout(r, 6000));
           return document.querySelector('a.ar-game[href="golf.html"]').classList.contains('sh-unkept'); })"""
-        assert shelf.evaluate(golf, {"golf.html": '<script src="golf.js"></script>'}) is True, "its script is not here"
+        # (a quick machine may have kept the script before the network went)
+        shelf.evaluate("async () => { for (const k of await caches.keys()) await (await caches.open(k)).delete('/w/zimi_games/golf.js'); }")
+        assert shelf.evaluate(golf, {"golf.html": '<script src="golf.js"></script>'}) is True, "its script is not here: caches %r" % (_cache_report(page),)
         assert shelf.evaluate(golf, {"golf.js": "1"}) is False
         before = shelf.evaluate("() => location.pathname")
         shelf.evaluate("() => document.querySelector('a.ar-game.sh-unkept').click()")

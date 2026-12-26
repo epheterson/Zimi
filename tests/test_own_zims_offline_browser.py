@@ -1,7 +1,6 @@
 """Zimi's own apps, the games and the Almanac, on a phone: a reload brings the game back, and with the network cut they still open.
 
-Eric, 2026-10-27: "I'm getting a lot of safari reloads on games when switching away and back" and "Games and almanac
-should always be available offline if any app is offline unless user explicitly removes."
+They are there offline on every device that opened them, until the person removes them.
 
 A real server (own ZIMs on, no outbound), a real Chromium with the service worker in charge, the network cut by
 the browser's offline mode. Opening the games keeps them whole (sw.js keepOwnZim): a game never opened comes up offline,
@@ -131,7 +130,13 @@ def test_the_games_and_the_almanac_open_with_the_network_cut(phone, server):
     while not _kept(page, "/_kept/own/zimi_games") and time.time() < deadline:
         time.sleep(0.5)
     assert _kept(page, "/w/zimi_games/golf.html")
-    assert _kept(page, "/static/almanac.js")
+    # The Almanac's files come after the games: all of them, once their number stands still.
+    assert _wait_kept(page, "/static/almanac.js")
+    count = "async () => { let n = 0; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) n += r.url.includes('/static/'); return n; }"
+    before = -1
+    while before != (now := page.evaluate(count)) and time.time() < deadline + KEEP_WAIT_S:
+        before = now
+        time.sleep(3)
     ctx.set_offline(True)
     page.reload()
     assert _position(page) == position, "the saved game did not come back with no network"
