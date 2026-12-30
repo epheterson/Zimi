@@ -2871,7 +2871,7 @@ function userLogout() {
   // screen keeps nothing of it, highlights and notes included). One that
   // could not go stays, to go up at the next sign-in.
   _accountLeave().then(function() {
-    return fetch('/logout', { method: 'POST', credentials: 'same-origin' });
+    return fetch('/logout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } });
   }).catch(function(){}).then(function() {
     _userSession = null;
     // Reboot at the ROOT so the boot gate re-runs from a clean anonymous state.
@@ -3033,6 +3033,8 @@ function authedFetch(url, opts) {
 
 function manageFetch(url, opts) {
   opts = opts || {};
+  // A change says it is JSON even with nothing to send: another site's page cannot (ZimHandler._cross_site_block).
+  if (opts.method === 'POST') opts.headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers);
   if (_manageToken) {
     opts.headers = Object.assign({}, opts.headers, _authHeaders());
   }
@@ -3109,7 +3111,7 @@ function _manageLogoutNow() {
   // anonymous read. We navigate to '/' (not reload the current URL): an admin
   // can now open articles in private mode, so the current URL may be a /w/
   // article that, reloaded anonymous, renders raw 401 JSON instead of the gate.
-  fetch('/logout', { method: 'POST', credentials: 'same-origin' })
+  fetch('/logout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } })
     .catch(function(){})
     .then(function() { location.replace('/'); });
 }
@@ -5308,8 +5310,8 @@ function renderHome(filter) {
   // Show article search hint at the top when filtering
   if (filter) {
     const scopeEntries = baseZims.reduce((s, z) => s + (typeof z.entries === 'number' ? z.entries : 0), 0);
-    h += '<div class="search-deeper" onclick="doSearch(\'' + escAttr(filter) + '\')" tabindex="0" ' +
-      'onkeydown="if(event.key===\'Enter\')doSearch(\'' + escAttr(filter) + '\')">' +
+    h += '<div class="search-deeper" onclick="doSearch(\'' + escJs(filter) + '\')" tabindex="0" ' +
+      'onkeydown="if(event.key===\'Enter\')doSearch(\'' + escJs(filter) + '\')">' +
       tH('search_articles', {n: fmtNum(scopeEntries), query: filter}) + '</div>';
   }
 

@@ -265,7 +265,7 @@ def test_mini_crossword(browser, world, mode, gone):
         assert not any(g["lib"]) and page.evaluate("__cw.dict") == ""
     else:
         assert all(g["lib"]) and all(
-            c.startswith("Fixture sense number") for c in g["clues"]
+            c.startswith("Fixture meaning number") for c in g["clues"]
         ), "the clues are not the Wiktionary's"
     # type the first word, then leave and return
     for c in g["words"][0]:

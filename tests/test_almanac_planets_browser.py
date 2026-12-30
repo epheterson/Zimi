@@ -1187,7 +1187,8 @@ def test_a_flight_to_a_planet_is_the_fly_between(served):
     the line of sight and up turning with no snap (the bounds of test_almanac_earth_view.cjs's section 8b).
 
     Each flight starts from a pinned azimuth (-0.5): the fresh page's Earth view faces wherever the clock puts it, and from
-    some azimuths the shoulder shot has the destination off screen (Jupiter 1000 px off from az -2.9).
+    some azimuths the shoulder shot has the destination off screen (Jupiter 1000 px off from az -2.9). The day is pinned with it: where the
+    planets stand turns the shot as much as the azimuth does.
     """
     from playwright.sync_api import sync_playwright
 
@@ -1196,6 +1197,7 @@ def test_a_flight_to_a_planet_is_the_fly_between(served):
         try:
             ctx = _ctx(br)
             pg = ctx.new_page()
+            pg.clock.set_fixed_time("2026-11-06T12:00:00Z")
             _open(pg, served)
             for frm, to in (
                 ("earth", "jupiter"),

@@ -2854,6 +2854,40 @@ class ZimHandler(BaseHTTPRequestHandler):
         self._json(401, {"error": "authentication required", "login_required": True})
         return True
 
+    def _cross_site_block(self):
+        """Refuse a change another website's page asks for: with no password
+        that page needs only the address of this server, and the browser of
+        whoever opened it. True (and a 403 sent) when it is one.
+
+        A browser says whose page asks (``Sec-Fetch-Site``, over https and on
+        this machine) or at least its address (``Origin``). A proxy may hand on
+        another ``Host`` than the reader's, so an ``Origin`` that does not
+        match is let through when the body is JSON: a page of another site has
+        to ask before it sends that, and is never answered. A program sends
+        neither header."""
+        site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+        if site:
+            ours = site in ("same-origin", "none")
+        else:
+            origin = self.headers.get("Origin")
+            host = (self.headers.get("Host") or "").lower()
+            kind = (self.headers.get("Content-Type") or "").split(";")[0]
+            ours = (
+                origin is None
+                or origin.partition("://")[2].lower() == host
+                or kind.strip().lower() == "application/json"
+            )
+        if ours:
+            return False
+        # What was sent is read first: closed on bytes nobody read, the
+        # connection is reset and the answer lost with it (Windows).
+        length = self.headers.get("Content-Length") or ""
+        if length.isdigit():
+            self.rfile.read(min(int(length), _srv.MAX_POST_BODY))
+        self.close_connection = True
+        self._json(403, {"error": "another site's page cannot change this one"})
+        return True
+
     def _setup_gate_block(self, parsed):
         """A fresh install answers nothing but its setup until its owner has
         said who can change settings (manage.init_setup_gate). Returns True
@@ -4282,6 +4316,8 @@ class ZimHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         _sso.clear_request_cache(self)
+        if self._cross_site_block():
+            return
         if self._sso_block():
             return
         _srv.set_request_allow(_users.request_allow(self))
@@ -4516,6 +4552,8 @@ class ZimHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         params = parse_qs(parsed.query)
         _sso.clear_request_cache(self)
+        if self._cross_site_block():
+            return
         if self._sso_block():
             return
         if self._setup_gate_block(parsed):

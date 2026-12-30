@@ -829,7 +829,7 @@ def build_more(base):
     )
     with open(os.path.join(games, "minicrossword-data.js"), encoding="utf-8") as f:
         pool = re.findall(r"^\s+([a-z]{5}): '", f.read(), re.M)
-    words = {w: "Fixture sense number %d" % i for i, w in enumerate(pool)}
+    words = {w: "Fixture meaning number %d" % i for i, w in enumerate(pool)}
     words[bee_only_word()] = "A fixture word for the bee"
     words.update(bluff_fixture(games))
     _wikt(

@@ -382,8 +382,8 @@ def test_the_descent_is_one_path_with_no_black_frame_and_the_ascent_is_the_same_
         frames.append(_mean(pg))
         if pg.evaluate("() => !!_ae.stand && _ae.stand.mode === 'ground'") or len(frames) > 500:
             break
+    pg.wait_for_function("() => window.__log[window.__log.length - 1].mode === 'ground'", timeout=10_000)  # the log is written once a frame
     log = pg.evaluate("() => window.__log")
-    assert log[-1]["mode"] == "ground", "the descent ended on the ground"
     assert min(frames) > DARK_MEAN, "a black frame in the descent: %s" % [round(f) for f in frames]
     dists = [f["d"] for f in log if f["a"] is None]
     alts = [f["a"] for f in log if f["a"] is not None]
