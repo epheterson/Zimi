@@ -334,13 +334,17 @@ jobs:
 
   test:
     if: always() && (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
-    needs: [test-quick, test-browser, local-gate-check, portable]
+    # Every job that makes a published file and tries it, too: `test` is the check a merge waits for.
+    needs: [test-quick, test-browser, local-gate-check, portable, desktop-env, zimi-mcp, pip-clean, docker, docker-arm, podman]
     runs-on: ubuntu-latest
     steps:
       - name: Every test job passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          echo "quick: ${{ needs.test-quick.result }}, browser: ${{ needs.test-browser.result }}, local gate: ${{ needs.local-gate-check.result }}, portable: ${{ needs.portable.result }}"
-          [ "${{ needs.test-quick.result }}" = success ] && [ "${{ needs.test-browser.result }}" = success ] && { [ "${{ needs.local-gate-check.result }}" = success ] || [ "${{ needs.local-gate-check.result }}" = skipped ]; } && [ "${{ needs.portable.result }}" = success ]
+          # The local gate alone may be skipped (a pull request that leaves the Almanac be).
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'to_entries | all(.value.result == "success" or (.key == "local-gate-check" and .value.result == "skipped"))' > /dev/null
 
   # The portable headless Linux build (#137), built and run from a copied folder on both architectures: the
   # same script the release runs, so the tag never meets it for the first time. 22.04 for the glibc floor.
@@ -391,6 +395,7 @@ jobs:
 
     if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -447,13 +452,25 @@ jobs:
           ZIMI_SKIP_GROUPS: ${{ needs.scope.outputs.skip }}
         run: python -m pytest tests/ -m "not slow" -v -rf --tb=short -n auto --dist loadgroup
 
-      # PyInstaller on the runner the AppImage and snap are actually built on.
-      # This catches a bundle that stops building at all, which is the other
-      # way Desktop Release fails after a merge rather than before it.
+      # From here on, what the release publishes, made and tried as the release
+      # does it, on every runner: 1.16.2 to 1.16.4 shipped a Mac app that
+      # nothing had opened. The Mac app is signed ad hoc, which needs no
+      # secret; only Apple's notarization and the feeds' key are the tag's.
+      - name: Install the voice engines (zimi-voice)
+        shell: bash
+        run: |
+          pip install "piper-tts>=1.8,<2" "kokoro-onnx>=0.6,<0.7" "misaki[zh]>=0.9.4,<0.10" "num2words>=0.5.14,<0.6" \
+            || echo "::warning::no voice engines for this platform; this build has no zimi-voice"
+
+      - name: Download WinSparkle.dll (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh .github/ci/fetch_winsparkle.ps1
+
       - name: Build with PyInstaller
-        if: matrix.os == 'ubuntu-22.04' || matrix.os == 'windows-latest'
         run: |
           pip install pyinstaller
+          python zimi/assets/generate_icons.py
           pyinstaller --noconfirm packaging/desktop/zimi_desktop.spec
 
       # The same script the release runs, in the same headless server mode.
@@ -464,21 +481,6 @@ jobs:
         env:
           SMOKE_EXPECT_BT: '1'
         run: .github/ci/smoke_binary.sh "dist/Zimi/Zimi"
-
-      # The window, which no Linux gate ever opened: every AppImage and snap
-      # from 1.8 to 1.9.6 died on launch on every distro (issue #81) while
-      # this job stayed green on the headless server alone. Xvfb is the
-      # display; the runner's own WebKitGTK is the one the bundle must find,
-      # the way a person's distro provides it.
-      - name: The built binary opens its window and renders the home view (Linux)
-        if: matrix.os == 'ubuntu-22.04'
-        shell: bash
-        run: |
-          sudo apt-get install -y -qq xvfb libwebkit2gtk-4.1-0 dbus-x11 >/dev/null
-          TMPZIM=$(mktemp -d)
-          ZIMI_DESKTOP_SMOKE=app ZIMI_DESKTOP_SMOKE_DWELL=2 ZIM_DIR="$TMPZIM" \
-            timeout 180 xvfb-run -a dist/Zimi/Zimi 2>&1 | tee /tmp/window-smoke.log
-          grep -q "SMOKE: app rendered" /tmp/window-smoke.log
 
       # And a machine with no WebKitGTK at all: the app must run in the
       # system browser rather than die. --browser asks for that outright;
@@ -497,27 +499,68 @@ jobs:
           # The tab loaded the page: "<url> 200", not "<url> 000".
           grep -qE "^http://127\.0\.0\.1:[0-9]+ 200$" /tmp/fake-browser.log
 
+      - name: Build the snap (Linux)
+        id: snap
+        if: matrix.os == 'ubuntu-22.04'
+        # The store and the container are not ours: a snap that cannot be built only warns.
+        continue-on-error: true
+        uses: snapcore/action-build@3bdaa03e1ba6bf59a65f84a751d943d549a54e79 # v1.3.0
+
+      - name: The snap installs and opens its window (Linux)
+        if: matrix.os == 'ubuntu-22.04' && steps.snap.outcome == 'success'
+        timeout-minutes: 10
+        run: .github/ci/check_snap.sh ./*.snap
+
+      # The window, which no Linux gate ever opened: every AppImage and snap
+      # from 1.8 to 1.9.6 died on launch on every distro (issue #81) while
+      # this job stayed green on the headless server alone. Xvfb is the
+      # display; the runner's own WebKitGTK is the one the bundle must find,
+      # the way a person's distro provides it.
+      - name: The AppImage starts and renders its home view (Linux)
+        if: matrix.os == 'ubuntu-22.04'
+        timeout-minutes: 10
+        run: |
+          .github/ci/package_appimage.sh
+          .github/ci/check_appimage.sh ./*.AppImage
+
+      - name: The DMG installs an app that opens (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 25
+        env:
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
+        run: |
+          brew install create-dmg
+          .github/ci/fetch_sparkle.sh "$SPARKLE_DIR"
+          .github/ci/package_mac.sh Zimi.dmg
+          .github/ci/check_dmg.sh Zimi.dmg "$RUNNER_TEMP/Applications"
+          .github/ci/smoke_mac.sh "$RUNNER_TEMP/Applications/Zimi.app"
+
       # The portable zip, as a person actually gets it: every file extracted
       # from a browser download carries the mark of the web, and the .NET
       # Framework will not load a marked assembly. 1.9.5 died on its first
-      # import that way (Spudlads, r/Kiwix). Stamp the built bundle the way
-      # Explorer does, prove the app cannot start with the mark kept, then
-      # prove it starts once it is allowed to clear the mark itself. The
-      # control run is what makes the passing run evidence rather than luck.
-      - name: The marked bundle fails, then clears its own mark and renders (Windows)
-        if: matrix.os == 'windows-latest'
+      # import that way (Spudlads, r/Kiwix). check_windows.ps1 stamps the
+      # unpacked zip the way Explorer does, proves the app cannot start with
+      # the mark kept, then that it starts once it may clear the mark itself;
+      # and it runs the installer and opens what that installed.
+      - name: The zip and the installer give an app that opens (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 20
         shell: pwsh
-        run: pwsh .github/ci/smoke_windows.ps1 dist/Zimi/Zimi.exe
+        run: |
+          pwsh .github/ci/package_windows.ps1 Zimi.zip
+          if ($LASTEXITCODE -ne 0) { throw "packaging failed" }
+          pwsh .github/ci/check_windows.ps1 Zimi.zip dist\Zimi-windows-x64-Setup.exe
 
-      # The picture of what a Windows user sees on first launch, for eyes.
-      - name: Upload the Windows smoke screenshot
-        if: matrix.os == 'windows-latest' && always()
+      # The picture of what a person sees on first launch, for eyes.
+      - name: Upload the smoke screenshots
+        if: runner.os != 'Linux' && always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: zimi-windows-smoke
+          name: smoke-${{ matrix.os }}
           path: |
-            zimi-windows-smoke.png
+            zimi-*smoke.png
             smoke_*.log
+            installer.log
           if-no-files-found: ignore
 
   # zimi-mcp: the MCP server and search alone, built from this tree by
@@ -540,24 +583,16 @@ jobs:
           pip install build
           python packaging/zimi-mcp/build.py --outdir dist-mcp
 
-      - name: Install it in a clean venv
-        run: |
-          python -m venv /tmp/zimi-mcp
-          /tmp/zimi-mcp/bin/pip install dist-mcp/zimi_mcp-*.whl
-          /tmp/zimi-mcp/bin/zimi-mcp --version
-
-      - name: Serve it over stdio, without the excluded dependencies
-        env:
-          ZIMI_TORRENT: "0"
-          ZIMI_OFFLINE: "1"
-        run: /tmp/zimi-mcp/bin/python packaging/zimi-mcp/smoke.py /tmp/zimi-mcp/bin/zimi-mcp --check-excluded
+      - name: Install both files in clean venvs and serve over stdio, without the excluded dependencies
+        run: .github/ci/check_pypi.sh zimi-mcp dist-mcp
 
   # `pip install zimi` with nothing else, the way #113's reporter installed it.
   # Voices worked in Docker and the desktop app and offered nothing here, and
   # no job installed Zimi this way. zimi doctor prints where every optional
   # feature comes from on this kind of install (zimi/runtimes.py) and --check
   # fails if one declared bundled is missing, or one that sets itself up
-  # could not here (voices: a venv with pip, or uv).
+  # could not here (voices: a venv with pip, or uv). Then the installed app
+  # renders its home view and opens the ZIMs it ships.
   pip-clean:
     if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
     runs-on: ubuntu-latest
@@ -570,20 +605,11 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Install the wheel in a bare venv
+      - name: Both files install in a bare venv, and the app opens
         run: |
           pip install build
-          python -m build --wheel
-          python -m venv /tmp/bare
-          /tmp/bare/bin/pip install dist/zimi-*.whl
-
-      - name: Every feature has a way here
-        env:
-          ZIMI_TORRENT: "0"
-          ZIMI_OFFLINE: "1"
-        run: |
-          mkdir -p /tmp/zims
-          /tmp/bare/bin/zimi doctor --check --zim-dir /tmp/zims
+          python -m build
+          .github/ci/check_pypi.sh zimi dist
 
   # The same image under rootless Podman, the way a Fedora or RHEL self-hoster
   # runs it. Two things Docker never made us get right: the image's user must
@@ -656,6 +682,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
       - name: Build and start Docker
         run: |
           mkdir -p zims
@@ -723,6 +753,24 @@ jobs:
 
           echo "All Docker smoke tests passed!"
 
+      - name: The image runs with plain docker run and renders its home view
+        run: .github/ci/check_image.sh "$(docker inspect --format '{{.Image}}' zimi)"
+
       - name: Cleanup
         if: always()
         run: docker compose down
+
+  # The other half of the published image: a Raspberry Pi's. Nothing ran it before people did.
+  docker-arm:
+    if: (github.event.action != 'edited' || github.event.changes.base) && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.base_ref == 'main'))
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: The image runs and renders its home view
+        run: |
+          docker build -t zimi:check .
+          .github/ci/check_image.sh zimi:check

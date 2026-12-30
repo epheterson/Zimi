@@ -142,38 +142,12 @@ jobs:
 
       - name: Download Sparkle.framework (macOS)
         if: runner.os == 'macOS'
-        run: |
-          curl -sL --retry 5 --retry-all-errors --retry-delay 5 "https://github.com/sparkle-project/Sparkle/releases/download/2.8.1/Sparkle-2.8.1.tar.xz" -o /tmp/sparkle.tar.xz
-          echo "5cddb7695674ef7704268f38eccaee80e3accbf19e61c1689efff5b6116d85be  /tmp/sparkle.tar.xz" | shasum -a 256 -c -
-          tar -xf /tmp/sparkle.tar.xz -C /tmp
-          cp -R /tmp/Sparkle.framework Sparkle.framework
-          echo "Sparkle.framework ready ($(du -sh Sparkle.framework | cut -f1))"
+        run: .github/ci/fetch_sparkle.sh "$RUNNER_TEMP/sparkle"
 
       - name: Download WinSparkle.dll (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          # Pinned WinSparkle release + sha256 (verified in-workflow, same
-          # discipline the old aria2 static download used). WinSparkle's EdDSA
-          # verification is wire-compatible with Sparkle's sign_update tool, so
-          # the release job signs the Windows enclosure with the same key.
-          $ver = '0.9.4'
-          # Upstream re-uploaded the 0.9.4 zip on 2026-07-23 (distrib.makefile
-          # fix adding the missing x86 build — vslavik/winsparkle commit
-          # "Really fix distrib.makefile", issue "0.9.4 doesn't contain x86
-          # build"). Hash re-verified from an independent download of the
-          # re-packaged asset; the x64 DLL layout is unchanged.
-          $expected = '6037df37fc263bd1650a1c4949681a9d40ffe991d01f35892a406cb5d103c976'
-          $url = "https://github.com/vslavik/winsparkle/releases/download/v$ver/WinSparkle-$ver.zip"
-          Invoke-WebRequest -Uri $url -OutFile winsparkle.zip -MaximumRetryCount 5 -RetryIntervalSec 5
-          $actual = (Get-FileHash winsparkle.zip -Algorithm SHA256).Hash.ToLower()
-          if ($actual -ne $expected) {
-            Write-Error "WinSparkle sha256 mismatch: expected $expected, got $actual"
-            exit 1
-          }
-          Expand-Archive -Path winsparkle.zip -DestinationPath winsparkle -Force
-          Copy-Item "winsparkle/WinSparkle-$ver/x64/Release/WinSparkle.dll" -Destination WinSparkle.dll -Force
-          Write-Host "WinSparkle.dll ready ($((Get-Item WinSparkle.dll).Length) bytes)"
+        run: pwsh .github/ci/fetch_winsparkle.ps1
 
       - name: Generate icons
         run: python zimi/assets/generate_icons.py
@@ -237,31 +211,6 @@ jobs:
             exit 1
           fi
 
-      # GUI smoke: the check above only exercises the headless HTTP server, so
-      # it never opens a window — that gap let a build ship that crashed at
-      # launch (pythonnet couldn't load System.Windows.Forms). windows-latest
-      # runners have an interactive desktop + WebView2, so a real EdgeChromium
-      # window CAN open. Run the BUILT exe with ZIMI_DESKTOP_SMOKE=1 and demand
-      # the "SMOKE: window shown" marker + a clean exit.
-      # Not just a window: the bundle is stamped with the mark of the web the
-      # way a downloaded zip arrives, a control run proves that kills 1.9.5,
-      # then the app must clear the mark itself, start, and render its home
-      # view. .github/ci/smoke_windows.ps1 is the same script CI runs on every push.
-      - name: GUI smoke test (Windows, marked bundle renders its home view)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: pwsh .github/ci/smoke_windows.ps1 dist/Zimi/Zimi.exe
-
-      - name: Upload the Windows smoke screenshot
-        if: runner.os == 'Windows' && always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: zimi-windows-smoke
-          path: |
-            zimi-windows-smoke.png
-            smoke_*.log
-          if-no-files-found: ignore
-
       # ── Packaging ─────────────────────────────────────────────────────
 
       # snapd on fresh runners races its own seeding; installing core22 via
@@ -292,64 +241,17 @@ jobs:
         continue-on-error: true
         uses: snapcore/action-build@3bdaa03e1ba6bf59a65f84a751d943d549a54e79 # v1.3.0
 
-      # The snap's own window, which nothing ever opened: 1.10.0 shipped a
-      # snap that installed and then did nothing at all, silently, because
-      # the bundle's environment fixups took apart what the gnome extension
-      # had set up (issue #81). Installed and run here the way a person
-      # would, so the next one cannot ship untried.
       # A snap that will not open is dropped, not the release: this step
       # comes before the AppImage in the same job, and a failure here once
       # would have skipped every platform's release (the 1.10.0 outage).
       # So it may fail without failing the job, it says so as an error on
-      # the run, and the upload below only takes a snap that passed.
+      # the run, and the upload below only takes a snap that passed. A pull
+      # request into main fails on it (ci.yml), so a release seldom meets it.
       - name: The snap installs and opens its window (Linux)
         id: snap_smoke
         if: runner.os == 'Linux' && hashFiles('*.snap') != ''
         continue-on-error: true
-        shell: bash
-        run: |
-          set -x
-          # A desktop session, not a bare display: a session bus with
-          # xdg-desktop-portal on it. The 1.10.1 snap passed this check on a
-          # bare Xvfb and showed a black window on Xubuntu and Mint, because
-          # there the portal refused WebKit's network check (issue #81).
-          sudo apt-get install -y -qq xvfb dbus-x11 xdg-desktop-portal xdg-desktop-portal-gtk >/dev/null
-          sudo snap install --dangerous ./*.snap
-          # A sideloaded snap gets no auto-connections: wire what the
-          # snapcraft.yaml asks for, and say so when one will not connect.
-          for plug in $(snap connections zimi | awk 'NR>1 && $3 == "-" {print $2}'); do
-            sudo snap connect "$plug" || echo "could not connect $plug"
-          done
-          snap connections zimi
-          mkdir -p "$HOME/zimi-smoke"
-          # A real user session, not dbus-run-session: `snap run` asks the
-          # session bus's systemd for a scope, and a bare dbus-run-session
-          # bus has none, so snapd refused to start the app at all ("not a
-          # snap cgroup"). Lingering gives the runner user its own systemd
-          # and session bus, as a desktop login does.
-          sudo loginctl enable-linger "$(id -un)"
-          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-          for i in $(seq 1 30); do [ -S "$XDG_RUNTIME_DIR/bus" ] && break; sleep 1; done
-          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-          # The display first, so the portal's GTK backend can start on it.
-          Xvfb :99 -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 &
-          export DISPLAY=:99
-          export XDG_CURRENT_DESKTOP=GNOME
-          sleep 2
-          # A desktop login hands its display to the services the session
-          # bus starts; without this the portal's GTK backend could not open
-          # one, and each portal call waited 25 s for it (six of them held
-          # WebKit's first page past the time limit).
-          dbus-update-activation-environment --systemd DISPLAY XDG_CURRENT_DESKTOP
-          /usr/libexec/xdg-desktop-portal >/tmp/portal.log 2>&1 &
-          sleep 3
-          ZIMI_DESKTOP_SMOKE=app ZIMI_DESKTOP_SMOKE_DWELL=2 ZIM_DIR="$HOME/zimi-smoke" \
-            timeout 180 snap run zimi 2>&1 | tee /tmp/snap-smoke.log || true
-          grep -i "portal" /tmp/snap-smoke.log /tmp/portal.log || true
-          if ! grep -q "SMOKE: app rendered" /tmp/snap-smoke.log; then
-            echo "::error::The snap did not open its window; this release ships without it."
-            exit 1
-          fi
+        run: .github/ci/check_snap.sh ./*.snap
 
       - name: Upload Snap artifact
         if: steps.snap_smoke.outcome == 'success'
@@ -374,40 +276,12 @@ jobs:
         if: runner.os == 'Linux'
         env:
           RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
-        run: |
-          # Build AppDir from PyInstaller output
-          APPDIR=dist/Zimi.AppDir
-          mv dist/Zimi "$APPDIR"
+        run: .github/ci/package_appimage.sh "${RELEASE_TAG#v}"
 
-          # Add AppImage metadata
-          cp packaging/linux/AppRun "$APPDIR/"
-          chmod +x "$APPDIR/AppRun"
-          cp packaging/linux/zimi.desktop "$APPDIR/"
-          cp zimi/assets/icon.png "$APPDIR/zimi.png"
-          ln -sf zimi.png "$APPDIR/.DirIcon"
-
-          # Download appimagetool
-          curl -sL --retry 5 --retry-all-errors --retry-delay 5 "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool
-          chmod +x /tmp/appimagetool
-
-          # Named for the release here, not in the release job: the .zsync
-          # that appimagetool writes beside the AppImage records the
-          # AppImage's file name, and AppImageUpdate downloads that name. No
-          # "Linux" in it (the AppImage catalog's rule: every AppImage is).
-          # The update information embedded with -u sends AppImageUpdate to
-          # the newest release's .zsync.
-          TAG="$RELEASE_TAG"
-          V="${TAG#v}"
-          APPIMAGE="Zimi-${V//\//-}-x86_64.AppImage"
-
-          # Build the AppImage (--appimage-extract-and-run avoids FUSE requirement in CI)
-          ARCH=x86_64 /tmp/appimagetool --appimage-extract-and-run \
-            -u "gh-releases-zsync|epheterson|Zimi|latest|Zimi-*x86_64.AppImage.zsync" \
-            "$APPDIR" "$APPIMAGE"
-          if [ ! -s "$APPIMAGE.zsync" ]; then
-            echo "::error::appimagetool wrote no $APPIMAGE.zsync"
-            exit 1
-          fi
+      - name: The AppImage starts and renders its home view (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: .github/ci/check_appimage.sh ./*.AppImage
 
       - name: Install create-dmg (macOS)
         if: runner.os == 'macOS'
@@ -440,75 +314,18 @@ jobs:
 
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> $GITHUB_ENV
 
-      - name: Copy Sparkle.framework into app bundle (macOS)
+      # Sparkle in, signed inside out, packed: the same script a pull request runs with an ad hoc signature.
+      - name: Sign and package (macOS)
         if: runner.os == 'macOS'
-        run: |
-          # Must copy AFTER PyInstaller — BUNDLE() overwrites dist/Zimi.app
-          FWDIR="dist/Zimi.app/Contents/Frameworks"
-          mkdir -p "$FWDIR"
-          rm -rf "$FWDIR/Sparkle.framework"
-          cp -R Sparkle.framework "$FWDIR/"
-
-          # Remove XPC services — not needed for non-sandboxed apps, and they
-          # fail to launch from inside a PyInstaller bundle ("updater failed to start")
-          rm -rf "$FWDIR/Sparkle.framework/Versions/B/XPCServices"
-          echo "Copied Sparkle.framework (XPC services removed for non-sandboxed app)"
-          ls -la "$FWDIR/Sparkle.framework/Versions/Current/Sparkle"
-
-      - name: Code sign app (macOS)
-        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE_BASE64 != ''
         env:
-          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SPARKLE_DIR: ${{ runner.temp }}/sparkle
         run: |
-          # Use whatever signing identity is in the keychain
-          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | head -1 | sed 's/.*"\(.*\)"/\1/')
-          echo "Signing with: $IDENTITY"
-
-          # Sign Sparkle.framework's nested binaries first
-          SPARKLE="dist/Zimi.app/Contents/Frameworks/Sparkle.framework"
-          if [ -d "$SPARKLE" ]; then
-            # Sign Autoupdate (XPC service inside Sparkle)
-            find "$SPARKLE" -type f \( -name "*.xpc" -o -name "Autoupdate" -o -name "Updater" \) -exec \
-              codesign --force --options runtime --sign "$IDENTITY" --timestamp {} \;
-            # Sign the framework binary itself
-            codesign --force --options runtime --sign "$IDENTITY" --timestamp "$SPARKLE/Versions/Current/Sparkle"
-            codesign --force --options runtime --sign "$IDENTITY" --timestamp "$SPARKLE"
+          IDENTITY=-
+          if [ -n "${KEYCHAIN_PATH:-}" ]; then
+            # Whatever signing identity is in the keychain
+            IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | head -1 | sed 's/.*"\(.*\)"/\1/')
           fi
-
-          # Sign all binaries inside the app bundle (incl. the libtorrent
-          # extension + its bundled dylibs)
-          find dist/Zimi.app -type f \( -name "*.dylib" -o -name "*.so" -o -name "*.pyd" \) -exec \
-            codesign --force --options runtime --sign "$IDENTITY" --timestamp {} \;
-
-          # Sign the main executable, and zimi-voice beside it (the
-          # Dictionary's voices) when this build has it
-          # The app (not the helpers beside it) carries packaging/desktop/Zimi.entitlements: add-ons load packages it did not sign.
-          codesign --force --options runtime --entitlements packaging/desktop/Zimi.entitlements --sign "$IDENTITY" --timestamp dist/Zimi.app/Contents/MacOS/Zimi
-          if [ -f dist/Zimi.app/Contents/MacOS/zimi-voice ]; then
-            codesign --force --options runtime --sign "$IDENTITY" --timestamp dist/Zimi.app/Contents/MacOS/zimi-voice
-          fi
-
-          # Sign the app bundle itself
-          codesign --force --deep --options runtime --entitlements packaging/desktop/Zimi.entitlements --sign "$IDENTITY" --timestamp dist/Zimi.app
-
-          # Verify
-          codesign --verify --deep --strict dist/Zimi.app
-          echo "Code signing successful"
-
-      - name: Package (macOS)
-        if: runner.os == 'macOS'
-        working-directory: dist
-        run: |
-          create-dmg \
-            --volname "Zimi" \
-            --window-pos 200 120 \
-            --window-size 600 400 \
-            --icon-size 100 \
-            --icon "Zimi.app" 150 185 \
-            --app-drop-link 450 185 \
-            --no-internet-enable \
-            ../${{ matrix.asset }} Zimi.app
+          .github/ci/package_mac.sh ${{ matrix.asset }} "$IDENTITY"
 
       - name: Notarize DMG (macOS)
         if: runner.os == 'macOS' && env.APPLE_ID != ''
@@ -517,99 +334,62 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          # 1.16.4 shipped without a ticket: Apple's answer was not read, and
+          # stapling could fail every time and the step still pass.
           echo "Submitting for notarization..."
           xcrun notarytool submit ${{ matrix.asset }} \
             --apple-id "$APPLE_ID" \
             --password "$APPLE_APP_PASSWORD" \
             --team-id "$APPLE_TEAM_ID" \
-            --wait --timeout 10m
-
-          echo "Waiting for notarization ticket to propagate..."
-          sleep 15
-
-          echo "Stapling notarization ticket..."
-          for i in 1 2 3; do
-            xcrun stapler staple ${{ matrix.asset }} && break
-            echo "Staple attempt $i failed, retrying in 15s..."
-            sleep 15
-          done
-          echo "Notarization complete"
-
-      # What people download, not what was signed: a file name the disk image
-      # writes another way than the seal has it makes macOS call the app damaged.
-      - name: The app inside the DMG passes macOS's own check (macOS)
-        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE_BASE64 != ''
-        env:
-          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-        run: |
-          MNT=$(mktemp -d)
-          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" ${{ matrix.asset }}
-          trap 'hdiutil detach "$MNT" || true' EXIT
-          codesign --verify --deep --strict --verbose=1 "$MNT/Zimi.app"
-          if [ -n "$APPLE_ID" ]; then
-            spctl --assess --type execute --verbose=4 "$MNT/Zimi.app"
+            --wait --timeout 20m --output-format json | tee notary.json
+          if [ "$(plutil -extract status raw notary.json)" != Accepted ]; then
+            xcrun notarytool log "$(plutil -extract id raw notary.json)" \
+              --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
+            echo "::error::Apple did not notarize ${{ matrix.asset }}"
+            exit 1
           fi
 
-      - name: Package portable ZIP (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          # PyInstaller one-dir output is dist/Zimi/ (Zimi.exe + deps). Zip the
-          # whole folder so the archive extracts to a self-contained Zimi\ dir —
-          # no installer, portable. Compress-Archive ships with the runner.
-          Compress-Archive -Path dist/Zimi -DestinationPath ${{ matrix.asset }} -Force
+          echo "Stapling notarization ticket..."
+          for i in 1 2 3 4; do
+            sleep 15 # the ticket takes a moment to be there
+            if xcrun stapler staple ${{ matrix.asset }}; then exit 0; fi
+          done
+          echo "::error::the notarization ticket could not be stapled"
+          exit 1
 
-      - name: Build installer (Windows / Inno Setup)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          # WinSparkle downloads and runs an installer to apply updates (a
-          # portable zip can't self-install), so ship a per-user Inno Setup
-          # installer as the auto-update enclosure alongside the portable zip.
-          # ISCC ships on the windows runner image; install via Chocolatey if not.
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
-            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          }
-          $ver = (Select-String -Path pyproject.toml -Pattern '^version\s*=\s*"(.*)"').Matches[0].Groups[1].Value
-          & $iscc "/DMyAppVersion=$ver" packaging\windows\zimi.iss
-          Write-Host "Built installer: dist/Zimi-windows-x64-Setup.exe"
-
-      # The installer is what most people run and what WinSparkle applies on
-      # update, and nothing ever ran it: installed silently here, per-user
-      # as a person would get it, and the installed app has to render its
-      # home view.
-      - name: The installer installs an app that opens (Windows)
-        if: runner.os == 'Windows'
+      # What people download, not what was signed: mounted, copied out, marked
+      # as downloaded, judged by codesign and Gatekeeper, then opened. Without
+      # the signing secrets there is nothing to ship, and this fails.
+      - name: The DMG installs an app macOS opens (macOS)
+        if: runner.os == 'macOS'
         timeout-minutes: 12
-        shell: pwsh
         run: |
-          $dir = Join-Path $env:RUNNER_TEMP "ZimiInstalled"
-          # WaitForExit, not -Wait: -Wait also waits for every process the
-          # installer starts, and it relaunches Zimi, which never exits.
-          $p = Start-Process -FilePath dist\Zimi-windows-x64-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=`"$dir`"","/LOG=installer.log" -PassThru
-          if (-not $p.WaitForExit(300000)) { $p.Kill(); Get-Content installer.log -ErrorAction SilentlyContinue | Out-Host; throw "the installer did not finish in 5 minutes" }
-          if ($p.ExitCode -ne 0) { Get-Content installer.log | Out-Host; throw "the installer exited $($p.ExitCode)" }
-          if (-not (Test-Path (Join-Path $dir "Zimi.exe"))) { Get-Content installer.log | Out-Host; throw "the installer left no Zimi.exe in $dir" }
-          # The installer relaunches Zimi even when silent: that is how an
-          # auto-update brings the app back (zimi.iss [Run]). It must have,
-          # and that copy is stopped so the smoke run below is the only one.
-          $relaunched = $null
-          for ($i = 0; $i -lt 30 -and -not $relaunched; $i++) { Start-Sleep -Seconds 1; $relaunched = Get-Process -Name Zimi -ErrorAction SilentlyContinue }
-          if (-not $relaunched) { throw "the installer did not relaunch Zimi, so an auto-update would leave it closed" }
-          $relaunched | Stop-Process -Force
-          Start-Sleep -Seconds 3
-          pwsh .github/ci/smoke_windows.ps1 -Exe (Join-Path $dir "Zimi.exe") -Installed
+          .github/ci/check_dmg.sh ${{ matrix.asset }} "$RUNNER_TEMP/Applications" --notarized
+          .github/ci/smoke_mac.sh "$RUNNER_TEMP/Applications/Zimi.app"
 
-      - name: Upload the installed-app smoke screenshot
-        if: runner.os == 'Windows' && always()
+      - name: Package the zip and the installer (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh .github/ci/package_windows.ps1 ${{ matrix.asset }}
+
+      # The finished files: the zip unpacked with the mark of the web on it
+      # (a control run proves the mark kills 1.9.5), the installer run
+      # silently per-user as WinSparkle runs it, and each app has to render
+      # its home view.
+      - name: The zip and the installer give an app that opens (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 20
+        shell: pwsh
+        run: pwsh .github/ci/check_windows.ps1 ${{ matrix.asset }} dist\Zimi-windows-x64-Setup.exe
+
+      - name: Upload the smoke screenshots
+        if: runner.os != 'Linux' && always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: zimi-windows-installed-smoke
+          name: smoke-${{ matrix.os }}
           path: |
-            zimi-windows-installed-smoke.png
+            zimi-*smoke.png
+            smoke_*.log
             installer.log
           if-no-files-found: ignore
 
@@ -711,6 +491,25 @@ jobs:
           if [ -f zimi/assets/almanac-craft.json ]; then CRAFT=""; else CRAFT="--no-craft"; fi
           python3 scripts/build_almanac_maxi.py --cache /mnt/almanac/tiles --out /mnt/almanac/out --tag "$TAG" $CRAFT
 
+      # The file people fetch, and the manifest Zimi fetches it by.
+      - name: The HD ZIM is whole and is the one the manifest names
+        run: |
+          cd /mnt/almanac/out
+          python3 - << 'CHECK'
+          import hashlib, json, pathlib
+          from libzim.reader import Archive
+
+          named = json.loads(pathlib.Path("zimi_almanac_hd.json").read_text(encoding="utf-8"))
+          path = pathlib.Path(named["file"])
+          with path.open("rb") as f:
+              assert hashlib.file_digest(f, "sha256").hexdigest() == named["sha256"]
+          assert path.stat().st_size == named["size"]
+          zim = Archive(path)
+          assert zim.check(), "the ZIM's own checksum does not match"
+          assert len(zim.main_entry.get_item().content) > 1000
+          print(path, "is whole")
+          CHECK
+
       - name: Upload both sizes and the manifest
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -719,14 +518,60 @@ jobs:
             /mnt/almanac/out/zimi_almanac_hd*
           if-no-files-found: error
 
+  # What the other channels publish, made and used here before the draft
+  # appears: the two PyPI packages (publish-release.yml uploads them, and
+  # Zimi's own ZIMs ship inside zimi as well as on the release) and the Docker
+  # image (docker-publish.yml checks the very image it tags as well).
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - run: pip install build -e .
+      - name: Zimi's own ZIMs are the pinned files
+        run: python -m zimi.ownzims --pins
+      - name: The zimi package installs, renders its home view and opens its own ZIMs
+        run: |
+          python -m build
+          .github/ci/check_pypi.sh zimi dist
+      - name: The zimi-mcp package installs and answers
+        run: |
+          python packaging/zimi-mcp/build.py --outdir dist-mcp
+          .github/ci/check_pypi.sh zimi-mcp dist-mcp
+
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: The image runs and renders its home view
+        run: |
+          docker build -t zimi:check .
+          .github/ci/check_image.sh zimi:check
+
   release:
-    needs: [build, portable, almanac-maxi]
+    needs: [build, portable, almanac-maxi, packages, image]
     # Tag pushes and explicit tag dispatches release; a bare dispatch (e.g.
-    # validating a branch build) stops after the build jobs. Every build and
-    # portable leg must pass; Almanac HD is waited for but never decides
+    # validating a branch build) stops after the build jobs, signed, notarized
+    # and checked: the rehearsal of a release. Every job that makes or checks a
+    # published file must pass; Almanac HD is waited for but never decides
     # whether Zimi ships (a release without it is named in a warning below,
     # and Zimi offers no HD download when the manifest is missing).
-    if: always() && needs.build.result == 'success' && needs.portable.result == 'success' && (startsWith(github.ref, 'refs/tags/') || github.event.inputs.tag != '')
+    if: always() && needs.build.result == 'success' && needs.portable.result == 'success' && needs.packages.result == 'success' && needs.image.result == 'success' && (startsWith(github.ref, 'refs/tags/') || github.event.inputs.tag != '')
     runs-on: macos-latest
     permissions:
       contents: write # the draft release
@@ -791,7 +636,7 @@ jobs:
           # The SBOM ships when it was made and is skipped when it was not:
           # the upload below fails on any pattern that matches nothing, and
           # the SBOM may never be the reason the builds stay off the release.
-          if [ -s sbom/zimi-sbom.spdx.json ]; then
+          if python3 -m json.tool sbom/zimi-sbom.spdx.json > /dev/null 2>&1; then
             cp sbom/zimi-sbom.spdx.json release/
           else
             echo "::warning::no SBOM this release; the builds ship without it"
