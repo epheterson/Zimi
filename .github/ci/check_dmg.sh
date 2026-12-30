@@ -22,7 +22,8 @@ unmount() {
   for _ in 1 2 3 4 5; do hdiutil detach -quiet "$MNT" && return; sleep 2; done
   hdiutil detach -force "$MNT"
 }
-trap 'if [ -d "$MNT/Zimi.app" ]; then unmount; fi; rm -rf "$WORK"' EXIT
+MOUNTED=
+trap 'if [ -n "$MOUNTED" ]; then unmount; fi; rm -rf "$WORK"' EXIT
 
 seal() {
   echo "codesign: $1"
@@ -35,12 +36,14 @@ cp "$DMG" "$WORK/download.dmg"
 xattr -w com.apple.quarantine "$MARK" "$WORK/download.dmg"
 mkdir "$MNT"
 hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MNT" "$WORK/download.dmg"
+MOUNTED=1
 seal "$MNT/Zimi.app"
 
 mkdir -p "$INTO"
 rm -rf "$APP"
 ditto "$MNT/Zimi.app" "$APP"
 unmount
+MOUNTED=
 find "$APP" ! -type l -exec xattr -w com.apple.quarantine "$MARK" {} +
 seal "$APP"
 

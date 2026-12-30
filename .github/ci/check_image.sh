@@ -6,17 +6,18 @@ set -euo pipefail
 
 IMAGE="$1"
 PORT=18897
-trap 'docker rm -f zimi-check > /dev/null 2>&1 || true' EXIT
+NAME="zimi-check-$$"
+trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true' EXIT
 
-docker run -d --name zimi-check -p "127.0.0.1:$PORT:8899" \
+docker run -d --name "$NAME" -p "127.0.0.1:$PORT:8899" \
   -e ZIMI_MANAGE_PASSWORD=check -e ZIMI_TORRENT=0 -e ZIMI_OFFLINE=1 "$IMAGE" > /dev/null
 echo "$IMAGE is $(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")"
 for i in $(seq 1 180); do
   if curl -sf --max-time 3 "http://127.0.0.1:$PORT/health"; then echo; break; fi
-  if [ "$i" = 180 ]; then docker logs --tail 80 zimi-check; echo "::error::no answer from the image"; exit 1; fi
+  if [ "$i" = 180 ]; then docker logs --tail 80 "$NAME"; echo "::error::no answer from the image"; exit 1; fi
   sleep 1
 done
-docker exec zimi-check python3 -m zimi doctor --check
+docker exec "$NAME" python3 -m zimi doctor --check
 python3 -c "import playwright" 2>/dev/null || pip install -q playwright
 python3 -m playwright install --with-deps --only-shell chromium > /dev/null
-python3 "$(dirname "$0")/render_home.py" "http://127.0.0.1:$PORT" --own-zims || { docker logs --tail 80 zimi-check; exit 1; }
+python3 "$(dirname "$0")/render_home.py" "http://127.0.0.1:$PORT" --own-zims || { docker logs --tail 80 "$NAME"; exit 1; }

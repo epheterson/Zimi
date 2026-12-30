@@ -55,6 +55,8 @@ def main(base, own_zims):
                     if time.monotonic() > deadline:
                         raise SystemExit("::error::%s opened with nothing on it" % name)
                     page.wait_for_timeout(500)
+                if page.frame_locator("#reader-frame").locator("body[data-zimi-uncaptured]").count():
+                    raise SystemExit("::error::%s is not in the library" % name)
                 print("%s opens: %r" % (name, text.inner_text().split("\n")[0]))
         if errors:
             raise SystemExit("::error::errors on the page: %s" % errors)

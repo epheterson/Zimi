@@ -24,8 +24,9 @@ cp "$APPIMAGE" "$WORK/$NAME"
 chmod +x "$WORK/$NAME"
 mkdir "$WORK/zims"
 start() {
+  STATUS=0
   ZIMI_DESKTOP_SMOKE=app ZIMI_DESKTOP_SMOKE_DWELL=2 ZIM_DIR="$WORK/zims" \
-    timeout 180 xvfb-run -a "$WORK/$NAME" 2>&1 | tee "$WORK/out.log" || true
+    timeout 180 xvfb-run -a "$WORK/$NAME" 2>&1 | tee "$WORK/out.log" || STATUS=$?
 }
 start
 # A machine without FUSE cannot mount it; the AppImage then says to unpack it.
@@ -38,4 +39,5 @@ if ! grep -q "SMOKE: app rendered" "$WORK/out.log"; then
   echo "::error::the AppImage did not render its home view"
   exit 1
 fi
+if [ "$STATUS" != 0 ]; then echo "::error::the AppImage ended with $STATUS"; exit 1; fi
 echo "$NAME starts and renders its home view"

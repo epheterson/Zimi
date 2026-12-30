@@ -90,8 +90,8 @@ def test_every_file_in_the_app_has_a_plain_ascii_name():
     signed with, and macOS then calls the whole app damaged."""
     odd = [
         os.path.join(folder, name)
-        for folder, _, names in os.walk(os.path.join(ROOT, "zimi"))
-        for name in names
+        for folder, folders, names in os.walk(os.path.join(ROOT, "zimi"))
+        for name in folders + names
         if not name.isascii()
     ]
     assert not odd, odd

@@ -4552,6 +4552,8 @@ class ZimHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         params = parse_qs(parsed.query)
         _sso.clear_request_cache(self)
+        if self._cross_site_block():
+            return
         if self._sso_block():
             return
         if self._setup_gate_block(parsed):

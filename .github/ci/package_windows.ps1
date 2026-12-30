@@ -10,9 +10,9 @@ Compress-Archive -Path dist/Zimi -DestinationPath $Zip -Force
 
 # WinSparkle downloads and runs an installer to apply updates (a portable zip
 # cannot install itself), so a per-user Inno Setup installer is the update.
-# ISCC ships on the windows runner image; install via Chocolatey if not.
+# ISCC ships on the windows runner image.
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+if (-not (Test-Path $iscc)) { throw "no Inno Setup at $iscc" }
 $ver = (Select-String -Path pyproject.toml -Pattern '^version\s*=\s*"(.*)"').Matches[0].Groups[1].Value
 & $iscc "/DMyAppVersion=$ver" packaging\windows\zimi.iss
 if ($LASTEXITCODE -ne 0) { throw "ISCC exited $LASTEXITCODE" }

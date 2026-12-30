@@ -30,9 +30,9 @@ def post(tmp_path, monkeypatch):
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     here = "127.0.0.1:%d" % httpd.server_address[1]
 
-    def send(headers, body='{"filename": "a.zim"}'):
+    def send(headers, body='{"filename": "a.zim"}', method="POST", path="/manage/delete"):
         c = http.client.HTTPConnection(here, timeout=10)
-        c.request("POST", "/manage/delete", body=body, headers={k: v.replace("HERE", here) for k, v in headers.items()})
+        c.request(method, path, body=body, headers={k: v.replace("HERE", here) for k, v in headers.items()})
         r = c.getresponse()
         r.read()
         c.close()
@@ -114,3 +114,9 @@ def test_every_change_the_app_sends_says_it_is_json():
 
 def test_the_refusal_is_answered_however_much_was_sent(post):
     assert post({**TEXT, "Origin": "http://evil.example"}, body="x" * 60_000) == (403, 0)
+
+
+def test_a_deletion_is_judged_the_same(post):
+    gone = {"method": "DELETE", "path": "/collections?name=mine", "body": None}
+    assert post({"Origin": "http://evil.example"}, **gone) == (403, 0)
+    assert post({}, **gone)[0] != 403

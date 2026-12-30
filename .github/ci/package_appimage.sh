@@ -12,6 +12,8 @@ V="${1:-$(sed -n 's/^version *= *"\(.*\)"/\1/p' pyproject.toml | head -1)}"
 APPIMAGE="Zimi-${V//\//-}-x86_64.AppImage"
 APPDIR=dist/Zimi.AppDir
 TOOL=$(mktemp -d)/appimagetool
+TOOL_VERSION=1.9.1
+TOOL_SHA256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
 
 mv dist/Zimi "$APPDIR"
 cp packaging/linux/AppRun "$APPDIR/"
@@ -21,7 +23,8 @@ cp zimi/assets/icon.png "$APPDIR/zimi.png"
 ln -sf zimi.png "$APPDIR/.DirIcon"
 
 curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$TOOL" \
-  "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+  "https://github.com/AppImage/appimagetool/releases/download/$TOOL_VERSION/appimagetool-x86_64.AppImage"
+echo "$TOOL_SHA256  $TOOL" | sha256sum -c -
 chmod +x "$TOOL"
 
 # The update information embedded with -u sends AppImageUpdate to the newest

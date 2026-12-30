@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Mac: the app inside the DMG passes macOS's signature check (#210).
-- Releases: every download is unpacked or installed, checked and opened before the release appears, and again on each pull request.
+- Releases: every download is unpacked or installed, checked and opened before the release appears, and for each pull request to main.
 - Security: Zimi accepts changes only from its own pages and your own programs.
 - Search: the "Search N articles" row works for words with an apostrophe.
 

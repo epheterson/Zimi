@@ -3,7 +3,7 @@
     python .github/ci/check_feed.py <appcast.xml> <the file it offers> <version>
 
 The signature must be the file's, by the public key the apps carry; the length
-and the version must match; and the address must answer with that many bytes.
+and the version must match; and the address must answer with that very file.
 Needs the cryptography package.
 """
 
@@ -36,8 +36,8 @@ def check(feed, offered, version):
     assert url.endswith("/v%s/%s" % (version, pathlib.Path(offered).name)), url
     signature = base64.b64decode(enclosure.get(SPARKLE + "edSignature"))
     Ed25519PublicKey.from_public_bytes(app_key()).verify(signature, data)  # raises when it is not the file's
-    with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60) as answer:
-        assert int(answer.headers["Content-Length"]) == len(data), "the address answers with another file"
+    with urllib.request.urlopen(url, timeout=60) as answer:
+        assert answer.read() == data, "the address answers with another file"
     print("%s: the signature, length and address are those of %s" % (feed, offered))
 
 
