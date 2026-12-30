@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Mac: the app inside the DMG passes macOS's signature check, and every release build now checks the finished DMG (#210).
+- Security: Zimi accepts changes only from its own pages and your own programs.
+- Search: the "Search N articles" row works for words with an apostrophe.
 
 ## [1.16.4]
 

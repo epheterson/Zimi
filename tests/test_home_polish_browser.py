@@ -90,6 +90,33 @@ def test_unreachable_server_blocks_manage_and_downloads_and_the_pill_says_offlin
             br.close()
 
 
+def test_the_search_all_row_searches_words_with_an_apostrophe(served):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        br = pw.chromium.launch()
+        pg = br.new_context(service_workers="block").new_page()
+        try:
+            pg.goto(served + "/")
+            pg.wait_for_function(READY, timeout=30000)
+            pg.evaluate("() => { window._asked = []; window.doSearch = q => { window._asked.push(q); }; }")
+            for words in ("newton's laws", 'a "quoted" \\ word'):
+                # In one go: Home's own repaint may draw over the row between two steps.
+                asked = pg.evaluate(
+                    """(w) => {
+                      renderHome(w);
+                      const row = document.querySelector('.search-deeper');
+                      row.click();
+                      row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+                      return window._asked.splice(0);
+                    }""",
+                    words,
+                )
+                assert asked == [words, words]
+        finally:
+            br.close()
+
+
 # One tile size at every width: squares of --tile-size flowing as the room allows.
 TILES = r"""() => {
   const tiles = Array.from(document.querySelectorAll('.stats-grid.tiles > .stat-card')).map(t => t.getBoundingClientRect());
