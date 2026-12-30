@@ -2879,7 +2879,12 @@ class ZimHandler(BaseHTTPRequestHandler):
             )
         if ours:
             return False
-        self.close_connection = True  # the body is not read
+        # What was sent is read first: closed on bytes nobody read, the
+        # connection is reset and the answer lost with it (Windows).
+        length = self.headers.get("Content-Length") or ""
+        if length.isdigit():
+            self.rfile.read(min(int(length), _srv.MAX_POST_BODY))
+        self.close_connection = True
         self._json(403, {"error": "another site's page cannot change this one"})
         return True
 

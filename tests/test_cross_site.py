@@ -110,3 +110,7 @@ def test_every_change_the_app_sends_says_it_is_json():
                 bare.append("%s:%d %s" % (page.name, line, options[:120]))
     assert sent > 80, sent
     assert not bare, bare
+
+
+def test_the_refusal_is_answered_however_much_was_sent(post):
+    assert post({**TEXT, "Origin": "http://evil.example"}, body="x" * 60_000) == (403, 0)
