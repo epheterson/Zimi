@@ -27,3 +27,6 @@ ls -la "dist/$NAME.tar.gz"
 mkdir "$WORK/unpacked"
 tar -C "$WORK/unpacked" -xzf "dist/$NAME.tar.gz"
 env -i PATH=/usr/bin:/bin bash .github/ci/smoke_portable.sh "$WORK/unpacked/$NAME" "$WORK/smoke_en_all.zim"
+
+# And as a person sees it: the home view, in a browser.
+.github/ci/serve_and_render.sh "$WORK/unpacked/$NAME/zimi"
