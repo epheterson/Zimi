@@ -327,7 +327,7 @@ def test_ci_requires_the_local_gates_pass_on_the_commit():
     assert "statuses: read" in job and "github.event.pull_request.head.sha" in job
     commands = _commands("ci.yml")
     assert "pytest" not in commands[commands.index("  local-gate-check:"):commands.index("\n  test:")], "the job runs no tests"
-    assert "needs: [test-quick, test-browser, local-gate-check, portable]" in body, "the local gate must gate `test`"
+    assert "local-gate-check" in _needs("ci.yml", "test"), "the local gate must gate `test`"
     assert "test-browser-overlap" not in body
 
 
@@ -592,6 +592,20 @@ _BUILDS = [
 _OWN_ZIMS = ["zimi_almanac_2026-10.zim", "zimi_games_2026-10.zim"]
 
 
+# What the release then holds (beside the SBOM and, some releases, Maximum's chunks).
+_RELEASE_FILES = [
+    "Zimi-1.2.3-linux-x64.snap",
+    "Zimi-1.2.3-mac-arm64.dmg",
+    "Zimi-1.2.3-mac-x64.dmg",
+    "Zimi-1.2.3-windows-x64-setup.exe",
+    "Zimi-1.2.3-windows-x64.zip",
+    "Zimi-1.2.3-x86_64.AppImage",
+    "Zimi-1.2.3-x86_64.AppImage.zsync",
+    "zimi-1.2.3-linux-arm64.tar.gz",
+    "zimi-1.2.3-linux-x64.tar.gz",
+] + sorted(_OWN_ZIMS + ["zimi_almanac_hd_2026-11.zim", "zimi_almanac_hd.json"])
+
+
 def _run_release_naming(tmp, builds):
     (tmp / "zimi" / "builtin").mkdir(parents=True, exist_ok=True)
     for name in _OWN_ZIMS:
@@ -614,17 +628,7 @@ def test_release_files_are_named_version_platform_chip(tmp_path):
     no "Linux" (the AppImage catalog's rule) and ships its .zsync."""
     done = _run_release_naming(tmp_path, _BUILDS + [("Zimi-Linux-snap", "zimi_1.2.3_amd64.snap")])
     assert done.returncode == 0, done.stderr
-    assert sorted(p.name for p in (tmp_path / "release").iterdir()) == [
-        "Zimi-1.2.3-linux-x64.snap",
-        "Zimi-1.2.3-mac-arm64.dmg",
-        "Zimi-1.2.3-mac-x64.dmg",
-        "Zimi-1.2.3-windows-x64-setup.exe",
-        "Zimi-1.2.3-windows-x64.zip",
-        "Zimi-1.2.3-x86_64.AppImage",
-        "Zimi-1.2.3-x86_64.AppImage.zsync",
-        "zimi-1.2.3-linux-arm64.tar.gz",
-        "zimi-1.2.3-linux-x64.tar.gz",
-    ] + sorted(_OWN_ZIMS + ["zimi_almanac_hd_2026-11.zim", "zimi_almanac_hd.json"])
+    assert sorted(p.name for p in (tmp_path / "release").iterdir()) == _RELEASE_FILES
     text = _commands("desktop-release.yml")
     # The release gets every renamed file (beside the SBOM, when one was made).
     assert 'gh release create "$TAG" release/*' in text and 'gh release upload "$TAG" release/*' in text
@@ -663,7 +667,7 @@ def test_the_appimage_carries_update_information_and_its_zsync():
     AppImage's name inside, so the AppImage is built under its release name
     and never renamed after."""
     text = (WORKFLOWS / "desktop-release.yml").read_text(encoding="utf-8")
-    step = text.split("- name: Package AppImage (Linux)", 1)[1].split("\n      - name:", 1)[0]
+    step = (ROOT / ".github" / "ci" / "package_appimage.sh").read_text(encoding="utf-8")
     assert '-u "gh-releases-zsync|epheterson|Zimi|latest|Zimi-*x86_64.AppImage.zsync"' in step
     assert 'APPIMAGE="Zimi-${V//\\//-}-x86_64.AppImage"' in step
     assert '"$APPDIR" "$APPIMAGE"' in step and '"$APPIMAGE.zsync"' in step
@@ -691,6 +695,125 @@ def test_a_release_without_almanac_hd_still_ships_the_rest(tmp_path):
 def test_a_release_missing_a_build_stops(tmp_path):
     done = _run_release_naming(tmp_path, _BUILDS[1:])
     assert done.returncode != 0
+
+
+# Every file a release publishes, and what tries the FINISHED file: unpacked
+# or installed as a person does it, then opened. 1.16.2 to 1.16.4 shipped a Mac
+# app that was signed and checked, then broken by its own disk image, and
+# nothing ever opened the download.
+#   file name on the release: (what tries it, the release's job, the pull request's job)
+_HD = "Archive(path)"
+PUBLISHED = {
+    r"Zimi-[\d.]+-mac-(arm64|x64)\.dmg": (("check_dmg.sh", "smoke_mac.sh"), "build", "desktop-env"),
+    r"Zimi-[\d.]+-windows-x64-setup\.exe": (("check_windows.ps1",), "build", "desktop-env"),
+    r"Zimi-[\d.]+-windows-x64\.zip": (("check_windows.ps1",), "build", "desktop-env"),
+    r"Zimi-[\d.]+-x86_64\.AppImage(\.zsync)?": (("check_appimage.sh",), "build", "desktop-env"),
+    r"Zimi-[\d.]+-linux-x64\.snap": (("check_snap.sh",), "build", "desktop-env"),
+    r"zimi-[\d.]+-linux-(x64|arm64)\.tar\.gz": (("build_portable.sh",), "portable", "portable"),
+    # Pinned by checksum, and opened from inside the installed package.
+    r"zimi_(games|almanac)_[\d-]+[a-z]?\.zim": (("zimi.ownzims --pins", "check_pypi.sh zimi dist"), "packages", "pip-clean"),
+    # Built only in the release; one that does not open is left off it.
+    r"zimi_almanac_hd(_maxi)?(_[\d-]+[a-z]?)?\.(zim|zim[a-z]{2}|json)": ((_HD,), "almanac-maxi", None),
+    r"zimi-sbom\.spdx\.json": (("json.tool",), "release", None),
+}
+# Dropped from the release when their check fails, instead of stopping it.
+_MAY_BE_LEFT_OFF = {"check_snap.sh", _HD, "json.tool"}
+
+
+def _needs(name, job):
+    needs = re.search(r"^    needs:\s*(.+)$", _job_block(name, job), re.M).group(1)
+    return [n.strip() for n in needs.strip("[]").split(",")]
+
+
+def _step_running(name, job, command):
+    """(where it stands in the job, the step) that runs ``command``."""
+    block = _job_block(name, job)
+    at = block.find(command)
+    assert at >= 0, f"{name}'s {job} job never runs {command}"
+    return at, block[block.rfind("\n      - ", 0, at) : at]
+
+
+def test_every_published_file_has_a_check_of_the_finished_file():
+    """A new file on the release needs a row in PUBLISHED, and the row's check
+    must run in the release before the draft appears and, where no secret is
+    needed, in a pull request before `test` turns green. A snap that does not
+    open is left off the release (test_a_snap_that_will_not_open_costs_only_the_snap)."""
+    files = list(_RELEASE_FILES) + ["zimi-sbom.spdx.json", "zimi_almanac_hd_maxi_2026-11.zimaa"]
+    for name in files:
+        rows = [row for row in PUBLISHED if re.fullmatch(row, name)]
+        assert len(rows) == 1, f"{name} is published and nothing in PUBLISHED tries the finished file"
+    decides = re.search(r"^    if:\s*(.+)$", _job_block("desktop-release.yml", "release"), re.M).group(1)
+    for row, (commands, release_job, pr_job) in PUBLISHED.items():
+        for command in commands:
+            at, step = _step_running("desktop-release.yml", release_job, command)
+            if command not in _MAY_BE_LEFT_OFF:
+                assert "continue-on-error" not in step, f"{row}: a failed {command} would not stop the release"
+                assert release_job in _needs("desktop-release.yml", "release")
+                assert f"needs.{release_job}.result == 'success'" in decides, f"{row}: {release_job} does not decide"
+            uploads = [m.start() for m in re.finditer("actions/upload-artifact", _job_block("desktop-release.yml", release_job))]
+            assert not uploads or at < uploads[-1], f"{row}: uploaded before {command}"
+            if pr_job and command != "zimi.ownzims --pins":  # test-quick holds the pins
+                _, step = _step_running("ci.yml", pr_job, command)
+                assert "continue-on-error" not in step, f"{row}: a failed {command} would not fail the pull request"
+                assert pr_job in _needs("ci.yml", "test"), f"{row}: a merge does not wait for {pr_job}"
+    assert "zimi.ownzims --pins" in _job_block("ci.yml", "test-quick")
+
+
+@pytest.mark.parametrize(
+    "name, job, check, publishes, times",
+    [
+        ("publish-release.yml", "publish-pypi", "check_pypi.sh zimi dist", "gh-action-pypi-publish", 1),
+        ("publish-release.yml", "publish-pypi-mcp", "check_pypi.sh zimi-mcp dist-mcp", "gh-action-pypi-publish", 1),
+        ("publish-release.yml", "publish-update-feeds", "check_feed.py appcast-", "git push origin main", 3),
+        ("publish-release.yml", "publish-update-feeds", "brew install --cask epheterson/zimi/zimi", "git add Casks/zimi.rb", 1),
+        ("docker-publish.yml", "check", "check_image.sh", None, 1),
+    ],
+)
+def test_every_other_channel_tries_what_it_publishes_first(name, job, check, publishes, times):
+    """PyPI, the update feeds, the Homebrew cask and the Docker image are not files of the release."""
+    block = _job_block(name, job)
+    assert block.count(check) == times, f"{name}'s {job} no longer runs {check}"
+    if publishes:
+        assert block.rindex(check) < block.index(publishes), f"{job} publishes before {check}"
+    assert "continue-on-error" not in block
+
+
+def test_the_docker_tags_name_only_an_image_that_ran_on_both_chips():
+    build = _job_block("docker-publish.yml", "build")
+    assert "push-by-digest=true" in build and "DOCKERHUB_TOKEN" not in build, "an unchecked image gets no name"
+    assert _runners("docker-publish.yml", "check") == {"ubuntu-latest", "ubuntu-24.04-arm"}
+    assert "check" in _needs("docker-publish.yml", "publish")
+    assert "imagetools create" in _job_block("docker-publish.yml", "publish")
+    assert "needs.image.result == 'success'" in _job_block("desktop-release.yml", "release")
+    assert "check_image.sh" in _job_block("desktop-release.yml", "image")
+    for job in ("docker", "docker-arm", "zimi-mcp"):
+        assert job in _needs("ci.yml", "test"), f"a merge does not wait for {job}"
+
+
+def test_no_workflow_publishes_somewhere_these_tests_do_not_know():
+    """A new channel (another store, another registry) comes with its check and a line here."""
+    known = {
+        "desktop-release.yml": {"gh release create": 1, "gh release upload": 1},
+        "publish-release.yml": {"gh-action-pypi-publish": 2, "snapcore/action-publish": 1, "git push": 2},
+        "docker-publish.yml": {"push=true": 1, "imagetools create": 1},
+        "auto-release.yml": {"git push": 1},  # the tag
+        "catalog-snapshot.yml": {"git push": 1},  # a branch for a pull request
+        "almanac-hd.yml": {"gh release upload": 1},  # the tile source, by hand; pinned by checksum
+    }
+    ways = r"gh release create|gh release upload(?= \")|[\w-]*pypi-publish(?=@)|[\w-]+/action-publish|imagetools create|push=true|push: true|git push|docker push|twine upload|npm publish"
+    for path in WORKFLOWS.glob("*.yml"):
+        found = {}
+        for way in re.findall(ways, _commands(path.name)):
+            found[way] = found.get(way, 0) + 1
+        assert found == known.get(path.name, {}), path.name
+
+
+def test_a_refused_notarization_stops_the_release():
+    """1.16.4's disk image had no ticket stapled to it: the step read neither
+    Apple's answer nor whether stapling had worked."""
+    _, step = _step_running("desktop-release.yml", "build", "the notarization ticket could not be stapled")
+    assert "!= Accepted" in step and "stapler staple" in step and "continue-on-error" not in step
+    assert '"$RUNNER_TEMP/Applications" --notarized' in _job_block("desktop-release.yml", "build")
 
 
 def test_the_changelog_has_a_section_for_this_version():

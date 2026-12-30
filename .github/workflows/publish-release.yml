@@ -40,6 +40,8 @@ jobs:
           python-version: "3.11"
       - run: pip install build twine
       - run: python -m build
+      # The very files uploaded below, installed the way pip does.
+      - run: .github/ci/check_pypi.sh zimi dist
       # Verify a download with: gh attestation verify <file> --repo epheterson/Zimi
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -71,6 +73,7 @@ jobs:
           python-version: "3.11"
       - run: pip install build
       - run: python packaging/zimi-mcp/build.py --outdir dist-mcp
+      - run: .github/ci/check_pypi.sh zimi-mcp dist-mcp
       # Verify a download with: gh attestation verify <file> --repo epheterson/Zimi
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -183,10 +186,8 @@ jobs:
           # Download Sparkle tools. sign_update produces EdDSA (ed25519)
           # signatures that WinSparkle verifies too, so one keypair signs the
           # mac DMGs and the Windows installer alike.
-          curl -sL --retry 5 --retry-all-errors --retry-delay 5 "https://github.com/sparkle-project/Sparkle/releases/download/2.8.1/Sparkle-2.8.1.tar.xz" -o /tmp/sparkle.tar.xz
-          # sign_update gets the private key, so the archive must be the one pinned.
-          echo "5cddb7695674ef7704268f38eccaee80e3accbf19e61c1689efff5b6116d85be  /tmp/sparkle.tar.xz" | shasum -a 256 -c -
-          tar -xf /tmp/sparkle.tar.xz -C /tmp
+          # sign_update gets the private key; fetch_sparkle.sh takes only the pinned archive.
+          .github/ci/fetch_sparkle.sh /tmp/sparkle
 
           VERSION="${TAG#v}"
           REPO="epheterson/Zimi"
@@ -202,7 +203,7 @@ jobs:
             fi
 
             echo "Signing $FILE ($LABEL)..."
-            local SIG=$(/tmp/bin/sign_update "$FILE" --ed-key-file <(echo "$SPARKLE_PRIVATE_KEY") 2>&1)
+            local SIG=$(/tmp/sparkle/bin/sign_update "$FILE" --ed-key-file <(echo "$SPARKLE_PRIVATE_KEY") 2>&1)
             local ED_SIG=$(echo "$SIG" | grep -o 'sparkle:edSignature="[^"]*"' | sed 's/sparkle:edSignature="//;s/"//')
             local LENGTH=$(echo "$SIG" | grep -o 'length="[^"]*"' | sed 's/length="//;s/"//')
 
@@ -251,6 +252,12 @@ jobs:
           WIN_INSTALLER_ARGS=' sparkle:installerArguments="/SILENT /SP-"'
           generate_appcast "Windows" "release/$ZIMI_STEM-windows-x64-setup.exe" "$ZIMI_STEM-windows-x64-setup.exe" "appcast-windows.xml" "" "$WIN_INSTALLER_ARGS"
 
+          # Judged as the installed apps will, before any of them can see it.
+          python3 -m pip install --quiet --break-system-packages cryptography
+          python3 .github/ci/check_feed.py appcast-arm64.xml "release/$ZIMI_STEM-mac-arm64.dmg" "$VERSION"
+          python3 .github/ci/check_feed.py appcast-intel.xml "release/$ZIMI_STEM-mac-x64.dmg" "$VERSION"
+          python3 .github/ci/check_feed.py appcast-windows.xml "release/$ZIMI_STEM-windows-x64-setup.exe" "$VERSION"
+
           # Commit and push to main
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -263,6 +270,7 @@ jobs:
           }
 
       - name: Update Homebrew cask
+        timeout-minutes: 15
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAG: ${{ github.event.release.tag_name }}
@@ -304,11 +312,19 @@ jobs:
 
             zap trash: [
               "~/.config/zimi",
-              "~/Library/Preferences/com.epheterson.zimi.plist",
+              "~/Library/Preferences/io.zosia.zimi.plist",
             ]
           end
           CASK
           sed -i '' 's/^          //' Casks/zimi.rb
+
+          # Installed as `brew install` does (the download, its checksum, the
+          # app in Applications), then judged by macOS, before anybody gets it.
+          brew tap epheterson/zimi /tmp/homebrew-zimi
+          cp Casks/zimi.rb "$(brew --repository epheterson/zimi)/Casks/zimi.rb"
+          brew install --cask epheterson/zimi/zimi
+          codesign --verify --deep --strict /Applications/Zimi.app
+          spctl --assess --type execute --verbose=4 /Applications/Zimi.app
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
