@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.16.5]
+
+### Highlights
+
+**Zimi**
+
+- The Mac app opens again: macOS called the downloaded app damaged, and updates to it were refused.
+
+### Fixed
+
+- Mac: the app inside the DMG passes macOS's signature check, and every release build now checks the finished DMG (#210).
+
 ## [1.16.4]
 
 ### Highlights

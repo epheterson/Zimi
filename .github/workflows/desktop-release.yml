@@ -535,6 +535,22 @@ jobs:
           done
           echo "Notarization complete"
 
+      # What people download, not what was signed: a file name the disk image
+      # writes another way than the seal has it makes macOS call the app damaged.
+      - name: The app inside the DMG passes macOS's own check (macOS)
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE_BASE64 != ''
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+        run: |
+          MNT=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" ${{ matrix.asset }}
+          trap 'hdiutil detach "$MNT" || true' EXIT
+          codesign --verify --deep --strict --verbose=1 "$MNT/Zimi.app"
+          if [ -n "$APPLE_ID" ]; then
+            spctl --assess --type execute --verbose=4 "$MNT/Zimi.app"
+          fi
+
       - name: Package portable ZIP (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

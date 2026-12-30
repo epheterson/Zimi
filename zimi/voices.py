@@ -3066,9 +3066,12 @@ def announce(owner=None, by=None):
 
 
 def sample_name(vid):
-    """The file name of a voice's clip: its id, without the colon a Windows
-    file name cannot hold."""
-    return vid.replace(":", "_") + SAMPLE_SUFFIX
+    """The file name of a voice's clip: its id in plain ASCII, without the
+    colon a Windows file name cannot hold. A disk image writes an accented
+    letter another way than the app was signed with, and macOS then calls
+    the whole app damaged."""
+    plain = unicodedata.normalize("NFD", vid).encode("ascii", "ignore").decode("ascii")
+    return plain.replace(":", "_") + SAMPLE_SUFFIX
 
 
 def clip_voice_ids():
